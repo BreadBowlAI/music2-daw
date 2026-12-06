@@ -8,7 +8,7 @@ use super::*;
 use crate::{Organ, Rotary};
 
 /// The organ's inputs, in manifest order, and the drawbars' first.
-const ORGAN: [&str; 19] = [
+const ORGAN: [&str; 20] = [
     "notes",
     "d16",
     "d5",
@@ -26,6 +26,7 @@ const ORGAN: [&str; 19] = [
     "click",
     "leak",
     "drive",
+    "swell",
     "level",
     "playing",
 ];

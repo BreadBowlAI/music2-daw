@@ -48,7 +48,7 @@ function play(
   notes: Events,
   p: Params,
   rotor: boolean,
-  rest: { leak?: unknown; balance?: unknown; ramp?: unknown; spread?: unknown; distance?: unknown; room?: unknown; brake?: unknown; level?: unknown },
+  rest: { leak?: unknown; swell?: unknown; balance?: unknown; ramp?: unknown; spread?: unknown; distance?: unknown; room?: unknown; brake?: unknown; level?: unknown },
 ): Audio {
   const wheels = kernel<AudioKind>("@m2/keys:organ", {
     notes,
@@ -68,6 +68,7 @@ function play(
     click: p.click,
     leak: rest.leak as never,
     drive: rotor ? 0 : p.drive,
+    swell: rest.swell as never,
     level: rest.level as never,
     playing: time.playing,
   });
@@ -127,8 +128,11 @@ export const organ = {
       inputs: { notes: port.notes() },
       controls: {
         ...ORGAN,
-        // A little of each held wheel's neighbours, as a real tone generator leaks.
+        // A real tone generator's leakage: the wheels that share a compartment and the high wheels, 0.3 a
+        // real B3's.
         leak: control.frac(0.3).range(0, 1),
+        // The swell (expression) pedal: 1 open, 0 closed. Closing it takes the mids down most, as a B3's.
+        swell: control.frac(1).range(0, 1).label("swell pedal"),
         // The rotary: horn (1) or drum (−1) alone, or both (0); how slowly the rotors change speed
         // (1 is a real one's); how far apart its two horn mics are (0.5: 90°, as engineers mic it), how
         // far back (m), how much of the room they hear; the brake stops the rotors where they are.
@@ -151,7 +155,7 @@ export const organ = {
         groups: {
           Drawbars: DRAWBAR_NAMES,
           Percussion: ["percussion", "harmonic", "decay"],
-          Sound: ["vibrato", "click", "leak", "drive", "level"],
+          Sound: ["vibrato", "click", "leak", "swell", "drive", "level"],
           Rotary: ["speed", "balance", "ramp", "spread", "distance", "room", "brake"],
         },
       },

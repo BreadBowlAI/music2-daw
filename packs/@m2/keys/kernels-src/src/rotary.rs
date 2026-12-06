@@ -221,12 +221,14 @@ const DRUM_TOP: f32 = 1200.0;
 /// even, so its products are mostly odd); and the bass lifted into it (`BASS_DB` under `BASS_HZ`, and
 /// let down just as much after it), as its output transformer and supply give out in the bass first:
 /// on R4 a chord with the lowest bass got 12.5 dB more products than one without, and its highs
-/// gargled (G6 less A2 its strongest).
-const DRIVE_IN: f32 = 1.2;
+/// gargled (G6 less A2 its strongest). Fitted again (gain, rest, lift) on the organ built as a B3,
+/// whose bass is quieter into the amp (C3's 8′ 6.7 dB under C4's): no setting of these meets every
+/// recording, R5's sums and differences of three wheels staying 4.5 dB short (`gaps.md`).
+const DRIVE_IN: f32 = 1.8;
 const DRIVE_DB: f32 = 24.0;
-const BIAS: f32 = 0.1;
+const BIAS: f32 = 0.04;
 const BASS_HZ: f32 = 150.0;
-const BASS_DB: f32 = 12.0;
+const BASS_DB: f32 = 9.0;
 /// As `drive` raises the amp's gain in, its gain out falls by that gain to this power, so a driven
 /// organ stays about as loud.
 const OUT_LAW: f32 = 0.33;
@@ -240,7 +242,7 @@ const OUT_LAW: f32 = 0.33;
 const SAG_UP: f32 = 0.025;
 const SAG_DOWN: f32 = 0.2;
 const SAG_FROM: f32 = 1.0;
-const SAG: f32 = 0.13;
+const SAG: f32 = 0.1;
 /// An organ's usual chord, how hard it pushes the clip at `drive` 0 (its mean level into it).
 const USUAL: f32 = 0.4;
 /// What comes out against what goes in: R3's chord within a dB of the one-path cabinet's level, so the

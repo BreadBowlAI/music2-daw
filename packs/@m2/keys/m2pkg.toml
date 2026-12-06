@@ -24,7 +24,7 @@ wasm = "kernels/keys.wasm"
 
 [[kernel]]
 name = "organ"
-description = "A tonewheel organ (PACK-37): one tone generator all its keys share, which takes the lane's notes itself. 91 wheels tuned by a B3's gear ratios, each with a little of its octave; nine drawbars (0 to 8, 3 dB a step) from 16' to 1', folding back at the top; leakage (leak); a key click from its contacts chattering as they close (click); single-trigger percussion on the 2nd or 3rd harmonic (percussion 0 is off, 0.5 a B3's soft, 1 its normal); the scanner's vibrato and chorus (V1 to C3); a preamp's drive. No velocity: a key is on or off. Its wheels and scanner turn while playing is 1 or it sounds. Its second output, wheel, is the lane's mod wheel"
+description = "A tonewheel organ (PACK-37), built as a B3: one tone generator all its keys share, which takes the lane's notes itself. 91 wheels tuned by a B3's gear ratios, each with a little of its octave, its own level and a wobble; each key through its resistance wires, and the preamp's treble cut, so a B3's tone balance; nine drawbars (0 to 8, the measured steps) from 16' to 1', folding back at both ends; leakage where a B3 leaks (leak); a key click from its contacts closing in order at the key's speed (velocity) and chattering (click); single-trigger percussion on the 2nd or 3rd harmonic (percussion 0 is off, 0.5 a B3's soft, 1 its normal), after the scanner; the scanner's line, vibrato and chorus (V1 to C3); the swell pedal (swell, 1 open); a preamp's drive. Velocity changes the click, never the level. Its wheels and scanner turn while playing is 1 or it sounds. Its second output, wheel, is the lane's mod wheel"
 inputs = [
   "notes: events<note>",
   "d16: control<scalar> = 8 in 0..8",
@@ -43,6 +43,7 @@ inputs = [
   "click: control<unit01> = 0.5",
   "leak: control<unit01> = 0.3",
   "drive: control<unit01> = 0",
+  "swell: control<unit01> = 1",
   "level: control<db> = 0 in -24..12",
   "playing: control<unit01> = 1",
 ]
