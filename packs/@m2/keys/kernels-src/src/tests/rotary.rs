@@ -448,7 +448,8 @@ fn follows(x: &[f32]) -> f64 {
         ab / (a.iter().map(|x| x * x).sum::<f64>() * b.iter().map(|x| x * x).sum::<f64>()).sqrt()
     };
     let n = CHORD.len();
-    let each: Vec<f64> = (0..n).map(|i| (0..n).filter(|&j| j != i).map(|j| corr(&levels[i], &levels[j])).sum::<f64>() / (n - 1) as f64).collect();
+    let each: Vec<f64> =
+        (0..n).map(|i| (0..n).filter(|&j| j != i).map(|j| corr(&levels[i], &levels[j])).sum::<f64>() / (n - 1) as f64).collect();
     let horn: Vec<f64> = (0..n).filter(|&i| CHORD[i].0 >= 800.0).map(|i| each[i]).collect();
     horn.iter().sum::<f64>() / horn.len() as f64
 }
@@ -745,13 +746,21 @@ fn rotary_table() {
             let mut c = base.clone();
             c.extend([(SPEED, speed), (RAMP, 0.25)]);
             let (h, d, fl, fr, level) = swings(&rotary_patch(&c));
-            eprintln!("{name:12} speed {speed}: horn swings {h:.1} dB (rec {}), drum {d:.1} (rec {}), follows {fl:.2} {fr:.2} (rec 0.04-0.19), level {level:.1} dB", [6.7, 5.9][speed as usize], [3.9, 4.7][speed as usize]);
+            eprintln!(
+                "{name:12} speed {speed}: horn swings {h:.1} dB (rec {}), drum {d:.1} (rec {}), follows {fl:.2} {fr:.2} (rec 0.04-0.19), level {level:.1} dB",
+                [6.7, 5.9][speed as usize],
+                [3.9, 4.7][speed as usize]
+            );
         }
     }
     for (d, room) in [(1.0, 0.45), (0.5, 0.45), (1.5, 0.45), (1.0, 0.0), (1.0, 1.0), (1.5, 1.0)] {
         let p = rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (BALANCE, 1.0), (DISTANCE, d), (ROOM, room)]);
         let x = through(&p, 1761.5, s(5.0), BLOCK);
-        eprintln!("A6 pitch swing at {d} m, room {room}: {:.1} {:.1} cents (rec 42.4)", pitch_swing(&side(&x, 0)[s(2.0)..], SR), pitch_swing(&side(&x, 1)[s(2.0)..], SR));
+        eprintln!(
+            "A6 pitch swing at {d} m, room {room}: {:.1} {:.1} cents (rec 42.4)",
+            pitch_swing(&side(&x, 0)[s(2.0)..], SR),
+            pitch_swing(&side(&x, 1)[s(2.0)..], SR)
+        );
     }
     let mut r: Vec<f64> = (0..8).map(|k| after_the_straight_path(k as f32 / 8.0)).collect();
     r.sort_by(f64::total_cmp);
@@ -767,12 +776,21 @@ fn rotary_table() {
     for hz in [100.0, 500.0] {
         let p = rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (BALANCE, -1.0), (ROOM, 0.0)]);
         let x = side(&through(&p, hz, s(10.0), BLOCK), 0);
-        eprintln!("{hz} Hz drum alone fast: level swing {:.1} dB, pitch swing {:.1} cents", band_swing(&x[s(6.0)..], SR, hz as f64 * 0.6, hz as f64 * 1.4), pitch_swing(&x[s(6.0)..], SR));
+        eprintln!(
+            "{hz} Hz drum alone fast: level swing {:.1} dB, pitch swing {:.1} cents",
+            band_swing(&x[s(6.0)..], SR, hz as f64 * 0.6, hz as f64 * 1.4),
+            pitch_swing(&x[s(6.0)..], SR)
+        );
     }
     for (room, d) in [(0.0, 0.8), (0.35, 0.8), (1.0, 0.8), (1.0, 1.5)] {
         let (l, _) = chord_for(&rotary_patch(&[(ROOM, room), (DISTANCE, d)]), 2.0, 4.0);
         let held = db(rms(&l[s(1.5)..s(2.0)]));
         let at = |a: f32, b: f32| db(rms(&l[s(2.0 + a)..s(2.0 + b)])) - held;
-        eprintln!("room {room} at {d} m: after the chord {:.1} dB at 0-50 ms, {:.1} at 100-300 ms, {:.1} at 0.8-1 s", at(0.0, 0.05), at(0.1, 0.3), at(0.8, 1.0));
+        eprintln!(
+            "room {room} at {d} m: after the chord {:.1} dB at 0-50 ms, {:.1} at 100-300 ms, {:.1} at 0.8-1 s",
+            at(0.0, 0.05),
+            at(0.1, 0.3),
+            at(0.8, 1.0)
+        );
     }
 }
