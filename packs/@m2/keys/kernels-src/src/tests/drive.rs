@@ -231,20 +231,24 @@ fn near(got: (f64, f64), want: (f64, f64), within: (f64, f64), what: &str) {
 }
 
 // PACK-37: at its rest (drive 0), the Leslie's amp adds to a chord what the real ones add, measured
-// as `products` reads it on recordings of a Hammond through a Leslie, the rotors slow: R5's C minor
-// chord (Maximilian Schönherr's C-Moll.ogg, Wikimedia Commons, CC BY-SA 3.0) −22.0 dB at the sums
-// and differences of two wheels and −26.1 at those of three, each within 3 dB; R4's A chord
-// (LezlieCabinetSequence.ogg, public domain), four keys and its lowest bass, −14.2 and −33.5, within
-// 4; its D chord, on R4 (three takes: −26.5 to −28.6) and on R3 (LeslieCabinetSlowFastSlow.ogg,
+// as `products` reads it on recordings of a Hammond through a Leslie, the rotors slow: R4's A chord
+// (LezlieCabinetSequence.ogg, public domain), four keys and its lowest bass, −14.2 dB at the sums and
+// differences of two wheels and −33.5 at those of three, within 4; its D chord, on R4 (three takes:
+// −26.5 to −28.6) and on R3 (LeslieCabinetSlowFastSlow.ogg,
 // public domain, the same organ that day: −29.4), −28.0 within 5 (the amp gives it 4.5 dB more than
 // they do). On R4 the A chord got 12.5 dB more than the D chord at about the same loudness (1.5 dB
 // apart): the amp overloads in the bass first and the bass makes the highs gargle (its strongest
 // product is G6 less A2). The amp gives it 5.6 dB more, so this holds more than 4. Before, the amp was
 // 17 to 26 dB short at the sums and differences of three wheels, and gave the A chord no more than the
-// D chord.
+// D chord. R5's C minor chord (Maximilian Schönherr's C-Moll.ogg, Wikimedia Commons, CC BY-SA 3.0),
+// −22.0 and −26.1 within 3 until the organ3 round, is no longer held (the owner's call, 2026-12-06):
+// it is grittier for its level than R2, R3 and R4, so no amp that meets them meets it (the best 6.6 dB
+// short; it reaches the amp quieter than R3's and R4's D chord, yet has the most), and its chord's
+// products fall on the harmonics of its low C, where its recording has a comb of lines 15 to 20 dB over
+// the organ's sine wheels: it can't tell the amp's grit from its organ's. A gap (gaps.md); the amp gets
+// −30.9 and −34.1 there. `harder_is_grittier` still plays its chord.
 #[test]
 fn at_rest_the_amp_adds_what_a_real_leslies_does() {
-    near(played(&[48, 55, 60], &R5_BARS, 0.0, 1 << 16), (-22.0, -26.1), (3.0, 3.0), "R5's chord");
     let a = played(&[45, 57, 64, 67], &R4_BARS, 0.0, 1 << 15);
     near(a, (-14.2, -33.5), (4.0, 4.0), "R4's A chord");
     for (bars, n) in [(&R4_BARS, 1 << 14), (&R3_BARS, 1 << 16)] {
