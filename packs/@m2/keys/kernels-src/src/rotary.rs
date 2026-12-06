@@ -27,7 +27,7 @@
 use m2_dsp::fx::{flush, sane};
 
 use m2_dsp::fx::Filter;
-use m2_dsp::voice::{Clip, DcBlock, Noise, Svf, TICK, clampf, one_pole, sin2pi};
+use m2_dsp::voice::{DcBlock, HALFBAND, Halfband, Noise, Svf, TICK, clampf, one_pole, sin2pi};
 use m2_kernel::{Cfg, Io, Kernel, export};
 
 // Inputs, in manifest order.
@@ -214,20 +214,33 @@ const BOX_LOWS: (f32, f32) = (600.0, -9.0);
 /// The drum's woofer: a 2-pole lowpass here past the crossover's (a 15-inch woofer passes little
 /// above 1 kHz, so the tube amp's harmonics of the highs don't come out of the drum).
 const DRUM_TOP: f32 = 1200.0;
-/// Its tube amp, the 122's (a push-pull pair of 6550s, driven by a 12AU7): the gain into its clip at
-/// `drive` 0, where an organ played at its usual level gets what a real Leslie gives it (R3's, R4's
-/// and R5's sums and differences of wheels, as the tests measure them), and how many dB `drive` 1
-/// adds; where it sits on the clip's curve with no signal, a little to one side (push-pull is nearly
-/// even, so its products are mostly odd); and the bass lifted into it (`BASS_DB` under `BASS_HZ`, and
-/// let down just as much after it), as its output transformer and supply give out in the bass first:
-/// on R4 a chord with the lowest bass got 12.5 dB more products than one without, and its highs
-/// gargled (G6 less A2 its strongest). Measured on the flat organ; with the recordings' drawbars
-/// fitted again on the organ built as a B3, R5's and R2's products come out short (`gaps.md`).
-const DRIVE_IN: f32 = 1.2;
+/// Its tube amp, the 122's (a push-pull pair of 6550s, driven by a 12AU7: L30), fitted to all the
+/// recordings at once (R2's notes, R3's, R4's and R5's chords, as the tests measure them): the gain
+/// into it at `drive` 0, where an organ played at its usual level gets what a real Leslie gives it,
+/// and how many dB `drive` 1 adds; and the bass lifted into it (`BASS_DB` under `BASS_HZ`, a one-pole
+/// shelf, and let down just as much after it), as its output transformer and supply give out in the
+/// bass first: on R4 a chord with the lowest bass got 12.5 dB more products than one without, and
+/// its highs gargled (G6 less A2 its strongest). R5's chord still gets 6 dB less than its recording
+/// (`gaps.md`): no amp that meets the others gives it more.
+const DRIVE_IN: f32 = 0.49;
 const DRIVE_DB: f32 = 24.0;
-const BIAS: f32 = 0.1;
-const BASS_HZ: f32 = 150.0;
+const BASS_HZ: f32 = 380.0;
 const BASS_DB: f32 = 12.0;
+/// Its crossover: a push-pull pair in class AB hands the wave from one tube to the other as it
+/// crosses zero, where the gain dips, so a quiet sound gets a little grit of its own (high, odd
+/// products) that a louder one outgrows: `x − XO · XO_W · tanh(x / XO_W)`, its gain at zero 1 − XO
+/// (then taken back up by 1 / (1 − XO)). Without it no amp the organ3 amp track tried (about 4,000)
+/// met R2's single notes and R3's and R4's chords at once; with it R5's chord, the quietest into the
+/// amp, came 9 dB nearer its recording.
+const XO: f64 = 0.38;
+const XO_W: f64 = 0.057;
+/// The pair's clip: the cubic `1.5x − 0.5x³`, with `HARD` of it the harder `1.25x − 0.25x⁵` (it stays
+/// cleaner longer, then breaks up faster, as a tube near breakup does), ±1 from |x| = 1 on; and where
+/// it sits on that curve with no signal, a little to one side (push-pull is nearly even, so its
+/// products are mostly odd). Crossover and clip run at twice the song's rate (m2-dsp's halfband in and
+/// out), each anti-aliased by its antiderivative, so the harder knee folds nothing back.
+const HARD: f64 = 0.25;
+const BIAS: f64 = 0.04;
 /// As `drive` raises the amp's gain in, its gain out falls by that gain to this power, so a driven
 /// organ stays about as loud.
 const OUT_LAW: f32 = 0.33;
@@ -237,17 +250,18 @@ const OUT_LAW: f32 = 0.33;
 /// is asked for, up and down (the research's 10 to 30 and 100 to 300 ms, L §7 rank 6); over what level
 /// into the clip it sags, and how much, times `drive` (so at 0 an organ gets just what the recordings
 /// measured, R2 to R5): about 4 dB at `drive` 1 (the research's 3 to 6). Its steady sag for an organ's
-/// usual chord is made up after it, so only its movement is heard.
+/// usual chord is made up after it, so only its movement is heard. (`SAG_FROM` and `SAG` scale with
+/// `DRIVE_IN`: 1.0 and 0.1 at the second round's 1.2, so the same sound sags as much.)
 const SAG_UP: f32 = 0.025;
 const SAG_DOWN: f32 = 0.2;
-const SAG_FROM: f32 = 1.0;
-const SAG: f32 = 0.1;
+const SAG_FROM: f32 = 1.0 * DRIVE_IN / 1.2;
+const SAG: f32 = 0.1 * 1.2 / DRIVE_IN;
 /// An organ's usual chord, how hard it pushes the clip at `drive` 0 (its mean level into it).
 const USUAL: f32 = 0.4;
-/// What comes out against what goes in: the A/B songs within 2 dB of the one-path cabinet's level at the
-/// default mics (jazz, bass-heavy, 3.4 dB louder: the B3's balance), so the
-/// organ's levels hold.
-const OUT: f32 = 0.86;
+/// What comes out against what goes in: the A/B songs within 1 dB of the organ3 rotary track's levels
+/// (K-weighted), so the organ's levels hold: the crossover passes a quiet sound at less gain, so
+/// Ballad's single notes are 1.0 dB quieter and Gospel's driven chord 1.0 louder, the rest within 0.7.
+const OUT: f32 = 0.95;
 /// How long a setting glides to a new value.
 const GLIDE: f32 = 0.02;
 
@@ -566,7 +580,7 @@ pub struct Rotary {
     wind: Svf,
     present: f32,
     present_g: f32,
-    clip: Clip,
+    amp: Amp,
     /// The bass lifted into the amp: a one-pole lowpass of the input, its coefficient, and how much of
     /// it is added; and the lift taken out after it (its exact inverse: what went in and came out
     /// last, and its gain).
@@ -579,8 +593,7 @@ pub struct Rotary {
     sag: f32,
     sag_up: f32,
     sag_down: f32,
-    /// The tube amp's clip at rest, and its DC taken out after.
-    rest: f32,
+    /// The tube amp's DC taken out after it.
     dc: DcBlock,
     dc_pole: f32,
     /// Settings gliding to where they are set: the drive's gains in and out, the horn's and the
@@ -686,8 +699,7 @@ impl Rotary {
             wind: Svf::bandpass(sr, WIND_HZ.min(0.4 * sr), 0.7),
             present: 0.0,
             present_g: 1.0 - (-1.0 / (0.05 * sr)).exp(),
-            rest: Self::amp().tick(BIAS),
-            clip: Self::amp(),
+            amp: Amp::default(),
             bass: 0.0,
             bass_g,
             bass_k,
@@ -706,13 +718,6 @@ impl Rotary {
             #[cfg(test)]
             solo: false,
         }
-    }
-
-    /// The tube amp's clip, resting where it sits with no signal.
-    fn amp() -> Clip {
-        let mut c = Clip::default();
-        c.tick(BIAS);
-        c
     }
 
     /// The cabinet's colour: a bandpass for each of its peaks.
@@ -807,7 +812,7 @@ impl Rotary {
         let makeup = 1.0 + SAG * drive * (USUAL * DRIVE_IN * g - SAG_FROM).max(0.0);
         let targets = [
             DRIVE_IN * g,
-            makeup / (1.5 * DRIVE_IN * g.powf(OUT_LAW)),
+            makeup * (1.0 - XO as f32) / (Amp::SLOPE * DRIVE_IN * g.powf(OUT_LAW)),
             (1.0 + balance).min(1.0),
             (1.0 - balance).min(1.0),
             clampf(at(SPREAD), 0.0, 1.0) * 0.25,
@@ -842,6 +847,7 @@ impl Rotary {
         self.present = flush(self.present);
         self.box_in = self.box_in.map(flush);
         self.dc.flush();
+        self.amp.flush();
     }
 
     /// Aims every path at where the rotors will be at the next tick.
@@ -931,15 +937,15 @@ impl Rotary {
         }
         self.sub = (self.sub + 1) % TICK;
         let [drive_in, drive_out, horn_level, drum_level, _, distance, room, sag_by] = self.set;
-        // The tube amp: the bass lifted into it, its sag, the clip from where it rests (so silence
-        // is exactly 0), the lift taken out again (so a quiet sound comes out as it went in), its
-        // DC taken out.
+        // The tube amp: the bass lifted into it, its sag, its crossover and clip from where it rests
+        // (so silence is exactly 0), the lift taken out again (so a quiet sound comes out as it went
+        // in), its DC taken out.
         self.bass += self.bass_g * (x - self.bass);
         let u = drive_in * (x + self.bass_k * self.bass);
         let asked = u.abs();
         self.sag += (asked - self.sag) * if asked > self.sag { self.sag_up } else { self.sag_down };
         let sag = 1.0 / (1.0 + sag_by * (self.sag - SAG_FROM).max(0.0));
-        let c = (self.clip.tick(u + BIAS) - self.rest) * drive_out * sag;
+        let c = self.amp.tick(u) * drive_out * sag;
         let pole = 1.0 - self.bass_g;
         let v = (c - pole * self.last[0] + pole * self.last[1]) * self.unlift;
         self.last = [c, v];
@@ -1076,7 +1082,7 @@ impl Rotary {
         self.horn_even = DRUM_SPLITS.map(|f| Split::new(sr, f));
         self.drum_even = SPLITS.map(|f| Split::new(sr, f));
         self.wind = Svf::bandpass(sr, WIND_HZ.min(0.4 * sr), 0.7);
-        self.clip = Self::amp();
+        self.amp = Amp::default();
         self.bass = 0.0;
         self.last = [0.0; 2];
         self.sag = 0.0;
@@ -1159,3 +1165,110 @@ impl Kernel for Rotary {
 }
 
 export!(rotary, Rotary);
+
+// ---------------------------------------------------------------- the tube amp
+
+/// The tube amp's crossover and clip, at twice the song's rate: a sample up through the halfband's two
+/// allpass chains (its two phases), each through the crossover and the clip (anti-aliased: each output
+/// the curve's mean over the line from the last input), and down through m2-dsp's halfband.
+#[derive(Clone, Copy)]
+struct Amp {
+    up_x: [f32; 7],
+    up_y: [f32; 7],
+    down: Halfband,
+    /// The crossover's and the clip's last inputs.
+    xo: f64,
+    clip: f64,
+}
+
+impl Default for Amp {
+    fn default() -> Self {
+        Amp { up_x: [0.0; 7], up_y: [0.0; 7], down: Halfband::default(), xo: 0.0, clip: BIAS }
+    }
+}
+
+impl Amp {
+    /// The clip's slope where it rests: a small sound's gain through it.
+    const SLOPE: f32 = ((1.0 - HARD) * 1.5 * (1.0 - BIAS * BIAS) + HARD * 1.25 * (1.0 - BIAS * BIAS * BIAS * BIAS)) as f32;
+
+    /// The clip's curve.
+    fn curve(x: f64) -> f64 {
+        if x.abs() >= 1.0 {
+            return x.signum();
+        }
+        let x2 = x * x;
+        (1.0 - HARD) * x * (1.5 - 0.5 * x2) + HARD * x * (1.25 - 0.25 * x2 * x2)
+    }
+
+    /// Its antiderivative.
+    fn area(x: f64) -> f64 {
+        let a = x.abs();
+        if a >= 1.0 {
+            return a - (1.0 - HARD) * 0.375 - HARD * (1.0 - 0.625 + 1.0 / 24.0);
+        }
+        let x2 = x * x;
+        (1.0 - HARD) * x2 * (0.75 - 0.125 * x2) + HARD * x2 * (0.625 - x2 * x2 / 24.0)
+    }
+
+    /// The clip's mean from `a` to `b`: (F(b) − F(a)) / (b − a), factored so it never divides while
+    /// both are on the curve.
+    fn clip(a: f64, b: f64) -> f64 {
+        if a.abs() <= 1.0 && b.abs() <= 1.0 {
+            let (a2, b2) = (a * a, b * b);
+            (a + b) * ((1.0 - HARD) * (0.75 - 0.125 * (a2 + b2)) + HARD * (0.625 - (a2 * a2 + a2 * b2 + b2 * b2) / 24.0))
+        } else if a >= 1.0 && b >= 1.0 {
+            1.0
+        } else if a <= -1.0 && b <= -1.0 {
+            -1.0
+        } else {
+            let d = b - a;
+            if d.abs() < 1e-9 { Self::curve(0.5 * (a + b)) } else { (Self::area(b) - Self::area(a)) / d }
+        }
+    }
+
+    /// The crossover's antiderivative: x² / 2 − XO · XO_W² · ln cosh(x / XO_W).
+    fn xo_area(x: f64) -> f64 {
+        let y = (x / XO_W).abs();
+        x * x / 2.0 - XO * XO_W * XO_W * (y + (-2.0 * y).exp().ln_1p() - std::f64::consts::LN_2)
+    }
+
+    /// One sample through the crossover and the clip, at twice the rate.
+    fn stages(&mut self, u: f32) -> f32 {
+        let (a, b) = (self.xo, u as f64);
+        let d = b - a;
+        let v = if d.abs() < 1e-7 {
+            let m = 0.5 * (a + b);
+            m - XO * XO_W * (m / XO_W).tanh()
+        } else {
+            (Self::xo_area(b) - Self::xo_area(a)) / d
+        };
+        self.xo = b;
+        let z = v / (1.0 - XO) + BIAS;
+        // Where it rests, as silence reaches it (the same sum, so silence is exactly 0).
+        let y = Self::clip(self.clip, z) - Self::clip(BIAS, BIAS);
+        self.clip = z;
+        y as f32
+    }
+
+    /// A sample through it, from where it rests (silence in, exactly 0 out).
+    fn tick(&mut self, u: f32) -> f32 {
+        let mut p = [u, u];
+        for (i, &c) in HALFBAND.iter().enumerate() {
+            let s = &mut p[i & 1];
+            let y = (*s - self.up_y[i]) * c + self.up_x[i];
+            self.up_x[i] = *s;
+            self.up_y[i] = y;
+            *s = y;
+        }
+        let a = self.stages(p[0]);
+        let b = self.stages(p[1]);
+        self.down.tick(a, b)
+    }
+
+    /// Zero any state far below hearing.
+    fn flush(&mut self) {
+        self.up_x = self.up_x.map(flush);
+        self.up_y = self.up_y.map(flush);
+        self.down.flush();
+    }
+}
