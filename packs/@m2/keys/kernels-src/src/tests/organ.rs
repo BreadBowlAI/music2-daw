@@ -418,7 +418,7 @@ fn through_the_rotary_the_click_is_as_a_real_ones() {
     let keys: Vec<Key> = notes.iter().enumerate().map(|(i, &p)| Key(p, s(0.2 + 0.8 * i as f32), s(0.2 + 0.8 * i as f32 + 0.6))).collect();
     let p = organ_patch(&[(D16, 0.0), (2, 0.0), (D8, 8.0), (D4, 8.0), (5, 8.0), (PERCUSSION, 0.0), (VIBRATO, 0.0)]);
     let dry = play_organ(SR, BLOCK, &p, &keys, &[], s(10.0)).sound;
-    let rot = super::patch("rotary", &["in", "speed", "wheel", "balance", "ramp", "drive", "spread", "playing"], &[]);
+    let rot = super::patch("rotary", &["in", "speed", "wheel", "balance", "ramp", "drive", "spread", "distance", "room", "brake", "playing"], &[]);
     let x = play_at::<crate::Rotary>(SR, 1, dry.len(), BLOCK, &|port, _, t| if port == 0 { dry[t] } else { rot[port] });
     let wet: Vec<f32> = x.main().iter().map(|f| 0.5 * (f[0] + f[1])).collect();
     let peaks: Vec<f64> = keys.iter().map(|k| click_of(&wet, SR, k.1).0).collect();

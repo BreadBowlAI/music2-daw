@@ -31,15 +31,21 @@ const BALANCE: usize = 3;
 const RAMP: usize = 4;
 const DRIVE: usize = 5;
 const SPREAD: usize = 6;
-const PLAYING: usize = 7;
-const INPUTS: usize = 8;
+#[allow(dead_code)]
+const DISTANCE: usize = 7;
+#[allow(dead_code)]
+const ROOM: usize = 8;
+#[allow(dead_code)]
+const BRAKE: usize = 9;
+const PLAYING: usize = 10;
+const INPUTS: usize = 11;
 
 /// Where the horn and the drum split.
 const CROSSOVER: f32 = 800.0;
 /// The mics' distance from the rotors, as a delay, and how far a turn swings it: the horn's and the
 /// drum's (so a partial's pitch swings as on the recordings: the horn's 42 cents from end to end at
 /// fast). The horn's reflection comes this much later.
-const DISTANCE: f32 = 0.0015;
+const MIC_DELAY: f32 = 0.0015;
 const HORN_SWING: f32 = 0.00030;
 const DRUM_SWING: f32 = 0.00035;
 const REFLECTION: f32 = 0.0013;
@@ -126,6 +132,12 @@ impl Rotor {
         let next = to + (self.hz - to) * (-seconds / tau).exp();
         self.hz = next.max(self.hz - self.brake / ramp * seconds);
     }
+}
+
+/// The delay (s) of the straight path from the horn, turned `turn` (turns, 0 facing the front), to
+/// a mic `distance` m from its axis, `angle` turns round from the front. (Today's one path: a stub.)
+pub(crate) fn direct_delay(turn: f32, _distance: f32, angle: f32) -> f32 {
+    MIC_DELAY - HORN_SWING * sin2pi(turn - angle + 0.25)
 }
 
 /// How loud the horn's mouth is at `facing` (the cosine of its angle to the mic): its beam and
@@ -266,6 +278,25 @@ impl Rotary {
     }
 }
 
+impl Rotary {
+    /// For the tests: today's one-path rotary has no brake and no paths to hear alone; a stub that
+    /// gives its response to an impulse as it turns. (Tests first: replaced by the cabinet.)
+    #[cfg(test)]
+    pub(crate) fn stopped(sr: f32, _turn: f32, controls: &[f32], _straight: bool, n: usize) -> Vec<[f32; 2]> {
+        let mut host = m2_kernel::Host::<Rotary>::of(Cfg::new(sr, 1, 1));
+        let mut out = vec![];
+        for i in 0..n {
+            for (port, &v) in controls.iter().enumerate() {
+                host.port_mut(port).fill(v);
+            }
+            host.port_mut(0).fill(if i == 0 { 0.01 } else { 0.0 });
+            host.process(1);
+            out.push([host.port_mut(Rotary::INPUTS)[0], host.port_mut(Rotary::INPUTS)[1]]);
+        }
+        out
+    }
+}
+
 impl Kernel for Rotary {
     const INPUTS: usize = INPUTS;
     const OUTPUTS: usize = 1;
@@ -283,7 +314,7 @@ impl Kernel for Rotary {
 
     fn process(&mut self, io: &mut Io) {
         let (ins, [l, r]) = io.ports(
-            [(0, 0), (0, 1), (SPEED, 0), (WHEEL, 0), (BALANCE, 0), (RAMP, 0), (DRIVE, 0), (SPREAD, 0), (PLAYING, 0)],
+            [(0, 0), (0, 1), (SPEED, 0), (WHEEL, 0), (BALANCE, 0), (RAMP, 0), (DRIVE, 0), (SPREAD, 0), (DISTANCE, 0), (ROOM, 0), (BRAKE, 0), (PLAYING, 0)],
             [(0, 0), (0, 1)],
         );
         let sr = self.sr;
@@ -310,7 +341,7 @@ impl Kernel for Rotary {
                     self.drum_line.clear();
                 }
             }
-            if !(ins[8][i] > 0.5 || self.quiet < self.hold) {
+            if !(ins[PLAYING + 1][i] > 0.5 || self.quiet < self.hold) {
                 l[i] = 0.0;
                 r[i] = 0.0;
                 continue;
@@ -348,12 +379,12 @@ impl Kernel for Rotary {
                 let mic = if m == 0 { -angle } else { angle };
                 let facing = sin2pi(self.horn_at - mic + 0.25);
                 let (front, back) = beam(facing);
-                let direct = self.horn_line.read((DISTANCE - HORN_SWING * facing) * sr);
-                let reflected = self.horn_line.read((DISTANCE + REFLECTION + HORN_SWING * facing) * sr);
+                let direct = self.horn_line.read((MIC_DELAY - HORN_SWING * facing) * sr);
+                let reflected = self.horn_line.read((MIC_DELAY + REFLECTION + HORN_SWING * facing) * sr);
                 self.dull[m] += self.dull_g * (direct - self.dull[m]);
                 let horn = (HORN_SIDE + HORN_BACK * back) * self.dull[m] + HORN_BEAM * front * direct + REFLECTION_LEVEL * reflected;
                 let facing = sin2pi(self.drum_at - mic + 0.25);
-                let drum = (1.0 - DRUM_DEPTH * 0.5 * (1.0 - facing)) * self.drum_line.read((DISTANCE - DRUM_SWING * facing) * sr);
+                let drum = (1.0 - DRUM_DEPTH * 0.5 * (1.0 - facing)) * self.drum_line.read((MIC_DELAY - DRUM_SWING * facing) * sr);
                 *o = OUT * (horn_level * horn + drum_level * drum);
             }
             l[i] = out[0];

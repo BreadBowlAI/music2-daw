@@ -85,7 +85,7 @@ fn cpu() {
         for b in 0..s(1.0) / BLOCK {
             host.port_mut(0).iter_mut().enumerate().for_each(|(i, x)| *x = ((b * BLOCK + i) as f32 * 0.05).sin());
             host.port_mut(1).fill(1.0);
-            host.port_mut(7).fill(1.0);
+            host.port_mut(10).fill(1.0);
             host.process(BLOCK as u32);
         }
     });

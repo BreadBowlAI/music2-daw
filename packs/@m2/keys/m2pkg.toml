@@ -58,7 +58,10 @@ inputs = [
   "balance: control<bipolar> = 0",
   "ramp: control<scalar> = 1 in 0.25..4",
   "drive: control<unit01> = 0",
-  "spread: control<unit01> = 0.9",
+  "spread: control<unit01> = 0.5",
+  "distance: control<scalar> = 1.2 in 0.3..2",
+  "room: control<unit01> = 0.6",
+  "brake: control<switch> = 0",
   "playing: control<unit01> = 1",
 ]
 outputs = ["out: audio<2>"]
