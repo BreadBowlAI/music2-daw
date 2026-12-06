@@ -208,10 +208,14 @@ fn r2(drive: f32) -> (f64, f64) {
 /// drawbars: each is fitted from its partials' levels alone (blind to the products), on the organ
 /// built as a B3 through this rotary as the recordings were made, slow: each drawbar alone, mixed by
 /// non-negative least squares on the wheels' amplitudes (the organ3 rotary track's `barfit.py`).
-/// Their errors, the mean over the wheels within 45 dB: R3 5.0 dB, R4 6.5, R5 5.1, R2 near 0 (three
-/// wheels a note). On the flat organ they were 82 8555 023, 82 6566 022, 00 8888 000, 00 8880 000.
-const R3_BARS: [u8; 9] = [6, 0, 0, 2, 5, 8, 0, 4, 4];
-const R4_BARS: [u8; 9] = [8, 0, 0, 4, 7, 8, 0, 0, 4];
+/// Their errors, the mean over the wheels within 45 dB: R3 5.9 dB, R4 6.8, R5 5.1, R2 near 0 (three
+/// wheels a note). R3's and R4's D chord can't tell some drawbars apart (its octaves share wheels:
+/// D3's 8′ is D4's 16′, and A4 is D3's 2⅔′), so with every drawbar free the fit pushed the 8′ all the
+/// way in (60 0258 044 and 80 0478 004, 5.0 and 6.5 dB), as no organist plays a chord: they are
+/// fitted with a player's prior, the 8′ at 6 or more, the rest free (the organ3 amp track's
+/// `barfit_prior.py`). On the flat organ they were 82 8555 023, 82 6566 022, 00 8888 000, 00 8880 000.
+const R3_BARS: [u8; 9] = [8, 0, 6, 0, 5, 8, 0, 8, 7];
+const R4_BARS: [u8; 9] = [8, 0, 6, 0, 7, 8, 0, 4, 5];
 const R5_BARS: [u8; 9] = [5, 2, 8, 0, 6, 6, 0, 0, 0];
 const R2_BARS: [u8; 9] = [0, 0, 6, 8, 6, 0, 0, 0, 0];
 
