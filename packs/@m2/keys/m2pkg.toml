@@ -1,6 +1,6 @@
 [package]
 name = "@m2/keys"
-version = "1.0.0"
+version = "1.1.0"
 license = "MIT OR Apache-2.0"
 description = "music2's vintage keyboards, modelled: a tonewheel organ and its rotary speaker, an electric piano (tine or reed) and a clavinet"
 authors = ["music2"]
