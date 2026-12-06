@@ -231,7 +231,7 @@ impl Square {
 /// Coefficients of the 2× halfband below (Laurent de Soras' polyphase IIR design, 7
 /// coefficients, transition 0.04): flat to 20 kHz (within 1e-8 dB) and at least 86 dB
 /// down from 26 kHz, for 48 kHz out.
-const HALFBAND: [f32; 7] = [0.051_802_01, 0.187_978_45, 0.365_053_7, 0.542_327_4, 0.697_778_1, 0.828_226_6, 0.943_126_7];
+pub const HALFBAND: [f32; 7] = [0.051_802_01, 0.187_978_45, 0.365_053_7, 0.542_327_4, 0.697_778_1, 0.828_226_6, 0.943_126_7];
 
 /// 2× decimator: two chains of first-order allpasses, one per phase of the input.
 #[derive(Clone, Copy, Default)]
