@@ -19,7 +19,6 @@ abi!();
 mod clav;
 mod epiano;
 mod organ;
-mod ring;
 mod rotary;
 mod tremolo;
 

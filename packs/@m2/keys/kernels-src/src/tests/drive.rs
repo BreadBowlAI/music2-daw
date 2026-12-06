@@ -8,7 +8,7 @@ use super::*;
 use crate::{Organ, Rotary};
 
 /// The organ's inputs, in manifest order, and the drawbars' first.
-const ORGAN: [&str; 19] = [
+const ORGAN: [&str; 20] = [
     "notes",
     "d16",
     "d5",
@@ -26,6 +26,7 @@ const ORGAN: [&str; 19] = [
     "click",
     "leak",
     "drive",
+    "swell",
     "level",
     "playing",
 ];
@@ -33,12 +34,14 @@ const BARS: usize = 1;
 const PERCUSSION: usize = 10;
 const VIBRATO: usize = 13;
 const LEAK: usize = 15;
-const ROTARY: [&str; 8] = ["in", "speed", "wheel", "balance", "ramp", "drive", "spread", "playing"];
+const ROTARY: [&str; 11] = ["in", "speed", "wheel", "balance", "ramp", "drive", "spread", "distance", "room", "brake", "playing"];
 const SPEED: usize = 1;
 const BALANCE: usize = 3;
 const RAMP: usize = 4;
 const DRIVE: usize = 5;
 const SPREAD: usize = 6;
+const ROOM: usize = 8;
+const BRAKE: usize = 9;
 
 /// The B3's gear ratios, C to B, and each drawbar's footage in semitones over the key's 8′.
 const RATIO: [f64; 12] = [
@@ -176,9 +179,10 @@ fn organ_leak(keys: &[i32], bars: &[u8; 9], secs: f32, leak: f32) -> Vec<f32> {
     out
 }
 
-/// `x` through the rotary at `drive`, slow (or fast), its two sides mixed to one.
+/// `x` through the rotary at `drive`, slow (or fast), its two sides mixed to one; the room off, so its
+/// ring of the key click doesn't count as the amp's products.
 fn leslie(x: &[f32], drive: f32, speed: f32) -> Vec<f32> {
-    let p = patch("rotary", &ROTARY, &[(SPEED, speed), (RAMP, 0.25), (DRIVE, drive)]);
+    let p = patch("rotary", &ROTARY, &[(SPEED, speed), (RAMP, 0.25), (DRIVE, drive), (ROOM, 0.0)]);
     let x = x.to_vec();
     let n = x.len();
     let out = play_at::<Rotary>(SR, 1, n, BLOCK, &move |port, _, t| if port == 0 { x[t] } else { p[port] });
@@ -192,18 +196,24 @@ fn played(keys: &[i32], bars: &[u8; 9], drive: f32, n: usize) -> (f64, f64) {
     products(&x[s(0.3)..s(0.3) + n], keys, bars)
 }
 
-/// R2's twelve notes, 00 8880 000: each one's products, their median.
+/// R2's twelve notes at its drawbars: each one's products, their median.
 fn r2(drive: f32) -> (f64, f64) {
     let keys = [43, 50, 52, 53, 55, 62, 64, 65, 67, 74, 76, 77];
-    let v: Vec<(f64, f64)> = keys.iter().map(|&k| played(&[k], &[0, 0, 8, 8, 8, 0, 0, 0, 0], drive, 1 << 15)).collect();
+    let v: Vec<(f64, f64)> = keys.iter().map(|&k| played(&[k], &R2_BARS, drive, 1 << 15)).collect();
     (median(&v.iter().map(|p| p.0).collect::<Vec<_>>()), median(&v.iter().map(|p| p.1).collect::<Vec<_>>()))
 }
 
 /// R3's and R4's chords (one organ, one day): D3 D4 A4 at R3's drawbars and at R4's, and R4's
-/// A2 A3 E4 G4, its 16′ the lowest A; and R5's C3 G3 C4 at 00 8888 000.
-const R3_BARS: [u8; 9] = [8, 2, 8, 5, 5, 5, 0, 2, 3];
-const R4_BARS: [u8; 9] = [8, 2, 6, 5, 6, 6, 0, 2, 2];
-const R5_BARS: [u8; 9] = [0, 0, 8, 8, 8, 8, 0, 0, 0];
+/// A2 A3 E4 G4, its 16′ the lowest A; R5's C3 G3 C4; R2's twelve notes. No recording states its
+/// drawbars: each is fitted from its partials' levels alone (blind to the products), on the organ
+/// built as a B3 through this rotary as the recordings were made, slow: each drawbar alone, mixed by
+/// non-negative least squares on the wheels' amplitudes (the organ3 rotary track's `barfit.py`).
+/// Their errors, the mean over the wheels within 45 dB: R3 5.0 dB, R4 6.5, R5 5.1, R2 near 0 (three
+/// wheels a note). On the flat organ they were 82 8555 023, 82 6566 022, 00 8888 000, 00 8880 000.
+const R3_BARS: [u8; 9] = [6, 0, 0, 2, 5, 8, 0, 4, 4];
+const R4_BARS: [u8; 9] = [8, 0, 0, 4, 7, 8, 0, 0, 4];
+const R5_BARS: [u8; 9] = [5, 2, 8, 0, 6, 6, 0, 0, 0];
+const R2_BARS: [u8; 9] = [0, 0, 6, 8, 6, 0, 0, 0, 0];
 
 fn near(got: (f64, f64), want: (f64, f64), within: (f64, f64), what: &str) {
     assert!(
@@ -261,7 +271,7 @@ fn a_note_gets_what_a_real_leslie_gives_it() {
 fn the_amp_is_before_the_rotors() {
     let x = organ(&[50, 62, 69], &[8, 8, 8, 8, 0, 0, 0, 0, 0], 9.0);
     let run = |balance: f32| {
-        let p = patch("rotary", &ROTARY, &[(SPEED, 1.0), (RAMP, 0.25), (DRIVE, 0.6), (BALANCE, balance)]);
+        let p = patch("rotary", &ROTARY, &[(SPEED, 1.0), (RAMP, 0.25), (DRIVE, 0.6), (BALANCE, balance), (ROOM, 0.0)]);
         let x = x.clone();
         let out = play_at::<Rotary>(SR, 1, x.len(), BLOCK, &move |port, _, t| if port == 0 { x[t] } else { p[port] });
         out.main().iter().map(|f| f[0]).collect::<Vec<f32>>()
@@ -314,14 +324,16 @@ fn drive_table() {
 
 // The bar's "no aliasing": the amp's clip is anti-aliased (m2-dsp's antiderivative clip), so a key
 // driven as the Rock preset drives it (0.65), 88 8800 000, folds back no more than the polysynth's
-// saws may: −70 dB at C5 and C6 and −55 at C7 (A-weighted, against its harmonics). With no leakage and
-// the mics together (spread 0), so neither the wheels' neighbours nor the rotor's own sidebands count
-// as folding. Measured: −79, −74 and −60; at drive 1, C7 folds back −45.
+// saws may: −70 dB at C5 and C6 and −55 at C7 (A-weighted, against its harmonics). With no leakage, the
+// mics together (spread 0), the rotors braked and the room off, so neither the wheels' neighbours nor
+// the rotor's own sidebands (since the horn turns on its real radius they reach past the measure's
+// ±10 bins even slow) nor the room's ring of the key click count as folding. Measured: −79, −74 and
+// −60; at drive 1, C7 folds back −45.
 #[test]
 fn driven_it_folds_little_back() {
     for (key, limit) in [(72, -70.0), (84, -70.0), (96, -55.0)] {
         let x = organ_leak(&[key], &[8, 8, 8, 8, 0, 0, 0, 0, 0], 1.6, 0.0);
-        let p = patch("rotary", &ROTARY, &[(DRIVE, 0.65), (SPREAD, 0.0)]);
+        let p = patch("rotary", &ROTARY, &[(DRIVE, 0.65), (SPREAD, 0.0), (ROOM, 0.0), (BRAKE, 1.0), (RAMP, 0.25)]);
         let out = play_at::<Rotary>(SR, 1, x.len(), BLOCK, &move |port, _, t| if port == 0 { x[t] } else { p[port] });
         let y: Vec<f32> = out.main().iter().map(|f| f[0]).collect();
         // The registration's partials are the harmonics of half the key's pitch (its 16′).
