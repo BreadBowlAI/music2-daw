@@ -75,6 +75,7 @@ In order of how much each matters.
    - From 200 to 800 Hz, a level and tone swing that deepens with frequency (4–5 dB at 400–800 Hz), 2–3 short reflections, and a delay swing of 0.1 ms at most.
    - The horn and drum balance is fitted again: owners hear real ones as "woodier".
 5. **Stereo as engineers mic it** (L60, L63, L91). Two horn mics about 90° apart, the drum on one mic in the middle.
+   - *As built:* at 90° the slow horn's level swung 10 dB, where the recordings swing about 7, and the two sides were more alike than theirs. So by default the horn mics sit as the recordings measure: 162° apart, 1.5 m back, with the room at 0.65. 90° is a turn of `spread`.
 6. **An amp that compresses as it breaks up** (L88). The drive stays before the crossover, and gains a slow sag: attack 10–30 ms, release 100–300 ms, up to 3–6 dB at full drive.
 7. **Two rotors that never lock** (L7). Horn 0.77–0.8 Hz slow and 6.7 fast; drum 0.6–0.67 slow and 5.7–5.95 fast; never the same speed. The ramps stay as measured.
 8. **Small things** (L98–99). Low rotor noise at fast speed, and a stop wherever the rotor happens to be.
@@ -114,7 +115,7 @@ In order of how much each matters.
 
 ## 4. The controls
 The calls and their faces stay: `organ.vintage`, `organ.custom`, `rotary`. Changes:
-- `rotary` and `organ.custom` gain `distance` (the mics, 0.3–2 m) and `room` (how much of the room they hear). `spread` becomes the horn mics' angle, 90° by default.
+- `rotary` and `organ.custom` gain `distance` (the mics, 0.3–2 m) and `room` (how much of the room they hear). `spread` becomes the horn mics' angle: 162° by default, as the recordings measure (§2, item 5).
 - `organ.custom` gains `swell`, the pedal, open by default. A lane can draw it.
 - Velocity reaches the click (§3, item 8).
 - The presets are fitted again by ear and against the recordings.
