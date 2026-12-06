@@ -1109,10 +1109,7 @@ impl Kernel for Rotary {
         let b = Buffers {
             horn: std::mem::take(&mut self.horn_line),
             drum: std::mem::take(&mut self.drum_line),
-            boxes: [
-                std::mem::take(&mut self.boxes[0].lines),
-                std::mem::take(&mut self.boxes[1].lines),
-            ],
+            boxes: [std::mem::take(&mut self.boxes[0].lines), std::mem::take(&mut self.boxes[1].lines)],
             reverb: std::mem::take(&mut self.reverb.lines),
         };
         *self = Rotary::with(cfg.sample_rate.max(1.0), b);
