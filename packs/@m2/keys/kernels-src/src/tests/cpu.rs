@@ -57,6 +57,7 @@ fn cpu() {
         "click",
         "leak",
         "drive",
+        "swell",
         "level",
         "playing",
     ];

@@ -1581,6 +1581,10 @@ export default song(({ lane, time }) => {
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, spread: 0.9 }),
     // song.ts:81 `organ.custom` leaves out spread: a cable written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, spread: wobble }),
+    // song.ts:81 `organ.custom` leaves out swell: a value written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, swell: 1 }),
+    // song.ts:81 `organ.custom` leaves out swell: a cable written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, swell: wobble }),
     // song.ts:81 `organ.custom` leaves out vibrato: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, vibrato: "C3" }),
     // song.ts:82 `epiano.vintage` leaves out bell: a value written in
