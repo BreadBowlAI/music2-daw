@@ -134,13 +134,14 @@ export const organ = {
         // The swell (expression) pedal: 1 open, 0 closed. Closing it takes the mids down most, as a B3's.
         swell: control.frac(1).range(0, 1).label("swell pedal"),
         // The rotary: horn (1) or drum (−1) alone, or both (0); how slowly the rotors change speed
-        // (1 is a real one's); how far apart its two horn mics are (0.5: 90°, as engineers mic it), how
-        // far back (m), how much of the room they hear; the brake stops the rotors where they are.
+        // (1 is a real one's); how far apart its two horn mics are, how far back (m), how much of the room
+        // they hear (by default as recordings of a real one were made: 162°, 1.5 m, 0.65); the brake
+        // stops the rotors where they are.
         balance: control.bipolar(0).range(-1, 1),
         ramp: control.scalar(1).range(0.25, 4).log(),
-        spread: control.frac(0.5).range(0, 1).label("mic spread"),
-        distance: control.scalar(1.2).range(0.3, 2).label("mic distance"),
-        room: control.frac(0.6).range(0, 1),
+        spread: control.frac(0.9).range(0, 1).label("mic spread"),
+        distance: control.scalar(1.5).range(0.3, 2).label("mic distance"),
+        room: control.frac(0.65).range(0, 1),
         brake: control.bool(false),
         level: control.db(0).range(-24, 12),
       },
@@ -184,9 +185,9 @@ export const rotary = component(
       // How hard its tube amp is driven: 0 an organ at its usual level, 1 hard.
       drive: control.frac(0).range(0, 1),
       ramp: control.scalar(1).range(0.25, 4).log(),
-      spread: control.frac(0.5).range(0, 1).label("mic spread"),
-      distance: control.scalar(1.2).range(0.3, 2).label("mic distance"),
-      room: control.frac(0.6).range(0, 1),
+      spread: control.frac(0.9).range(0, 1).label("mic spread"),
+      distance: control.scalar(1.5).range(0.3, 2).label("mic distance"),
+      room: control.frac(0.65).range(0, 1),
       brake: control.bool(false),
     },
     output: port.audio(),

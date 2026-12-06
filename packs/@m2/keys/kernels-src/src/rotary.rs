@@ -221,14 +221,13 @@ const DRUM_TOP: f32 = 1200.0;
 /// even, so its products are mostly odd); and the bass lifted into it (`BASS_DB` under `BASS_HZ`, and
 /// let down just as much after it), as its output transformer and supply give out in the bass first:
 /// on R4 a chord with the lowest bass got 12.5 dB more products than one without, and its highs
-/// gargled (G6 less A2 its strongest). Fitted again (gain, rest, lift) on the organ built as a B3,
-/// whose bass is quieter into the amp (C3's 8′ 6.7 dB under C4's): no setting of these meets every
-/// recording, R5's sums and differences of three wheels staying 4.5 dB short (`gaps.md`).
-const DRIVE_IN: f32 = 1.8;
+/// gargled (G6 less A2 its strongest). Measured on the flat organ; with the recordings' drawbars
+/// fitted again on the organ built as a B3, R5's and R2's products come out short (`gaps.md`).
+const DRIVE_IN: f32 = 1.2;
 const DRIVE_DB: f32 = 24.0;
-const BIAS: f32 = 0.04;
+const BIAS: f32 = 0.1;
 const BASS_HZ: f32 = 150.0;
-const BASS_DB: f32 = 9.0;
+const BASS_DB: f32 = 12.0;
 /// As `drive` raises the amp's gain in, its gain out falls by that gain to this power, so a driven
 /// organ stays about as loud.
 const OUT_LAW: f32 = 0.33;

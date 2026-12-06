@@ -196,18 +196,24 @@ fn played(keys: &[i32], bars: &[u8; 9], drive: f32, n: usize) -> (f64, f64) {
     products(&x[s(0.3)..s(0.3) + n], keys, bars)
 }
 
-/// R2's twelve notes, 00 8880 000: each one's products, their median.
+/// R2's twelve notes at its drawbars: each one's products, their median.
 fn r2(drive: f32) -> (f64, f64) {
     let keys = [43, 50, 52, 53, 55, 62, 64, 65, 67, 74, 76, 77];
-    let v: Vec<(f64, f64)> = keys.iter().map(|&k| played(&[k], &[0, 0, 8, 8, 8, 0, 0, 0, 0], drive, 1 << 15)).collect();
+    let v: Vec<(f64, f64)> = keys.iter().map(|&k| played(&[k], &R2_BARS, drive, 1 << 15)).collect();
     (median(&v.iter().map(|p| p.0).collect::<Vec<_>>()), median(&v.iter().map(|p| p.1).collect::<Vec<_>>()))
 }
 
 /// R3's and R4's chords (one organ, one day): D3 D4 A4 at R3's drawbars and at R4's, and R4's
-/// A2 A3 E4 G4, its 16′ the lowest A; and R5's C3 G3 C4 at 00 8888 000.
-const R3_BARS: [u8; 9] = [8, 2, 8, 5, 5, 5, 0, 2, 3];
-const R4_BARS: [u8; 9] = [8, 2, 6, 5, 6, 6, 0, 2, 2];
-const R5_BARS: [u8; 9] = [0, 0, 8, 8, 8, 8, 0, 0, 0];
+/// A2 A3 E4 G4, its 16′ the lowest A; R5's C3 G3 C4; R2's twelve notes. No recording states its
+/// drawbars: each is fitted from its partials' levels alone (blind to the products), on the organ
+/// built as a B3 through this rotary as the recordings were made, slow: each drawbar alone, mixed by
+/// non-negative least squares on the wheels' amplitudes (the organ3 rotary track's `barfit.py`).
+/// Their errors, the mean over the wheels within 45 dB: R3 5.0 dB, R4 6.5, R5 5.1, R2 near 0 (three
+/// wheels a note). On the flat organ they were 82 8555 023, 82 6566 022, 00 8888 000, 00 8880 000.
+const R3_BARS: [u8; 9] = [6, 0, 0, 2, 5, 8, 0, 4, 4];
+const R4_BARS: [u8; 9] = [8, 0, 0, 4, 7, 8, 0, 0, 4];
+const R5_BARS: [u8; 9] = [5, 2, 8, 0, 6, 6, 0, 0, 0];
+const R2_BARS: [u8; 9] = [0, 0, 6, 8, 6, 0, 0, 0, 0];
 
 fn near(got: (f64, f64), want: (f64, f64), within: (f64, f64), what: &str) {
     assert!(

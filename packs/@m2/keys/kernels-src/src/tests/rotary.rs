@@ -46,13 +46,15 @@ fn side(x: &Played, c: usize) -> Vec<f32> {
 // Leslie 147 (HammondWiki, LeslieRotationSpeed: 40 RPM). The horn's slow speed was 0.67 (Herrera et
 // al.'s 0.672); every owner who measured a 122 or a 147 found the horn faster than the drum at both
 // speeds, 46 to 48 RPM slow (Fisher's 147 48, Sampson's 122XB 46, Leslie's own 2101mk2 "122" 46), so it
-// is 0.8 (organ3 research, leslie.md facts 2, 3, 5 and 7).
+// is 0.8 (organ3 research, leslie.md facts 2, 3, 5 and 7). Read at mics 90° apart, 1.2 m back
+// (beside the cabinet, as by default, a 4 kHz sine's level rises and falls four times a turn).
 #[test]
 fn the_rotors_turn_at_their_speeds() {
     for (hz, slow, fast) in [(4000.0, 0.8, 6.6), (150.0, 0.67, 5.95)] {
         for (speed, want) in [(0.0, slow), (1.0, fast)] {
             // Past the drum's slowest ramp, then 20 s to measure.
-            let x = side(&through(&rotary_patch(&[(SPEED, speed), (RAMP, 0.25)]), hz, s(25.0), BLOCK), 0);
+            let p = rotary_patch(&[(SPEED, speed), (RAMP, 0.25), (SPREAD, 0.5), (DISTANCE, 1.2), (ROOM, 0.6)]);
+            let x = side(&through(&p, hz, s(25.0), BLOCK), 0);
             let got = wobble_hz(&x[s(5.0)..], SR, 0.4, 9.0);
             assert!((got / want - 1.0).abs() < 0.02, "{hz} Hz at speed {speed}: turns at {got} Hz, not {want}");
         }
@@ -166,12 +168,13 @@ fn harmonics(v: &[f64], rate: f64) -> [f64; 5] {
 // at least half its 1st), its level dips 10 dB or more under its median at some angles, and its pitch
 // jumps most where its level dips (its swing there at least twice its mean). The cabinet's walls make
 // it: the horn heard straight and off each wall, each path its own Doppler shift. A 1 kHz sine, the
-// horn alone, the room off; at the near, middle and far mic.
+// horn alone, the room off; at the near, middle and far mic, 45° off the front (beside the cabinet
+// 1.5 m off, as by default, it hears a plainer vibrato: a gap).
 #[test]
 fn a_sine_through_the_cabinet_is_no_plain_vibrato() {
     let rate = Rotor::horn().fast as f64;
     for distance in [0.4, 0.8, 1.5] {
-        let p = rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (BALANCE, 1.0), (ROOM, 0.0), (DISTANCE, distance)]);
+        let p = rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (BALANCE, 1.0), (ROOM, 0.0), (DISTANCE, distance), (SPREAD, 0.5)]);
         let x = side(&through(&p, 1000.0, s(5.0), BLOCK), 0);
         let (level, freq) = partial(&x[s(2.0)..], 1000.0, 60.0);
         let h = harmonics(&freq, rate);
@@ -235,9 +238,9 @@ fn the_horn_shifts_the_pitch_as_a_real_one_does() {
 
 /// The cabinet stopped with its horn turned `turn` (the horn alone, the room off), an impulse in: the
 /// energy the left mic hears in the 6 ms after the straight path arrives, against the straight path's
-/// own (heard alone).
+/// own (heard alone); the mic 45° off the front, 1.2 m back.
 fn after_the_straight_path(turn: f32) -> f64 {
-    let p = rotary_patch(&[(BALANCE, 1.0), (ROOM, 0.0), (BRAKE, 1.0)]);
+    let p = rotary_patch(&[(BALANCE, 1.0), (ROOM, 0.0), (BRAKE, 1.0), (SPREAD, 0.5), (DISTANCE, 1.2)]);
     let all = Rotary::stopped(SR, turn, &p, false, s(0.03));
     let alone = Rotary::stopped(SR, turn, &p, true, s(0.03));
     let top = alone.iter().fold(0.0f32, |m, f| m.max(f[0].abs()));
@@ -366,9 +369,9 @@ fn chord_through(p: &[f32], secs: f32) -> (Vec<f32>, Vec<f32>) {
     chord_for(p, secs, secs)
 }
 
-/// The mics as those two recordings had them, as near as their sound tells: about 160° apart (their
-/// two sides hear the horn 0.35 to 0.5 of a turn apart), about a metre and a half back, in a live
-/// room (each rings on after its chord, 12 to 16 dB under it, falling about 25 dB a second).
+/// The mics as those two recordings had them, as near as their sound tells (the defaults): about 160°
+/// apart (their two sides hear the horn 0.35 to 0.5 of a turn apart), about a metre and a half back,
+/// in a live room (each rings on after its chord, 12 to 16 dB under it, falling about 25 dB a second).
 const AS_RECORDED: [(usize, f32); 3] = [(SPREAD, 0.9), (DISTANCE, 1.5), (ROOM, ROOM_AS_RECORDED)];
 const ROOM_AS_RECORDED: f32 = 0.65;
 
@@ -476,14 +479,14 @@ fn correlation(l: &[f32], r: &[f32], lo: f64, hi: f64) -> f64 {
     cov / (var(&a, ma) * var(&b, mb)).sqrt()
 }
 
-// PACK-37: by default the two horn mics are 90° apart (`spread` 0.5), as engineers mic a Leslie
-// ("anywhere along 90 degree or so horizontal arc"; 180° makes it "sound like it's going twice as
-// fast": organ3 research, leslie.md facts 60 and 63): each side's highs rise and fall once a turn a
-// quarter of a turn after the other's (0.17 to 0.33: the phase of each side's level at the horn's
-// rate), and the drum is on one mic between them, alike in both (alone, with the room off, its sides
-// correlated over 0.95). Before, 162°, and the drum on both.
+// PACK-37: by default the mics are set as the recordings were made (`spread` 0.9, 162°; 1.5 m; their
+// room): each side's highs rise and fall once a turn 0.33 to 0.5 of a turn after the other's (the
+// phase of each side's level at the horn's rate; the recordings' sides 0.35 to 0.5 apart), and the drum
+// is on one mic between them, alike in both (alone, with the room off, its sides correlated over
+// 0.95). Before, 162° and the drum on both; the design note's 90° (engineers' practice) gave the
+// slow horn 10 dB of swing against the recordings' 7, so the recordings' set-up is the default.
 #[test]
-fn by_default_the_mics_are_a_quarter_turn_apart() {
+fn by_default_the_mics_are_as_the_recordings_had_them() {
     let (l, r) = chord_through(&rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (ROOM, 0.0)]), 9.0);
     let (l, r) = (&l[s(4.0)..], &r[s(4.0)..]);
     let rate = Rotor::horn().fast as f64;
@@ -500,7 +503,7 @@ fn by_default_the_mics_are_a_quarter_turn_apart() {
     };
     let apart = (phase(l) - phase(r)).rem_euclid(1.0);
     let apart = apart.min(1.0 - apart);
-    assert!((0.17..=0.33).contains(&apart), "the mics hear the horn {apart:.2} of a turn apart");
+    assert!((0.33..=0.5).contains(&apart), "the mics hear the horn {apart:.2} of a turn apart");
     let (l, r) = chord_through(&rotary_patch(&[(SPEED, 1.0), (RAMP, 0.25), (ROOM, 0.0), (BALANCE, -1.0)]), 6.0);
     let drum = correlation(&l[s(3.0)..], &r[s(3.0)..], 120.0, 500.0);
     assert!(drum > 0.95, "the drum alone, the room off: its sides correlate {drum:.2}");

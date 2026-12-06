@@ -798,7 +798,8 @@ fn a_wheel_has_a_little_of_its_octave() {
 fn through_the_rotary_the_click_is_as_a_real_ones() {
     let notes = [43.0, 50.0, 52.0, 53.0, 55.0, 62.0, 64.0, 65.0, 67.0, 74.0, 76.0, 77.0];
     let keys: Vec<Key> = notes.iter().enumerate().map(|(i, &p)| Key(p, s(0.2 + 0.8 * i as f32), s(0.2 + 0.8 * i as f32 + 0.6))).collect();
-    let p = organ_patch(&[(D16, 0.0), (D5, 0.0), (D8, 8.0), (D4, 8.0), (D3, 8.0), (PERCUSSION, 0.0), (VIBRATO, 0.0)]);
+    // R2's drawbars as fitted on this organ (00 6860 000; the drive tests' R2_BARS).
+    let p = organ_patch(&[(D16, 0.0), (D5, 0.0), (D8, 6.0), (D4, 8.0), (D3, 6.0), (PERCUSSION, 0.0), (VIBRATO, 0.0)]);
     let dry = play_organ(SR, BLOCK, &p, &keys, &[], s(10.0)).sound;
     let rot = super::patch(
         "rotary",

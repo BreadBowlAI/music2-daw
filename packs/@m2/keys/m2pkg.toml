@@ -51,7 +51,7 @@ outputs = ["out: audio<1>", "wheel: control<unit01>"]
 
 [[kernel]]
 name = "rotary"
-description = "A rotating speaker (PACK-37), a Leslie 122 cabinet heard by mics in a room, fitted to recordings of a real one: its tube amp (driven, it overloads in the bass first and sags), then split at 800 Hz, the highs through a horn heard straight and off its compartment's walls (each path its own Doppler shift, level and measured beam, so each partial swirls its own way) and the lows through a drum that throbs, its deepest bass only breathing. speed 0 slow (horn 0.8 Hz, drum 0.67) to 1 fast (horn 6.6 Hz, drum 5.95), and fast while wheel is 0.5 or more; the horn changes speed in about a second, the drum over seconds (times ramp); brake stops both where they are. balance -1 the drum, 1 the horn. drive is how hard its tube amp is driven: 0 an organ at its usual level, with a real Leslie's own little grit, 1 hard. Two horn mics spread apart round it (0.5: 90 degrees) and one on the drum, distance m back (0.3 to 2); room is how much of the room they hear (its first reflections and its ring). Its rotors turn while playing is 1 or sound is in it"
+description = "A rotating speaker (PACK-37), a Leslie 122 cabinet heard by mics in a room, fitted to recordings of a real one: its tube amp (driven, it overloads in the bass first and sags), then split at 800 Hz, the highs through a horn heard straight and off its compartment's walls (each path its own Doppler shift, level and measured beam, so each partial swirls its own way) and the lows through a drum that throbs, its deepest bass only breathing. speed 0 slow (horn 0.8 Hz, drum 0.67) to 1 fast (horn 6.6 Hz, drum 5.95), and fast while wheel is 0.5 or more; the horn changes speed in about a second, the drum over seconds (times ramp); brake stops both where they are. balance -1 the drum, 1 the horn. drive is how hard its tube amp is driven: 0 an organ at its usual level, with a real Leslie's own little grit, 1 hard. Two horn mics spread apart round it and one on the drum, distance m back (0.3 to 2), by default as recordings of a real one were made (162 degrees, 1.5 m, room 0.65); room is how much of the room they hear (its first reflections and its ring). Its rotors turn while playing is 1 or sound is in it"
 inputs = [
   "in: audio<*>",
   "speed: control<unit01> = 0",
@@ -59,9 +59,9 @@ inputs = [
   "balance: control<bipolar> = 0",
   "ramp: control<scalar> = 1 in 0.25..4",
   "drive: control<unit01> = 0",
-  "spread: control<unit01> = 0.5",
-  "distance: control<scalar> = 1.2 in 0.3..2",
-  "room: control<unit01> = 0.6",
+  "spread: control<unit01> = 0.9",
+  "distance: control<scalar> = 1.5 in 0.3..2",
+  "room: control<unit01> = 0.65",
   "brake: control<switch> = 0",
   "playing: control<unit01> = 1",
 ]
