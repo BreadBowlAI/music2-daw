@@ -8,8 +8,8 @@
 //
 // `organ.vintage` has the knobs an organist reaches for: the nine drawbars (a picture to drag,
 // CARD-145), the percussion, the vibrato and chorus, the key click, the drive and the rotor's speed.
-// `organ.custom` adds the rest: the wheels' leakage, the rotary's balance, ramp and mics, the level,
-// and the setting `rotor` (off plays it dry).
+// `organ.custom` adds the rest: the wheels' leakage, the rotary's balance, ramp, mics, room and brake,
+// the level, and the setting `rotor` (off plays it dry).
 //
 // `drive` is how hard the organ drives the rotary's tube amp, the Leslie's, where a rock organ's grit
 // comes from (on a B3, its expression pedal and the Leslie's volume set it): the amp is before the
@@ -44,7 +44,12 @@ const DRAWBAR_NAMES = [...DRAWBARS];
 
 /** The organ's sound, through the rotary unless `rotor` is false: `drive` drives the rotary's tube amp,
  * or played dry, the organ's own preamp. */
-function play(notes: Events, p: Params, rotor: boolean, rest: { leak?: unknown; balance?: unknown; ramp?: unknown; spread?: unknown; level?: unknown }): Audio {
+function play(
+  notes: Events,
+  p: Params,
+  rotor: boolean,
+  rest: { leak?: unknown; balance?: unknown; ramp?: unknown; spread?: unknown; distance?: unknown; room?: unknown; brake?: unknown; level?: unknown },
+): Audio {
   const wheels = kernel<AudioKind>("@m2/keys:organ", {
     notes,
     d16: p.d16,
@@ -75,6 +80,9 @@ function play(notes: Events, p: Params, rotor: boolean, rest: { leak?: unknown; 
     ramp: rest.ramp as never,
     drive: p.drive,
     spread: rest.spread as never,
+    distance: rest.distance as never,
+    room: rest.room as never,
+    brake: rest.brake as never,
     playing: time.playing,
   });
 }
@@ -122,10 +130,14 @@ export const organ = {
         // A little of each held wheel's neighbours, as a real tone generator leaks.
         leak: control.frac(0.3).range(0, 1),
         // The rotary: horn (1) or drum (−1) alone, or both (0); how slowly the rotors change speed
-        // (1 is a real one's); how far apart its two mics are.
+        // (1 is a real one's); how far apart its two horn mics are (0.5: 90°, as engineers mic it), how
+        // far back (m), how much of the room they hear; the brake stops the rotors where they are.
         balance: control.bipolar(0).range(-1, 1),
         ramp: control.scalar(1).range(0.25, 4).log(),
-        spread: control.frac(0.9).range(0, 1).label("mic spread"),
+        spread: control.frac(0.5).range(0, 1).label("mic spread"),
+        distance: control.scalar(1.2).range(0.3, 2).label("mic distance"),
+        room: control.frac(0.6).range(0, 1),
+        brake: control.bool(false),
         level: control.db(0).range(-24, 12),
       },
       // Off, the organ plays dry, with no rotary.
@@ -133,14 +145,14 @@ export const organ = {
       output: port.audio(),
       editor: {
         category: "Sound design",
-        description: "The tonewheel organ and its rotary speaker with every knob: leakage, the rotors' balance, ramp and mics",
+        description: "The tonewheel organ and its rotary speaker with every knob: leakage, the rotors' balance, ramp, brake, mics and room",
         views: { drawbars: drawbarsPicture() },
         face: ["drawbars", "percussion", "vibrato", "speed", "drive"],
         groups: {
           Drawbars: DRAWBAR_NAMES,
           Percussion: ["percussion", "harmonic", "decay"],
           Sound: ["vibrato", "click", "leak", "drive", "level"],
-          Rotary: ["speed", "balance", "ramp", "spread"],
+          Rotary: ["speed", "balance", "ramp", "spread", "distance", "room", "brake"],
         },
       },
     },
@@ -151,8 +163,9 @@ export const organ = {
 
 /**
  * The rotary speaker as an effect on its own (PACK-37): its tube amp (`drive`), then split at 800 Hz, a
- * horn and a drum turning, slow (chorale) or fast (tremolo), heard by two mics. Put it after anything:
- * an organ, a guitar, a voice.
+ * horn and a drum turning in a wooden cabinet, slow (chorale) or fast (tremolo), heard by two mics
+ * (`spread` apart, `distance` back) in a room (`room`); `brake` stops it. Put it after anything: an
+ * organ, a guitar, a voice.
  */
 export const rotary = component(
   {
@@ -167,7 +180,10 @@ export const rotary = component(
       // How hard its tube amp is driven: 0 an organ at its usual level, 1 hard.
       drive: control.frac(0).range(0, 1),
       ramp: control.scalar(1).range(0.25, 4).log(),
-      spread: control.frac(0.9).range(0, 1).label("mic spread"),
+      spread: control.frac(0.5).range(0, 1).label("mic spread"),
+      distance: control.scalar(1.2).range(0.3, 2).label("mic distance"),
+      room: control.frac(0.6).range(0, 1),
+      brake: control.bool(false),
     },
     output: port.audio(),
     editor: {
@@ -176,6 +192,6 @@ export const rotary = component(
       face: ["speed", "balance", "drive"],
     },
   },
-  (x: Audio, { speed, balance, drive, ramp, spread }: Params) =>
-    kernel("@m2/keys:rotary", { in: x, speed, balance, drive, ramp, spread, playing: time.playing }),
+  (x: Audio, { speed, balance, drive, ramp, spread, distance, room, brake }: Params) =>
+    kernel("@m2/keys:rotary", { in: x, speed, balance, drive, ramp, spread, distance, room, brake, playing: time.playing }),
 );
