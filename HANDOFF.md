@@ -12,6 +12,17 @@ design for whatever you pick up. Older versions of this page, with each track's 
   versions and the Playground, live feeds, the web bundle). Once it merges, the tag `v0.4.0` on `main` runs
   `release.yml`; **publishing it is the owner's.**
 
+- **The organ rebuilt (round three, 2026-12-06; [the note](docs/designs/instruments/organ.md)).** The owner heard the
+  second round's organ as fake. Researched (191 sourced facts, in `~/m2-runs/instruments/organ3/research/`) and rebuilt in
+  three tracks, tests first (`organ3-wheels`, `organ3-rotary`, `organ3-amp`): the generator as a B3's (each key's wires,
+  so its tone balance; the scanner's line; leakage where a B3 leaks; the swell pedal; percussion's circuit; the click by
+  key speed); the rotary as a Leslie's cabinet heard by mics in a room (18 paths a mic, the measured horn beam, a drum
+  that throbs, new knobs `distance`, `room` and `brake`), so each partial swirls its own way as on the recordings (how
+  much one follows the others: 0.06, theirs 0.04 to 0.19, 0.24 before); the amp with its push-pull crossover, fitted to
+  three recordings at once. `@m2/keys` is 1.1.0 (0.4.0 shipped 1.0.0, which keeps its files). What still differs is in
+  gaps.md; the owner's listening page has Real, the second round and now (renders in
+  `~/m2-runs/instruments/organ3/lead/renders/`).
+
 - **The instruments a studio has (track `instruments`, 2026-12-05; [the note](docs/designs/instruments/design.md)).**
   One new pack ships with music2, modelled (maths, no recordings) with its own kernels, tests written first:
   `@m2/keys` (PACK-37: a tonewheel Organ, one kernel for all keys, nine drawbars dragged on its card, percussion,

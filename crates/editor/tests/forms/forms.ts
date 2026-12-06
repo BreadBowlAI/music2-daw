@@ -1449,6 +1449,12 @@ export default song(({ lane, time }) => {
     grains(buzz, { pitch: 7, spread: 0.3 }),
     // song.ts:80 `grains` leaves out spread: a cable written in
     grains(buzz, { pitch: 7, spread: wobble }),
+    // song.ts:81 `rotary` leaves out brake: a value written in
+    rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, brake: false }),
+    // song.ts:81 `rotary` leaves out distance: a value written in
+    rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, distance: 1.5 }),
+    // song.ts:81 `rotary` leaves out distance: a cable written in
+    rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, distance: wobble }),
     // song.ts:81 `rotary` leaves out drive: a value written in
     rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, drive: 0 }),
     // song.ts:81 `rotary` leaves out drive: a cable written in
@@ -1457,6 +1463,10 @@ export default song(({ lane, time }) => {
     rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, ramp: 1 }),
     // song.ts:81 `rotary` leaves out ramp: a cable written in
     rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, ramp: wobble }),
+    // song.ts:81 `rotary` leaves out room: a value written in
+    rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, room: 0.65 }),
+    // song.ts:81 `rotary` leaves out room: a cable written in
+    rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, room: wobble }),
     // song.ts:81 `rotary` leaves out speed: a value written in
     rotary(add(organ.vintage(lane.notes("organ"), { d4: 6, percussion: 0.5, vibrato: "V2", speed: level }), organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false })), { balance: 0.2, speed: 0 }),
     // song.ts:81 `rotary` leaves out speed: a cable written in
@@ -1513,6 +1523,8 @@ export default song(({ lane, time }) => {
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, balance: 0 }),
     // song.ts:81 `organ.custom` leaves out balance: a cable written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, balance: wobble }),
+    // song.ts:81 `organ.custom` leaves out brake: a value written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, brake: false }),
     // song.ts:81 `organ.custom` leaves out click: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, click: 0.5 }),
     // song.ts:81 `organ.custom` leaves out click: a cable written in
@@ -1555,6 +1567,10 @@ export default song(({ lane, time }) => {
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, d8: wobble }),
     // song.ts:81 `organ.custom` leaves out decay: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, decay: "fast" }),
+    // song.ts:81 `organ.custom` leaves out distance: a value written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, distance: 1.5 }),
+    // song.ts:81 `organ.custom` leaves out distance: a cable written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, distance: wobble }),
     // song.ts:81 `organ.custom` leaves out drive: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, drive: 0 }),
     // song.ts:81 `organ.custom` leaves out drive: a cable written in
@@ -1573,6 +1589,10 @@ export default song(({ lane, time }) => {
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, ramp: 1 }),
     // song.ts:81 `organ.custom` leaves out ramp: a cable written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, ramp: wobble }),
+    // song.ts:81 `organ.custom` leaves out room: a value written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, room: 0.65 }),
+    // song.ts:81 `organ.custom` leaves out room: a cable written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, room: wobble }),
     // song.ts:81 `organ.custom` leaves out speed: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, speed: 0 }),
     // song.ts:81 `organ.custom` leaves out speed: a cable written in
@@ -1581,6 +1601,10 @@ export default song(({ lane, time }) => {
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, spread: 0.9 }),
     // song.ts:81 `organ.custom` leaves out spread: a cable written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, spread: wobble }),
+    // song.ts:81 `organ.custom` leaves out swell: a value written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, swell: 1 }),
+    // song.ts:81 `organ.custom` leaves out swell: a cable written in
+    organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, swell: wobble }),
     // song.ts:81 `organ.custom` leaves out vibrato: a value written in
     organ.custom(lane.notes("organ2"), { leak: 0.5, rotor: false, vibrato: "C3" }),
     // song.ts:82 `epiano.vintage` leaves out bell: a value written in
