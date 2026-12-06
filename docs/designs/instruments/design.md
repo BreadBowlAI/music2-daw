@@ -131,3 +131,7 @@ instrument. So:
   recording) and how close the model must be.
 - **The ears decide.** Each keys sound is rendered beside its recording, the same notes, for the owner to hear
   before it ships.
+
+## 8. The third round: the organ rebuilt
+
+The owner heard the second round's organ and said it "still sounds fake". The causes and the rebuild (the rotary as a cabinet of many paths with a room; the generator with a B3's tone balance, leakage, scanner and swell) are in [organ.md](organ.md).
