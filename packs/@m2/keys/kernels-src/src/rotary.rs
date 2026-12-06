@@ -244,9 +244,10 @@ const SAG_FROM: f32 = 1.0;
 const SAG: f32 = 0.1;
 /// An organ's usual chord, how hard it pushes the clip at `drive` 0 (its mean level into it).
 const USUAL: f32 = 0.4;
-/// What comes out against what goes in: R3's chord within a dB of the one-path cabinet's level, so the
+/// What comes out against what goes in: the A/B songs within 2 dB of the one-path cabinet's level at the
+/// default mics (jazz, bass-heavy, 3.4 dB louder: the B3's balance), so the
 /// organ's levels hold.
-const OUT: f32 = 0.97;
+const OUT: f32 = 0.86;
 /// How long a setting glides to a new value.
 const GLIDE: f32 = 0.02;
 
