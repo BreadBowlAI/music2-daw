@@ -467,9 +467,7 @@ impl Tap {
         }
         let k = 1.0 / TICK as f32;
         self.d_step = if silent { 0.0 } else { (delay - self.delay) * k };
-        for b in 0..4 {
-            self.g_step[b] = (gain[b] - self.gain[b]) * k;
-        }
+        self.g_step = std::array::from_fn(|b| (gain[b] - self.gain[b]) * k);
         self.live = true;
     }
 
@@ -524,9 +522,9 @@ impl<const N: usize> Fdn<N> {
     /// The lines' outputs, lowpassed and scaled by their gains.
     fn outs(&mut self) -> [f32; N] {
         let mut v = [0.0; N];
-        for k in 0..N {
+        for (k, out) in v.iter_mut().enumerate() {
             self.dull[k] = flush(self.dull[k] + self.dull_g * (self.lines[k].out() - self.dull[k]));
-            v[k] = self.dull[k] * self.gain[k];
+            *out = self.dull[k] * self.gain[k];
         }
         v
     }
@@ -1044,8 +1042,8 @@ impl Rotary {
         // its beam's mean over a turn) and the drum.
         let whole = self.horn_line.read(self.taps[0][BOXED].delay, &self.mean_beam);
         let send = REVERB * room * distance / NEAR * OUT * (horn_level * whole + drum_level * drum);
-        for k in 0..8 {
-            self.reverb.lines[k].put(send * if k % 3 == 0 { -1.0 } else { 1.0 } + h[k] * 0.353_553_4);
+        for (k, line) in self.reverb.lines.iter_mut().enumerate() {
+            line.put(send * if k % 3 == 0 { -1.0 } else { 1.0 } + h[k] * 0.353_553_4);
         }
         let both = outs[0] + outs[1] + outs[2] + outs[3] + outs[4] + outs[5] + outs[6] + outs[7];
         let apart = outs[0] - outs[1] + outs[2] - outs[3] + outs[4] - outs[5] + outs[6] - outs[7];
@@ -1112,10 +1110,10 @@ impl Kernel for Rotary {
             horn: std::mem::take(&mut self.horn_line),
             drum: std::mem::take(&mut self.drum_line),
             boxes: [
-                std::mem::replace(&mut self.boxes[0].lines, Default::default()),
-                std::mem::replace(&mut self.boxes[1].lines, Default::default()),
+                std::mem::take(&mut self.boxes[0].lines),
+                std::mem::take(&mut self.boxes[1].lines),
             ],
-            reverb: std::mem::replace(&mut self.reverb.lines, Default::default()),
+            reverb: std::mem::take(&mut self.reverb.lines),
         };
         *self = Rotary::with(cfg.sample_rate.max(1.0), b);
     }
