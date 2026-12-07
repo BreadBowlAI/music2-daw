@@ -8,6 +8,7 @@
 //     song's latency (RENDER-33); on a cross-origin isolated page (a SharedArrayBuffer ring) and on
 //     one that isn't (a MessagePort);
 //   - at the song's own rate nothing converts: the ring's frames are the engine's, bit for bit;
+//   - the ring holds about the same time at any rate: 4,096 frames at 44.1 and 48 kHz, 8,192 at 96;
 //   - play() with no context makes one at the device's own rate (44.1 kHz in headless Chrome here),
 //     and plays: the `time` states say where the worklet is, in the song's seconds; and a set while
 //     playing reaches the engine no more ahead of the worklet than the ring, one block and the
@@ -28,13 +29,15 @@ const dir = bundles(CLI, path.join(ROOT, "web-rate"), ["templates/starter"]);
 const RECORD = fs.readFileSync(path.join(REPO, "e2e/resampled.sha256"), "utf8").split(/\s+/)[0];
 /** The record's length: 6 s at 44.1 kHz. */
 const FRAMES = 6 * 44100;
+/** The ring @music2/web plays through at `rate`, in its frames (WEB-17): about 85 ms, the power of
+ * two nearest 4,096 at 48 kHz. */
+const ringAt = (rate) => 2 ** Math.round(Math.log2((4096 * rate) / 48000));
 /** The terms of how far ahead of the worklet the Worker may be (WEB-17), each in the context's
- * frames once scaled: the ring @music2/web plays through (index.mjs's RING); one block, which the
+ * frames once scaled: the ring @music2/web plays through (ringAt); one block, which the
  * worklet may read between the page's look at its count and the set reaching the Worker; and, when
  * the rates differ, the resampler's look-ahead: the half of its taps past the frame it makes
  * (HALF in core/runtime/src/resample.rs, in the song's frames) and the rest of the engine block
  * (BLOCK, in the song's frames) it took them from. */
-const RING = 4096;
 const BLOCK = 128;
 const HALF = 16;
 const server = await serve({ engine: ENGINE, bundles: dir });
@@ -104,6 +107,26 @@ try {
   const own = await resampled(page, 48000, 2 * 48000);
   check(!own.error && own.same === -1 && own.engineDiffer === -1, `at the song's own rate the ring's frames are the engine's, bit for bit${own.error ? `: ${own.error}` : own.same === -1 ? "" : `: frame ${own.same} differs`}`);
 
+  // The ring's length at each rate: the page's contexts at 44.1, 48 and 96 kHz.
+  const rings = await page.evaluate(async () => {
+    const { open } = await import("/js/index.mjs");
+    const out = {};
+    for (const rate of [44100, 48000, 96000]) {
+      const context = new AudioContext({ sampleRate: rate });
+      await context.resume();
+      const song = await open("/bundles/templates-starter/", { context });
+      await song.play();
+      out[rate] = song[Symbol.for("@music2/web tap")].ring;
+      await song.close();
+      await context.close();
+    }
+    return out;
+  });
+  check(
+    [44100, 48000, 96000].every((r) => rings[r] === ringAt(r)),
+    `the ring holds about the same time at any rate: ${Object.entries(rings).map(([r, n]) => `${n} frames at ${r} Hz (${((1000 * n) / r).toFixed(0)} ms)`).join(", ")}`,
+  );
+
   // play() with no context: one at the device's rate, the song's time in the song's seconds, and a
   // set's lead over the worklet in that context's frames.
   const made = await page.evaluate(async () => {
@@ -151,10 +174,11 @@ try {
     const atHere = made.at * scale;
     const ahead = atHere - made.read;
     const look = made.rate === made.songRate ? 0 : Math.ceil((HALF + BLOCK) * scale);
-    const most = RING + BLOCK + look;
+    const ring = ringAt(made.rate);
+    const most = ring + BLOCK + look;
     check(
       ahead > 0 && ahead <= most,
-      `measured: the set reached the engine ${ahead.toFixed(0)} of the context's frames ahead of what the worklet was playing (${((1000 * ahead) / made.rate).toFixed(1)} ms): at most the ring (${RING}), one block (${BLOCK}) and the resampler's look-ahead (${look}: ${HALF} + ${BLOCK} of the song's frames), ${most}`,
+      `measured: the set reached the engine ${ahead.toFixed(0)} of the context's frames ahead of what the worklet was playing (${((1000 * ahead) / made.rate).toFixed(1)} ms): at most the ring (${ring}), one block (${BLOCK}) and the resampler's look-ahead (${look}: ${HALF} + ${BLOCK} of the song's frames), ${most}`,
     );
   }
   check(errors.length === 0, `no error on the page or in its Worker${errors.length ? `: ${errors.join(" | ")}` : ""}`);

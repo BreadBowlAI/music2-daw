@@ -21,9 +21,12 @@ import { player } from "./player.mjs";
 
 /** What the suites reach a song's engine by (music2's own, not the API). */
 const TAP = Symbol.for("@music2/web tap");
-/** The ring between the Worker and the worklet, in frames (85 ms at 48 kHz): the feeds' lock is
+/** The ring between the Worker and the worklet, in frames at 48 kHz (85 ms): the feeds' lock is
  * two of it (WEB-14). */
 const RING = 4096;
+/** The ring at a context's `rate`, in its frames: about as long, the power of two nearest (WEB-17:
+ * 4,096 at 44.1 and 48 kHz, 8,192 at 96), so 60 to 121 ms, inside the feeds' lock. */
+const ringAt = (rate) => 2 ** Math.round(Math.log2((RING * rate) / 48000));
 const ENGINE = new URL("./engine.wasm", import.meta.url);
 const fail = (words) => new Error(words);
 
@@ -77,7 +80,7 @@ function song(p, given, hidden) {
   const sampleRate = m.song.sample_rate;
   const tracks = m.tracks.map(({ key, label, lanes, feed }) => ({ key, label, lanes, feed }));
   // WEB-14: the song's feeds, on this thread.
-  const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / sampleRate });
+  const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
   // the loop sent, and the boxes left out.
   const sets = new Map();
@@ -132,7 +135,7 @@ function song(p, given, hidden) {
         p.capture(armed.frames).then(armed.resolve, armed.reject);
         armed = null;
       }
-      await p.start({ context, frames: RING, play: playing });
+      await p.start({ context, frames: ringAt(context.sampleRate), play: playing });
     }
     info.resumed = performance.now();
   }
@@ -204,7 +207,7 @@ function song(p, given, hidden) {
       } else {
         if (fromStart) feeds.moved("seek", { beat: 0 });
         feeds.moved("play");
-        starting = p.start({ context, frames: RING, play: true, seek: fromStart ? 0 : undefined });
+        starting = p.start({ context, frames: ringAt(context.sampleRate), play: true, seek: fromStart ? 0 : undefined });
         try {
           await starting;
         } catch (e) {
@@ -298,6 +301,10 @@ function song(p, given, hidden) {
       /** WEB-17: the next frames as they go into the ring, at the context's rate. */
       captureOut: (frames) => p.capture(frames, { out: true }),
       state: () => p.state(),
+      /** WEB-17: the ring's length, in the context's frames, once a play has started. */
+      get ring() {
+        return context ? ringAt(context.sampleRate) : null;
+      },
       /** How late the song plays, in frames: live from beat 0, its first `latency` frames are
        * silence, and the render's follow (RENDER-19, RENDER-33). */
       latency: p.latency,

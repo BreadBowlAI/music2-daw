@@ -189,7 +189,8 @@ impl Live {
     /// one's; else as the engine makes it.
     pub fn output(&mut self, rate: u32) {
         let song = self.rate as u32;
-        self.output = (rate != song).then(|| Box::new(Output { resampler: Resampler::new(song, rate), block: [[0.0; 2]; BLOCK], taken: BLOCK }));
+        self.output =
+            (rate != song).then(|| Box::new(Output { resampler: Resampler::new(song, rate), block: [[0.0; 2]; BLOCK], taken: BLOCK }));
     }
 
     /// The stream's next `frames` frames, at its rate ([`Live::output`]), rendering each engine

@@ -253,8 +253,8 @@ export const SUITES = [
   ["web-bits", "web", { expect: 69, s: 110 }],
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
   ["web-watchdog", "web", { expect: 18, s: 50 }],
-  // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
-  ["web-rate", "web", { expect: 12, s: 35 }],
+  // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; the ring about 85 ms at 44.1, 48 and 96 kHz; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
+  ["web-rate", "web", { expect: 13, s: 35 }],
   // Track web-ground: sound starts from a touchend, not a touchstart; the audio session plays; a hidden page pauses the song and it goes on, or plays on with { hidden: "play" }; a context suspended from outside is resumed by a click, a key, a touchend or a show, while the song plays (WEB-18, WEB-19).
   ["web-life", "web", { expect: 17, s: 40 }],
   // Track web-ground: a game that installs @music2/web, built by Vite (vite build and the dev server): the Worker and the engine module carried, the worklet in the script; it plays from a click, isolated and not, the render's bits (WEB-16).
