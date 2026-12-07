@@ -1,0 +1,229 @@
+#!/usr/bin/env node
+// ci/npm-test.mjs: the cases of `m2` from npm that need no build (WEB-30, WEB-31): @music2/web's
+// fields and its platform packages', and the launcher, run from a scratch node_modules with a
+// stand-in for m2 (a shell script). ci/pr.sh lint runs it ("npm launcher"); ci/release.sh check
+// installs the real tarballs (ci/npm.mjs check).
+//
+//   node --test ci/npm-test.mjs
+//
+// In short: the launcher's words for a computer with no package, a package that isn't installed,
+// one of another version, and an m2 that doesn't start; and that the arguments, the exit status
+// and the signals pass through, by process.execve and by a child. Node's own modules only.
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { PLATFORMS, here, packageFor, unsupported } from "../core/web/bin/launch.mjs";
+import { manifest } from "./npm.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEB = path.join(ROOT, "core/web");
+const web = JSON.parse(fs.readFileSync(path.join(WEB, "package.json"), "utf8"));
+const FIX = "delete node_modules and package-lock.json, then run npm install";
+const mine = packageFor(here());
+
+// A stand-in for m2: its arguments, NUL-separated, into $OUT/args; then what the first asks. `wait`
+// waits (30 s at most) for SIGTERM or SIGINT, writes which into $OUT/got, and ends by it.
+const STAND_IN = `#!/bin/sh
+printf '%s\\0' "$@" > "$OUT/args"
+case $1 in
+  exit) exit "$2" ;;
+  wait)
+    for s in TERM INT; do trap "echo $s > \\"\\$OUT/got\\"; kill \\$pid; trap - $s; kill -$s \\$\\$" $s; done
+    sleep 30 &
+    pid=$!
+    echo ready > "$OUT/ready"
+    wait $pid ;;
+esac
+`;
+
+/** A scratch project with @music2/web's launcher in its node_modules, and this computer's platform
+ * package when `cli` is given: `{ version, m2 }`, m2 the program's text (none: no bin/m2), `mode`
+ * its mode. Also `out`, for what the stand-in writes, and `child.mjs`, which runs the launcher with
+ * no process.execve, as an older Node would. */
+function project({ cli } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m2-npm-test-"));
+  const w = path.join(dir, "node_modules/@music2/web");
+  fs.mkdirSync(path.join(w, "bin"), { recursive: true });
+  fs.copyFileSync(path.join(WEB, "package.json"), path.join(w, "package.json"));
+  for (const f of web.files.filter((f) => f.startsWith("bin/"))) fs.copyFileSync(path.join(WEB, f), path.join(w, f));
+  if (cli) {
+    const c = path.join(dir, "node_modules", mine.pkg);
+    fs.mkdirSync(path.join(c, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(c, "package.json"), JSON.stringify(manifest(mine, cli.version ?? web.version)));
+    if (cli.m2 !== undefined) fs.writeFileSync(path.join(c, "bin/m2"), cli.m2, { mode: cli.mode ?? 0o755 });
+  }
+  fs.mkdirSync(path.join(dir, "out"));
+  fs.writeFileSync(
+    path.join(dir, "child.mjs"),
+    'import { main } from "./node_modules/@music2/web/bin/launch.mjs";\nmain(process.argv.slice(2), { execve: false });\n',
+  );
+  return dir;
+}
+
+/** The node arguments that run the launcher in `dir`: its bin, or child.mjs (no execve). */
+const launcher = (dir, execve) => [execve ? path.join(dir, "node_modules/@music2/web/bin/m2.mjs") : path.join(dir, "child.mjs")];
+
+/** The launcher run to its end: { status, signal, stdout, stderr }. */
+function launch(dir, args, { execve = true } = {}) {
+  const r = spawnSync(process.execPath, [...launcher(dir, execve), ...args], {
+    cwd: dir,
+    env: { ...process.env, OUT: path.join(dir, "out") },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  if (r.error) throw r.error;
+  return r;
+}
+
+/** Resolves once `ok()` is true; rejects after `ms`. */
+async function until(ok, ms, what) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`waited ${ms} ms for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** How `child` ended: [code, signal]; killed (and rejected) if it takes over `ms`. */
+function ended(child, ms) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`the launcher didn't end within ${ms} ms`));
+    }, ms);
+    child.on("exit", (code, signal) => {
+      clearTimeout(t);
+      resolve([code, signal]);
+    });
+  });
+}
+
+test("this computer has a package of m2 (the tests below need one)", () => {
+  assert.ok(mine, `no package of m2 for ${JSON.stringify(here())}: these tests run where music2 is built`);
+});
+
+test("the platform packages are a Mac with Apple silicon and Linux on x64 with glibc", () => {
+  assert.deepEqual(
+    PLATFORMS.map(({ pkg, os, cpu, libc }) => ({ pkg, os, cpu, libc })),
+    [
+      { pkg: "@music2/cli-darwin-arm64", os: "darwin", cpu: "arm64", libc: undefined },
+      { pkg: "@music2/cli-linux-x64-gnu", os: "linux", cpu: "x64", libc: "glibc" },
+    ],
+  );
+});
+
+test("@music2/web lists each platform package in optionalDependencies, at its own version, music2's", () => {
+  const music2 = JSON.parse(fs.readFileSync(path.join(ROOT, "web/package.json"), "utf8")).version;
+  assert.equal(web.version, music2, "core/web/package.json's version is music2's (web/package.json's)");
+  assert.deepEqual(web.optionalDependencies, Object.fromEntries(PLATFORMS.map((p) => [p.pkg, web.version])));
+  assert.equal(web.dependencies, undefined, "no other dependency (WEB-9)");
+});
+
+test("@music2/web's bin m2 is the launcher, shipped, with no script, and stays private", () => {
+  assert.deepEqual(web.bin, { m2: "bin/m2.mjs" });
+  for (const f of ["bin/m2.mjs", "bin/launch.mjs", "js/engine.wasm", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt"]) {
+    assert.ok(web.files.includes(f), `files names ${f}`);
+  }
+  assert.equal(web.scripts, undefined);
+  assert.equal(web.private, true, "publishing is the owner's call");
+  assert.match(fs.readFileSync(path.join(WEB, "bin/m2.mjs"), "utf8"), /^#!\/usr\/bin\/env node\n/);
+});
+
+test("each platform package's fields: os, cpu, libc on Linux, no script, no bin, kept unplugged", () => {
+  for (const p of PLATFORMS) {
+    const m = manifest(p, "1.2.3");
+    assert.equal(m.name, p.pkg);
+    assert.equal(m.version, "1.2.3");
+    assert.deepEqual(m.os, [p.os]);
+    assert.deepEqual(m.cpu, [p.cpu]);
+    assert.deepEqual(m.libc, p.os === "linux" ? ["glibc"] : undefined, `${p.pkg}'s libc`);
+    assert.equal(m.scripts, undefined, `${p.pkg} has no script`);
+    assert.equal(m.bin, undefined, `${p.pkg} has no bin of its own`);
+    assert.equal(m.preferUnplugged, true);
+    assert.equal(m.license, "MIT OR Apache-2.0");
+  }
+});
+
+test("each computer finds its package, or none", () => {
+  const find = (os, cpu, libc) => packageFor({ os, cpu, libc })?.pkg ?? null;
+  assert.equal(find("darwin", "arm64"), "@music2/cli-darwin-arm64");
+  assert.equal(find("linux", "x64", "glibc"), "@music2/cli-linux-x64-gnu");
+  assert.equal(find("linux", "x64", "musl"), null);
+  assert.equal(find("linux", "arm64", "glibc"), null);
+  assert.equal(find("darwin", "x64"), null);
+  assert.equal(find("win32", "x64"), null);
+});
+
+test("words: no package for this computer", () => {
+  const plan = "A WebAssembly build of m2, which will run wherever Node runs, is planned.";
+  const use = "use a Mac with Apple silicon, or Linux on x64 with glibc";
+  assert.equal(unsupported({ os: "win32", cpu: "x64" }), `m2 doesn't run on Windows on x64 yet: ${use} (on Windows, WSL is one). ${plan}`);
+  assert.equal(unsupported({ os: "darwin", cpu: "x64" }), `m2 doesn't run on an Intel Mac yet: ${use}. ${plan}`);
+  assert.equal(unsupported({ os: "linux", cpu: "x64", libc: "musl" }), `m2 doesn't run on Linux on x64 with musl yet: ${use}. ${plan}`);
+  assert.equal(unsupported({ os: "linux", cpu: "arm64", libc: "glibc" }), `m2 doesn't run on Linux on ARM64 yet: ${use}. ${plan}`);
+});
+
+test("words: its package isn't installed (a lockfile from another computer, --omit=optional)", () => {
+  for (const execve of [true, false]) {
+    const r = launch(project(), ["--version"], { execve });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, "");
+    const [first, ...rest] = r.stderr.split("\n");
+    assert.equal(first, `m2 isn't installed for this computer: ${FIX}, without --omit=optional.`);
+    const why = rest.join("\n");
+    for (const words of [mine.pkg, mine.words, "another kind of computer", "--omit=optional", "--no-optional", "copied from another computer"]) {
+      assert.ok(why.includes(words), `the words name ${words}:\n${r.stderr}`);
+    }
+  }
+});
+
+test("words: another version", () => {
+  const r = launch(project({ cli: { version: "0.0.1", m2: STAND_IN } }), ["--version"]);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stderr.split("\n")[0], `m2 is 0.0.1 and @music2/web is ${web.version}, and they must be one version: ${FIX}.`);
+  assert.equal(r.stdout, "");
+});
+
+test("words: an m2 that doesn't start (none there, or not a program)", () => {
+  for (const cli of [{}, { m2: STAND_IN, mode: 0o644 }]) {
+    for (const execve of [true, false]) {
+      const r = launch(project({ cli }), ["--version"], { execve });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr.split("\n")[0], new RegExp(`^m2 didn't start \\(.+\\): ${FIX}\\.$`));
+    }
+  }
+});
+
+test("the arguments and the exit status pass through", () => {
+  const args = ["exit", "7", "b c", "", "--flag=1", "é", "$HOME", "*"];
+  for (const execve of [true, false]) {
+    const dir = project({ cli: { m2: STAND_IN } });
+    const r = launch(dir, args, { execve });
+    assert.equal(r.status, 7, `${execve ? "execve" : "child"}: ${r.stderr}`);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "out/args"), "utf8").split("\0").slice(0, -1), args);
+  }
+});
+
+test("a signal sent to the launcher reaches m2, and the launcher ends by it", async () => {
+  for (const execve of [true, false]) {
+    for (const sig of ["SIGTERM", "SIGINT"]) {
+      const dir = project({ cli: { m2: STAND_IN } });
+      const child = spawn(process.execPath, [...launcher(dir, execve), "wait"], {
+        cwd: dir,
+        env: { ...process.env, OUT: path.join(dir, "out") },
+        stdio: "ignore",
+      });
+      const end = ended(child, 15_000);
+      await until(() => fs.existsSync(path.join(dir, "out/ready")), 15_000, "m2 to start");
+      child.kill(sig);
+      assert.deepEqual(await end, [null, sig], `${execve ? "execve" : "child"}, ${sig}`);
+      assert.equal(fs.readFileSync(path.join(dir, "out/got"), "utf8"), `${sig.slice(3)}\n`, "m2 got the signal");
+    }
+  }
+});
