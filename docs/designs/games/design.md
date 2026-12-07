@@ -12,7 +12,7 @@
   5. `m2` on npm;
   6. a Vite plugin;
   7. docs for agents, checked by a fresh agent building a game from them alone.
-- **Status: proposed**, waiting for the owner's yes. Docs only. Each track adds its rules to the contract first, as always.
+- **Status: accepted, 2026-12-07.** The owner said yes to the plan ("Yes, build it") and chose to publish only once it is proven: Firefox, Safari and the iPhone pass, the example game plays, and a fresh agent adds sound to a game from the docs alone. Docs only. Each track adds its rules to the contract first, as always.
 
 ## Words used here
 
@@ -182,7 +182,7 @@ A Claude Code plugin with skills can come later. The evidence says the always-lo
 
 An agent copies what it sees. So a template, `m2 new --template game-sounds`, gives a sound bank of about twelve designed effects: UI clicks, a coin, a jump, a hit, a laser, an explosion, footsteps and a power-up. Each is built from music2's own instruments and effects. The research found that players accept synthesised sound as a retro style, not as realism. So the realistic ones (the explosion, footsteps) are judged by the owner's ears against real recordings, as the instruments were. Big sampled instruments such as the grand piano (306 MB) need small web versions first: the web player note's `web-samples`.
 
-## Decisions (proposed)
+## Decisions (accepted, 2026-12-07)
 
 1. **One package, `@music2/web`**: the player, `gameAudio`, the Vite plugin (`@music2/web/vite`) and `m2` (from its platform packages). The npm organisation is `music2`, which the owner makes on npmjs.com. The scope was free on 2026-12-07.
    - *Why:* the compiler and the engine must agree on the bundle format, the IR and the kernel ABI. One version number keeps them together, and an agent installs one thing.
