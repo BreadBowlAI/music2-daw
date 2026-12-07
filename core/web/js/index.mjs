@@ -9,8 +9,14 @@
 //   const song = await open("https://example.com/songs/starter/", { integrity: "sha256-…" });
 //   button.onclick = () => song.play();
 //   song.set("song.ts#1/@db", -6);
+//
+// It plays through a context at the device's own rate, the Worker converting the song's to it
+// (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
+// switch (WEB-18); and pauses while the page is hidden, and comes back after an interruption
+// (WEB-19, life.mjs).
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
+import { follow, session, wrongEvent } from "./life.mjs";
 import { player } from "./player.mjs";
 
 /** What the suites reach a song's engine by (music2's own, not the API). */
@@ -30,7 +36,7 @@ function lacking() {
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
-export async function open(url, { integrity, maxBytes, cache, context, signal, progress } = {}) {
+export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause" } = {}) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
   if (signal?.aborted) throw fail("Opening the song was stopped.");
@@ -44,11 +50,12 @@ export async function open(url, { integrity, maxBytes, cache, context, signal, p
     p.close();
     throw words ? fail(words) : e;
   }
-  return song(p, context ?? null);
+  return song(p, context ?? null, hidden);
 }
 
-/** The Song of player `p`, which has a bundle open. */
-function song(p, given) {
+/** The Song of player `p`, which has a bundle open; `hidden`, what it does while the page is
+ * hidden (WEB-19). */
+function song(p, given, hidden) {
   const m = p.manifest;
   const listed = p.controls.controls ?? [];
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
@@ -58,6 +65,10 @@ function song(p, given) {
   let context = given;
   let made = false;
   let closed = false;
+  /** The context through the page's life, from the first play() (WEB-19); and whether the song
+   * plays, as the page last moved it. */
+  let life = null;
+  let sounding = false;
   /** The song ended, and no seek since: the next play() is from beat 0 (WEB-11). */
   let ended = false;
   let lastSet = null;
@@ -133,6 +144,7 @@ function song(p, given) {
     if (event === "state") {
       if (state.why === "ended") {
         ended = true;
+        sounding = false;
         feeds.moved("ended");
       }
       const s = { ...state, isolated: p.isolated };
@@ -161,16 +173,26 @@ function song(p, given) {
 
     async play() {
       open();
-      // WEB-10: the autoplay rule, decided now, while the click that called this is still on.
+      // WEB-10, WEB-18: the autoplay rule, decided now, while the event that called this is still
+      // on; a context paused for a hidden page waits for the show (WEB-19), and needs no gesture.
       const running = context?.state === "running";
-      if (!running && navigator.userActivation && !navigator.userActivation.isActive) {
-        throw fail("The browser starts sound only after a click or a key press on the page: call play() from one.");
+      const waiting = life?.waiting() ?? false;
+      if (!running && !waiting) {
+        const touch = wrongEvent();
+        if (touch) throw fail(touch);
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+          throw fail("The browser starts sound only after a click or a key press on the page: call play() from one.");
+        }
       }
+      session();
       if (!context) {
-        context = new AudioContext({ sampleRate: s.sampleRate, latencyHint: "playback" });
+        // WEB-17: the device's own rate; the Worker converts the song's to it.
+        context = new AudioContext({ latencyHint: "playback" });
         made = true;
       }
-      const resumed = running ? null : context.resume();
+      life ??= follow(context, { hidden, playing: () => sounding && !closed });
+      sounding = true;
+      const resumed = running || waiting ? null : context.resume();
       await recovering?.catch(() => {});
       const fromStart = ended;
       ended = false;
@@ -197,6 +219,7 @@ function song(p, given) {
     },
     stop() {
       open();
+      sounding = false;
       move("stop");
     },
     seek(beat) {
@@ -259,6 +282,7 @@ function song(p, given) {
     async close() {
       if (closed) return;
       closed = true;
+      life?.close();
       feeds.close();
       await recovering?.catch(() => {});
       await starting?.catch(() => {});
@@ -271,6 +295,8 @@ function song(p, given) {
     value: {
       stream: (o) => p.stream(o),
       capture: (frames) => p.capture(frames),
+      /** WEB-17: the next frames as they go into the ring, at the context's rate. */
+      captureOut: (frames) => p.capture(frames, { out: true }),
       state: () => p.state(),
       /** How late the song plays, in frames: live from beat 0, its first `latency` frames are
        * silence, and the render's follow (RENDER-19, RENDER-33). */

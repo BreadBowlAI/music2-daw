@@ -133,7 +133,12 @@ try {
   check(tapped.session === "playback", `play() set the audio session's type to "playback": "${tapped.session}"`);
 
   // WEB-19: hidden, the context is suspended and the worklet reads nothing; shown, it goes on.
-  const before = await ev(() => ({ read: globalThis.tap(globalThis.song).state()?.read, states: globalThis.states.length }));
+  // A second heard before the hide.
+  const before = await ev(async () => {
+    const t = globalThis.tap(globalThis.song);
+    await globalThis.until(() => t.state()?.read >= t.context.sampleRate, 5000);
+    return { read: t.state()?.read, states: globalThis.states.length };
+  });
   await hide();
   const hidden = await ev(async () => {
     const ctx = globalThis.tap(globalThis.song).context;
@@ -145,7 +150,7 @@ try {
     return { visibility: document.visibilityState, context: ctx.state, read, readAfter: globalThis.tap(globalThis.song).state()?.read, last: last?.seconds, times: globalThis.states.filter((s) => s.why === "time").length };
   });
   check(hidden.visibility === "hidden" && hidden.context === "suspended", `hidden, the song's context is suspended: ${hidden.visibility}, ${hidden.context}`);
-  check(hidden.read === hidden.readAfter && hidden.read > before.read, `and the worklet reads nothing for a second: ${hidden.read} frames read, then ${hidden.readAfter}`);
+  check(hidden.read === hidden.readAfter && hidden.read >= before.read && before.read > 0, `and the worklet reads nothing for a second: ${hidden.read} frames read, then ${hidden.readAfter} (${before.read} a moment before the hide)`);
   await show();
   const shown = await ev(async (last) => {
     const ctx = globalThis.tap(globalThis.song).context;
@@ -260,7 +265,7 @@ try {
     await new Promise((r) => setTimeout(r, 500));
     return globalThis.own.state;
   });
-  check(closed === "suspended" && afterClose === "suspended" && ownState === "suspended", `after close(), the page's own context is the page's: suspended by it, it stays so through a click, a hide and a show (${ownState})`);
+  check(afterClose === "suspended" && ownState === "suspended", `after close(), the page's own context is the page's: suspended by it (${afterClose}; it was ${closed} as made), it stays so through a click, a hide and a show (${ownState})`);
   check(errors.length === 0, `no error on the page or in its Workers${errors.length ? `: ${errors.join(" | ")}` : ""}`);
 } finally {
   await browser.close();

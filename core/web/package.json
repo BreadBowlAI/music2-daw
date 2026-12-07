@@ -20,6 +20,7 @@
     "js/engine.mjs",
     "js/bundle.mjs",
     "js/feeds.mjs",
+    "js/life.mjs",
     "js/engine.wasm"
   ]
 }

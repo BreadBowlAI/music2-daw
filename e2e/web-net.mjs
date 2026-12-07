@@ -8,7 +8,8 @@
 //     address that isn't https, a redirect, a 404, a server that doesn't answer;
 //   - a std that isn't music2's, though the manifest lists its hash, is refused in words (WEB-4);
 //   - a gzip-compressed answer opens: its decoded bytes are counted and hashed;
-//   - a file named with a space, `#`, `?` and `%` is fetched with each encoded;
+//   - a file named with a space, `#`, `?` and `%` is fetched with each encoded; a path with an `@`
+//     (a scoped pack's folder) with the `@` as it is, never `%40` (since track `web-ground`);
 //   - each request is a GET with no Cookie (the origin has one) and no Referer;
 //   - a second open fetches only the manifest, and nothing with `integrity`; with `cache: false`
 //     everything; a cached file that was changed is fetched again.
@@ -227,6 +228,10 @@ try {
   got = await opening(`${BASE}/b/odd/`, { cache: false });
   const odd = got.asked.map((a) => a.raw).filter((r) => r.startsWith("/b/odd/assets/"));
   check(got.song && odd.join() === "/b/odd/assets/odd%20%231%3F%25.txt", `a name with a space, #, ? and % is fetched with each encoded: ${said(got)}, ${odd.join(" ")}`);
+  // An @ as it is: Vite's dev server finds no file of a game's public/ folder by %40 (web-vite).
+  const scoped = got.asked.map((a) => a.raw).filter((r) => r.startsWith("/b/odd/packs/@"));
+  const at40 = got.asked.map((a) => a.raw).filter((r) => r.includes("%40"));
+  check(got.song && scoped.length > 0 && at40.length === 0, `a path with an @ (a scoped pack's folder) is fetched with the @ as it is, never %40: ${scoped[0]} and ${scoped.length - 1} more; ${at40.length} with %40`);
 
   // WEB-8 step 4: the limits.
   got = await opening(`${BASE}/b/good/`, { cache: false, maxBytes: 100000 });

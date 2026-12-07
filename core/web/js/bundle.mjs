@@ -247,13 +247,16 @@ async function fetchAll({ base, host, want, maxBytes, cache, reads, signal, prog
   }
   const manifest = read(bytes, reads);
 
-  // Step 3: the paths, each name encoded, all before any file is fetched.
+  // Step 3: the paths, each name encoded, all before any file is fetched. An `@` (every scoped
+  // pack's folder) stays as it is: a path may hold it, and Vite's dev server finds no file of a
+  // game's public/ folder by `%40` (it decodes with decodeURI, which keeps it).
+  const encode = (name) => encodeURIComponent(name).replaceAll("%40", "@");
   const seen = new Set([MANIFEST]);
   const wanted = manifest.files.map((f) => {
     const parts = names(f.path);
     if (seen.has(f.path)) throw refused(`The bundle names ${f.path} twice: refused.`);
     seen.add(f.path);
-    const at = new URL(parts.map(encodeURIComponent).join("/"), base);
+    const at = new URL(parts.map(encode).join("/"), base);
     if (at.origin !== base.origin || !at.pathname.startsWith(base.pathname) || at.search || at.hash) {
       throw refused(`The bundle names a file outside its folder (${f.path}): refused.`);
     }

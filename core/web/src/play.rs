@@ -3,8 +3,9 @@
 //! messages, applied at the next block line (RENDER-9); a control's value is written to its cells
 //! as the app writes a `SetCell` (RENDER-22); a sound that fails stops alone and is told
 //! (RENDER-25); a feed's notes are swapped in as the app's server sends them (FEED-2, WEB-14). A
-//! song with no loop ends where `m2 render` ends it. Plain Rust, as [`crate::Song`]
-//! is: it runs on any platform, with any kernel host.
+//! song with no loop ends where `m2 render` ends it. A stream plays at the page's context's rate,
+//! through the app's own resampler when that isn't the song's (WEB-17). Plain Rust, as
+//! [`crate::Song`] is: it runs on any platform, with any kernel host.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use m2_ir::{Flat, Kind, Origin};
 use m2_runtime::engine::Status;
 use m2_runtime::export::{SILENT, TAIL_MAX, TAIL_SILENCE};
 use m2_runtime::fault::{Code, Fault, Faults, Subject};
+use m2_runtime::resample::Resampler;
 use m2_runtime::transport::frame_of;
 use m2_runtime::{BLOCK, CallbackStamp, CellMap, CellSlots, Cmd, Engine, Envelope, LaneSwap, Msg, Renderer};
 use m2_song::{Arrangement, Note, TempoMap};
@@ -57,6 +59,21 @@ pub struct Live {
     /// The engine was told to stop at the end, at the next block line.
     ending: bool,
     frames: [[f32; 2]; BLOCK],
+    /// The stream's rate, when it isn't the song's (WEB-17).
+    output: Option<Box<Output>>,
+    /// What the last [`Live::fill`] made: the engine's blocks, each with what it did, and the
+    /// frames at the stream's rate.
+    blocks: Vec<([[f32; 2]; BLOCK], Step)>,
+    out: Vec<[f32; 2]>,
+}
+
+/// A stream at another rate than the song's (WEB-17): the app's resampler, and the engine block it
+/// takes its frames from.
+struct Output {
+    resampler: Resampler,
+    block: [[f32; 2]; BLOCK],
+    /// The frames of `block` the resampler has taken.
+    taken: usize,
 }
 
 impl Song {
@@ -93,6 +110,9 @@ impl Song {
             sounding: 0,
             ending: false,
             frames: [[0.0; 2]; BLOCK],
+            output: None,
+            blocks: Vec::with_capacity(3),
+            out: Vec::with_capacity(BLOCK),
         })
     }
 }
@@ -162,6 +182,51 @@ impl Live {
         let ended = std::mem::take(&mut self.ending) && !playing;
         self.end_check(playing, looping.is_some(), pos);
         (&self.frames, Step { line, heard, playing, ended, looping })
+    }
+
+    /// The stream from here plays at `rate` frames a second (WEB-17): through the app's resampler,
+    /// made new, when that isn't the song's rate, so the stream's first frame is the engine's next
+    /// one's; else as the engine makes it.
+    pub fn output(&mut self, rate: u32) {
+        let song = self.rate as u32;
+        self.output = (rate != song).then(|| Box::new(Output { resampler: Resampler::new(song, rate), block: [[0.0; 2]; BLOCK], taken: BLOCK }));
+    }
+
+    /// The stream's next `frames` frames, at its rate ([`Live::output`]), rendering each engine
+    /// block they need, and what each of those blocks did, in order. At the song's rate a fill
+    /// is one block: `frames` must be [`BLOCK`] then, and its frames are the block's.
+    pub fn fill(&mut self, frames: usize) -> (&[[f32; 2]], &[([[f32; 2]; BLOCK], Step)]) {
+        self.blocks.clear();
+        let Some(mut o) = self.output.take() else {
+            assert_eq!(frames, BLOCK, "at the song's own rate a stream is filled a block at a time");
+            let (made, step) = self.step();
+            let made = *made;
+            self.blocks.push((made, step));
+            self.out.clear();
+            self.out.extend_from_slice(&made);
+            return (&self.out, &self.blocks);
+        };
+        let mut out = std::mem::take(&mut self.out);
+        out.clear();
+        out.resize(frames, [0.0; 2]);
+        let Output { resampler, block, taken } = &mut *o;
+        // The resampler pulls the engine's frames as it needs them; a pull never fails here.
+        let _ = resampler.fill(&mut out, &mut |want| {
+            for frame in want {
+                if *taken == BLOCK {
+                    let (made, step) = self.step();
+                    *block = *made;
+                    self.blocks.push((*block, step));
+                    *taken = 0;
+                }
+                *frame = block[*taken];
+                *taken += 1;
+            }
+            Ok(())
+        });
+        self.out = out;
+        self.output = Some(o);
+        (&self.out, &self.blocks)
     }
 
     /// The end (WEB-11), as `m2 render` finds it: past the last clip's end, once the song has been
