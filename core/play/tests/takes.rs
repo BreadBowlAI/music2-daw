@@ -1,7 +1,7 @@
 //! A game's sound effects, natively (GAME-21, GAME-22): the sound bank fixture `bank` (jump, a coin
 //! with two takes, and a hit, from std and music2's own packs), its takes listed, and each baked
-//! alone: its track's sound with its clip alone, from the clip's start until it falls silent. The
-//! browser suite `web-sfx` holds a page's bakes to `m2 bounce`'s bits.
+//! alone: the whole song, through its mixer, with that clip alone, from the clip's start until it
+//! falls silent. The browser suite `web-sfx` holds a page's bakes to `m2 bounce`'s bits.
 
 mod common;
 
@@ -46,19 +46,13 @@ fn bank_with(rel: &str, files: &[(&str, &str)]) -> Bank {
 }
 
 impl Bank {
-    /// The song rooted at `track`'s `out`, as `m2 bounce --track` renders it.
-    fn rooted(&self, track: &str) -> Flat {
-        let ir = self.ir.rooted(track, "out").unwrap();
-        m2_ir::check(&ir, &*self.packages.viewing(&self.view)).unwrap_or_else(|e| panic!("{e:?}"))
-    }
-
     /// The whole song, its mixer and all.
     fn song(&self) -> Flat {
         m2_ir::check(&self.ir, &*self.packages.viewing(&self.view)).unwrap_or_else(|e| panic!("{e:?}"))
     }
 
     fn bake(&self, t: &Take) -> Vec<[f32; 2]> {
-        take::bake(&self.rooted(&t.track), &self.data, &self.packages.viewing(&self.view), SR, t).unwrap()
+        take::bake(&self.song(), &self.data, &self.packages.viewing(&self.view), SR, t).unwrap()
     }
 
     /// `frames` frames of `flat` with `t`'s clip alone, rendered exactly from the song's start
@@ -110,11 +104,11 @@ fn a_bank_lists_each_clip_as_a_take() {
     assert_eq!(coins, ["#0", "coin0002", "#2"]);
 }
 
-// GAME-22: a take is its track's own sound with its clip alone, started at the clip's start, until
-// it falls silent by RENDER-6a's test: whole blocks, to the end of its last block that sounds, the
-// 8 blocks after it silent. The fixture's tracks move nothing before their notes, so each take is,
-// bit for bit, the exact render of the song rooted at its track with that clip alone, from the
-// clip's start (`m2 bounce --track --from`). The same bits every time; never the mix.
+// GAME-22: a take is what the app plays when only its clip sounds: the whole song, through its
+// mixer, with that clip alone, started at the clip's start, until it falls silent by RENDER-6a's
+// test: whole blocks, to the end of its last block that sounds, the 8 blocks after it silent. The
+// fixture moves nothing before its notes, so each take is, bit for bit, the exact render of the
+// song with that clip alone, from the clip's start (`m2 bounce --from`). The same bits every time.
 #[test]
 fn a_take_is_its_clip_alone_from_its_start_until_it_falls_silent() {
     let b = bank_with(BANK, &[]);
@@ -123,14 +117,10 @@ fn a_take_is_its_clip_alone_from_its_start_until_it_falls_silent() {
         let baked = b.bake(&t);
         assert!(!baked.is_empty() && baked.len().is_multiple_of(BLOCK), "{what}: whole blocks, {} frames", baked.len());
         assert!(!silent(&baked[baked.len() - BLOCK..]), "{what}: its last block sounds");
-        let flat = b.rooted(&t.track);
-        let exact = b.exact(&flat, &t, baked.len() + 8 * BLOCK);
+        let exact = b.exact(&b.song(), &t, baked.len() + 8 * BLOCK);
         assert!(baked[..] == exact[..baked.len()], "{what}: the exact render of its clip alone, bit for bit");
         assert!(silent(&exact[baked.len()..]), "{what}: then 8 silent blocks");
         assert!(baked == b.bake(&t), "{what}: the same bits again");
-        // The song's mixer doesn't reach it: the coin is 6 dB down in the mix.
-        let mixed = b.exact(&b.song(), &t, baked.len());
-        assert_eq!(baked != mixed, t.track == "coin", "{what}: its track's own sound, not the mix");
     }
     let takes = take::takes(&b.ir, &b.data);
     let of = |track: &str| takes.iter().find(|t| t.track == track).unwrap();
@@ -145,6 +135,25 @@ fn a_take_is_its_clip_alone_from_its_start_until_it_falls_silent() {
     // The two coins are two sounds.
     let coins: Vec<Vec<[f32; 2]>> = takes.iter().filter(|t| t.track == "coin").map(|t| b.bake(t)).collect();
     assert!(coins[0] != coins[1], "two takes, two sounds");
+    // The mixer reaches each take: the coin's channel is at -6 dB; at 0 dB its takes are 6 dB louder,
+    // and the other sounds' the same.
+    let song = std::fs::read_to_string(repo().join(BANK).join("song.ts")).unwrap();
+    let at = "coin: { in: coin.out, db: db(-6) }";
+    assert!(song.contains(at), "the fixture's song.ts writes {at}");
+    let loud = bank_with(BANK, &[("song.ts", &song.replace(at, "coin: { in: coin.out, db: db(0) }"))]);
+    for t in &takes {
+        let (quiet, full) = (b.bake(t), loud.bake(t));
+        let ratio = peak(&quiet) / peak(&full);
+        match t.track.as_str() {
+            "coin" => assert!((ratio - 10f32.powf(-6.0 / 20.0)).abs() < 1e-3, "{}: the coin's channel turns it down 6 dB: {ratio}", t.clip),
+            _ => assert!(quiet == full, "{}: the coin's channel doesn't touch it", t.track),
+        }
+    }
+}
+
+/// The loudest sample.
+fn peak(frames: &[[f32; 2]]) -> f32 {
+    frames.iter().flat_map(|f| f.iter()).fold(0.0, |m, x| m.max(x.abs()))
 }
 
 // GAME-22: a take still sounding at 10 s ends there, faded out over its last 50 ms, as an export
@@ -163,7 +172,7 @@ fn a_take_still_sounding_at_10_s_fades_out() {
     let pad = takes.iter().find(|t| t.track == "pad").unwrap();
     let baked = b.bake(pad);
     assert_eq!(baked.len(), 480_000, "10 s at 48 kHz");
-    let mut want = b.exact(&b.rooted("pad"), pad, 480_000);
+    let mut want = b.exact(&b.song(), pad, 480_000);
     assert!(!silent(&want[480_000 - 2_400..]), "it still sounds at 10 s");
     m2_runtime::export::fade_out(&mut want, 2_400);
     assert!(baked == want, "faded out over its last 50 ms");

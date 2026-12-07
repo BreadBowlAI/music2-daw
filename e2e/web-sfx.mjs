@@ -5,8 +5,8 @@
 // own packs), and:
 //   - its sounds are the bank's tracks, each with its takes, baked by a second Worker as
 //     stereo AudioBuffers at the song's rate; each take's frames are, bit for bit, what
-//     `m2 bounce <song> <name> --track <key> --from <the clip's start> --seconds <its length>`
-//     renders of a copy of the song with that clip alone (GAME-22);
+//     `m2 bounce <song> <name> --from <the clip's start> --seconds <its length>` renders of a copy
+//     of the song with that clip alone: the whole song, through its mixer (GAME-22);
 //   - start() outside a click, and from a touchstart, is refused in words; from a click it starts
 //     the context, which the music shares;
 //   - play() starts an AudioBufferSourceNode during the call, with no time given: no queue of
@@ -103,8 +103,8 @@ function floatWav(file) {
   throw new Error(`${file} has no data`);
 }
 
-/** `m2 bounce` of take `t` alone: a copy of the bank whose lanes hold that clip and no other, its
- * track bounced from the clip's start for `frames` frames. Its interleaved f32 bytes. */
+/** `m2 bounce` of take `t` alone: a copy of the bank whose lanes hold that clip and no other, the
+ * whole song bounced from the clip's start for `frames` frames. Its interleaved f32 bytes. */
 function bounced(t, frames, n) {
   const home = path.join(ROOT, "web-sfx", "bounce-home");
   const song = path.join(ROOT, "web-sfx", `bounce-${n}`);
@@ -125,7 +125,7 @@ function bounced(t, frames, n) {
   const env = { ...process.env, HOME: home, M2_AUDIO: "none", M2_MIDI: "none", M2_REGISTRY: "none", M2_STD: path.join(REPO, "std"), M2_PACKS: path.join(REPO, "packs") };
   const from = String(t.start * SECONDS_PER_BEAT);
   const seconds = String(frames / RATE);
-  execFileSync(CLI, ["bounce", song, "take", "--track", t.track, "--from", from, "--seconds", seconds], { env, stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(CLI, ["bounce", song, "take", "--from", from, "--seconds", seconds], { env, stdio: ["ignore", "ignore", "inherit"] });
   execFileSync("chmod", ["-R", "u+w", home]);
   const { fmt, data } = floatWav(path.join(song, "assets", "take.wav"));
   return { fmt, data };
@@ -223,14 +223,14 @@ try {
     `each clip is a take, baked as a stereo AudioBuffer at the song's rate, in whole blocks: ${JSON.stringify(all.map(({ track, clip, frames, rate }) => ({ track, clip, frames, rate })))}`,
   );
   check(opened.bake?.baked === 4 && opened.bake?.kept === 0, `a second Worker baked all 4 takes, none from the cache yet: ${JSON.stringify(opened.bake)}`);
-  // GAME-22: each take is m2 bounce's render of its clip alone, bit for bit.
+  // GAME-22: each take is m2 bounce's render of the whole song with its clip alone, bit for bit.
   all.forEach((t, n) => {
     const { fmt, data } = bounced(t, t.frames, n);
     const page = Buffer.from(t.bits, "base64");
     // IEEE float (3), or the extensible form of it (0xfffe), as hound writes 32-bit float.
     const same = [3, 0xfffe].includes(fmt.format) && fmt.bits === 32 && fmt.channels === 2 && fmt.rate === RATE && Buffer.compare(page, data) === 0;
     const sha = (b) => crypto.createHash("sha256").update(b).digest("hex").slice(0, 12);
-    check(same, `${t.track}'s take ${t.clip} (${t.frames} frames) is, bit for bit, m2 bounce --track ${t.track} --from ${t.start * SECONDS_PER_BEAT} of the song with that clip alone (${sha(page)}, m2 bounce's ${sha(data)}, ${data.length / 8} frames)`);
+    check(same, `${t.track}'s take ${t.clip} (${t.frames} frames) is, bit for bit, m2 bounce --from ${t.start * SECONDS_PER_BEAT} of the whole song with that clip alone, through its mixer (${sha(page)}, m2 bounce's ${sha(data)}, ${data.length / 8} frames)`);
   });
 
   // GAME-20: start() outside a gesture, and from a touchstart, is refused; from a click it starts.
