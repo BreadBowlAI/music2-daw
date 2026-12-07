@@ -67,10 +67,11 @@ Make the two songs:
 
 ```bash
 npx @music2/web new audio/music
-npx @music2/web new audio/sounds --template empty
+npx @music2/web new audio/sounds --template game-sounds
 ```
 
-- `audio/music` starts as the Starter beat, a song that plays; `--template empty` starts with no tracks.
+- `audio/music` starts as the Starter beat, a song that plays.
+- `audio/sounds` starts as twelve designed game sounds, one track each (`click`, `hover`, `coin`, `jump`, `powerup`, `laser`, `hit`, `explosion`, `footstep`, `door`, `pickup`, `lose`), balanced in its mixer. Keep the ones you want, change them, add your own. `--template empty` starts with no tracks.
 - Keep the songs outside `src/`. A song's TypeScript runs in `m2` when it builds the song, never in the game, so the game's own TypeScript must not check it.
 - Each song gets its own `AGENTS.md`, about working on that song.
 - After each change to a song, run `npx @music2/web check audio/music`: it builds the song and says what is wrong.
@@ -253,7 +254,7 @@ npx @music2/web render audio/sounds sounds.wav
 
 - `npx @music2/web search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks, as the example's jump, hit and explosion are.
 - Only std and music2's own packs (`@m2/…`) play in a page. A CLAP plugin can't.
-- A template of about twelve designed game sounds (`npx @music2/web new audio/sounds --template game-sounds`) is coming.
+- The game sounds template (`--template game-sounds`, above) has twelve designed sounds to copy from: each track's code says how it is made.
 
 ## play() and its options
 

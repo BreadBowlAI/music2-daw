@@ -60,7 +60,7 @@ folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated pa
 
 | Command | What it does |
 |---|---|
-| `npx @music2/web new audio/music` | a new song (`--template empty` for one with no tracks) |
+| `npx @music2/web new audio/music` | a new song (`--template game-sounds` for twelve designed sound effects, `--template empty` for no tracks) |
 | `npx @music2/web check audio/music` | build the song, and say what is wrong |
 | `npx @music2/web search <words>` | find instruments, effects and samples, each with its id |
 | `npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
