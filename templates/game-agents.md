@@ -7,7 +7,7 @@
 - music2 is new, and what you know of other audio libraries (Howler, Tone.js, three.js audio) is
   wrong here. Read `node_modules/@music2/web/docs/games.md` before you write code for sound, and
   trust it over what you remember.
-- Edit a song with `npx m2`, and run `npx m2 check <song>` after each edit.
+- Edit a song with `npx @music2/web`, and run `npx @music2/web check <song>` after each edit.
 
 ### The API
 
@@ -51,25 +51,25 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
 6. A song's code runs in `m2`, never in the game: import a song only as its folder with `?music2`,
    and keep songs outside `src/`. The page plays std and music2's own packs (`@m2/…`); no CLAP plugins.
 7. Never edit `music2.lock` or anything in `.music2/`.
-8. You can't hear. `npx m2 render` and `npx m2 listen` measure; then ask the person to listen.
+8. You can't hear. `npx @music2/web render` and `npx @music2/web listen` measure; then ask the person to listen.
 
 ### m2 commands
 
-`npx m2` is the `m2` that `@music2/web` installs: run it in the game's folder, after `npm install`. Where
-`@music2/web` isn't installed, npx runs an unrelated package that is also called `m2`.
+`npx @music2/web` runs the `m2` that `@music2/web` installs (its one command): run it in the game's
+folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated package.
 
 | Command | What it does |
 |---|---|
-| `npx m2 new audio/music` | a new song (`--template empty` for one with no tracks) |
-| `npx m2 check audio/music` | build the song, and say what is wrong |
-| `npx m2 search <words>` | find instruments, effects and samples, each with its id |
-| `npx m2 add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
-| `npx m2 clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx m2 docs api` shows each) |
-| `npx m2 write audio/music layout.json -` | write a whole file of the song, from standard input |
-| `npx m2 controls audio/music` | every knob and game value, with its id |
-| `npx m2 render audio/music mix.wav` | the song as a WAV |
-| `npx m2 listen audio/music` | measure how it sounds: loudness, peaks, bands |
-| `npx m2 docs <page>` | any page of music2's guide (`npx m2 docs` lists them) |
+| `npx @music2/web new audio/music` | a new song (`--template empty` for one with no tracks) |
+| `npx @music2/web check audio/music` | build the song, and say what is wrong |
+| `npx @music2/web search <words>` | find instruments, effects and samples, each with its id |
+| `npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
+| `npx @music2/web clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx @music2/web docs api` shows each) |
+| `npx @music2/web write audio/music layout.json -` | write a whole file of the song, from standard input |
+| `npx @music2/web controls audio/music` | every knob and game value, with its id |
+| `npx @music2/web render audio/music mix.wav` | the song as a WAV |
+| `npx @music2/web listen audio/music` | measure how it sounds: loudness, peaks, bands |
+| `npx @music2/web docs <page>` | any page of music2's guide (`npx @music2/web docs` lists them) |
 
 ### The docs
 

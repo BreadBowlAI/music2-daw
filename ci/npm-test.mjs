@@ -213,7 +213,7 @@ test("the arguments and the exit status pass through", () => {
   }
 });
 
-test("m2 runs with M2_LAUNCHER=npm, so a song it makes names npx m2 (FMT-23)", () => {
+test("m2 runs with M2_LAUNCHER=npm, so a song it makes names npx @music2/web (FMT-23)", () => {
   for (const execve of [true, false]) {
     for (const env of [{}, { M2_LAUNCHER: "yarn" }]) {
       const dir = project({ cli: { m2: STAND_IN } });

@@ -128,7 +128,7 @@ fn bundled(exe: &Path, name: &str) -> Option<PathBuf> {
 /// The `m2` a new song's `AGENTS.md` names (FMT-23).
 #[derive(Clone, Debug, PartialEq)]
 pub enum M2 {
-    /// `npx m2`: this `m2`, started by `@music2/web`'s launcher (WEB-31), which a game's
+    /// `npx @music2/web`: this `m2`, started by `@music2/web`'s launcher (WEB-31), which a game's
     /// `node_modules` holds where a reinstall or pnpm's store may move it.
     Npx,
     /// This one, built: its real path.
@@ -137,7 +137,7 @@ pub enum M2 {
     Unbuilt { at: PathBuf, tree: PathBuf },
 }
 
-/// The `m2` to name in a new song's `AGENTS.md` (FMT-23), in order: `npx m2` when the running
+/// The `m2` to name in a new song's `AGENTS.md` (FMT-23), in order: `npx @music2/web` when the running
 /// program is `m2` started by `@music2/web`'s launcher, which sets `M2_LAUNCHER=npm` (WEB-31); the
 /// running program when it is `m2` (`m2 new`); `m2` beside it (`music2.app/Contents/MacOS/m2` and `/usr/bin/m2`, which the
 /// app and the `.deb` carry, or `target/release/m2` beside `target/release/music2-desktop`), but
@@ -272,7 +272,7 @@ mod tests {
     }
 
     // FMT-23: m2 itself names itself (`m2 new`, `m2 docs agents`), wherever it is.
-    // FMT-23, WEB-31: `npx m2` only for an m2 the launcher started, by its word, `npm`.
+    // FMT-23, WEB-31: `npx @music2/web` only for an m2 the launcher started, by its word, `npm`.
     #[test]
     fn npx_m2_only_for_m2_started_by_the_launcher() {
         let m2 = PathBuf::from("/game/node_modules/@music2/cli-linux-x64-gnu/bin").join(m2_name());

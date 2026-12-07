@@ -13,9 +13,9 @@
 //       the tarballs in <out>: each one's files and fields, and @music2/web's docs, example game
 //       and README (every link of the docs good); then both installed with npm into a scratch
 //       project from the tarballs alone (offline, an empty cache: no registry is asked), under a
-//       scratch HOME, and through the launcher `npx m2 --version`, `npx m2 new` (its song's
-//       AGENTS.md naming npx m2), `npx m2 export --web`, the bundle accepted by the installed
-//       @music2/web's own loader and rendered by its engine, and `npx m2 agents`, every path its
+//       scratch HOME, and through the launcher `npx @music2/web --version`, `npx @music2/web new` (its song's
+//       AGENTS.md naming npx @music2/web), `npx @music2/web export --web`, the bundle accepted by the installed
+//       @music2/web's own loader and rendered by its engine, and `npx @music2/web agents`, every path its
 //       block names in the installed package; and the launcher's words in a project installed
 //       without its platform package. Prints each tarball's size
 //
@@ -47,7 +47,7 @@ export function manifest(p, version) {
   return {
     name: p.pkg,
     version,
-    description: `m2, music2's command line, for ${p.words}. @music2/web installs it: install that, and run npx m2.`,
+    description: `m2, music2's command line, for ${p.words}. @music2/web installs it: install that, and run npx @music2/web.`,
     license: "MIT OR Apache-2.0",
     repository: { type: "git", url: REPO },
     os: [p.os],
@@ -135,7 +135,7 @@ function readme(p, version, needs) {
 
 m2, the command line of [music2](https://github.com/BreadBowlAI/music2-daw), version ${version}, for ${p.words}.
 
-Don't install this package yourself. Install \`@music2/web\`: it installs the package of m2 for your computer and runs it as \`npx m2\`.
+Don't install this package yourself. Install \`@music2/web\`: it installs the package of m2 for your computer and runs it as \`npx @music2/web\`.
 
 It holds \`bin/m2\` and what m2 finds beside it in \`lib/music2\`: std, music2's own packs, the song templates and the examples.${needs ? ` m2 needs ${needs}.` : ""}
 
@@ -160,7 +160,7 @@ export function docs(into, version) {
   }
   const intro = {
     summary: `The docs of @music2/web ${version}: music and sound effects for a web game, made as music2 songs in the game's repo and played live. music2 is a music studio where a song is a small TypeScript program.`,
-    more: "Start with games.md. Every other page of music2's guide, matched to this version, is in the m2 this package installs: `npx m2 docs <page>` prints one, and `npx m2 docs` lists them. A whole small three.js game to copy from is in ../examples/three-game/.",
+    more: "Start with games.md. Every other page of music2's guide, matched to this version, is in the m2 this package installs: `npx @music2/web docs <page>` prints one, and `npx @music2/web docs` lists them. A whole small three.js game to copy from is in ../examples/three-game/.",
   };
   fs.writeFileSync(path.join(into, "llms.txt"), index(pages, { href: (t) => `${t}.md`, intro }));
 }
@@ -318,9 +318,9 @@ function installed(name, tarballs, e, extra = []) {
   return dir;
 }
 
-/** `npx m2 <args>` in `dir`, as a user types it: the project's own bin, never one npx would fetch
- * (env's npm_config_yes is false, and npm is offline). */
-const npx = (dir, e, args) => run("npx", ["m2", ...args], { cwd: dir, env: e });
+/** `npx @music2/web <args>` in `dir`, as a user types it: the installed package's one bin, the
+ * launcher, never a package npx would fetch (env's npm_config_yes is false, and npm is offline). */
+const npx = (dir, e, args) => run("npx", ["@music2/web", ...args], { cwd: dir, env: e });
 
 /** A folder served over http on this computer, as a page would fetch a bundle: its URL and stop. */
 async function serve(dir) {
@@ -373,34 +373,34 @@ async function check(out) {
   const e = env(home);
   const game = installed("game", [web.file, cli.file], e);
   const v = npx(game, e, ["--version"]);
-  if (v.status !== 0 || v.stdout.trim() !== `m2 ${version}`) fail(`npx m2 --version said "${v.stdout.trim()}" (${v.status}), not "m2 ${version}":\n${v.stderr}`);
-  say(`npx m2 --version: ${v.stdout.trim()}`);
+  if (v.status !== 0 || v.stdout.trim() !== `m2 ${version}`) fail(`npx @music2/web --version said "${v.stdout.trim()}" (${v.status}), not "m2 ${version}":\n${v.stderr}`);
+  say(`npx @music2/web --version: ${v.stdout.trim()}`);
   const made = npx(game, e, ["new", "music/theme"]);
-  if (made.status !== 0) fail(`npx m2 new music/theme failed:\n${made.stdout}${made.stderr}`);
+  if (made.status !== 0) fail(`npx @music2/web new music/theme failed:\n${made.stdout}${made.stderr}`);
   const song = path.join(game, "music/theme");
-  for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx m2 new made no ${f}`);
-  // FMT-23: the song's AGENTS.md names the m2 it was made by as it was started, npx m2 (WEB-31),
+  for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx @music2/web new made no ${f}`);
+  // FMT-23: the song's AGENTS.md names the m2 it was made by as it was started, npx @music2/web (WEB-31),
   // not by its path in node_modules, which a reinstall moves.
   const agents = fs.readFileSync(path.join(song, "AGENTS.md"), "utf8");
-  if (!agents.includes("m2 for this song: `npx m2`") || agents.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx m2:\n${agents}`);
-  say("npx m2 new music/theme: a song, its .gitignore and its AGENTS.md, which names npx m2");
+  if (!agents.includes("m2 for this song: `npx @music2/web`") || agents.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx @music2/web:\n${agents}`);
+  say("npx @music2/web new music/theme: a song, its .gitignore and its AGENTS.md, which names npx @music2/web");
   const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
-  if (exported.status !== 0) fail(`npx m2 export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
+  if (exported.status !== 0) fail(`npx @music2/web export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
   const integrity = /sha256-[A-Za-z0-9+/]{43}=/.exec(exported.stdout)?.[0];
-  if (!integrity) fail(`npx m2 export printed no integrity:\n${exported.stdout}`);
+  if (!integrity) fail(`npx @music2/web export printed no integrity:\n${exported.stdout}`);
   const heard = await played(game, path.join(game, "public/music/theme"), integrity);
-  say(`npx m2 export --web: ${heard.files} files, format ${heard.manifest.format}, IR ${heard.manifest.ir}, ABI ${heard.manifest.abi}, accepted by the installed @music2/web's loader with its integrity; its engine rendered a second (${size(heard.bytes)})`);
+  say(`npx @music2/web export --web: ${heard.files} files, format ${heard.manifest.format}, IR ${heard.manifest.ir}, ABI ${heard.manifest.abi}, accepted by the installed @music2/web's loader with its integrity; its engine rendered a second (${size(heard.bytes)})`);
 
   // AGENT-15, AGENT-16, WEB-37: music2's block, written by the installed m2, names only what the
   // installed package holds.
   const wrote = npx(game, e, ["agents"]);
   const block = fs.existsSync(path.join(game, "AGENTS.md")) ? fs.readFileSync(path.join(game, "AGENTS.md"), "utf8") : "";
-  if (wrote.status !== 0 || !block.startsWith("<!-- BEGIN:music2 -->\n")) fail(`npx m2 agents made no AGENTS.md with music2's block (${wrote.status}):\n${wrote.stdout}${wrote.stderr}`);
-  if (wrote.stderr.includes("npm install")) fail(`npx m2 agents didn't find the installed docs:\n${wrote.stderr}`);
+  if (wrote.status !== 0 || !block.startsWith("<!-- BEGIN:music2 -->\n")) fail(`npx @music2/web agents made no AGENTS.md with music2's block (${wrote.status}):\n${wrote.stdout}${wrote.stderr}`);
+  if (wrote.stderr.includes("npm install")) fail(`npx @music2/web agents didn't find the installed docs:\n${wrote.stderr}`);
   const paths = blockPaths(block);
   const gone = paths.filter((p) => !fs.existsSync(path.join(game, "node_modules/@music2/web", p)));
   if (!paths.length || gone.length) fail(`music2's block names ${gone.join(", ") || "nothing"} in node_modules/@music2/web/, which isn't there`);
-  say(`npx m2 agents: AGENTS.md with music2's block (${size(block.length)}), its ${paths.length} paths in the installed package`);
+  say(`npx @music2/web agents: AGENTS.md with music2's block (${size(block.length)}), its ${paths.length} paths in the installed package`);
 
   // Without the platform package: the launcher's words (WEB-31).
   const be = env(fresh("home-bare"));
@@ -408,7 +408,7 @@ async function check(out) {
   const missing = npx(bare, be, ["--version"]);
   const first = `m2 isn't installed for this computer: delete node_modules and package-lock.json, then run npm install, without --omit=optional.`;
   if (missing.status !== 1 || missing.stderr.split("\n")[0] !== first || !missing.stderr.includes(p.pkg)) {
-    fail(`without ${p.pkg}, npx m2 --version exited ${missing.status} and said:\n${missing.stderr}`);
+    fail(`without ${p.pkg}, npx @music2/web --version exited ${missing.status} and said:\n${missing.stderr}`);
   }
   say(`without ${p.pkg}: exit 1, "${first}"`);
   say(`PASS: ${[web, ...clis].map((t) => path.basename(t.file)).join(", ")}`);

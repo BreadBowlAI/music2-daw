@@ -3,19 +3,19 @@
 **In short**
 - Music and sound effects for a web game, written as [music2](https://github.com/BreadBowlAI/music2-daw) songs in the game's own repo and played live in the browser.
 - The music follows the game: parts that change on the beat, layers a game value brings in, stingers over the top. Sound effects play at once, in 3D with three.js.
-- A song is a folder of TypeScript and JSON. `m2`, music2's command line, comes with this package: `npx m2`.
+- A song is a folder of TypeScript and JSON. `m2`, music2's command line, comes with this package: `npx @music2/web`.
 - It is tested in Chrome, Firefox and WebKit (Safari's engine), and plays from any static host: no special headers needed.
 
 ## Install
 
 ```bash
 npm install @music2/web
-npx m2 new audio/music
-npx m2 new audio/sounds --template empty
-npx m2 agents
+npx @music2/web new audio/music
+npx @music2/web new audio/sounds --template empty
+npx @music2/web agents
 ```
 
-`m2` runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). `npx m2 agents` tells your coding agent where these docs are.
+`m2` runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). `npx @music2/web agents` tells your coding agent where these docs are.
 
 ## A game's sound
 
@@ -48,7 +48,7 @@ They come with the package, matched to its version:
 | `node_modules/@music2/web/docs/web-page.md` | every call of `@music2/web` |
 | `node_modules/@music2/web/docs/llms.txt` | the index of these docs, for agents |
 | `node_modules/@music2/web/examples/three-game/` | a small three.js game with music and sound effects, to copy from |
-| `npx m2 docs` | the whole guide of music2, built into `m2` |
+| `npx @music2/web docs` | the whole guide of music2, built into `m2` |
 
 Online: [the guide](https://breadbowlai.github.io/music2-daw/games.html), and [the example game](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).
 

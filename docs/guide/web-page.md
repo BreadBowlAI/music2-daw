@@ -29,7 +29,7 @@ This page is for people who make web pages. The words a page uses:
 npm install @music2/web
 ```
 
-It brings `m2` too, for this computer: `npx m2`. Without npm, it is plain JavaScript files and music2's engine, built from music2's code. In a checkout of music2:
+It brings `m2` too, for this computer: `npx @music2/web`. Without npm, it is plain JavaScript files and music2's engine, built from music2's code. In a checkout of music2:
 
 ```bash
 cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
@@ -45,7 +45,7 @@ Keep the files together: `index.mjs` loads the others from beside itself. They m
 A bundler gathers a game's files into a few. It finds the engine's Worker and `engine.wasm` by themselves, and the engine's part that sends sound to the speakers comes inside the script, so Vite needs no setting for music2.
 
 1. `npm install @music2/web`. (Or put the package in your game's `node_modules/@music2/web/` by hand: `core/web/package.json`, and the files its `files` list names, with `m2_web.wasm` as `js/engine.wasm`.)
-2. Export the song into your game's `public/` folder: `npx m2 export audio/music --web public/music`. Vite copies that folder as it is. (Or let the plugin do it: [below](#with-vite-import-the-song).)
+2. Export the song into your game's `public/` folder: `npx @music2/web export audio/music --web public/music`. Vite copies that folder as it is. (Or let the plugin do it: [below](#with-vite-import-the-song).)
 3. In your game's code:
 
 ```js

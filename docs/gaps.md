@@ -318,6 +318,10 @@ Each line is one small gap, without a number.
 - **Moving between parts, what's left** (GAME-12): crossfades and bridges; after a `to()` while stopped a page's feeds learn the new place only at their next look; a watchdog restart with a move waiting is untried.
 - **The Vite plugin, what's left** (WEB-33 to WEB-35): tried with Vite 8 only (it adds `optimizeDeps.exclude` for 5 to 7); the dev server reloads the page, it doesn't swap a song's plan while it plays; no plugin for webpack, Rollup, Parcel or esbuild (unplugin could give them); a dev server killed without closing leaves its `node_modules/.vite/music2/dev-*` folder; SSR and Vitest are untried. The build's URL uses Vite's own asset placeholder (`__VITE_ASSET__`), as vite-imagetools does, which Vite doesn't document.
 - **The release check doesn't run the installed Vite plugin** with the installed `m2` (WEB-32): only `ci/vite-test.mjs`'s stand-in platform package does.
+- **No `m2` command adds a marker while the app is closed** (GAME-10): a game's agent writes the music's `layout.json` whole with `npx @music2/web write`, and the tracks' order and colours go back to their defaults. An `m2 markers` command would add one and keep the rest.
+- **`web-game` runs in Chrome only, and only built** (WEB-38): not in the `firefox` and `webkit` kinds, and not on Vite's dev server (`web-vite-plugin` plays a game there).
+- **The games guide's TypeScript is type-checked with three.js as `any`** (WEB-39): its types are a package of their own, `@types/three`, which the suites don't install, so a wrong three.js call in the guide isn't caught.
+- **The games guide's row for top-level await quotes esbuild's words** ("Top-level await is not available in the configured target environment"): Vite 8 builds with Rolldown, whose words for it no one has seen yet.
 - **`web-rate-webkit` passed only on a retry once** (track `vite-plugin`'s check): watch it with WebKitGTK's other stalls (WEB-21).
 
 ### Export
@@ -486,8 +490,9 @@ Each line is one small gap, without a number.
 - **The `.deb` is tried on Ubuntu 24.04 only**: it asks for glibc 2.35 (what its programs need, computed by `ci/release.sh check`), so apt takes it on Ubuntu 22.04 and Debian 12 too, whose WebKitGTK 4.1 no one has opened it with yet. The AppImage needs glibc 2.38, for the libraries it carries from ubuntu-24.04.
 - **The AppImage's tools are pinned by checksum** (`ci/appimage-tools.sha256`), but its GTK and WebKit libraries are copied from the build machine, so a rebuild on a newer runner image carries newer ones.
 - **The AppImage's system libraries** (GTK, WebKitGTK and the rest linuxdeploy copies) carry only the Debian copyright files linuxdeploy brings; `THIRD-PARTY-NOTICES.txt` lists music2's crates, npm packages and font.
-- **`m2` from npm needs ALSA and glibc 2.35** (WEB-30): `m2` links `libasound.so.2`, so `npx m2` doesn't start in a slim Docker image without libasound2, nor on Vercel's build image (glibc 2.34); the person then sees the loader's error, not the launcher's words. Loading ALSA only when sound plays would fix the first.
+- **`m2` from npm needs ALSA and glibc 2.35** (WEB-30): `m2` links `libasound.so.2`, so `npx @music2/web` doesn't start in a slim Docker image without libasound2, nor on Vercel's build image (glibc 2.34); the person then sees the loader's error, not the launcher's words. Loading ALSA only when sound plays would fix the first.
 - **`m2` from npm is tried with npm only** (WEB-31): pnpm, Yarn (Plug'n'Play too) and Bun are untried, and the Mac's package has run only in the release workflow.
+- **`npx m2` runs music2 too, once `@music2/web` is installed, but the docs never teach it** (FMT-23, WEB-31): npm's unscoped `m2` is an unrelated package (a test runner), so `npx m2` where `@music2/web` isn't installed fetches and runs that, without asking in a script. The guide, music2's block and a song's `AGENTS.md` name `npx @music2/web`, the package's one bin, which only music2 can publish.
 
 ## Checked on Linux only
 

@@ -167,8 +167,8 @@ fn m2_new_gives_the_song_agents_md_and_claude_md() {
     assert_eq!(std::fs::read_to_string(song.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
 }
 
-// FMT-23: an `m2` started by @music2/web's launcher (`npx m2`), which says so in its environment
-// (WEB-31), names `npx m2` in a new song's AGENTS.md, not its path inside node_modules, which a
+// FMT-23: an `m2` started by @music2/web's launcher (`npx @music2/web`), which says so in its environment
+// (WEB-31), names `npx @music2/web` in a new song's AGENTS.md, not its path inside node_modules, which a
 // reinstall moves. Only the m2 line differs; another launcher's word is no launcher's.
 #[test]
 fn m2_new_from_the_launcher_names_npx_m2() {
@@ -188,7 +188,7 @@ fn m2_new_from_the_launcher_names_npx_m2() {
         std::fs::read_to_string(song.join("AGENTS.md")).unwrap()
     };
     let npx = made("npm", "from-npm");
-    let line = "m2 for this song: `npx m2`, the m2 that @music2/web installed: type `npx m2` where this page says `m2`, in the game's folder or a folder inside it";
+    let line = "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it";
     assert_eq!(npx.lines().filter(|l| l.starts_with("m2 for this song: ")).collect::<Vec<_>>(), [line]);
     let other = |t: &str| t.lines().filter(|l| !l.starts_with("m2 for this song: ")).map(String::from).collect::<Vec<_>>();
     assert_eq!(other(&npx), other(&agents_md()));

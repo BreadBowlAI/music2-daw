@@ -105,7 +105,7 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
 
 /** Runs `bin` with `args`: in place of the launcher where Node can (process.execve), so its exit
  * and its signals are m2's own; else as a child, passing on each signal and ending as it ended.
- * Either way with M2_LAUNCHER=npm, so m2 knows it was started as `npx m2`: a song it makes names
+ * Either way with M2_LAUNCHER=npm, so m2 knows it was started as `npx @music2/web`: a song it makes names
  * that in its AGENTS.md, not a path inside node_modules (FMT-23). */
 function run(bin, args, execve) {
   const env = { ...process.env, M2_LAUNCHER: "npm" };

@@ -786,8 +786,8 @@ mod tests {
         out
     }
 
-    // AGENT-13: every example the guide shows (each `m2` or `npx m2` line of its code blocks, and
-    // the commands page's) is taken as it is written (WEB-39).
+    // AGENT-13: every example the guide shows (each `m2` or `npx @music2/web` line of its code
+    // blocks, and the commands page's) is taken as it is written (WEB-39).
     #[test]
     fn the_guides_examples_are_taken_as_written() {
         let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
@@ -806,15 +806,17 @@ mod tests {
                 }
             }
         }
-        // A game runs the m2 that @music2/web installs as `npx m2` (games.md). `m2 --version` and
-        // `m2 --help` are answered before any command's words are read.
-        let examples: Vec<&str> = lines
+        // A game runs the m2 that @music2/web installs as `npx @music2/web` (games.md). `m2
+        // --version` and `m2 --help` are answered before any command's words are read.
+        let examples: Vec<String> = lines
             .iter()
-            .filter_map(|l| l.trim_start().strip_prefix("npx ").or(Some(l.trim_start())))
+            .map(|l| {
+                l.trim_start().strip_prefix("npx @music2/web ").map_or_else(|| l.trim_start().to_string(), |rest| format!("m2 {rest}"))
+            })
             .filter(|l| l.starts_with("m2 ") && !l.starts_with("m2 --"))
             .collect();
         assert!(examples.len() > 15, "{examples:?}");
-        assert!(examples.iter().any(|l| l.starts_with("m2 agents")), "the guide's npx m2 lines are taken too");
+        assert!(examples.iter().any(|l| l.starts_with("m2 agents")), "the guide's npx @music2/web lines are taken too");
         for l in examples {
             let mut args = shell(l.trim())[1..].to_vec();
             crate::app::take_who(&mut args).unwrap();

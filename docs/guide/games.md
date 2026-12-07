@@ -31,18 +31,18 @@
 
 ```bash
 npm install @music2/web
-npx m2 --version
+npx @music2/web --version
 ```
 
 - `@music2/web` is the player, its Vite plugin, and `m2`, music2's command line, for this computer: a Mac with Apple silicon, or Linux on x64. On Windows, use WSL (Linux inside Windows).
-- `npx m2` runs that `m2`. Run it in the game's folder, or a folder inside it.
-- Install `@music2/web` before you run `npx m2`. Where it isn't installed, npx fetches an unrelated package that is also called `m2`, and in a script it doesn't ask first.
+- `npx @music2/web` runs that `m2`: it is the package's one command. Run it in the game's folder, or a folder inside it, after `npm install`: then it needs no network.
+- Write it so, never `npx m2`. npm has an unrelated package called `m2`, which `npx m2` would fetch and run wherever `@music2/web` isn't installed, without asking in a script.
 - Vite 8 is what music2 is tested with.
 
 ## Tell your coding agent
 
 ```bash
-npx m2 agents
+npx @music2/web agents
 ```
 
 It writes music2's block into the game's `AGENTS.md`, between the lines `<!-- BEGIN:music2 -->` and `<!-- END:music2 -->`: what music2 is, its API in a few lines, the rules that trip agents, the `m2` commands, and where these docs are in `node_modules`. A coding agent reads that file before it starts.
@@ -60,20 +60,20 @@ my-game/
   src/main.ts       the game
   index.html
   vite.config.ts    plugins: [music2()]
-  AGENTS.md         music2's block, from npx m2 agents
+  AGENTS.md         music2's block, from npx @music2/web agents
 ```
 
 Make the two songs:
 
 ```bash
-npx m2 new audio/music
-npx m2 new audio/sounds --template empty
+npx @music2/web new audio/music
+npx @music2/web new audio/sounds --template empty
 ```
 
 - `audio/music` starts as the Starter beat, a song that plays; `--template empty` starts with no tracks.
 - Keep the songs outside `src/`. A song's TypeScript runs in `m2` when it builds the song, never in the game, so the game's own TypeScript must not check it.
 - Each song gets its own `AGENTS.md`, about working on that song.
-- After each change to a song, run `npx m2 check audio/music`: it builds the song and says what is wrong.
+- After each change to a song, run `npx @music2/web check audio/music`: it builds the song and says what is wrong.
 
 A song's folder:
 
@@ -134,7 +134,7 @@ With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, besid
 **Without Vite**, make the bundle yourself, into a new, empty folder your host serves, and give `gameAudio` its address:
 
 ```bash
-npx m2 export audio/music --web public/audio/music
+npx @music2/web export audio/music --web public/audio/music
 ```
 
 Then `gameAudio({ music: "/audio/music/" })`: the folder's address on your site. To export again, delete that folder first. [A song in your web page](web-page.md#in-a-game-built-with-vite) says how other bundlers do.
@@ -242,18 +242,18 @@ And the coin's two clips, two takes, each two notes up. Inside a clip, a note's 
 ]}
 ```
 
-Make a sound effect with `npx m2`: add a track with its key, write its clips, check it, and render it to measure it.
+Make a sound effect with `npx @music2/web`: add a track with its key, write its clips, check it, and render it to measure it.
 
 ```bash
-npx m2 add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin
-echo '{"op": "set", "module": "coin", "lane": "notes", "put": [{"start": 4, "length": 1, "notes": [{"pitch": "B5", "start": 0, "length": 0.1}, {"pitch": "E6", "start": 0.125, "length": 0.4}]}, {"start": 8, "length": 1, "notes": [{"pitch": "C6", "start": 0, "length": 0.1}, {"pitch": "G6", "start": 0.125, "length": 0.4}]}], "delete": []}' | npx m2 clips audio/sounds json -
-npx m2 check audio/sounds
-npx m2 render audio/sounds sounds.wav
+npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin
+echo '{"op": "set", "module": "coin", "lane": "notes", "put": [{"start": 4, "length": 1, "notes": [{"pitch": "B5", "start": 0, "length": 0.1}, {"pitch": "E6", "start": 0.125, "length": 0.4}]}, {"start": 8, "length": 1, "notes": [{"pitch": "C6", "start": 0, "length": 0.1}, {"pitch": "G6", "start": 0.125, "length": 0.4}]}], "delete": []}' | npx @music2/web clips audio/sounds json -
+npx @music2/web check audio/sounds
+npx @music2/web render audio/sounds sounds.wav
 ```
 
-- `npx m2 search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks, as the example's jump, hit and explosion are.
+- `npx @music2/web search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks, as the example's jump, hit and explosion are.
 - Only std and music2's own packs (`@m2/…`) play in a page. A CLAP plugin can't.
-- A template of about twelve designed game sounds (`npx m2 new audio/sounds --template game-sounds`) is coming.
+- A template of about twelve designed game sounds (`npx @music2/web new audio/sounds --template game-sounds`) is coming.
 
 ## play() and its options
 
@@ -328,10 +328,10 @@ A part is a stretch of the music the game moves between. Each marker of the song
 }
 ```
 
-Write it with `npx m2 write`. It replaces the whole file: the tracks' order and colours go back to their defaults, which changes no sound.
+Write it with `npx @music2/web write`. It replaces the whole file: the tracks' order and colours go back to their defaults, which changes no sound.
 
 ```bash
-npx m2 write audio/music layout.json - <<'EOF'
+npx @music2/web write audio/music layout.json - <<'EOF'
 {"markers": [{"beat": 0, "name": "explore"}, {"beat": 16, "name": "fight"}]}
 EOF
 ```
@@ -408,7 +408,7 @@ export function update(distance: number) {
 - Without `over` the value jumps, at the next block (about 3 ms). With `over`, in seconds, it moves there in a straight line.
 - A value's name is a key: lowercase letters, digits and hyphens.
 - `value()` with one name in several files is one game value: each call must say the same default, unit and range.
-- `npx m2 controls audio/music` lists it by its name. `npx m2 set audio/music danger 1` writes its default, so `npx m2 render` lets you measure the music with the danger up. Set it back after (`npx m2 set audio/music danger 0`): the music starts from it.
+- `npx @music2/web controls audio/music` lists it by its name. `npx @music2/web set audio/music danger 1` writes its default, so `npx @music2/web render` lets you measure the music with the danger up. Set it back after (`npx @music2/web set audio/music danger 0`): the music starts from it.
 - Set it before `play()`, and the music starts with it.
 
 ## Stingers
@@ -517,23 +517,24 @@ Every refusal is an `Error` whose words say the fix first.
 | gameAudio takes music, sounds, context, hidden, seed and cache, not musc. | the options' spelling |
 | Name one of the song's parts: explore or fight. It has no part figth. | a part is a marker's name, as written in `layout.json` |
 | Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | add `markers` to the music's `layout.json` ([above](#music-parts-and-to)) |
-| This song has no control danger. | add `value("danger", 0, { range: [0, 1] })` to the song's code, then `npx m2 check audio/music` |
+| This song has no control danger. | add `value("danger", 0, { range: [0, 1] })` to the song's code, then `npx @music2/web check audio/music` |
 | Set song.ts#1/@db without over: only a game value glides. | `over` only on a game value |
 | Declare a stinger track in the song's code first: stinger("win", fn), whose clips play only as a stinger. This song has none. | declare it with `stinger("win", …)` ([above](#stingers)) |
 | at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not 5. | give a mesh or `{ x, y, z }` |
 | ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}. | give the camera itself |
 | Cannot find module '../audio/music?music2' or its corresponding type declarations. (TypeScript) | add `"@music2/web/client"` to `types` in `tsconfig.json` |
 | Give the import the folder of a music2 song: audio/musc has no music2.toml (imported by src/main.ts). | import the song's folder, the one with `music2.toml` |
-| Fix the song in audio/music and save it: the page then reloads. m2 export said: … (over the page, in `vite`) | fix what `m2` names, at the file and line it gives; `npx m2 check audio/music` says it too |
+| Fix the song in audio/music and save it: the page then reloads. m2 export said: … (over the page, in `vite`) | fix what `m2` names, at the file and line it gives; `npx @music2/web check audio/music` says it too |
 | Top-level await is not available in the configured target environment (`vite build`) | Vite 7 or later, or `build: { target: "es2022" }` in `vite.config.ts` |
 | m2 isn't installed for this computer: delete node_modules and package-lock.json, then run npm install, without --omit=optional. | as it says: a lockfile made on another computer left `m2` out |
 | m2 doesn't run on Windows on x64 yet: … | use WSL, a Mac with Apple silicon, or Linux on x64 |
-| `npx m2` prints words that aren't music2's, or asks to install a package `m2` | `@music2/web` isn't installed where you ran it: say no, and run `npm install @music2/web` in the game's folder |
+| `npx m2` runs something that isn't music2 | write `npx @music2/web`: npm's `m2` is another package |
+| `npx @music2/web` asks to install `@music2/web` | it isn't installed where you ran it: say no, and run `npm install @music2/web` in the game's folder, so `m2` is the game's own version |
 | This song plays a plugin (…). A web page can't load plugins. … | play std's or music2's own instruments instead of the plugin |
 | This song plays @alice/felt-piano, which isn't one of music2's own packs. … | play music2's own packs, or serve the page with COOP and COEP ([A song in your web page](web-page.md#when-a-sound-takes-too-long)) |
 | music2 opens songs over https only (or http on this computer, for testing). | serve over https, or test on `localhost` |
-| Write the same default, unit and range in both, or give this one another name: the game value "danger" is 0 at song.ts:4:16, and 0.5 at tracks/drums.ts:6:18. (`npx m2 check`) | make each `value("danger", …)` call say the same |
-| Put the stinger "win"'s sound in a notes lane: a stinger plays notes, so it can't have an audio lane ("take"). (`npx m2 check`) | a stinger plays notes only |
+| Write the same default, unit and range in both, or give this one another name: the game value "danger" is 0 at song.ts:4:16, and 0.5 at tracks/drums.ts:6:18. (`npx @music2/web check`) | make each `value("danger", …)` call say the same |
+| Put the stinger "win"'s sound in a notes lane: a stinger plays notes, so it can't have an audio lane ("take"). (`npx @music2/web check`) | a stinger plays notes only |
 | This game's audio is closed. | a call after `audio.close()` |
 
 ## The example game
