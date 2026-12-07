@@ -3,28 +3,34 @@
 # (PLAT-8). Run it on your own machine the same way.
 #
 #   ci/release.sh version [<tag>]  the version every manifest says (tauri.conf.json, the workspace's
-#                                  Cargo.toml, web/package.json), which must be one; with a tag
+#                                  Cargo.toml, web/package.json, and core/web/package.json with
+#                                  its platform packages), which must be one; with a tag
 #                                  (v0.1.0), it must match, and docs/releases/<version>.md (the
 #                                  release notes) must be there. Prints the version
 #   ci/release.sh build <out>      this computer's release files, built by the Tauri CLI (web's own,
 #                                  installed by npm ci there) and put in <out> under their release
 #                                  names: on Linux the .deb, the AppImage and m2's .tar.gz; on a Mac
-#                                  music2.app, zipped
+#                                  music2.app, zipped; and on both the npm tarballs (WEB-30): m2's
+#                                  package for this platform and @music2/web's, with its engine
 #   ci/release.sh check <out>      unpacks each file in <out> into a scratch folder and checks it
 #                                  carries what the app needs; then runs its m2 from outside the
 #                                  source tree, with a scratch HOME and no sound: --version, docs, a
 #                                  new song from every template and example, each checked, one
-#                                  rendered
+#                                  rendered. The npm tarballs too, and then ci/npm.mjs check
+#                                  installs them into a scratch project and runs m2 through the
+#                                  launcher (WEB-32)
 #   ci/release.sh app <out> <pics> Linux: opens the .deb's app in <out> on an invisible screen
 #                                  (Xvfb), on its start screen and then on a new song, and keeps a
 #                                  picture of each in <pics>
 #   ci/release.sh sums <dir>       writes <dir>/SHA256SUMS for every other file there
 #
 # In short: the files are named music2-<v>-macos-arm64.zip, music2_<v>_amd64.deb,
-# music2-<v>-linux-x86_64.AppImage and m2-<v>-linux-x86_64.tar.gz. Each finds std, the templates
-# and the examples inside itself (crates/server/src/resources.rs). The check proves it: it adds a
-# template and an example of its own to the unpacked copy, which only that copy has, and m2 must
-# make a song from each.
+# music2-<v>-linux-x86_64.AppImage and m2-<v>-linux-x86_64.tar.gz; the npm tarballs
+# music2-cli-darwin-arm64-<v>.tgz, music2-cli-linux-x64-gnu-<v>.tgz and music2-web-<v>.tgz, which
+# the workflow keeps apart and never publishes (publishing is the owner's call). Each finds std,
+# the templates and the examples inside itself (crates/server/src/resources.rs). The check proves
+# it: it adds a template and an example of its own to the unpacked copy, which only that copy has,
+# and m2 must make a song from each.
 #
 # Signing (Mac): ad hoc (tauri.conf.json), unless APPLE_CERTIFICATE is set (a base64 .p12, with
 # APPLE_CERTIFICATE_PASSWORD): then build imports it into a keychain of its own, finds its
@@ -47,18 +53,20 @@ case $(uname -s) in
   *) echo "release.sh: music2 is released for macOS and Linux only" >&2; exit 2 ;;
 esac
 
-usage() { sed -n '4,22p' "$0" >&2; exit 2; }
+usage() { sed -n '4,26p' "$0" >&2; exit 2; }
 fail() { echo "release.sh: $*" >&2; exit 1; }
 say() { echo "release.sh: $*"; }
 
 # version [<tag>]: prints the one version, or fails naming the manifests that differ.
 version() {
-  local conf cargo web
+  local conf cargo web npm
   conf=$(node -p 'require("./apps/music2-desktop/tauri.conf.json").version')
   cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
   web=$(node -p 'require("./web/package.json").version')
-  if [ "$conf" != "$cargo" ] || [ "$conf" != "$web" ]; then
-    fail "the versions differ: tauri.conf.json $conf, Cargo.toml $cargo, web/package.json $web"
+  # @music2/web's own version and its platform packages' (WEB-30), each once.
+  npm=$(node -p 'const p = require("./core/web/package.json"); [...new Set([p.version, ...Object.values(p.optionalDependencies || {})])].join(" ")')
+  if [ "$conf" != "$cargo" ] || [ "$conf" != "$web" ] || [ "$conf" != "$npm" ]; then
+    fail "the versions differ: tauri.conf.json $conf, Cargo.toml $cargo, web/package.json $web, core/web/package.json and its optionalDependencies $npm"
   fi
   if [ -n "${1:-}" ]; then
     [ "$1" = "v$conf" ] || fail "the tag $1 isn't v$conf, the version the app says"
@@ -125,6 +133,15 @@ appimage_tools() {
   echo "$runtime"
 }
 
+# npm_tarballs <out> <prefix> <needs>: the npm tarballs (WEB-30) into <out>: m2's package for this
+# platform, from <prefix> laid out as the .tar.gz is (bin/m2, lib/music2, the licences and notices),
+# its README saying m2 needs <needs>; and @music2/web's, with the engine (m2-web for wasm32, in
+# release) built for it.
+npm_tarballs() {
+  cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
+  M2_NPM_SCRATCH=$SCR/npm node ci/npm.mjs pack "$1" "$2" "$(target)/wasm32-unknown-unknown/release/m2_web.wasm" "$3"
+}
+
 # build <out>
 build() {
   local out=$1 v bundle extra stage runtime
@@ -152,6 +169,14 @@ build() {
   if [ $OS = mac ]; then
     (cd apps/music2-desktop && ../../web/node_modules/.bin/tauri build --ci --bundles app ${1+"$@"} -- --locked)
     ditto -c -k --sequesterRsrc --keepParent "$bundle/macos/music2.app" "$out/music2-$v-macos-arm64.zip"
+    # The npm package of m2 is laid out as the .tar.gz is (WEB-30): the app's m2, signed as the
+    # app signs it, and its resources.
+    stage=$SCR/npm-stage
+    mkdir -p "$stage/bin" "$stage/lib/music2"
+    cp "$bundle/macos/music2.app/Contents/MacOS/m2" "$stage/bin/"
+    (cd "$bundle/macos/music2.app/Contents/Resources" && cp -R std packs templates examples "$stage/lib/music2/" &&
+      cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt "$stage/")
+    npm_tarballs "$out" "$stage" "macOS $(node -p 'require("./apps/music2-desktop/tauri.conf.json").bundle.macOS.minimumSystemVersion') or newer"
   else
     # linuxdeploy is itself an AppImage: unpacked and run, as a CI runner may have no FUSE. Its
     # tools and the AppImage's runtime are the pinned ones.
@@ -183,6 +208,7 @@ m2 docs prints the guide. Every new song's AGENTS.md says how to use m2 on it.
 The app itself is the AppImage or the .deb beside this file on the release page.
 EOF
     tar -C "$SCR/tar" -czf "$out/m2-$v-linux-x86_64.tar.gz" "m2-$v-linux-x86_64"
+    npm_tarballs "$out" "$stage" "glibc $(floor "$stage/bin/m2") or newer and ALSA's library, libasound.so.2 (the package libasound2, or libasound2t64 on Ubuntu 24.04 and newer), even on a computer that plays no sound"
   fi
   say "built for $OS:"
   ls -l "$out"
@@ -302,7 +328,7 @@ songs() {
 
 # check <out>
 check() {
-  local out=$1 v f u checked=
+  local out=$1 v f u checked= npm=
   v=$(version)
   out=$(cd "$out" && pwd)
   [ ! -e "$SCR" ] || chmod -R u+w "$SCR"
@@ -335,6 +361,17 @@ check() {
         carries "$u/m2-$v-linux-x86_64/bin" "$u/m2-$v-linux-x86_64/lib/music2" "" "$u/m2-$v-linux-x86_64"
         said_in_notes "$(basename "$f")" "$(floor "$u/m2-$v-linux-x86_64/bin/m2")"
         songs "$u/m2-$v-linux-x86_64/bin" "$u/m2-$v-linux-x86_64/lib/music2" "$(basename "$f")" ;;
+      */music2-cli-*.tgz)
+        # m2's npm package, unpacked: what it carries, and its m2 on every template and example,
+        # as the other downloads'; ci/npm.mjs check installs it, below.
+        u=$SCR/u-npm
+        rm -rf "$u"
+        mkdir -p "$u"
+        tar -C "$u" -xzf "$f"
+        carries "$u/package/bin" "$u/package/lib/music2" "" "$u/package"
+        songs "$u/package/bin" "$u/package/lib/music2" "$(basename "$f")"
+        npm=1 ;;
+      *.tgz) npm=1 ;;
       *.zip)
         u=$SCR/u-zip
         ditto -x -k "$f" "$u"
@@ -347,6 +384,9 @@ check() {
     checked="$checked${checked:+, }$(basename "$f")"
   done
   [ -n "$checked" ] || fail "nothing to check in $out"
+  # The npm tarballs' fields, then installed with npm into a scratch project and run through the
+  # launcher (WEB-32).
+  [ -z "$npm" ] || M2_NPM_SCRATCH=$SCR/npm node ci/npm.mjs check "$out" || fail "the npm tarballs' check failed"
   say "PASS: $checked"
 }
 

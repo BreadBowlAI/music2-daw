@@ -29,8 +29,9 @@
 #                               of the PR tier's own verdicts (ci/pr-test.sh), of ci/nightly.sh
 #                               (ci/nightly-test.sh), of the nightly's issues
 #                               (ci/nightly-issue-test.sh), of how ci/check.sh reads a test log
-#                               (ci/tally-test.sh) and of the npm lockfiles' check
-#                               (ci/npm-licenses-test.sh)
+#                               (ci/tally-test.sh), of the npm lockfiles' check
+#                               (ci/npm-licenses-test.sh) and of m2's launcher from npm and its
+#                               packages' fields (ci/npm-test.mjs, WEB-30 and WEB-31)
 #   ci/pr.sh quick              lint's checks, then the cases of the gates rule, the pool's models,
 #                               the web typecheck and build, the kernels' workspace (tests, clippy:
 #                               std's and music2's own packs'), every kernel module music2 ships
@@ -361,6 +362,7 @@ lint() {
   check "nightly issue" nightly-issue-test.log ci/nightly-issue-test.sh
   check "test tally" tally-test.log ci/tally-test.sh
   check "npm licences" npm-licenses-test.log ci/npm-licenses-test.sh
+  check "npm launcher" npm-test.log node --test ci/npm-test.mjs
 }
 # models: the pool's models, in release, and their lint (the same commands as ci/check.sh's step
 # 6b). m2-pool needs only m2-os and libc, so this builds in seconds, with no system library.
