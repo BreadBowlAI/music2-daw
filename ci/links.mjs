@@ -28,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { blank, ids, included, linksOf, withoutCode } from "./mdlib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "https://github.com/BreadBowlAI/music2-daw/";
@@ -66,76 +67,14 @@ const say = (file, line, words) => problems.push(`${file}:${line}: ${words}`);
 // The text of a Markdown file with its fenced code blocks blanked (lines kept, so numbers hold).
 const texts = new Map();
 function text(file) {
-  if (!texts.has(file)) {
-    const lines = fs.readFileSync(path.join(ROOT, file), "utf8").split("\n");
-    let fence = null;
-    const out = lines.map((l) => {
-      const m = /^ {0,3}(`{3,}|~{3,})/.exec(l);
-      if (fence) {
-        if (m && m[1][0] === fence[0] && m[1].length >= fence.length && /^ {0,3}[`~]+\s*$/.test(l)) fence = null;
-        return "";
-      }
-      if (m) {
-        fence = m[1];
-        return "";
-      }
-      return l;
-    });
-    texts.set(file, out);
-  }
+  if (!texts.has(file)) texts.set(file, blank(fs.readFileSync(path.join(ROOT, file), "utf8").split("\n")));
   return texts.get(file);
-}
-
-// A line without its code spans (`code`, ``code with ` inside``).
-function withoutCode(line) {
-  return line.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, (m) => " ".repeat(m.length));
-}
-
-// GitHub's id for a heading: its text as shown, in lower case, without punctuation but - and _,
-// spaces as -. A second heading with the same id gets -1, a third -2.
-function slug(heading) {
-  const shown = heading
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "")
-    .replace(/`/g, "")
-    .replace(/(\*\*|__|\*|_(?=\S)|(?<=\S)_)/g, (m) => (m === "_" ? "_" : ""))
-    .trim()
-    .toLowerCase();
-  return shown.replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
 }
 
 const anchorsOf = new Map();
 function anchors(file) {
-  if (!anchorsOf.has(file)) {
-    const seen = new Map();
-    const ids = new Set();
-    for (const l of text(file)) {
-      const h = /^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$/.exec(l);
-      if (h) {
-        const base = slug(h[1]);
-        const n = seen.get(base) ?? 0;
-        seen.set(base, n + 1);
-        ids.add(n === 0 ? base : `${base}-${n}`);
-      }
-      for (const m of l.matchAll(/<a\s+(?:name|id)="([^"]+)"/g)) ids.add(m[1]);
-    }
-    anchorsOf.set(file, ids);
-  }
+  if (!anchorsOf.has(file)) anchorsOf.set(file, ids(text(file)));
   return anchorsOf.get(file);
-}
-
-// Every link of a line: inline links and pictures, reference definitions, autolinks, and HTML's
-// href and src.
-function linksOf(line) {
-  const out = [];
-  const l = withoutCode(line);
-  for (const m of l.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) out.push(m[1]);
-  const def = /^ {0,3}\[[^\]]+\]:\s+<?(\S+?)>?(\s|$)/.exec(l);
-  if (def) out.push(def[1]);
-  for (const m of l.matchAll(/<(https?:\/\/[^>\s]+)>/g)) out.push(m[1]);
-  for (const m of l.matchAll(/\b(?:href|src)="([^"]+)"/g)) out.push(m[1]);
-  return out;
 }
 
 // check <file> <line> <path in the repo> <anchor or null> <what the link said>: a link to a
@@ -264,15 +203,7 @@ if (guidePages.length > 0 || summary.length > 0) {
 // The lines of a guide page with each whole-line {{#include}} filled in, as mdBook and m2 docs
 // show it.
 function expanded(page) {
-  return fs
-    .readFileSync(path.join(ROOT, page), "utf8")
-    .split("\n")
-    .flatMap((l) => {
-      const m = /^\s*\{\{#include ([^}\s]+)\}\}\s*$/.exec(l);
-      if (!m) return [l];
-      const target = path.join(ROOT, path.dirname(page), m[1]);
-      return fs.existsSync(target) ? fs.readFileSync(target, "utf8").split("\n") : [l];
-    });
+  return included(path.join(ROOT, page), (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
 }
 
 // Every new song's AGENTS.md: short, and read where no relative link leads.
