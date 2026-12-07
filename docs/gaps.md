@@ -308,6 +308,10 @@ Each line is one small gap, without a number.
 - **A game's sound effects can't play until every take is baked**: `gameAudio` resolves once all are, one after another in one Worker, and says nothing as it goes (no `progress`, no sound playable early). Nor does it take `integrity` for its two bundles, as `open` does.
 - **A stranger's sound stuck while it bakes** is stopped by the watchdog (WEB-15), and `gameAudio` refuses, "The sound bank didn't open: A sound took too long and was stopped.", without naming the sound as ABI-7's words do.
 - **Sound effects are tested in headless Chrome only** (GAME-24, GAME-25): Firefox's listener (no `positionX`, so `setPosition`), Safari, an iPhone, three.js itself, and the delay a player hears on a phone are untried (tracks `web-browsers` and `game-docs`).
+- **A stinger track in a sound bank bakes silent takes** (GAME-13, GAME-22): no render plays a stinger track's clips by the transport, and nothing refuses one in a bank.
+- **Stingers, what's left** (GAME-13, GAME-14): notes only, no audio lane; a stinger's notes after its first are timed in frames from its clip's start, so each may be a frame off the song's grid; the app shows nothing to say a track is a stinger track, and can't audition one; one asked for before the first `play()` waits and plays from the first block.
+- **Beat and bar events, what's left** (GAME-15): the lines of a play's very first block are told once the worklet starts, a few ms late; an underrun after a line is told makes it sound a block late, and its time isn't corrected; the times are checked to the frame only at the song's own rate.
+- **Moving between parts, what's left** (GAME-12): crossfades and bridges; after a `to()` while stopped a page's feeds learn the new place only at their next look; a watchdog restart with a move waiting is untried.
 
 ### Export
 
