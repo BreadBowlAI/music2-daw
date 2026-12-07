@@ -170,6 +170,11 @@ impl Glide {
     pub fn to(&self) -> f64 {
         self.to
     }
+
+    /// Whether it has taken its last step.
+    pub fn arrived(&self) -> bool {
+        self.done == self.steps
+    }
 }
 
 /// Per-cell slots: the control side writes, and the audio thread reads the cells marked changed at

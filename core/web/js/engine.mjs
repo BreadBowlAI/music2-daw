@@ -28,7 +28,8 @@
 //     live.cmd(kind, a, b)                   a transport command at the next block line: 0 play,
 //                                            1 stop, 2 seek to beat a, 3 loop from beat a to b,
 //                                            4 no loop
-//     live.set(origin, value)                a control's cells, by its IR origin (WEB-13)
+//     live.set(origin, value, over)          a control's cells, by its IR origin (WEB-13); with
+//                                            `over` seconds, a game value glides there (GAME-6)
 //     live.step()                            the next block: { left, right } (128 frames each,
 //                                            over the engine's memory: copy them out), line and
 //                                            heard (transport frames), playing, ended, loop
@@ -258,9 +259,9 @@ export async function load(bytes, { mark = null } = {}) {
             cmd(kind, a = 0, b = 0) {
               check(engine.m2_cmd(kind, a, b));
             },
-            set(origin, value) {
+            set(origin, value, over = 0) {
               const o = utf8.encode(JSON.stringify(origin));
-              check(engine.m2_set(put(o), o.length, value));
+              check(engine.m2_set(put(o), o.length, value, over));
             },
             step() {
               check(engine.m2_step());

@@ -21,8 +21,8 @@
 //   await p.play({ context, from, frames })   p.start, from `from` seconds, playing
 //   p.cmd(cmd, { beat, start, end })          a transport command: "play", "stop", "seek" (beat),
 //                                             "loop" (start and end beats; neither for none)
-//   await p.set(origin, value)                a control's cells: { at }, the play's frame its
-//                                             block line is
+//   await p.set(origin, value, over)          a control's cells: { at }, the play's frame its
+//                                             block line is; a game value glides over `over` s
 //   const [left, right, from] = await p.capture(frames)  the next frames the play makes
 //   await p.feedSong()                        what a page's feeds need of the song (WEB-14)
 //   await p.feed(feed, lane, notes)           a feed's notes into its lane's feed half, at the
@@ -277,8 +277,8 @@ export async function player({ engine }) {
       if (!broke) sent.push({ cmd, beat, start, end });
       return asking;
     },
-    set(origin, value) {
-      return ask({ op: "set", origin, value });
+    set(origin, value, over = 0) {
+      return ask({ op: "set", origin, value, over });
     },
     async feedSong() {
       return (await ask({ op: "feeds" })).song;

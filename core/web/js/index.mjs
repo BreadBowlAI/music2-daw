@@ -9,6 +9,7 @@
 //   const song = await open("https://example.com/songs/starter/", { integrity: "sha256-…" });
 //   button.onclick = () => song.play();
 //   song.set("song.ts#1/@db", -6);
+//   song.set("danger", 0.8, { over: 2 });   // a game value, by its name, glided over 2 s
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
 import { player } from "./player.mjs";
@@ -213,7 +214,7 @@ function song(p, given) {
       if (!beat(start) || !beat(end) || !(start < end)) throw fail("A loop is { start, end } in beats, 0 or more, with start before end; or null for none.");
       move("loop", { start, end });
     },
-    set(control, value) {
+    set(control, value, options) {
       open();
       const c = origins.get(control);
       if (!c) {
@@ -222,9 +223,17 @@ function song(p, given) {
         throw fail(`This song has no control ${control}.`);
       }
       if (typeof value !== "number" || !Number.isFinite(value)) throw fail(`${control} takes a number, not ${String(value)}.`);
+      // GAME-6: a game value, by its name, glides there over `over` seconds.
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`set takes its options as { over }, in seconds: { over: 2 }, not ${String(options)}.`);
+      }
+      const over = options?.over ?? 0;
+      if (typeof over !== "number" || !Number.isFinite(over) || over < 0) throw fail(`over takes seconds: a number, 0 or more, not ${String(over)}.`);
+      if (over > 0 && c.origin?.value === undefined) throw fail(`Set ${control} without over: only a game value glides.`);
       c.shown.value = value;
+      // A new Worker (WEB-15) is sent where a glide was going, as a step.
       sets.set(control, { origin: c.origin, value });
-      lastSet = after(() => p.set(c.origin, value));
+      lastSet = after(() => p.set(c.origin, value, over));
       lastSet.catch(() => {});
     },
     async render({ from = 0, seconds } = {}) {

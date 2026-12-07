@@ -43,9 +43,12 @@ export interface Song {
   seek(beat: number): void;
   /** Loop from `start` to `end`, in beats; null for none. */
   loop(range: { start: number; end: number } | null): void;
-  /** Change a control (a number the song plays, in its unit), heard at the next block. Throws in
-   * words for a setting, an id the song hasn't, or a value that isn't a number. */
-  set(control: string, value: number): void;
+  /** Change a control (a number the song plays, in its unit), heard at the next block. A game value
+   * (`value("danger", 0)` in the song's code) is set by its name: with `over`, in seconds, it glides
+   * there in a straight line, a step each block, from where it is (GAME-6). Throws in words for a
+   * setting, an id the song hasn't, a value that isn't a number, `over` that isn't seconds, or
+   * `over` on a control that isn't a game value. */
+  set(control: string, value: number, options?: { over?: number }): void;
   /** The file `m2 render` writes: the whole song, or `seconds` from `from` seconds. A set doesn't
    * reach it: it is the song as the bundle has it. Rejects in ABI-7's words when a stranger's sound
    * takes too long (5 s), and the song plays on (WEB-15). */
@@ -74,7 +77,7 @@ export interface Track {
 }
 
 export interface Control {
-  /** "tracks/bass.ts#3/0": the file, the call, the argument. */
+  /** "tracks/bass.ts#3/0": the file, the call, the argument. A game value's is its name: "danger". */
   id: string;
   label: string | null;
   unit: string | null;

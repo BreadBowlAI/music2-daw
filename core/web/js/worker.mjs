@@ -39,8 +39,10 @@
 //                                        loop without `start` is none), at the next block line;
 //                                        with no play running, applied at once, by a block
 //                                        rendered while stopped. Answers {}
-//   { op: "set", origin, value }         a control's cells: answers { at }, the frame of the play
-//                                        (its ring's count) whose block line it is heard from
+//   { op: "set", origin, value, over }   a control's cells: answers { at }, the frame of the play
+//                                        (its ring's count) whose block line it is heard from; with
+//                                        `over` seconds, a game value glides there, a step at each
+//                                        block line from that one (GAME-6)
 //   { op: "feeds" }                      what a page's feeds need of the song (WEB-14): answers
 //                                        { song }: its arrangement, rate and the parts that aren't
 //                                        tracks
@@ -298,9 +300,9 @@ const ops = {
     opened();
     return { ...live.feed(feed, lane, notes), at: made };
   },
-  set({ origin, value }) {
+  set({ origin, value, over = 0 }) {
     opened();
-    live.set(origin, value);
+    live.set(origin, value, over);
     return { at: made };
   },
   capture({ id, frames }) {
