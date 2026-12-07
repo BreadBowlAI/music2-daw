@@ -56,7 +56,7 @@ fn win(song: &Song) -> u32 {
 fn a_move_lands_on_its_line_as_a_loops_wrap() {
     let song = fixture(PARTS);
     for (at, line) in [(At::Beat, 9.0), (At::Bar, 12.0), (At::End, 16.0)] {
-        assert!(frame(line) % BLOCK != 0, "{line}: inside a block");
+        assert!(!frame(line).is_multiple_of(BLOCK), "{line}: inside a block");
         let n = frame(line);
         let moved = live(&song, n, &mut |p, block, _| match block {
             0 => {
@@ -168,7 +168,7 @@ fn a_stinger_plays_its_clip_from_its_lines_frame() {
             _ => {}
         });
         let e = frame(line);
-        assert!(e % BLOCK != 0, "{line}: inside a block");
+        assert!(!e.is_multiple_of(BLOCK), "{line}: inside a block");
         assert_eq!(peak(&heard[..e]), 0.0, "{at:?}: nothing before its line");
         // The clip played where it sits, at 0, in a song where it is a plain track.
         let mut clip = vec![[0.0f32; 2]; frame(3.0)];
@@ -177,6 +177,9 @@ fn a_stinger_plays_its_clip_from_its_lines_frame() {
         assert_eq!(first_diff(&heard[e..], &clip), None, "{at:?} (a move too: {moving}): the clip from its line's frame, {e}");
     }
 }
+
+/// A page's play: its record's name, its seconds, and its commands before each block.
+type Scenario<'a> = (&'a str, f64, &'a dyn Fn(&Player, usize, u64));
 
 /// The record: e2e/parts.sha256, `<sha256 hex>  <name>` a line.
 fn recorded(name: &str) -> String {
@@ -198,7 +201,7 @@ fn sha(frames: &[[f32; 2]]) -> String {
 fn what_a_page_plays_is_the_records_bits() {
     let song = fixture(PARTS);
     let slot = win(&song);
-    let scenarios: [(&str, f64, &dyn Fn(&Player, usize, u64)); 4] = [
+    let scenarios: [Scenario; 4] = [
         // Play from 0, then to("fight", { at: "bar" }): it lands on beat 4.
         ("parts-to-fight-at-bar.f32", 6.0, &|p, block, _| match block {
             0 => p.play(),

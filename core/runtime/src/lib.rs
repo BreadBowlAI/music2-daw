@@ -3392,7 +3392,7 @@ impl Renderer {
     pub(crate) fn mark_stingers(&mut self) {
         for (slot, r) in self.lanes.slots.iter_mut().zip(&self.lanes.refs) {
             if let LaneSlot::Notes(Some(s)) = slot {
-                s.set_stinger(self.stingers.iter().any(|k| *k == r.module));
+                s.set_stinger(self.stingers.contains(&r.module));
             }
         }
     }

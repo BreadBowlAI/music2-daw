@@ -67,7 +67,8 @@ fn told(runs: &[Run], parts: &[(u64, u64)], landed: Option<u32>, now: &mut Optio
         r.push(*run);
     }
     let mut out = vec![];
-    lines_of(&r, &arr.tempo_map(), &arr, RATE, parts, landed, now, &mut |l| out.push((l.off, l.kind)));
+    let tempo = arr.tempo_map();
+    lines_of(&r, &Grid { tempo: &tempo, arr: &arr, rate: RATE, parts }, landed, now, &mut |l| out.push((l.off, l.kind)));
     out
 }
 

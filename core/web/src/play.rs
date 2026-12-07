@@ -286,7 +286,8 @@ impl Live {
             self.lines.clear();
         }
         let Live { tempo, arrangement, rate, parts, part, lines, .. } = self;
-        lines_of(&runs, tempo, arrangement, *rate, parts, moved, part, &mut |l| lines.push((block, l)));
+        let grid = Grid { tempo, arr: arrangement, rate: *rate, parts };
+        lines_of(&runs, &grid, moved, part, &mut |l| lines.push((block, l)));
         let ended = std::mem::take(&mut self.ending) && !playing;
         self.end_check(playing, looping.is_some(), pos);
         (&self.frames, Step { line, heard, playing, ended, looping, landed, waiting })
@@ -401,22 +402,23 @@ impl Live {
     }
 }
 
+/// What the lines are found in: the song's tempo and meter at its rate, and its parts by their
+/// frames (GAME-10, GAME-11).
+pub(crate) struct Grid<'a> {
+    pub(crate) tempo: &'a TempoMap,
+    pub(crate) arr: &'a Arrangement,
+    pub(crate) rate: f64,
+    pub(crate) parts: &'a [(u64, u64)],
+}
+
 /// The lines `runs` play (GAME-15), told to `tell` in order: in each run that moves, each part it
 /// plays from its start (where playing starts in one, where a move lands, and where the transport
 /// plays on past a marker into the next, not where a loop wraps to the start of the part it plays),
 /// then each bar line and each beat line, a bar line a beat line too, by the grid of GAME-11.
-/// `parts` are the song's, by their frames; `now`, the part the transport played in after the last
-/// block, is kept up; `landed`, where in the block a move landed. Never allocates.
-pub(crate) fn lines_of(
-    runs: &Runs,
-    tempo: &TempoMap,
-    arr: &Arrangement,
-    rate: f64,
-    parts: &[(u64, u64)],
-    landed: Option<u32>,
-    now: &mut Option<usize>,
-    tell: &mut dyn FnMut(Line),
-) {
+/// `now`, the part the transport played in after the last block, is kept up; `landed`, where in the
+/// block a move landed. Never allocates.
+pub(crate) fn lines_of(runs: &Runs, g: &Grid, landed: Option<u32>, now: &mut Option<usize>, tell: &mut dyn FnMut(Line)) {
+    let Grid { tempo, arr, rate, parts } = *g;
     let part_at = |f: u64| parts.iter().position(|&(a, b)| a <= f && f < b);
     for run in runs.as_slice() {
         if !run.moving {
