@@ -17,7 +17,8 @@
 //                      (M2_REGISTRY names it); a path prefix written in <root>/library/drip is
 //                      answered half, then held until that file is gone
 //              web     no server: the suite serves the web engine itself (web-renders, web-net, web-player,
-//                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play, web-values)
+//                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play, web-values,
+//                      web-sfx, web-sfx-bake)
 //                                                      node suite <root> <home> <m2 cli> <engine>
 //   --repo <dir>   the checkout examples/first-song is copied from (the <root>/proj of every kind),
 //                  passed on as E2E_REPO to the suites that copy an example themselves (live3b:
@@ -262,6 +263,9 @@ export const SUITES = [
   ["web-vite-play", "web", { expect: 6, s: 45, tier: "nightly", why: "speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track game-values: a game value in a page: set by its name, in words when refused; without over the song m2 set writes; with over a glide, a step a block, the app's player's record's bits, isolated and through a MessagePort (GAME-5, GAME-6, WEB-13).
   ["web-values", "web", { expect: 15, s: 30 }],
+  // Track game-sfx: a game's sound effects: a sound bank's takes baked by a second Worker, each m2 bounce's bits of its clip alone; start() from a click; play() at once, its takes never repeating, pitch, volume, vary and max; 3D following a mesh and a camera, never ramped; the cache; every refusal in words (GAME-20 to GAME-25).
+  ["web-sfx", "web", { expect: 22, s: 45 }],
+  ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
 ];
 const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web"];

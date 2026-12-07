@@ -39,3 +39,12 @@ layer that comes in, as the game value `danger` rises, each track reading it fro
 tracks' files, and its glide's bits are `e2e/values.sha256`'s, which the browser suite
 `web-values` holds a page to: keep the tracks, their notes and that call as written, or record the
 glide again.
+
+`bank` is a sound bank (GAME-21, GAME-22): a game's sound effects, one track each, built from
+std, `@m2/synths` and `@m2/drums`. `jump` is two square blips with more than 8 silent blocks
+between them, `coin` a pluck with two clips (two takes), and `hit` a kick under a noise burst,
+its note a quarter beat into its clip; the mixer turns the coin down, which no take hears.
+`core/play/tests/takes.rs` and the browser suite `web-sfx` (each take against `m2 bounce` of
+its clip alone) read its tracks, clip ids and notes, and `web-sfx-bake` builds a bank of 12
+from its three tracks' files, replacing `track("jump", { name: "Jump" }` and the like: keep
+them as written, or update the tests with them.
