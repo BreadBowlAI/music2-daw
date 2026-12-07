@@ -11,6 +11,7 @@ use m2_runtime::PackageSet;
 use m2_session::{Compiled, Session};
 use m2_song::{AudioClip, DataPath, Key, LaneAddr, LaneData, LaneKind, Project, TxOp};
 
+mod agents;
 mod app;
 mod call;
 mod commands;
@@ -43,10 +44,16 @@ fn main() -> ExitCode {
             eprintln!("error: m2 has no command `{word}`: m2 alone lists them, and m2 docs commands says what each does");
             return ExitCode::from(2);
         }
-        // The guide needs nothing started (AGENT-12).
+        // The guide needs nothing started (AGENT-12), nor does music2's block (AGENT-15).
         Some("docs") => {
             return match command_words(args) {
                 Ok(words) => docs::docs(&words),
+                Err(code) => code,
+            };
+        }
+        Some("agents") => {
+            return match command_words(args) {
+                Ok(words) => agents::command(&words),
                 Err(code) => code,
             };
         }

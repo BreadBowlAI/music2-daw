@@ -4,7 +4,7 @@
 
 ## What music2 is
 
-A desktop DAW where a song is a TypeScript program: a Rust server and engine, std's sound kernels in WebAssembly, a React UI in a Tauri shell, CLAP plugins in a separate host process. The app has no AI features; agents work on songs from the outside, through the files and the local API (`m2 routes` lists it, `m2 call` sends one route), and measure what they can't hear with `m2 listen`. Every new song gets an `AGENTS.md` for them (from `templates/song-agents.md`), and `m2 docs` prints the user guide, `docs/guide/`.
+A desktop DAW where a song is a TypeScript program: a Rust server and engine, std's sound kernels in WebAssembly, a React UI in a Tauri shell, CLAP plugins in a separate host process. The app has no AI features; agents work on songs from the outside, through the files and the local API (`m2 routes` lists it, `m2 call` sends one route), and measure what they can't hear with `m2 listen`. Every new song gets an `AGENTS.md` for them (from `templates/song-agents.md`), a game that uses `@music2/web` gets music2's block in its own (`m2 agents`, from `templates/game-agents.md`), and `m2 docs` prints the user guide, `docs/guide/`.
 
 ## Read before you change anything
 

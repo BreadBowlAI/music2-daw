@@ -496,6 +496,14 @@ m2 docs [<page> | all]
 
 The guide, built into this `m2`: its pages, or one page as Markdown, or all of them. It needs no song and no app. A link to another page, such as `window.md`, is `m2 docs window`. `m2 docs commands` and `m2 docs routes` are made from the code when asked. `m2 docs agents` is the `AGENTS.md` a new song gets from this `m2`, naming it: `m2 docs agents > AGENTS.md` gives a song made before them its own.
 
+## m2 agents
+
+```
+m2 agents [<folder>]
+```
+
+Write music2's block into a game's `AGENTS.md`, between the lines `<!-- BEGIN:music2 -->` and `<!-- END:music2 -->`: what a coding agent needs to know of `@music2/web`, and where its docs are in `node_modules`. The folder is `.` unless given. It changes only the block, and nothing when it is up to date: run it again after each update of `@music2/web`. A game with a `CLAUDE.md` and no `AGENTS.md` gets the block in `CLAUDE.md`, as Claude Code reads `AGENTS.md` only where there is no `CLAUDE.md`. It writes no other file, and refuses a song's folder: a song has its own `AGENTS.md`. [Sound and music for a web game](games.md#tell-your-coding-agent) says more.
+
 ## Try them on a copy
 
 Commands that change a song write into its folder, so try them on a copy, not on the examples:
