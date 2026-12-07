@@ -521,6 +521,9 @@ fn for_agents(dir: &Path) -> Result<()> {
 pub fn agents_text(m2: Option<&resources::M2>) -> String {
     let named = match m2 {
         None => return SONG_AGENTS.to_string(),
+        Some(resources::M2::Npx) => format!(
+            "{M2_LINE}`npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it"
+        ),
         Some(resources::M2::At(at)) => format!("{M2_LINE}`{}`", at.display()),
         Some(resources::M2::Unbuilt { at, tree }) => {
             format!(
@@ -974,9 +977,18 @@ mod tests {
                 "m2 for this song: `/src/music2/target/release/m2`, once it is built: `cargo build --locked --release -p m2 --target-dir target` in `/src/music2`"
             ]
         );
+        // A game's m2, started as `npx @music2/web` (WEB-31): named so, not by its path in node_modules.
+        let npx = agents_text(Some(&resources::M2::Npx));
+        assert_eq!(
+            lines(&npx),
+            [
+                "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it"
+            ]
+        );
         // Only that line changes.
         let other = |t: &str| t.lines().filter(|l| !l.starts_with(M2_LINE)).map(String::from).collect::<Vec<_>>();
         assert_eq!(other(&at), other(SONG_AGENTS));
+        assert_eq!(other(&npx), other(SONG_AGENTS));
         assert!(at.ends_with('\n'));
     }
 

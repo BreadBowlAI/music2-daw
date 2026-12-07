@@ -1,6 +1,7 @@
 // In short: `m2` from npm (WEB-31). @music2/web's bin finds the package of m2 for this computer,
-// one of its optionalDependencies (WEB-30), and runs its bin/m2 with the arguments as given; m2's
-// exit status and the signals sent to the launcher pass through. When it can't, it says why in
+// one of its optionalDependencies (WEB-30), and runs its bin/m2 with the arguments as given, and
+// M2_LAUNCHER=npm in its environment; m2's exit status and the signals sent to the launcher pass
+// through. When it can't, it says why in
 // plain words, the fix first, and exits 1. Node's own modules only.
 //
 //   main(args, { execve })   run m2 with `args`; `execve` false runs it as a child even where
@@ -103,8 +104,11 @@ function refuse(words) {
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
 
 /** Runs `bin` with `args`: in place of the launcher where Node can (process.execve), so its exit
- * and its signals are m2's own; else as a child, passing on each signal and ending as it ended. */
+ * and its signals are m2's own; else as a child, passing on each signal and ending as it ended.
+ * Either way with M2_LAUNCHER=npm, so m2 knows it was started as `npx @music2/web`: a song it makes names
+ * that in its AGENTS.md, not a path inside node_modules (FMT-23). */
 function run(bin, args, execve) {
+  const env = { ...process.env, M2_LAUNCHER: "npm" };
   if (execve) {
     // process.execve doesn't throw when it fails: Node aborts. So what can fail is asked first.
     try {
@@ -112,9 +116,9 @@ function run(bin, args, execve) {
     } catch (e) {
       return refuse(noStart(bin, e));
     }
-    process.execve(bin, [bin, ...args], process.env);
+    process.execve(bin, [bin, ...args], env);
   }
-  const child = spawn(bin, args, { stdio: "inherit" });
+  const child = spawn(bin, args, { stdio: "inherit", env });
   const pass = (signal) => child.kill(signal);
   for (const s of SIGNALS) process.on(s, pass);
   child.on("error", (e) => {

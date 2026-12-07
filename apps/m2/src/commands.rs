@@ -673,6 +673,19 @@ pub const COMMANDS: &[Command] = &[
                `m2 docs routes` are made from the code when asked. `m2 docs agents` is the `AGENTS.md` a new song \
                gets from this `m2`, naming it: `m2 docs agents > AGENTS.md` gives a song made before them its own.",
     },
+    Command {
+        name: "agents",
+        also: &[],
+        usage: "m2 agents [<folder>]",
+        words: "write music2's block into a game's `AGENTS.md`, between the lines `<!-- BEGIN:music2 -->` and \
+                `<!-- END:music2 -->`: what a coding agent needs to know of `@music2/web`, and where its docs are in \
+                `node_modules`. The folder is `.` unless given. It changes only the block, and nothing when it is up \
+                to date: run it again after each update of `@music2/web`",
+        more: "A game with a `CLAUDE.md` and no `AGENTS.md` gets the block in `CLAUDE.md`, as Claude Code reads \
+               `AGENTS.md` only where there is no `CLAUDE.md`. It writes no other file, and refuses a song's folder: \
+               a song has its own `AGENTS.md`. [Sound and music for a web game](games.md#tell-your-coding-agent) \
+               says more.",
+    },
 ];
 
 /// Flags that are gone: never shown, but still known, so that the command says why, in words that

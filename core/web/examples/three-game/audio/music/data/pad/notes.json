@@ -1,0 +1,27 @@
+{"clips": [
+  {"id": "explore1", "start": 0, "length": 16, "notes": [
+    {"pitch": "A3", "start": 0, "length": 4, "velocity": 0.6},
+    {"pitch": "C4", "start": 0, "length": 4, "velocity": 0.6},
+    {"pitch": "E4", "start": 0, "length": 4, "velocity": 0.6},
+    {"pitch": "F3", "start": 4, "length": 4, "velocity": 0.6},
+    {"pitch": "A3", "start": 4, "length": 4, "velocity": 0.6},
+    {"pitch": "C4", "start": 4, "length": 4, "velocity": 0.6},
+    {"pitch": "C4", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "E4", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "G4", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "G3", "start": 12, "length": 4, "velocity": 0.6},
+    {"pitch": "B3", "start": 12, "length": 4, "velocity": 0.6},
+    {"pitch": "D4", "start": 12, "length": 4, "velocity": 0.6}
+  ]},
+  {"id": "fight001", "start": 16, "length": 16, "notes": [
+    {"pitch": "A3", "start": 0, "length": 8, "velocity": 0.6},
+    {"pitch": "C4", "start": 0, "length": 8, "velocity": 0.6},
+    {"pitch": "E4", "start": 0, "length": 8, "velocity": 0.6},
+    {"pitch": "F3", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "A3", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "C4", "start": 8, "length": 4, "velocity": 0.6},
+    {"pitch": "E3", "start": 12, "length": 4, "velocity": 0.6},
+    {"pitch": "G#3", "start": 12, "length": 4, "velocity": 0.6},
+    {"pitch": "B3", "start": 12, "length": 4, "velocity": 0.6}
+  ]}
+]}

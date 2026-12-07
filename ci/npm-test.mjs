@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// ci/npm-test.mjs: the cases of `m2` from npm that need no build (WEB-30, WEB-31): @music2/web's
-// fields and its platform packages', and the launcher, run from a scratch node_modules with a
-// stand-in for m2 (a shell script). ci/pr.sh lint runs it ("npm launcher"); ci/release.sh check
-// installs the real tarballs (ci/npm.mjs check).
+// ci/npm-test.mjs: the cases of `m2` from npm that need no build (WEB-30, WEB-31, WEB-37):
+// @music2/web's fields and its platform packages', the launcher, run from a scratch node_modules
+// with a stand-in for m2 (a shell script), and the docs, example game and README @music2/web
+// carries. ci/pr.sh lint runs it ("npm launcher"); ci/release.sh check installs the real tarballs
+// (ci/npm.mjs check).
 //
 //   node --test ci/npm-test.mjs
 //
@@ -19,7 +20,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PLATFORMS, here, packageFor, unsupported } from "../core/web/bin/launch.mjs";
-import { manifest } from "./npm.mjs";
+import { DOCS, blockPaths, docs, manifest, shipped } from "./npm.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(ROOT, "core/web");
@@ -27,10 +28,12 @@ const web = JSON.parse(fs.readFileSync(path.join(WEB, "package.json"), "utf8"));
 const FIX = "delete node_modules and package-lock.json, then run npm install";
 const mine = packageFor(here());
 
-// A stand-in for m2: its arguments, NUL-separated, into $OUT/args; then what the first asks. `wait`
+// A stand-in for m2: its arguments, NUL-separated, into $OUT/args, and its M2_LAUNCHER into
+// $OUT/launcher ("unset" without one); then what the first asks. `wait`
 // waits (30 s at most) for SIGTERM or SIGINT, writes which into $OUT/got, and ends by it.
 const STAND_IN = `#!/bin/sh
 printf '%s\\0' "$@" > "$OUT/args"
+printf '%s' "\${M2_LAUNCHER-unset}" > "$OUT/launcher"
 case $1 in
   exit) exit "$2" ;;
   wait)
@@ -70,10 +73,10 @@ function project({ cli } = {}) {
 const launcher = (dir, execve) => [execve ? path.join(dir, "node_modules/@music2/web/bin/m2.mjs") : path.join(dir, "child.mjs")];
 
 /** The launcher run to its end: { status, signal, stdout, stderr }. */
-function launch(dir, args, { execve = true } = {}) {
+function launch(dir, args, { execve = true, env = {} } = {}) {
   const r = spawnSync(process.execPath, [...launcher(dir, execve), ...args], {
     cwd: dir,
-    env: { ...process.env, OUT: path.join(dir, "out") },
+    env: { ...process.env, OUT: path.join(dir, "out"), ...env },
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -210,6 +213,17 @@ test("the arguments and the exit status pass through", () => {
   }
 });
 
+test("m2 runs with M2_LAUNCHER=npm, so a song it makes names npx @music2/web (FMT-23)", () => {
+  for (const execve of [true, false]) {
+    for (const env of [{}, { M2_LAUNCHER: "yarn" }]) {
+      const dir = project({ cli: { m2: STAND_IN } });
+      const r = launch(dir, ["exit", "0"], { execve, env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(fs.readFileSync(path.join(dir, "out/launcher"), "utf8"), "npm", `${execve ? "execve" : "child"}, ${JSON.stringify(env)}`);
+    }
+  }
+});
+
 test("a signal sent to the launcher reaches m2, and the launcher ends by it", async () => {
   for (const execve of [true, false]) {
     for (const sig of ["SIGTERM", "SIGINT"]) {
@@ -226,4 +240,60 @@ test("a signal sent to the launcher reaches m2, and the launcher ends by it", as
       assert.equal(fs.readFileSync(path.join(dir, "out/got"), "utf8"), `${sig.slice(3)}\n`, "m2 got the signal");
     }
   }
+});
+
+/** @music2/web laid out in a scratch folder as `ci/npm.mjs pack` lays it out, from the source tree:
+ * each file of `files` that core/web holds (not the engine, the licences: a release's), and docs/
+ * made. Its folder. */
+function packageOf() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "m2-npm-docs-"));
+  for (const f of web.files) {
+    if (f === "docs/") docs(path.join(dir, "docs"), web.version);
+    else if (fs.existsSync(path.join(WEB, f))) fs.cpSync(path.join(WEB, f), path.join(dir, f), { recursive: true, filter: (src) => !/[/\\](node_modules|dist)$/.test(src) });
+  }
+  return dir;
+}
+
+test("@music2/web's files name its README, its docs and the example game (WEB-37)", () => {
+  for (const f of ["README.md", "docs/", "examples/three-game/"]) assert.ok(web.files.includes(f), `files names ${f}`);
+  assert.ok(!fs.existsSync(path.join(WEB, "docs")), "core/web has no docs/: ci/npm.mjs pack makes it from docs/guide/");
+});
+
+test("the docs it carries: each page a game needs, as the site's Markdown, and llms.txt; every link good", () => {
+  const dir = packageOf();
+  assert.deepEqual(shipped(dir), []);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "docs")).sort(), [...DOCS.map((t) => `${t}.md`), "llms.txt"].sort());
+  const llms = fs.readFileSync(path.join(dir, "docs/llms.txt"), "utf8");
+  assert.match(llms, new RegExp(`^# music2\n\n> The docs of @music2/web ${web.version.replace(/\./g, "\\.")}: `));
+  for (const t of DOCS) assert.match(llms, new RegExp(`\\]\\(${t}\\.md\\)`), `llms.txt links ${t}.md`);
+  // A link to a page it doesn't carry is the site's.
+  const page = fs.readFileSync(path.join(dir, "docs/web-page.md"), "utf8");
+  assert.ok(page.includes("](https://breadbowlai.github.io/music2-daw/songs.html#export-for-a-web-page)"), "web-page.md's link to songs.md");
+});
+
+test("a page missing, a link to no file and an anchor that isn't a heading are each said", () => {
+  const dir = packageOf();
+  fs.rmSync(path.join(dir, "docs/code.md"));
+  fs.appendFileSync(path.join(dir, "docs/games.md"), "\n[gone](gone.md) [here](#not-a-heading)\n");
+  fs.mkdirSync(path.join(dir, "examples/three-game/node_modules"));
+  const said = shipped(dir).join("\n");
+  for (const words of ["there's no docs/code.md", "docs/games.md", "gone.md: there's no gone.md here", "#not-a-heading: games.md has no heading #not-a-heading", "examples/three-game/node_modules is in it"]) {
+    assert.ok(said.includes(words), `${words}:\n${said}`);
+  }
+});
+
+test("every path music2's block names under node_modules/@music2/web/ is in the package (AGENT-16)", () => {
+  const block = fs.readFileSync(path.join(ROOT, "templates/game-agents.md"), "utf8");
+  const paths = blockPaths(block);
+  for (const p of ["docs/games.md", "examples/three-game/", "js/index.d.ts"]) assert.ok(paths.includes(p), `the block names ${p}: ${paths}`);
+  const dir = packageOf();
+  for (const p of paths) {
+    assert.ok(fs.existsSync(path.join(dir, p)), `the package has ${p}`);
+    assert.ok(web.files.some((f) => f === p || (f.endsWith("/") && p.startsWith(f))), `files covers ${p}`);
+  }
+});
+
+test("the example game asks for @music2/web at its own version, so a copy installs the one it was written for", () => {
+  const example = JSON.parse(fs.readFileSync(path.join(WEB, "examples/three-game/package.json"), "utf8"));
+  assert.equal(example.dependencies["@music2/web"], `^${web.version}`, "core/web/examples/three-game/package.json follows core/web/package.json's version");
 });

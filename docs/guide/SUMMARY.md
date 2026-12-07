@@ -18,6 +18,7 @@
 - [Audio, recording and MIDI files](audio.md)
 - [New songs, the songs folder and export](songs.md)
 - [A song in your web page](web-page.md)
+- [Sound and music for a web game](games.md)
 - [Saving and undo](saving.md)
 - [Shortcuts](shortcuts.md)
 - [Finding sounds (⌘F)](finding-sounds.md)

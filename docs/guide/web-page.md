@@ -4,7 +4,8 @@
 - `@music2/web` plays a music2 song in a web page you write: open, play, stop, seek, loop, turn a knob, render a WAV, and let an agent play a track live.
 - It plays the song's **web bundle**, the folder `m2 export <song> --web <folder>` writes ([Export for a web page](songs.md#export-for-a-web-page)). Put that folder on any web host, over https.
 - It sounds like the app: the same engine, the same sounds, the same bits as `m2 render`.
-- It isn't on npm yet. Copy its files from music2's code into your site (below).
+- Install it with `npm install @music2/web`, or copy its files from music2's code into your site (below).
+- For a game, [Sound and music for a web game](games.md) shows it all: music that follows the game, sound effects, 3D, and a whole small game to copy.
 - A browser starts sound only after a click, a key press or the end of a tap. Call `play()` from one: `click`, `keydown` or `touchend`, never `touchstart`.
 - It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
 - A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)), and with music2's plugin it imports a song's folder and gets the song's bundle ([With Vite](#with-vite-import-the-song)).
@@ -24,7 +25,11 @@ This page is for people who make web pages. The words a page uses:
 
 ## Get @music2/web
 
-It is plain JavaScript files and music2's engine, built from music2's code. In a checkout of music2:
+```bash
+npm install @music2/web
+```
+
+It brings `m2` too, for this computer: `npx @music2/web`. Without npm, it is plain JavaScript files and music2's engine, built from music2's code. In a checkout of music2:
 
 ```bash
 cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
@@ -39,8 +44,8 @@ Keep the files together: `index.mjs` loads the others from beside itself. They m
 
 A bundler gathers a game's files into a few. It finds the engine's Worker and `engine.wasm` by themselves, and the engine's part that sends sound to the speakers comes inside the script, so Vite needs no setting for music2.
 
-1. Put the package in your game's `node_modules/@music2/web/`: `core/web/package.json`, and the files its `files` list names, with `m2_web.wasm` as `js/engine.wasm`. (Once it is on npm: `npm install @music2/web`.)
-2. Export the song into your game's `public/` folder: `m2 export audio/music --web public/music`. Vite copies that folder as it is.
+1. `npm install @music2/web`. (Or put the package in your game's `node_modules/@music2/web/` by hand: `core/web/package.json`, and the files its `files` list names, with `m2_web.wasm` as `js/engine.wasm`.)
+2. Export the song into your game's `public/` folder: `npx @music2/web export audio/music --web public/music`. Vite copies that folder as it is. (Or let the plugin do it: [below](#with-vite-import-the-song).)
 3. In your game's code:
 
 ```js
@@ -81,7 +86,7 @@ With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it know
 | `vite build` | puts each song's files in `assets/<name>-<hash>/` beside the game's. `<hash>` changes whenever the song does, so a web host may keep the files for ever |
 
 - Keep each song in a folder of its own, outside `src/` (here `audio/music`), so the game's TypeScript doesn't check the song's code.
-- The plugin runs the `m2` that npm installs with `@music2/web`. Until it is on npm, name yours: `music2({ m2: "/Applications/music2.app/Contents/MacOS/m2" })` on a Mac, `music2({ m2: "/usr/bin/m2" })` with music2's Linux package.
+- The plugin runs the `m2` that npm installs with `@music2/web`. Without npm, name yours: `music2({ m2: "/Applications/music2.app/Contents/MacOS/m2" })` on a Mac, `music2({ m2: "/usr/bin/m2" })` with music2's Linux package.
 
 ## Put the song on the web
 
@@ -156,7 +161,7 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 
 ## A game's sound
 
-`gameAudio` is one object for a whole game: its music, and its sound effects. The sound effects are a **sound bank**: a music2 song in which each track is one sound effect, named by its key (`jump`), and each clip on that track is one **take** (one way it sounds). As the game loads, each take is made into sound once (**baked**), so `play()` sounds at once.
+`gameAudio` is one object for a whole game: its music, and its sound effects. [Sound and music for a web game](games.md) shows each call in a game, with a whole small game to copy. The sound effects are a **sound bank**: a music2 song in which each track is one sound effect, named by its key (`jump`), and each clip on that track is one **take** (one way it sounds). As the game loads, each take is made into sound once (**baked**), so `play()` sounds at once.
 
 | Call | What it does |
 |---|---|
@@ -282,4 +287,4 @@ Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `st
 - Change a setting or the song's code: export the song again from the app.
 - Play a song with a CLAP plugin ([Export for a web page](songs.md#export-for-a-web-page)), or a stranger's pack on a page without the two headers for shared memory.
 - `render()` while the song plays holds the engine, so the sound stops for that long.
-- Chrome is the browser it is tested in; Firefox and Safari aren't tried yet, nor a real iPhone's calls, lock screen and silent switch.
+- It is tested in Chrome, Firefox and WebKit (Safari's engine). A real iPhone's calls, lock screen and silent switch are checked by hand.

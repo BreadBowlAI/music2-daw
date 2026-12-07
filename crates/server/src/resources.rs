@@ -128,22 +128,36 @@ fn bundled(exe: &Path, name: &str) -> Option<PathBuf> {
 /// The `m2` a new song's `AGENTS.md` names (FMT-23).
 #[derive(Clone, Debug, PartialEq)]
 pub enum M2 {
+    /// `npx @music2/web`: this `m2`, started by `@music2/web`'s launcher (WEB-31), which a game's
+    /// `node_modules` holds where a reinstall or pnpm's store may move it.
+    Npx,
     /// This one, built: its real path.
     At(PathBuf),
     /// From source, not built yet: where `cargo build --locked --release -p m2` in `tree` puts it.
     Unbuilt { at: PathBuf, tree: PathBuf },
 }
 
-/// The `m2` to name in a new song's `AGENTS.md` (FMT-23), in order: the running program when it
-/// is `m2` (`m2 new`); `m2` beside it (`music2.app/Contents/MacOS/m2` and `/usr/bin/m2`, which the
+/// The `m2` to name in a new song's `AGENTS.md` (FMT-23), in order: `npx @music2/web` when the running
+/// program is `m2` started by `@music2/web`'s launcher, which sets `M2_LAUNCHER=npm` (WEB-31); the
+/// running program when it is `m2` (`m2 new`); `m2` beside it (`music2.app/Contents/MacOS/m2` and `/usr/bin/m2`, which the
 /// app and the `.deb` carry, or `target/release/m2` beside `target/release/music2-desktop`), but
 /// not inside a mounted AppImage (`$APPDIR`), which goes away when the app quits; the source tree's
 /// `target/release/m2`, then `target/debug/m2`; that release one not built yet. None when there is
 /// no source tree either (an app that carries no m2).
 pub fn m2_program() -> Option<M2> {
     let exe = std::env::current_exe().ok();
+    if npx(exe.as_deref(), std::env::var_os("M2_LAUNCHER").as_deref()) {
+        return Some(M2::Npx);
+    }
     let real = exe.as_deref().and_then(|e| e.canonicalize().ok());
     find_m2(&[exe.as_deref(), real.as_deref()], std::env::var_os("APPDIR").as_deref().map(Path::new), &source_tree())
+}
+
+/// Whether the running program `exe` is `m2` started by `@music2/web`'s launcher: `launcher`, the
+/// value of `M2_LAUNCHER`, is `npm` (WEB-31). Not the app, should the word reach its environment.
+fn npx(exe: Option<&Path>, launcher: Option<&std::ffi::OsStr>) -> bool {
+    let name = format!("m2{}", std::env::consts::EXE_SUFFIX);
+    launcher.is_some_and(|l| l == "npm") && exe.and_then(Path::file_name).is_some_and(|n| *n == *name)
 }
 
 /// [`m2_program`], for the running program `exes` (as named, and its real path), the mounted
@@ -258,6 +272,18 @@ mod tests {
     }
 
     // FMT-23: m2 itself names itself (`m2 new`, `m2 docs agents`), wherever it is.
+    // FMT-23, WEB-31: `npx @music2/web` only for an m2 the launcher started, by its word, `npm`.
+    #[test]
+    fn npx_m2_only_for_m2_started_by_the_launcher() {
+        let m2 = PathBuf::from("/game/node_modules/@music2/cli-linux-x64-gnu/bin").join(m2_name());
+        let npm = Some(std::ffi::OsStr::new("npm"));
+        assert!(npx(Some(&m2), npm));
+        assert!(!npx(Some(&m2), None));
+        assert!(!npx(Some(&m2), Some(std::ffi::OsStr::new("yarn"))));
+        assert!(!npx(Some(Path::new("/usr/bin/music2")), npm), "the app names its own m2");
+        assert!(!npx(None, npm));
+    }
+
     #[test]
     fn m2_names_itself() {
         let t = Temp::new("m2-self");

@@ -49,6 +49,9 @@
     "client.d.ts",
     "bin/m2.mjs",
     "bin/launch.mjs",
+    "README.md",
+    "docs/",
+    "examples/three-game/",
     "LICENSE-MIT",
     "LICENSE-APACHE",
     "THIRD-PARTY-NOTICES.txt"

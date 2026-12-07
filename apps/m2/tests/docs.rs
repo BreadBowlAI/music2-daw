@@ -26,7 +26,26 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
+        writable(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Make everything under `path` writable again, links not followed: `m2 new` installs music2's
+/// own packs read-only in the scratch HOME (PACK-6).
+fn writable(path: &Path) {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return };
+    if m.file_type().is_symlink() {
+        return;
+    }
+    let mut p = m.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    p.set_readonly(false);
+    let _ = std::fs::set_permissions(path, p);
+    if m.is_dir() {
+        for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            writable(&e.path());
+        }
     }
 }
 
@@ -146,6 +165,34 @@ fn m2_new_gives_the_song_agents_md_and_claude_md() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(std::fs::read_to_string(song.join("AGENTS.md")).unwrap(), agents_md());
     assert_eq!(std::fs::read_to_string(song.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
+}
+
+// FMT-23: an `m2` started by @music2/web's launcher (`npx @music2/web`), which says so in its environment
+// (WEB-31), names `npx @music2/web` in a new song's AGENTS.md, not its path inside node_modules, which a
+// reinstall moves. Only the m2 line differs; another launcher's word is no launcher's.
+#[test]
+fn m2_new_from_the_launcher_names_npx_m2() {
+    let home = Home::new("npx");
+    let made = |launcher: &str, name: &str| {
+        let song = home.0.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_m2"))
+            .env("HOME", &home.0)
+            .env("M2_AUDIO", "none")
+            .env("M2_MIDI", "none")
+            .env("M2_REGISTRY", "none")
+            .env("M2_LAUNCHER", launcher)
+            .args(["new", song.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(song.join("AGENTS.md")).unwrap()
+    };
+    let npx = made("npm", "from-npm");
+    let line = "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it";
+    assert_eq!(npx.lines().filter(|l| l.starts_with("m2 for this song: ")).collect::<Vec<_>>(), [line]);
+    let other = |t: &str| t.lines().filter(|l| !l.starts_with("m2 for this song: ")).map(String::from).collect::<Vec<_>>();
+    assert_eq!(other(&npx), other(&agents_md()));
+    assert_eq!(made("yarn", "from-yarn"), agents_md());
 }
 
 // AGENT-12: an unknown page is said, exit 1; a command m2 doesn't know is refused, exit 2. Neither

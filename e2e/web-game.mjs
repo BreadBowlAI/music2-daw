@@ -1,0 +1,291 @@
+// The example game, and the games guide's examples (the games note, section 7, track `game-docs`;
+// WEB-38, WEB-39). In a scratch folder the suite installs core/web/examples/three-game as a
+// developer would: @music2/web in its node_modules (core/web's files, the engine module as
+// js/engine.wasm), a stand-in for this computer's platform package whose bin/m2 is the m2 this
+// checkout built, and three (e2e/node_modules) and Vite (web/node_modules) beside them. Then:
+//   - the guide (docs/guide/games.md): each block of a game's TypeScript type-checks against
+//     @music2/web's types (tsc from web/node_modules, strict, with @music2/web/client; three taken
+//     as it is, its types being a package of their own); each block of a song is the example's
+//     file it names, byte for byte; and the example's own src/main.ts type-checks too;
+//   - `vite build` of the game, with its own vite.config.ts (the plugin, and m2 found as the
+//     launcher finds it), served as it is, without COOP and COEP;
+//   - in Chrome (software WebGL), a click on Play: the music plays (its time states move on, and
+//     what it plays isn't silent); with the enemy held near the player, the game sets danger and
+//     the drums' layer makes the music louder; the move to the fight part lands, and back to
+//     explore when the enemy is far; Space plays the jump, a coin picked up the coin, the last coin
+//     the stinger win and the explosion, through a 3D panner;
+//   - no error on the page or in its Workers.
+//
+//   node e2e/web-game.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import puppeteer from "puppeteer-core";
+import { real } from "./chrome.mjs";
+import { viteOf } from "./vitelib.mjs";
+import { REPO, check, counts } from "./weblib.mjs";
+
+const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
+if (!fs.existsSync(ENGINE ?? "")) {
+  check(false, `the engine module is at ${ENGINE}: build it with cargo build --locked --release --target wasm32-unknown-unknown -p m2-web`);
+  process.exit(1);
+}
+const vite = await viteOf();
+const THREE = path.join(REPO, "e2e/node_modules/three");
+if (!vite || !fs.existsSync(THREE)) {
+  check(false, "Vite is in web/node_modules and three in e2e/node_modules: run (cd web && npm ci) and (cd e2e && npm ci)");
+  process.exit(1);
+}
+const TSC = path.join(REPO, "web/node_modules/typescript/bin/tsc");
+const EXAMPLE = path.join(REPO, "core/web/examples/three-game");
+const GUIDE = path.join(REPO, "docs/guide/games.md");
+const HERE = path.join(ROOT, "web-game");
+const game = path.join(HERE, "three-game");
+const { packageFor, here } = await import(pathToFileURL(path.join(REPO, "core/web/bin/launch.mjs")).href);
+
+// The game, installed as a developer would have it.
+fs.rmSync(HERE, { recursive: true, force: true });
+fs.cpSync(EXAMPLE, game, { recursive: true, filter: (src) => !/[/\\](node_modules|dist|\.music2)$/.test(src) });
+const pkg = JSON.parse(fs.readFileSync(path.join(REPO, "core/web/package.json"), "utf8"));
+const modules = path.join(game, "node_modules");
+const installed = path.join(modules, "@music2/web");
+fs.mkdirSync(installed, { recursive: true });
+fs.copyFileSync(path.join(REPO, "core/web/package.json"), path.join(installed, "package.json"));
+for (const file of pkg.files) {
+  // What only ci/npm.mjs pack puts in (the docs, the licences) and the example itself: no build reads them.
+  if (/^(LICENSE|THIRD-PARTY|docs\/|examples\/|README)/.test(file)) continue;
+  fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
+  fs.copyFileSync(file === "js/engine.wasm" ? ENGINE : path.join(REPO, "core/web", file), path.join(installed, file));
+}
+// This computer's platform package (WEB-30), its m2 the one this checkout built: the plugin finds
+// it as the launcher does, so the game's vite.config.ts runs as written.
+const platform = packageFor(here());
+const cli = path.join(modules, platform.pkg);
+fs.mkdirSync(path.join(cli, "bin"), { recursive: true });
+fs.writeFileSync(path.join(cli, "package.json"), JSON.stringify({ name: platform.pkg, version: pkg.version }));
+fs.symlinkSync(path.resolve(CLI), path.join(cli, "bin/m2"));
+fs.symlinkSync(THREE, path.join(modules, "three"));
+fs.symlinkSync(path.join(REPO, "web/node_modules/vite"), path.join(modules, "vite"));
+
+/** What tsc says of `files` in the game, with `types` and three taken as it is: { status, out }. */
+function tsc(files, more = {}) {
+  fs.writeFileSync(path.join(game, "three.d.ts"), 'declare module "three";\n');
+  const config = {
+    compilerOptions: { target: "es2022", module: "esnext", moduleResolution: "bundler", lib: ["es2022", "dom"], strict: true, noEmit: true, skipLibCheck: true, types: ["@music2/web/client"], ...more },
+    files: ["three.d.ts", ...files],
+  };
+  fs.writeFileSync(path.join(game, "tsconfig.check.json"), JSON.stringify(config));
+  const r = spawnSync(process.execPath, [TSC, "-p", path.join(game, "tsconfig.check.json")], { encoding: "utf8", timeout: 120_000 });
+  return { status: r.status, out: `${r.stdout}${r.stderr}`.trim() };
+}
+
+/** The guide's code blocks: { lang, text, file (a comment above names the example's), line }. */
+function blocks(text) {
+  const out = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^```(\w*)\s*$/.exec(lines[i]);
+    if (!open) continue;
+    const end = lines.findIndex((l, j) => j > i && /^```\s*$/.test(l));
+    const named = /^<!-- three-game: (\S+) -->$/.exec(lines[i - 1] ?? "");
+    out.push({ lang: open[1], text: `${lines.slice(i + 1, end).join("\n")}\n`, file: named?.[1] ?? null, line: i + 1 });
+    i = end;
+  }
+  return out;
+}
+
+const errors = [];
+let browser = null;
+try {
+  // The guide's examples (WEB-39).
+  const all = blocks(fs.readFileSync(GUIDE, "utf8"));
+  const named = all.filter((b) => b.file);
+  const differ = named.filter((b) => !fs.existsSync(path.join(EXAMPLE, b.file)) || fs.readFileSync(path.join(EXAMPLE, b.file), "utf8") !== b.text);
+  check(named.length >= 5 && differ.length === 0, `the guide's ${named.length} blocks of the example's files are those files, byte for byte${differ.length ? `: not ${differ.map((b) => `${b.file} (line ${b.line})`).join(", ")}` : ""}`);
+  const song = all.filter((b) => !b.file && (b.lang === "json" || (b.lang === "ts" && /from "@m2\/core"/.test(b.text))));
+  check(song.length === 0, `every block of a song's code or JSON names the example's file it is${song.length ? `: not those on lines ${song.map((b) => b.line).join(", ")}` : ""}`);
+  const own = all.filter((b) => !b.file && b.lang === "ts");
+  fs.mkdirSync(path.join(game, "guide"));
+  const files = own.map((b) => {
+    const f = `guide/line-${b.line}.ts`;
+    fs.writeFileSync(path.join(game, f), b.text.includes("from \"vite\"") ? b.text : `${b.text}export {};\n`);
+    return f;
+  });
+  const typed = tsc(files, { paths: { vite: [path.join(REPO, "web/node_modules/vite/dist/node/index.d.ts")] } });
+  check(own.length >= 8 && typed.status === 0, `the guide's ${own.length} blocks of a game's TypeScript type-check against @music2/web's types${typed.out ? `:\n${typed.out}` : ""}`);
+  const main = tsc(["src/main.ts"]);
+  check(main.status === 0, `the example's src/main.ts type-checks${main.out ? `:\n${main.out}` : ""}`);
+  fs.rmSync(path.join(game, "guide"), { recursive: true });
+  for (const f of ["three.d.ts", "tsconfig.check.json"]) fs.rmSync(path.join(game, f));
+
+  // vite build, with the game's own config (WEB-38).
+  const dist = path.join(HERE, "dist");
+  const built = await vite.build({ root: game, configFile: path.join(game, "vite.config.ts"), logLevel: "error", build: { outDir: dist, emptyOutDir: true } }).then(
+    () => "",
+    (e) => String(e?.message ?? e),
+  );
+  const assets = built ? [] : fs.readdirSync(path.join(dist, "assets"));
+  const songs = assets.filter((f) => /^(music|sounds)-[0-9a-f]{8}$/.test(f)).sort();
+  check(!built && songs.length === 2, `vite build of the game, with its vite.config.ts: each song's bundle in assets/ (${built || songs.join(", ")})`);
+  if (built) throw new Error("the game didn't build");
+
+  // The built game, in Chrome, without COOP and COEP.
+  const host = await serve(dist);
+  browser = await puppeteer.launch({ executablePath: real, args: ["--no-sandbox", "--autoplay-policy=user-gesture-required", "--enable-unsafe-swiftshader"] });
+  const p = await browser.newPage();
+  p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  p.on("pageerror", (e) => errors.push(String(e)));
+  p.on("workercreated", (w) => w.on("console", (m) => m.type() === "error" && errors.push(`Worker: ${m.text()}`)));
+  await p.setViewport({ width: 800, height: 600 });
+  await p.goto(`${host.url}/`);
+  const ready = await p.waitForFunction(() => globalThis.game?.audio, { timeout: 60_000 }).then(
+    () => "",
+    (e) => `the game didn't load in 60 s (${e.message}): ${errors.join(" | ")}`,
+  );
+  check(!ready, `the built game loads: its songs open and its sound effects are baked (${ready || "Play shows"})`);
+  if (ready) throw new Error(ready);
+  const first = await p.evaluate(() => {
+    const g = globalThis.game;
+    g.states = [];
+    g.parts = [];
+    g.audio.music.on("state", (s) => g.states.push(s));
+    g.audio.music.on("part", (name) => g.parts.push(name));
+    return { sounds: g.audio.sounds, parts: g.audio.music.parts.map((x) => x.name), isolated: globalThis.crossOriginIsolated };
+  });
+  check(
+    JSON.stringify(first.sounds) === JSON.stringify(["coin", "explosion", "hit", "jump"]) && JSON.stringify(first.parts) === JSON.stringify(["explore", "fight"]) && !first.isolated,
+    `the game has its sound bank's four sounds and the music's two parts, on a page that isn't cross-origin isolated (${first.sounds}; ${first.parts})`,
+  );
+
+  // Play, from a click (the browser's own rule: sound only from a gesture). The enemy is held 20
+  // away from the player (each frame), so danger stays 0 until the suite brings it near.
+  await p.evaluate(() => {
+    const g = globalThis.game;
+    g.hold = (away) => {
+      const tick = () => {
+        if (g.held !== tick) return;
+        g.enemy.position.set(g.player.position.x + away, 0.6, g.player.position.z);
+        requestAnimationFrame(tick);
+      };
+      g.held = tick;
+      requestAnimationFrame(tick);
+    };
+    g.hold(20);
+  });
+  await p.click("#start");
+  const music = await p.evaluate(async () => {
+    const g = globalThis.game;
+    const until = async (f, ms) => {
+      const t0 = performance.now();
+      while (!f() && performance.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    await until(() => g.states.filter((s) => s.why === "time").length >= 5, 20_000);
+    const times = g.states.filter((s) => s.why === "time").map((s) => s.beat);
+    const tap = g.audio.music[Symbol.for("@music2/web tap")];
+    const [left] = await Promise.race([tap.captureOut(tap.context.sampleRate), new Promise((r) => setTimeout(() => r([null]), 20_000))]);
+    const rms = left ? Math.sqrt(left.reduce((a, x) => a + x * x, 0) / left.length) : 0;
+    return { times, rms, part: g.states.at(-1)?.part, loop: g.states.at(-1)?.loop };
+  });
+  const moved = music.times.length >= 5 && music.times.every((b, i) => i === 0 || b > music.times[i - 1]);
+  check(moved && music.rms > 0.005 && music.part === "explore", `from a click on Play the music plays, in its explore part (time states to beat ${music.times.at(-1)?.toFixed(2)}, ${music.times.length} of them; RMS ${music.rms.toFixed(4)} over a second)`);
+
+  // Danger: the enemy held 3 away from the player, so the game sets danger to 0.75 and moves the
+  // music to fight; then held 20 away again, so it sets 0 and moves back to explore.
+  const near = await p.evaluate(async () => {
+    const g = globalThis.game;
+    const until = async (f, ms) => {
+      const t0 = performance.now();
+      while (!f() && performance.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    const hold = g.hold;
+    const tap = g.audio.music[Symbol.for("@music2/web tap")];
+    const loudness = async () => {
+      const [left] = await Promise.race([tap.captureOut(4 * tap.context.sampleRate), new Promise((r) => setTimeout(() => r([null]), 20_000))]);
+      return left ? Math.sqrt(left.reduce((a, x) => a + x * x, 0) / left.length) : 0;
+    };
+    const danger = () => g.audio.music.controls.find((c) => c.id === "danger")?.value;
+    const quiet = await loudness();
+    hold(3);
+    await until(() => Math.abs(danger() - 0.75) < 0.03, 5000);
+    const set = danger();
+    const fight = await until(() => g.states.some((s) => s.why === "moved" && s.part === "fight"), 10_000);
+    const loud = await loudness();
+    const landed = g.states.find((s) => s.why === "moved" && s.part === "fight");
+    hold(20);
+    const back = await until(() => g.states.some((s) => s.why === "moved" && s.part === "explore"), 10_000);
+    const calm = danger();
+    return { quiet, loud, set, fight: fight && { beat: landed.beat, loop: landed.loop }, back, calm, told: g.parts };
+  });
+  check(Math.abs(near.set - 0.75) < 0.03 && near.loud > 1.5 * near.quiet, `the enemy near: the game sets danger (${near.set?.toFixed(2)}), and the drums' layer makes the music louder (RMS ${near.quiet.toFixed(4)} to ${near.loud.toFixed(4)} over 4 s)`);
+  check(near.fight?.beat === 16 && near.fight.loop?.start === 16 && near.fight.loop?.end === 32, `the move to the fight part lands, on its marker, looping it (${JSON.stringify(near.fight)})`);
+  check(near.back && near.calm === 0 && near.told.includes("fight") && near.told.at(-1) === "explore", `the enemy far: danger 0, and the music moves back to explore (${near.calm}; parts told ${near.told.join(", ")})`);
+
+  // Sound effects: Space jumps; a coin picked up; the last coin wins.
+  await p.keyboard.press("Space");
+  const sfx = await p.evaluate(async () => {
+    const g = globalThis.game;
+    const until = async (f, ms) => {
+      const t0 = performance.now();
+      while (!f() && performance.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    const tap = g.audio[Symbol.for("@music2/web tap")];
+    const jump = tap.playing("jump").length;
+    g.held = null;
+    g.enemy.position.set(g.player.position.x + 30, 0.6, g.player.position.z);
+    const takes = [];
+    for (const coin of g.coins) {
+      g.player.position.set(coin.position.x, 0.5, coin.position.z);
+      await until(() => !coin.visible, 5000);
+      const copies = tap.playing("coin");
+      takes.push(copies.at(-1)?.take);
+    }
+    const won = await until(() => tap.playing("explosion").length > 0, 5000);
+    const boom = tap.playing("explosion")[0];
+    const music = g.audio.music[Symbol.for("@music2/web tap")];
+    await until(() => music.takes.some(([track]) => track === "win"), 5000);
+    return { jump, takes, won, panned: Boolean(boom?.panner), win: music.takes.filter(([track]) => track === "win").length };
+  });
+  check(sfx.jump === 1, `Space plays the jump (${sfx.jump} playing)`);
+  const alternate = sfx.takes.length === 5 && sfx.takes.every((t, i) => t !== undefined && (i === 0 || t !== sfx.takes[i - 1]));
+  check(alternate, `each coin picked up plays the coin, its two takes in turn, never one twice running (${sfx.takes.map((t) => (typeof t === "object" ? t?.clip : t)).join(", ")})`);
+  check(sfx.won && sfx.panned && sfx.win === 1, `the last coin plays the stinger win over the music, and the explosion through a 3D panner (${sfx.win} stinger, panner ${sfx.panned})`);
+
+  await host.stop();
+  check(errors.length === 0, `no error on the page or in its Workers${errors.length ? `: ${errors.join(" | ")}` : ""}`);
+} catch (e) {
+  check(false, `the game plays: ${e?.stack ?? e}`);
+} finally {
+  await browser?.close();
+}
+
+/** The built game at `dist`, served as it is at /, without COOP and COEP. */
+async function serve(dist) {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
+  const host = http.createServer((req, res) => {
+    const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (url.split("/").includes("..")) return res.writeHead(404).end();
+    let file = path.join(dist, url);
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+    if (!fs.existsSync(file)) return res.writeHead(404).end();
+    const body = fs.readFileSync(file);
+    res.writeHead(200, { "Content-Type": types[path.extname(file)] ?? "application/octet-stream", "Content-Length": body.length }).end(body);
+  });
+  await new Promise((r) => host.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${host.address().port}`,
+    stop: () =>
+      new Promise((r) => {
+        host.close(r);
+        host.closeAllConnections();
+      }),
+  };
+}
+
+const { pass, fail } = counts();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
