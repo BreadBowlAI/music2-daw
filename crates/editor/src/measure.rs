@@ -489,7 +489,7 @@ pub fn copy(
         };
         modules.insert(0, root);
     }
-    let ir = Ir { ir: m2_ir::IR_VERSION, modules, root: Root { module: ROOT.into(), export: "out".into() } };
+    let ir = Ir { ir: m2_ir::IR_VERSION, modules, root: Root { module: ROOT.into(), export: "out".into() }, values: vec![] };
 
     // A hit's note, from sample 0; a response's click is put in as it is played.
     let rate = rev.project.sample_rate();

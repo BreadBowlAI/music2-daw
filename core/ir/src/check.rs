@@ -461,7 +461,43 @@ impl<'a> Checker<'a> {
         }
         ck.state_paths(ir);
         ck.buses(ir);
+        ck.game_values(ir);
         ck
+    }
+
+    /// The game values (GAME-3): each declared once, by a name that is a key (ID-1), and each
+    /// constant that names one holds its declaration's value, in its unit.
+    fn game_values(&mut self, ir: &'a Ir) {
+        let mut declared: HashMap<&str, &crate::GameValue> = HashMap::new();
+        for v in &ir.values {
+            if let Some(e) = key::invalid("the game value's name", &v.name) {
+                self.diags.push(Diagnostic::error("key.invalid", e));
+            }
+            if declared.insert(&v.name, v).is_some() {
+                self.diags.push(Diagnostic::error("code.check", format!("the game value `{}` is declared twice", v.name)));
+            }
+        }
+        let said = |value: f64, unit: Option<Unit>| unit.map_or(value.to_string(), |u| format!("{value} {}", u.name()));
+        for m in &ir.modules {
+            let mut found = vec![];
+            walk(&m.nodes, &mut |n| {
+                let Some(name) = n.origin.as_ref().and_then(|o| o.value.as_deref()) else { return };
+                let words = match (&n.op, declared.get(name)) {
+                    (Op::Const { .. }, None) => format!("the constant names the game value `{name}`, which the IR's values don't declare"),
+                    (Op::Const { value, unit }, Some(v)) if v.default.to_bits() != value.to_bits() || v.unit != *unit => {
+                        format!(
+                            "the game value `{name}` is {} in the IR's values, and {} here",
+                            said(v.default, v.unit),
+                            said(*value, *unit)
+                        )
+                    }
+                    (Op::Const { .. }, Some(_)) => return,
+                    _ => format!("only a constant can be a game value, and this names `{name}`"),
+                };
+                found.push(diag(m, Some(n), words));
+            });
+            self.diags.extend(found);
+        }
     }
 
     /// Frames, the frames nodes and declared controls name, and sidechain records point where
@@ -1881,6 +1917,55 @@ mod tests {
     }
 
     // ID-11: imports, flat node names and lane addresses use the module key, never the label.
+    // GAME-3: each game value is declared once, by a name that is a key, and each constant that
+    // names one is its declaration's value and unit; an IR without them keeps its bytes.
+    #[test]
+    fn game_values_are_declared_once_and_their_constants_agree() {
+        let with = |values: serde_json::Value, c: serde_json::Value| {
+            ir(json!({"ir": crate::IR_VERSION, "root": {"module": "song", "export": "out"}, "values": values,
+                "modules": [{"key": "song", "nodes": [
+                    {"id": "o", "op": "kernel", "kernel": "t:saw"},
+                    {"id": "v", "op": "kernel", "kernel": "t:vca", "inputs": {"in": "o", "g": "c"}},
+                    c,
+                ], "exports": {"out": "v"}}]}))
+        };
+        let danger = json!([{"name": "danger", "default": 0.5, "range": [0, 1]}]);
+        let c = |value: f64, unit: Option<&str>, name: &str| json!({"id": "c", "op": "const", "value": value, "unit": unit, "origin": {"site": 3, "arg": ["1"], "value": name}});
+        let f = check(&with(danger.clone(), c(0.5, None, "danger")), &kernels()).unwrap_or_else(|e| panic!("{e:?}"));
+        let n = f.nodes.iter().find(|n| n.name == "song/c").unwrap();
+        assert_eq!(n.origin.as_ref().and_then(|o| o.value.as_deref()), Some("danger"));
+
+        for (values, constant, code, words) in [
+            (danger.clone(), c(0.5, None, "speed"), "code.check", "names the game value `speed`, which the IR's values don't declare"),
+            (danger.clone(), c(0.25, None, "danger"), "code.check", "the game value `danger` is 0.5 in the IR's values, and 0.25 here"),
+            (
+                danger.clone(),
+                c(0.5, Some("hz"), "danger"),
+                "code.check",
+                "the game value `danger` is 0.5 in the IR's values, and 0.5 hz here",
+            ),
+            (
+                json!([{"name": "danger", "default": 0.5}, {"name": "danger", "default": 0.5}]),
+                c(0.5, None, "danger"),
+                "code.check",
+                "the game value `danger` is declared twice",
+            ),
+            (
+                json!([{"name": "Danger", "default": 0.5}]),
+                c(0.5, None, "Danger"),
+                "key.invalid",
+                "the game value's name \"Danger\" is not a valid key",
+            ),
+        ] {
+            let e = check(&with(values, constant), &kernels()).unwrap_err();
+            assert!(e.iter().any(|d| d.code == code && d.message.contains(words)), "{words}: {e:?}");
+        }
+
+        // None: no `values` in its JSON, so its hash is what it was.
+        let plain = song(json!([{"id": "o", "op": "kernel", "kernel": "t:saw"}]), "o");
+        assert!(plain.values.is_empty() && !serde_json::to_string(&plain).unwrap().contains("values"));
+    }
+
     #[test]
     fn imports_cross_modules_and_cycles_across_tracks_are_caught() {
         let ok = ir(json!({"ir": crate::IR_VERSION, "root": {"module": "song", "export": "out"}, "modules": [

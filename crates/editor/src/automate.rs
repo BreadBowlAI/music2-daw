@@ -111,6 +111,9 @@ pub(crate) fn place<'a>(
     params: &mut dyn FnMut(&str, (u32, u32)) -> Params,
 ) -> Result<Place<'a>, EditError> {
     let rev = s.accepted();
+    if let Some(g) = &c.game {
+        return Err(EditError::Rejected(crate::cable::game_words(&g.name, "lane")));
+    }
     if c.unit.is_none() {
         return Err(EditError::Rejected(
             "this value has no unit, so a lane couldn't say what it holds; give it one first (`hz(500)`, `db(-6)`)".into(),

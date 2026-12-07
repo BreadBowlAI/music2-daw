@@ -784,7 +784,9 @@ fn run(args: Vec<String>) -> Result<()> {
                 let uses = if c.uses > 1 { format!("  ({} uses)", c.uses) } else { String::new() };
                 // A control the call leaves out plays its declared default; setting it writes it in.
                 let written = if c.written { format!("`{}`", c.literal) } else { "inherited (the default)".to_string() };
-                println!("{:34} {:>10} {:10} {}:{} {written}{uses}", c.id, c.value, unit, c.file, c.line);
+                // A game value is named by its name, which a game sets it by (GAME-5).
+                let game = if c.game.is_some() { "  (a game value)" } else { "" };
+                println!("{:34} {:>10} {:10} {}:{} {written}{uses}{game}", c.id, c.value, unit, c.file, c.line);
             }
         }
         Some("set") => {
@@ -812,10 +814,15 @@ fn run(args: Vec<String>) -> Result<()> {
             let Some(knob) = knob else { bail!("no control or setting `{id}` in that revision: `m2 graph {} --json` lists them", arg(1)?) };
             let read = |w: String| m2_editor::kind::word(knob.kind, &knob.options, &w);
             let (value, expect) = (read(arg(3)?), flag(&args, "--expect").map(read));
+            // A game value's default is written at every call (GAME-5): each file is said.
+            let files = match s.controls().into_iter().find(|c| c.id == id && c.game.is_some()) {
+                Some(g) => std::iter::once(&g).chain(&g.also).map(|x| x.file.clone()).collect::<Vec<_>>().join(", "),
+                None => String::new(),
+            };
             let c = s.write(at, &id, &value, expect.as_ref()).map_err(|e| anyhow!("{e}"))?;
             println!(
                 "{}: `{}` → `{}` (revision {}, verified in {:.0} ms)",
-                c.file,
+                if files.is_empty() { &c.file } else { &files },
                 c.before,
                 c.after,
                 c.revision,
