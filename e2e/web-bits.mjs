@@ -1,7 +1,8 @@
 // The same bits (the web player note, section 5, track `web-bits`; RENDER-33, RENDER-19, WEB-7,
 // WEB-10, WEB-11). On a static server of its own, a page opens each of the 13 songs of
 // e2e/renders.sha256 from its web bundle (core/web/bundles.sh: `m2 export --web`) through
-// @music2/web's `open`, in headless Chrome, and:
+// @music2/web's `open`, in headless Chrome (or Firefox or WebKit: the `firefox` and `webkit` kinds,
+// track `web-browsers`, WEB-20), and:
 //   - play() from beat 0 gives the offline render's f32 bits, bit for bit, for its first 10 s (the
 //     whole song when it is shorter): the frames the engine's Worker writes into the ring, captured
 //     there, before the worklet and the browser's resampling. Live is the render shifted by the
@@ -13,10 +14,10 @@
 // They play four at a time, each in its own Worker, through one AudioContext the page makes. Only
 // the captured frames are judged, never the clock: a busy machine that underruns changes none.
 //
-//   node e2e/web-bits.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+//   node e2e/web-bits.mjs <root> <home> <m2 cli> <engine>     (the web kinds)
 import fs from "node:fs";
 import path from "node:path";
-import { bundles, check, counts, open, record, serve } from "./weblib.mjs";
+import { BROWSER, bundles, check, counts, newPage, open, record, serve } from "./weblib.mjs";
 
 const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -29,8 +30,13 @@ const want = record();
 /** How much of each song is played live: 10 s, or the whole song when it is shorter. */
 const SECONDS = 10;
 /** How many songs play at once, each its own Worker: a tab holds about 125 WebAssembly memories
- * (gap 64), and 13 at once, with their sandboxes, ran out of them in one run. */
-const AT_ONCE = 4;
+ * (gap 64), and 13 at once, with their sandboxes, ran out of them in one run. WebKitGTK one at a
+ * time: there, a page whose Workers have opened five or more songs in a few seconds can stop dead
+ * as the next Worker or worklet starts (JavaScriptCore's stop-the-world; e2e/README.md, "WebKit
+ * and Firefox"). */
+const AT_ONCE = BROWSER === "webkit" ? 1 : 4;
+/** WebKitGTK: each song in a page of its own (a MiniBrowser of its own), for the same reason. */
+const FRESH = BROWSER === "webkit";
 /** How long a batch may take to play its 10 s: a bound on the wait, not a speed. */
 const PLAY_MS = 120_000;
 const server = await serve({ engine: ENGINE, bundles: dir });
@@ -43,15 +49,19 @@ const { browser, page } = await open(server.url, errors);
  * measured it). With `renders`, each stream against its WAV too, and the two renders' SHA-256. */
 async function run(p, renders, lengths = {}) {
   const out = { songs: {}, playMs: [] };
+  const done = (q) =>
+    q.evaluate(async () => {
+      for (const c of globalThis.contexts?.values() ?? []) await c.close();
+    });
   for (let b = 0; b < names.length && !out.error; b += AT_ONCE) {
-    const got = await batch(p, names.slice(b, b + AT_ONCE), renders, lengths);
+    const q = FRESH ? await newPage(browser, p.url(), errors) : p;
+    const got = await batch(q, names.slice(b, b + AT_ONCE), renders, lengths);
+    if (FRESH) await done(q).then(() => q.close());
     Object.assign(out.songs, got.songs);
     out.playMs.push(got.playMs);
     [out.isolated, out.error] = [got.isolated, got.error];
   }
-  await p.evaluate(async () => {
-    for (const c of globalThis.contexts?.values() ?? []) await c.close();
-  });
+  if (!FRESH) await done(p);
   return out;
 }
 
@@ -93,7 +103,9 @@ async function batch(p, names, renders, lengths) {
         await Promise.all(batch.map((name) => songs.get(name).song.play()));
         const t0 = performance.now();
         let timer;
-        const bound = new Promise((_, no) => (timer = setTimeout(() => no(new Error(`${batch.join(", ")} didn't play ${SECONDS} s in ${PLAY_MS / 1000} s`)), PLAY_MS)));
+        // When it doesn't, where each ring and context stood: who stopped, the Worker or the worklet.
+        const stood = () => batch.map((name) => `${name}: ${JSON.stringify(tap(songs.get(name).song).state())}, its context ${tap(songs.get(name).song).context?.state}`).join("; ");
+        const bound = new Promise((_, no) => (timer = setTimeout(() => no(new Error(`${batch.join(", ")} didn't play ${SECONDS} s in ${PLAY_MS / 1000} s (${stood()})`)), PLAY_MS)));
         await Promise.race([Promise.all(batch.map((name) => songs.get(name).live)), bound]);
         clearTimeout(timer);
         out.playMs = performance.now() - t0;
@@ -190,11 +202,7 @@ try {
   const late = names.filter((n) => isolated.songs[n]?.late > 0);
   check(late.length > 0, `a song is late, so the shift is tested: ${late.map((n) => `${n}, ${isolated.songs[n].late} frames`).join("; ") || "none"}`);
 
-  const plain = await browser.newPage();
-  plain.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  plain.on("pageerror", (e) => errors.push(String(e)));
-  plain.on("workercreated", (w) => w.on("console", (m) => m.type() === "error" && errors.push(`Worker: ${m.text()}`)));
-  await plain.goto(`${server.url}/plain/`);
+  const plain = await newPage(browser, `${server.url}/plain/`, errors);
   const lengths = Object.fromEntries(names.map((n) => [n, isolated.songs[n]?.length]));
   judged(await run(plain, false, lengths), false);
 

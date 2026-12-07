@@ -1,5 +1,6 @@
-// The web engine in Chrome (the web engine note, track `web-chrome`; WEB-7, PLAT-4, RENDER-33).
-// On a static server of its own, cross-origin isolated, a page starts the engine in a dedicated
+// The web engine in Chrome (the web engine note, track `web-chrome`; WEB-7, PLAT-4, RENDER-33),
+// and in Firefox and WebKit, the same file (the `firefox` and `webkit` kinds, track `web-browsers`;
+// WEB-20): each JavaScript engine's own WebAssembly gives the record's bits. On a static server of its own, cross-origin isolated, a page starts the engine in a dedicated
 // Worker (core/web/js/player.mjs), which fetches each of the 13 songs' web bundles, checks every
 // file against its manifest's SHA-256, and:
 //   - renders it whole and 6 s from 4 s in: each WAV is e2e/renders.sha256's (26 checks);
@@ -11,10 +12,13 @@
 // the speakers keeps every bit, subnormals too, on its thread, which flushes them (an
 // OfflineAudioContext, so no clock is judged).
 //
-//   node e2e/web-renders.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+//   node e2e/web-renders.mjs <root> <home> <m2 cli> <engine>     (the web kinds)
 import fs from "node:fs";
 import path from "node:path";
-import { bundles, check, counts, open, record, serve } from "./weblib.mjs";
+import { BROWSER, bundles, check, counts, open, record, serve } from "./weblib.mjs";
+
+/** The browser, by its name in the checks. */
+const NAMED = { chrome: "Chrome", firefox: "Firefox", webkit: "WebKit" }[BROWSER];
 
 const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -80,7 +84,7 @@ try {
       continue;
     }
     for (const [file, sha] of [[`${name}.wav`, got.whole], [`${name}-from4-for6.wav`, got.part]]) {
-      check(want.get(file) === sha, `${file} from a Chrome Worker is the record's${want.get(file) === sha ? "" : `: ${sha}, the record ${want.get(file) ?? "none"}`}`);
+      check(want.get(file) === sha, `${file} from a ${NAMED} Worker is the record's${want.get(file) === sha ? "" : `: ${sha}, the record ${want.get(file) ?? "none"}`}`);
     }
     const same = got.differ < 0 && got.left === got.frames && got.inWav === got.frames;
     check(same, `${name}: the stream from 4 s, 128 frames at a time, is the offline render's ${got.frames} frames (${ms} ms for the three)${same ? "" : `: frame ${got.differ} differs, ${got.left} streamed, ${got.inWav} in the WAV`}`);

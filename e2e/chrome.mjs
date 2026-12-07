@@ -14,6 +14,14 @@ export const real =
   (mac
     ? `${cache}/mac_arm-133.0.6943.141/chrome-headless-shell-mac-arm64/chrome-headless-shell`
     : `${cache}/linux-133.0.6943.141/chrome-headless-shell-linux64/chrome-headless-shell`);
+/**
+ * The Firefox the web suites' `firefox` kind drives (weblib.mjs, track `web-browsers`): E2E_FIREFOX
+ * (run.mjs always sets it), else puppeteer's cached Firefox, the one puppeteer-core 25.16.0 pins,
+ * stable_158.0.1, for this OS (e2e/README.md says how to get it).
+ */
+export const firefox =
+  process.env.E2E_FIREFOX ??
+  (mac ? `${os.homedir()}/.cache/puppeteer/firefox/mac_arm-stable_158.0.1/Firefox.app/Contents/MacOS/firefox` : `${os.homedir()}/.cache/puppeteer/firefox/linux-stable_158.0.1/firefox/firefox`);
 // puppeteer passes the environment on to the wrapper.
 if (!mac) process.env.E2E_CHROME_BIN = real;
 export const exe = mac ? real : fileURLToPath(new URL("./chrome-as-mac.sh", import.meta.url));
