@@ -103,10 +103,11 @@ function shown(message, { id, loc, frame: f } = {}) {
   return e;
 }
 
-/** A song that didn't export: `first`, then m2's words, `said`; with the file of the song m2
- * names, and its line and column where it names them (WEB-34). */
+/** A song that didn't export: `first`, then m2's words, `said`; with the file of the song its
+ * first error names, and its line and column where it names them (WEB-34). Not a warning's: m2
+ * says what needs attention before the errors. */
 function failed(folder, first, said) {
-  const m = /^(?:error|warning): ([^\s:][^:\n]*?)(?::(\d+):(\d+))?: /m.exec(said);
+  const m = /^error: ([^\s:][^:\n]*?)(?::(\d+):(\d+))?: /m.exec(said);
   const file = m && path.resolve(folder, m[1]);
   const at = { id: folder };
   if (file && counts(folder, file) && fs.existsSync(file)) {

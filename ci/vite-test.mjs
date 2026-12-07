@@ -35,7 +35,8 @@ process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 // A stand-in for m2: `m2 export <song> --web <out>`. Each run is a line of $M2_STAND_IN_LOG:
 // { song, out, start, end }. It waits $M2_STAND_IN_SLOW ms first. A song with a file BROKEN fails
 // as m2 does when the song's code doesn't build; one with SAMPLE warns as m2 does of a sample's
-// licence. The bundle's manifest holds the hash of song.ts, so it moves when the code does.
+// licence; one with WARNED too says a warning of another file before its error. The bundle's
+// manifest holds the hash of song.ts, so it moves when the code does.
 const STAND_IN = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -48,6 +49,8 @@ const log = (ok) => fs.appendFileSync(process.env.M2_STAND_IN_LOG, JSON.stringif
 if (cmd !== "export" || flag !== "--web") { console.error("usage: m2 export <project> --web <folder>"); process.exit(2); }
 if (fs.existsSync(path.join(song, "BROKEN"))) {
   log(false);
+  // As m2 does: what needs attention first (a warning, here of another file), then the errors.
+  if (fs.existsSync(path.join(song, "WARNED"))) process.stderr.write("warning: data/arrangement.json:1:2: the tempo is odd [data.odd]\\n");
   process.stderr.write("error: song.ts:3:7: nope is not defined [code.build]\\nerror: 1 problem found\\n");
   process.exit(1);
 }
@@ -296,6 +299,18 @@ test("vite build: an export that fails fails the build in m2's words, with the f
     return true;
   });
   assert.deepEqual(b.emitted, []);
+});
+
+test("the file and line are the error's, not a warning's m2 says before it", async () => {
+  const g = game();
+  fs.writeFileSync(path.join(g.song(), "BROKEN"), "");
+  fs.writeFileSync(path.join(g.song(), "WARNED"), "");
+  const b = building(g.root);
+  await assert.rejects(b.load(b.plugin.resolveId("../audio/music?music2", path.join(g.root, "src/main.js"))), (e) => {
+    assert.match(e.message, /m2 export said:\nwarning: data\/arrangement\.json:1:2: the tempo is odd \[data\.odd\]\nerror: song\.ts:3:7: /);
+    assert.deepEqual(e.loc, { file: path.join(g.song(), "song.ts"), line: 3, column: 7 });
+    return true;
+  });
 });
 
 test("m2's warnings as it exports (a sample's licence) are said in Vite's terminal", async () => {
