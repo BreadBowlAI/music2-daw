@@ -10,6 +10,9 @@ prints one `PASS`/`FAIL` line per check. Nothing reads or writes the real `~/.mu
 (cd e2e && npm ci)                   # puppeteer-core 25.16.0 (no browser download)
 (cd e2e && node_modules/.bin/browsers install chrome-headless-shell@133.0.6943.141 --path ~/.cache/puppeteer)
                                      # the browser, once (as ci/check.sh gets it)
+(cd e2e && node_modules/.bin/browsers install firefox@stable_158.0.1 --path ~/.cache/puppeteer)
+                                     # Firefox, for the `firefox` kind: puppeteer-core 25.16.0's own pin
+sudo apt-get install libwebkit2gtk-4.1-0 xvfb   # WebKit, for the `webkit` kind (Linux): the system's MiniBrowser
 cargo build --locked -p m2-server --example headless && cargo build --locked -p m2   # the server; the CLI for `export`
 (cd web && npm ci && npm run build)  # the server serves web/dist
 
@@ -77,6 +80,7 @@ Fixture kinds (what `run.mjs` prepares in `<root>`, and the suite's arguments):
 | `export` | `examples/first-song`     | `<root> <home> <project> <m2 cli>`       |
 | `library` | `examples/first-song`, and a registry: a bucket the robot (`m2 registry build`) builds from `fixtures/library`'s three packs, served over http on this computer while the run lasts (`M2_REGISTRY`) | `<root> <home> <project> <m2 cli>`; a path prefix written in `<root>/library/drip` is answered half, then held until that file goes |
 | `web` | nothing: no headless server; the suite serves what it tests itself (`weblib.mjs`: the web engine's glue, its module and the songs' web bundles, cross-origin isolated) | `<root> <home> <m2 cli> <engine>`: the engine is `M2_WEB_ENGINE`, else `<target>/wasm32-unknown-unknown/release/m2_web.wasm` beside `M2_HEADLESS`'s target (`cargo build --locked --release --target wasm32-unknown-unknown -p m2-web`) |
+| `firefox`, `webkit` | the same as `web`, in another browser: run.mjs sets `E2E_BROWSER` (`firefox`: puppeteer's Firefox; `webkit`: WebKitGTK's MiniBrowser, Linux only), and the same suite file runs there (see "WebKit and Firefox") | the same as `web` |
 
 `<root>` also holds `orig-song.ts`, `keys-orig.ts` (and `cables-orig.ts`): the fixture's files as
 they started, which suites compare edits against.
@@ -137,8 +141,8 @@ fixes it), so no suite needed `serial`. Run 1 shared the machine with another tr
 
 ### Tiers and parts (`--tier`, `--shard`)
 
-In short: every pull request runs the PR tier, `all --tier pr` (109 of the 133 runs), split over CI
-machines with `--shard`. The other 24 runs are tagged `tier: "nightly"` in `run.mjs`, each with
+In short: every pull request runs the PR tier, `all --tier pr` (117 of the 142 runs), split over CI
+machines with `--shard`. The other 25 runs are tagged `tier: "nightly"` in `run.mjs`, each with
 why, and run every night with all the rest (`ci/check.sh --nightly`: `all`, one at a time).
 
 - `--tier pr` keeps the runs with no tag; `--tier nightly` only the tagged ones. Without `--tier`,
@@ -162,6 +166,8 @@ node e2e/run.mjs all --tier pr --list | sort > /tmp/one
 for i in 1 2; do node e2e/run.mjs all --tier pr --shard $i/2 --list; done | sort | cmp - /tmp/one && echo same
 ```
 
+- A run with `os` in `SUITES` runs on that OS only, and `all` says which it left out: the `webkit`
+  kind's are Linux's (WebKitGTK); on a Mac, Safari is the iPhone check's.
 - `--no-clap` leaves out the runs that need the test plugins (`live3b`, `ph-window`), for a machine
   without them (CI's Mac), and says so. Without it, such a run is `PART`, never `ok`.
 - `--late-sleeps` leaves out the runs tagged `sleeps` (with why), and says so: their clock is a
@@ -200,6 +206,7 @@ The nightly runs and why:
 | `zoom-bench-fix` | measure: it prints what each frame of a zoom costs, to compare builds by; it judges no speed, and a pull request gains nothing from its minute and a half |
 | `web-play-web` | speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code |
 | `web-vite-play-web` | speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code |
+| `web-bits-webkit` | flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of two runs), its cause in JavaScriptCore not found (see "WebKit and Firefox"); and it takes 5 min |
 
 ## Byte-identity of renders
 
@@ -252,6 +259,83 @@ node e2e/webkit/webkit.mjs target/debug/examples/headless /tmp/beat /tmp/wk [--d
   `WEBKIT_TIMEOUT` is the seconds the page may take (600 by default).
 - The packs the server installs in the scratch `HOME` are read-only (PACK-6): `chmod -R u+w <out>`
   before removing it.
+
+## WebKit and Firefox
+
+In short: the web suites' `firefox` and `webkit` kinds run the same suite files in Firefox and
+WebKit (WebKit is the engine of Safari and every iPhone browser), so a game's music is checked where
+games are played (WEB-20, WEB-21; the games note, section 4, track `web-browsers`). Found on this
+Linux server, 2026-12-07: every bit is the same in all three.
+
+| | Chrome | Firefox | WebKit |
+|---|---|---|---|
+| the browser | puppeteer's chrome-headless-shell 133 | puppeteer's Firefox stable 158.0.1, its pin for puppeteer-core 25.16.0 | WebKitGTK 2.52's MiniBrowser, the system package (`libwebkit2gtk-4.1-0`) |
+| driven by | CDP | WebDriver BiDi (puppeteer) | its own driver (`webkit/minibrowser.mjs`): WebKitGTK's WebDriver is a package apart, so the page's server puts a script first in each page, which asks the suite over http for each function to run, and posts back what it gave |
+| no sound card | its own output | `media.cubeb.force_mock_context`: a stand-in device that keeps the clock (without it, `resume()` never settles) | GStreamer's autoaudiosink falls back to a fake sink that keeps the clock; every real sink is ranked below it (`GST_PLUGIN_FEATURE_RANK`), so speakers play nothing |
+| sound only from a gesture | `--autoplay-policy=user-gesture-required` | `media.autoplay.default` 1 | `--autoplay-policy=allow-without-sound` (WebKit's own: Web Audio from a gesture, as Safari) |
+| a person's input | CDP's | BiDi's (touch too, with `dom.w3c_touch_events.enabled`) | XTest's clicks and keys on its Xvfb screen (`webkit/xwin.py`); no touch input on X |
+| a hidden page | CDP's freeze | another tab brought to the front | its window unmapped, as a minimised one |
+| a script with no user activation | CDP's `userGesture: false` | BiDi's `userActivation: false` (puppeteer's `evaluate` gives one) | the driver's scripts have none |
+| `SharedArrayBuffer` when cross-origin isolated | yes | yes | WebKitGTK hides the constructor (`crossOriginIsolated` is still true); Safari shows it. The `webkit` kind shows it with JavaScriptCore's switch `JSC_useSharedArrayBuffer=true`, so the ring is tested as Safari has it; `web-rate` tests a page without it in all three |
+| `navigator.audioSession`, `"interrupted"`, touch | no | no (touch: yes) | no: Safari's, the iPhone check's |
+
+What WebKitGTK needs on a server: no D-Bus session (MiniBrowser is a GtkApplication, and on your own
+session bus a launch may hand its address to another instance and load nothing: the driver sets
+`DBUS_SESSION_BUS_ADDRESS=disabled:` and a runtime folder of its own), Xvfb, and `python3` (XTest
+through ctypes). Each page is a MiniBrowser process of its own, in its own process group, all on one
+invisible screen; its log is `<root>/browser/page-<n>/minibrowser.log`.
+
+**Measured, 2026-12-07.** The 26 renders in a Worker are the record's in SpiderMonkey and
+JavaScriptCore, as in V8 and wasmtime: no kernel's floats differ. play() from beat 0 gives the
+render's `f32` bits for all 13 songs through the ring and a MessagePort, in both. The 44.1 kHz
+ring is the resampler's record in both. Firefox found one bug: a second song through one context
+added the worklet's module again, and Firefox (and WebKit) report the second `registerProcessor` of
+one name as an error, which Chrome keeps quiet (WEB-22, fixed). And one in the suites: Firefox hides
+a tab behind another, so a song on it pauses (WEB-19); `web-rate` brings each page to the front.
+
+**What stops WebKitGTK.** Two things, both in WebKitGTK 2.52 on Linux, not in music2's code as far as
+found:
+- A page whose Workers open five or more songs, seconds apart, can stop dead as the next Worker or
+  worklet starts: its main thread and every Worker wait on a lock for ever, at no CPU. Each song's
+  open (`m2_open` in the engine's Worker) starts a storm of thread suspensions in JavaScriptCore
+  (SIGUSR1 to every thread that runs JavaScript, about one a millisecond each, for a second or
+  more), and a new thread starting during one can wait for ever. Players without a song, a GC, a
+  module compiled from a call into WebAssembly, `fetch` and `crypto.subtle` start none.
+  So `web-bits` gives each song a page of its own in WebKit, one at a time.
+- Even so, in one of two runs with a page a song, a song's shared ring stopped for good mid-play
+  (the 9th song; alone it played three times of three); `web-bits-webkit` is nightly for it, and
+  now says where each ring and context stood when one stops. Through a MessagePort none stopped.
+Whether Safari does the same is for the iPhone check and a Mac.
+
+### The iPhone check (by hand)
+
+In short: a page for the owner's iPhone, `webkit/iphone/`, that plays a song through @music2/web
+and shows on screen what happened, for what no browser here can show. On a Mac on the same Wi-Fi as
+the phone:
+
+```sh
+m2 export templates/starter --web /tmp/starter-web
+cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
+node e2e/webkit/iphone/serve.mjs /tmp/starter-web /tmp/iphone-cert     # prints the address
+```
+
+It serves over https (a phone's Safari runs an AudioWorklet only on a secure page), with a
+certificate `openssl` makes for the Mac's address, and only on a private address (10.x, 172.16-31.x,
+192.168.x), never a public one. Then, on the iPhone:
+1. Open the address it printed. Safari warns about the certificate: tap Show Details, then visit this
+   website.
+2. **A touch that starts nothing**: touch the blue pad, hold a second, lift. The page says what
+   `play()` said at the touch's start (refused in words) and at its end (plays). Music only after
+   lifting?
+3. **The silent switch**: with the music playing, turn Silent mode on. Still music? (It should be:
+   the audio session says "playback".)
+4. **Siri or a call**: ask Siri something, or take a call, then come back and tap once. Silent
+   during it, back after the tap? The page lists the context's states ("interrupted" in Safari).
+5. **Lock the screen**: lock for 5 s, unlock. Silent while locked, and on from where it stopped?
+6. **Bluetooth headphones**: connect them while it plays: right in them (the page shows the
+   context's rate)? Switch them off: to the speaker, or stopped?
+7. **Copy report**, and send it back. `/isolated/` is the same page cross-origin isolated (the
+   shared ring), worth a second run.
 
 ## Suites
 
@@ -384,8 +468,13 @@ node e2e/webkit/webkit.mjs target/debug/examples/headless /tmp/beat /tmp/wk [--d
 | `web-bits` | web | 69 | the same bits (RENDER-33, RENDER-19; the web player note, section 5, track `web-bits`): each of the 13 songs' web bundles opened through `@music2/web`'s `open`, four songs at a time, each in its own Worker, through one `AudioContext` the page makes: `play()` from beat 0, the frames the Worker writes into the ring captured (`capture`, armed before the play), are the offline render's `f32` bits for the first 10 s, or the whole render when it is shorter (`templates/empty`'s 0.5 s), once shifted by the song's latency as the engine tells it (`m2_latency`: 92 frames for `clip`, 0 for the rest), its first frames that late silence; that stream from 0 is the record's WAV, sample for sample as 24 bits hold it; `render()` and `render({ from: 4, seconds: 6 })` the record's 26 files; the live check again on a page without COOP and COEP, through a `MessagePort`; no error. Only the captured frames are judged, not the clock |
 | `web-values` | web | 15 | game values in a page (GAME-5, GAME-6, WEB-13; track `game-values`), on `core/session/tests/fixtures/layers`, whose drums and pad each read `danger`: `controls.json` and the song's controls list it once, by its name; `over` that isn't seconds, options that aren't `{ over }`, and `over` on a control that isn't a game value refused in words; `set("danger", 1)` before play the `f32` frames of the song with 1 written by `m2 set` in both tracks; `set("danger", 1, { over: 2 })` before play a glide whose first 3 s are `e2e/values.sha256`'s bits, which the app's player gives for the same steps (`core/play/tests/values.rs`), isolated and through a `MessagePort`; no other error |
 | `web-play` | web | 8 | nightly, speed: starter's bundle played for 30 s from 0 through a real-time AudioContext at 48 kHz in headless Chrome (its own output, no device): the engine streams in a Worker into a ring of 4,096 frames in a SharedArrayBuffer, and the worklet copies it out; 30 s through the worklet, the context's clock within 5% of the page's, no underrun once the ring first filled (`M2_PLAY_UNDERRUNS` sets the most), the Worker stopped when told (it prints its share of the time in the engine), no error |
-| `web-rate` | web | 13 | a context at another rate than the song's (WEB-17; the games note, track `web-ground`): `templates/starter` (48 kHz) through a page's 44.1 kHz context, the frames the Worker writes into the ring hashed against `e2e/resampled.sha256` (the app's resampler fed the song's live stream, which the native `the_web_resample_record_is_the_apps_44_1_khz_play` holds the app's own 44.1 kHz play to), the engine's frames before it the render's, isolated and through a MessagePort; at the song's own rate nothing converted; the ring 4,096 frames at 44.1 and 48 kHz and 8,192 at 96; `play()` with no context makes one at the device's rate (44.1 kHz in headless Chrome), its `time` states in the song's seconds, and a set's lead over the worklet at most the ring, one block and the resampler's look-ahead, in that context's frames |
+| `web-rate` | web | 14 | a context at another rate than the song's (WEB-17; the games note, track `web-ground`): `templates/starter` (48 kHz) through a page's 44.1 kHz context, the frames the Worker writes into the ring hashed against `e2e/resampled.sha256` (the app's resampler fed the song's live stream, which the native `the_web_resample_record_is_the_apps_44_1_khz_play` holds the app's own 44.1 kHz play to), the engine's frames before it the render's, isolated and through a MessagePort, and isolated without the `SharedArrayBuffer` constructor (WebKitGTK's: a MessagePort, `isolated` false in its states; track `web-browsers`); at the song's own rate nothing converted; the ring 4,096 frames at 44.1 and 48 kHz and 8,192 at 96; `play()` with no context, from a click on the page, makes one at the device's rate (44.1 kHz in headless Chrome), its `time` states in the song's seconds, and a set's lead over the worklet at most the ring, one block and the resampler's look-ahead, in that context's frames |
 | `web-life` | web | 17 | a song in a page's life (WEB-18, WEB-19; track `web-ground`), Chrome with the browser's own autoplay rule and touch: `play()` from a `touchstart` refused in words and from the same tap's `touchend` playing; `navigator.audioSession` (a stand-in: Chrome has none) set to `"playback"`, a type the page chose kept; the page hidden by Chrome (CDP's freeze, then focus emulation shows it) suspends the context and the worklet reads nothing, and shown it goes on where it paused; `{ hidden: "play" }` plays on; a context suspended from outside while the song plays resumed by a click, a key, a touchend and a show, not once stopped, nor after `close()` |
+| `web-renders` | firefox, webkit | 44 | the same file in Firefox and WebKit (WEB-20, WEB-21; track `web-browsers`): each of the 26 renders in a SpiderMonkey and a JavaScriptCore Worker is the record's, the streams the render's samples, the worklet's copy keeps subnormals |
+| `web-bits` | firefox, webkit | 69 | the same file in Firefox and WebKit (WEB-20): play() from beat 0 the render's `f32` bits, through the shared ring and a MessagePort, `render()` the record's 26; in WebKit one song at a time, each in a page of its own (see "WebKit and Firefox"); WebKit's is nightly (a flake) |
+| `web-rate` | firefox, webkit | 14 | the same file in Firefox and WebKit (WEB-20): the 44.1 kHz ring the resampler's record, isolated, not, and isolated without the `SharedArrayBuffer` constructor; play() from a click at the device's rate (44.1 kHz in all three here) |
+| `web-life` | firefox | 17 | the same file in Firefox (WEB-18, WEB-19, WEB-21): BiDi's real taps, clicks and keys, scripts with no user activation, the page hidden by another tab in front |
+| `web-life` | webkit | 16 | the same file in WebKit with WebKit's own rule (`allow-without-sound`): XTest's clicks and keys, the page hidden by its window unmapped; no touch input on X, so a touchstart the page dispatches (refused) and a click to start; the touchend resume is the iPhone check's |
 | `web-vite` | web | 12 | a game built by Vite 8 (WEB-16; track `web-ground`): a scratch game with `@music2/web` in its `node_modules` and the starter's bundle in `public/`, built by `vite build` (the Worker and `engine.wasm` carried, no worklet file) and served, isolated and not, and served by the dev server: each plays from a click, its time states move on, and the Worker's first 2 s are the render's bits; underruns printed, not judged |
 | `web-vite-play` | web | 6 | nightly, speed: the same built game plays 10 s from a click with no underrun, isolated and not |
 

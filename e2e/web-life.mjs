@@ -1,28 +1,38 @@
-// A song in a page's life (the games note, section 4, track `web-ground`; WEB-18, WEB-19). On a
-// static server of its own (cross-origin isolated), in headless Chrome with the browser's own autoplay rule
-// (`--autoplay-policy=user-gesture-required`), on a page with touch, a page opens
-// templates/starter through @music2/web's `open`; puppeteer's taps, clicks and keys are real input
-// events, and the suite's own scripts run with no user activation (CDP's Runtime.evaluate,
-// `userGesture: false`):
+// A song in a page's life (the games note, section 4, tracks `web-ground` and `web-browsers`;
+// WEB-18, WEB-19). On a static server of its own (cross-origin isolated), in a browser with its own
+// autoplay rule (sound starts only from a person's click, key or tap), a page opens
+// templates/starter through @music2/web's `open`. The browser is E2E_BROWSER's (weblib.mjs): the
+// clicks, keys and taps are real input events, and the suite's own scripts run with no user
+// activation. Each browser's hand:
+//   chrome   headless Chrome, `--autoplay-policy=user-gesture-required`, a page with touch;
+//            scripts through CDP's Runtime.evaluate (`userGesture: false`); hidden by CDP's freeze,
+//            then focus emulation shows it
+//   firefox  Firefox (`media.autoplay.default` 1, touch events on); scripts through WebDriver
+//            BiDi's script.evaluate with `userActivation: false`; hidden by another tab brought to
+//            the front, shown by its own
+//   webkit   WebKitGTK's MiniBrowser with WebKit's own rule (`allow-without-sound`: Web Audio only
+//            from a gesture, as Safari); scripts through its driver; clicks and keys by XTest;
+//            hidden by its window unmapped, as a minimised one. It has no touch input on Linux:
+//            a touchstart is dispatched by the page (refused all the same, which proves the
+//            browser tells the event the page handles), and the song starts from a click instead
+//            of a tap's end; the owner's iPhone check takes the real tap (e2e/webkit/iphone/).
+// The checks:
 //   - play() from a touchstart is refused in words, and from the touchend of the same tap it plays;
-//   - where navigator.audioSession is (a stand-in here: Chrome has none), play() sets its type to
-//     "playback", and keeps a type the page chose;
-//   - a hidden page (Chrome hides it: CDP's freeze, then focus emulation shows it again) suspends
-//     the song's context, the worklet reads nothing, and the song goes on where it paused once
-//     shown; a song opened with { hidden: "play" } plays on while hidden;
+//   - where navigator.audioSession is (a stand-in here: none of the three has it on Linux), play()
+//     sets its type to "playback", and keeps a type the page chose;
+//   - a hidden page suspends the song's context, the worklet reads nothing, and the song goes on
+//     where it paused once shown; a song opened with { hidden: "play" } plays on while hidden;
 //   - a context suspended from outside while the song plays (as a phone call would) is resumed at
 //     the next click, key and touchend, and when the page is shown again; not once the song is
 //     stopped, nor after close().
-// What Chrome can't show (Safari's "interrupted", an iPhone's silent switch, a real call or lock
-// screen) is track `web-browsers`' and the owner's iPhone's.
+// What no browser here can show (Safari's "interrupted", an iPhone's silent switch, a real call or
+// lock screen) is the owner's iPhone check's.
 //
-//   node e2e/web-life.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+//   node e2e/web-life.mjs <root> <home> <m2 cli> <engine>     (the web kinds)
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import puppeteer from "puppeteer-core";
-import { real } from "./chrome.mjs";
-import { REPO, bundles, check, counts } from "./weblib.mjs";
+import { BROWSER, REPO, bundles, check, counts, head, launch, newPage } from "./weblib.mjs";
 
 const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -35,12 +45,12 @@ const TYPES = { ".mjs": "text/javascript", ".json": "application/json", ".wasm":
 // Cross-origin isolated, so the suite reads the worklet's count in the ring (web-rate plays the
 // MessagePort path too).
 const isolated = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
-const PAGE = '<!doctype html><title>m2 web-life</title><div id=pad style="width:300px;height:200px;background:#ccc">pad</div><p id=away>away</p>';
+const PAGE = () => `<!doctype html>${head()}<title>m2 web-life</title><div id=pad style="width:300px;height:200px;background:#ccc">pad</div><p id=away>away</p>`;
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (url.split("/").includes("..")) return res.writeHead(400).end();
-  if (url === "/") return res.writeHead(200, { ...isolated, "Content-Type": "text/html" }).end(PAGE);
+  if (url === "/") return res.writeHead(200, { ...isolated, "Content-Type": "text/html" }).end(PAGE());
   let file = null;
   if (url === "/js/engine.wasm") file = ENGINE;
   else if (url.startsWith("/js/")) file = path.join(REPO, "core/web/js", url.slice(4));
@@ -53,29 +63,58 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 const errors = [];
-const browser = await puppeteer.launch({ executablePath: real, args: ["--no-sandbox", "--autoplay-policy=user-gesture-required"] });
-const p = await browser.newPage();
-p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-p.on("pageerror", (e) => errors.push(String(e)));
-p.on("workercreated", (w) => w.on("console", (m) => m.type() === "error" && errors.push(`Worker: ${m.text()}`)));
-await p.setViewport({ width: 800, height: 600, hasTouch: true });
-await p.goto(`${base}/`);
-const cdp = await p.createCDPSession();
-/** `f(...args)` run in the page, with no user activation, as a script of the page's own runs. */
-async function ev(f, ...args) {
-  const expression = `(${f.toString()})(...${JSON.stringify(args)})`;
-  const r = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: false });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-  return r.result.value;
-}
-/** The page hidden by Chrome itself (visibilityState "hidden"), and shown again. */
-const hide = async () => {
-  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-  await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
-  await cdp.send("Page.setWebLifecycleState", { state: "active" });
-};
-const show = () => cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+const browser = await launch({ gesture: true });
+const p = await newPage(browser, null, errors);
+/** The browser's hand: ev (a script of the page's own, with no user activation), hide and show,
+ * a person's click, key and tap (null where the browser has no touch input). */
+const hand = await handOf(BROWSER);
+const { ev, hide, show } = hand;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function handOf(name) {
+  if (name === "chrome") {
+    await p.setViewport({ width: 800, height: 600, hasTouch: true });
+    await p.goto(`${base}/`);
+    const cdp = await p.createCDPSession();
+    return {
+      async ev(f, ...args) {
+        const expression = `(${f.toString()})(...${JSON.stringify(args)})`;
+        const r = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: false });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+        return r.result.value;
+      },
+      async hide() {
+        await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+        await cdp.send("Page.setWebLifecycleState", { state: "frozen" });
+        await cdp.send("Page.setWebLifecycleState", { state: "active" });
+      },
+      show: () => cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+      tap: (x, y) => p.touchscreen.tap(x, y),
+    };
+  }
+  if (name === "firefox") {
+    await p.goto(`${base}/`);
+    // puppeteer's evaluate gives every script a user activation (BiDi's userActivation: true);
+    // its realm takes the same call without one.
+    const realm = p.mainFrame().mainRealm().realm;
+    let other = null;
+    return {
+      async ev(f, ...args) {
+        const r = await realm.evaluate(`(async () => JSON.stringify(await (${f.toString()})(...${JSON.stringify(args)})) ?? null)()`, true, { userActivation: false, resultOwnership: "none" });
+        if (r.type === "exception") throw new Error(r.exceptionDetails.text);
+        return r.result.type === "string" ? JSON.parse(r.result.value) : undefined;
+      },
+      async hide() {
+        other ??= await browser.newPage();
+        await other.bringToFront();
+      },
+      show: () => p.bringToFront(),
+      tap: (x, y) => p.touchscreen.tap(x, y),
+    };
+  }
+  await p.goto(`${base}/`);
+  return { ev: (f, ...args) => p.evaluate(f, ...args), hide: () => p.hide(), show: () => p.show(), tap: null };
+}
 
 try {
   await ev(() => {
@@ -89,19 +128,20 @@ try {
       }
     };
     globalThis.tap = (song) => song[Symbol.for("@music2/web tap")];
-    // The audio session Safari has, stood in for: Chrome has none.
+    // The audio session Safari has, stood in for: none of the three has it here.
     Object.defineProperty(navigator, "audioSession", { value: { type: "auto" }, configurable: true });
   });
-  const opened = await ev(async () => {
+  const opened = await ev(async (touch) => {
     try {
       const { open } = await import("/js/index.mjs");
       globalThis.song = await open("/bundles/templates-starter/");
       globalThis.states = [];
       globalThis.song.on("state", (s) => globalThis.states.push(s));
-      // A tap's start and its end, each calling play(): what each said.
+      // A tap's start and its end, each calling play(): what each said. Where the browser has no
+      // touch input (WebKitGTK), a touchstart the page dispatches and a click.
       globalThis.taps = [];
       const pad = document.querySelector("#pad");
-      for (const type of ["touchstart", "touchend"]) {
+      for (const type of touch ? ["touchstart", "touchend"] : ["touchstart", "click"]) {
         pad.addEventListener(type, () => {
           const said = globalThis.song.play().then(
             () => "",
@@ -114,11 +154,18 @@ try {
     } catch (e) {
       return { error: String(e?.message ?? e) };
     }
-  });
+  }, !!hand.tap);
   check(!opened.error && opened.session === "auto" && opened.activation === false, `the starter opens, with no user activation yet, the audio session "auto" (${JSON.stringify(opened)})`);
 
   // WEB-18: a tap's start refuses, its end plays.
-  await p.touchscreen.tap(150, 100);
+  if (hand.tap) await hand.tap(150, 100);
+  else {
+    await ev(() => {
+      const pad = document.querySelector("#pad");
+      pad.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true }));
+    });
+    await p.click("#pad");
+  }
   const tapped = await ev(async () => {
     await globalThis.until(() => globalThis.taps.length === 2);
     const said = await Promise.all(globalThis.taps.map(async (t) => ({ type: t.type, said: await t.said })));
@@ -127,9 +174,12 @@ try {
     return { said, play: !!play, time: !!time, context: globalThis.tap(globalThis.song).context?.state, session: navigator.audioSession.type };
   });
   const start = tapped.said.find((t) => t.type === "touchstart");
-  const end = tapped.said.find((t) => t.type === "touchend");
-  check(start?.said === TOUCHSTART, `play() from touchstart is refused in words: "${start?.said}"`);
-  check(end?.said === "" && tapped.play && tapped.time && tapped.context === "running", `play() from the touchend of the same tap plays: ${JSON.stringify(tapped)}`);
+  const end = tapped.said.find((t) => t.type !== "touchstart");
+  check(start?.said === TOUCHSTART, `play() from ${hand.tap ? "" : "a page's own "}touchstart is refused in words: "${start?.said}"`);
+  check(
+    end?.said === "" && tapped.play && tapped.time && tapped.context === "running",
+    `play() from ${hand.tap ? "the touchend of the same tap" : "a click (no touch input here)"} plays: ${JSON.stringify(tapped)}`,
+  );
   check(tapped.session === "playback", `play() set the audio session's type to "playback": "${tapped.session}"`);
 
   // WEB-19: hidden, the context is suspended and the worklet reads nothing; shown, it goes on.
@@ -218,7 +268,7 @@ try {
   };
   await outside("a click", () => p.click("#away"));
   await outside("a key", () => p.keyboard.press("KeyA"));
-  await outside("a touchend", () => p.touchscreen.tap(600, 500));
+  if (hand.tap) await outside("a touchend", () => hand.tap(600, 500));
   await outside("the page is shown again", async () => {
     await hide();
     await sleep(200);

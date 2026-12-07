@@ -193,6 +193,10 @@ TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 # (ci/gates-auto.sh). Steps 0b and 11 keep it; a Mac keeps none.
 if [ $OS = linux ]; then GATES_PASSED=${XDG_CACHE_HOME:-$HOME/.cache}/m2-check/gates-passed; else GATES_PASSED=; fi
 CHROME=${E2E_CHROME:-$HOME/.cache/puppeteer/chrome-headless-shell/$CHROME_DIR/chrome-headless-shell}
+# The web suites' Firefox (the `firefox` kind): puppeteer-core 25.16.0's own pin.
+FIREFOX_VERSION=stable_158.0.1
+if [ $OS = macos ]; then FIREFOX_DIR=mac_arm-$FIREFOX_VERSION/Firefox.app/Contents/MacOS; else FIREFOX_DIR=linux-$FIREFOX_VERSION/firefox; fi
+FIREFOX=${E2E_FIREFOX:-$HOME/.cache/puppeteer/firefox/$FIREFOX_DIR/firefox}
 if [ -z "${CLAP_PATH:-}" ] && [ -e "$PLUGINS/Surge XT.clap" ] && [ -e "$PLUGINS/Airwindows Consolidated.clap" ]; then
   CLAP_PATH=$PLUGINS
 fi
@@ -260,7 +264,7 @@ stuck() {
     done
 }
 # suites <run.mjs arguments>: the browser suites, each on a fresh headless server.
-suites() { env E2E_CHROME="$CHROME" M2_HEADLESS="$TARGET/debug/examples/headless" node e2e/run.mjs "$@"; }
+suites() { env E2E_CHROME="$CHROME" E2E_FIREFOX="$FIREFOX" M2_HEADLESS="$TARGET/debug/examples/headless" node e2e/run.mjs "$@"; }
 # version <plugin>: what a Mac plugin bundle says its version is.
 version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$CLAP_PATH/$1.clap/Contents/Info.plist" 2> /dev/null || echo '?'; }
 # plugins: the folder the plugin checks used, and which builds are in it.
@@ -826,6 +830,10 @@ if [ "$JOBS" -gt 1 ]; then begin "browser suites" "4 min"; else begin "browser s
 quiet e2e-npm.log sh -c 'cd e2e && npm ci --no-audit --no-fund'
 if [ ! -x "$CHROME" ]; then
   (cd e2e && node_modules/.bin/browsers install chrome-headless-shell@133.0.6943.141 --path "$HOME/.cache/puppeteer") \
+    >> "$OUT/e2e-npm.log" 2>&1
+fi
+if [ ! -x "$FIREFOX" ]; then
+  (cd e2e && node_modules/.bin/browsers install firefox@stable_158.0.1 --path "$HOME/.cache/puppeteer") \
     >> "$OUT/e2e-npm.log" 2>&1
 fi
 # The web kind's runs (web-renders, web-net, web-play) load the web engine, built as step 10b builds it.

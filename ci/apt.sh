@@ -5,7 +5,8 @@
 #   ci/apt.sh build    the whole workspace (the desktop app, clippy, the Rust tests): WebKitGTK 4.1
 #                      (it brings GTK 3, libsoup 3 and JavaScriptCore), ALSA and D-Bus headers
 #   ci/apt.sh suites   the headless server, m2 and the plugin host, for the browser suites and the
-#                      renders: ALSA's headers, and Xvfb for ph-window's invisible screen
+#                      renders: ALSA's headers, Xvfb for ph-window's invisible screen and the webkit
+#                      kind's, and WebKitGTK 4.1 (its MiniBrowser, with GStreamer) for that kind
 #   ci/apt.sh check    everything ci/check.sh uses: build's, plus Xvfb and the X11 and libpng headers
 #                      for the app row's invisible screen and its screenshots (ci/xshot.c)
 #   ci/apt.sh release  what ci/release.sh needs on Linux: check's, plus file (the AppImage's
@@ -36,7 +37,7 @@ KEY=
 if [ "${1:-}" = key ]; then KEY=1; shift; fi
 case ${1:-} in
   build) PKGS="libwebkit2gtk-4.1-dev libasound2-dev libdbus-1-dev" ;;
-  suites) PKGS="libasound2-dev xvfb" ;;
+  suites) PKGS="libasound2-dev xvfb libwebkit2gtk-4.1-0" ;;
   check) PKGS="libwebkit2gtk-4.1-dev libasound2-dev libdbus-1-dev xvfb libx11-dev libpng-dev" ;;
   release) PKGS="libwebkit2gtk-4.1-dev libasound2-dev libdbus-1-dev xvfb libx11-dev libpng-dev file binutils" ;;
   *) sed -n '2,19p' "$0" >&2; exit 2 ;;

@@ -87,7 +87,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { real as chrome } from "./chrome.mjs";
+import { real as chrome, firefox } from "./chrome.mjs";
 
 const E2E = path.dirname(fileURLToPath(import.meta.url));
 
@@ -254,7 +254,7 @@ export const SUITES = [
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
   ["web-watchdog", "web", { expect: 18, s: 50 }],
   // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; the ring about 85 ms at 44.1, 48 and 96 kHz; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
-  ["web-rate", "web", { expect: 13, s: 35 }],
+  ["web-rate", "web", { expect: 14, s: 35 }],
   // Track web-ground: sound starts from a touchend, not a touchstart; the audio session plays; a hidden page pauses the song and it goes on, or plays on with { hidden: "play" }; a context suspended from outside is resumed by a click, a key, a touchend or a show, while the song plays (WEB-18, WEB-19).
   ["web-life", "web", { expect: 17, s: 40 }],
   // Track web-ground: a game that installs @music2/web, built by Vite (vite build and the dev server): the Worker and the engine module carried, the worklet in the script; it plays from a click, isolated and not, the render's bits (WEB-16).
@@ -263,8 +263,21 @@ export const SUITES = [
   // Track game-values: a game value in a page: set by its name, in words when refused; without over the song m2 set writes; with over a glide, a step a block, the app's player's record's bits, isolated and through a MessagePort (GAME-5, GAME-6, WEB-13).
   ["web-values", "web", { expect: 15, s: 30 }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
+  // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
+  ["web-renders", "firefox", { expect: 44, s: 35 }],
+  ["web-bits", "firefox", { expect: 69, s: 120 }],
+  ["web-rate", "firefox", { expect: 14, s: 30 }],
+  ["web-life", "firefox", { expect: 17, s: 15 }],
+  ["web-renders", "webkit", { expect: 44, s: 30, os: "linux" }],
+  ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of two runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
+  ["web-rate", "webkit", { expect: 14, s: 30, os: "linux" }],
+  // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
+  ["web-life", "webkit", { expect: 16, s: 10, os: "linux" }],
 ];
-const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web"];
+const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web", "firefox", "webkit"];
+// The web kinds, each with the browser its suites drive (weblib.mjs's E2E_BROWSER): the same suite
+// files in Chrome, Firefox and WebKit (track `web-browsers`).
+const WEB = { web: "chrome", firefox: "firefox", webkit: "webkit" };
 
 function usage(msg) {
   if (msg) console.error(`run.mjs: ${msg}`);
@@ -340,6 +353,13 @@ if (which === "all") {
   if (opts.tier) {
     runs = runs.filter(([, , o]) => (o.tier ?? "pr") === opts.tier);
     chose = `tier ${opts.tier}: ${runs.length} of ${SUITES.length} runs`;
+  }
+  // A run for one OS only (WebKitGTK is Linux's): left out elsewhere, and said.
+  const host = { darwin: "macos", linux: "linux" }[process.platform] ?? process.platform;
+  const away = runs.filter(([, , o]) => o.os && o.os !== host).map(([s, k]) => `${s}-${k}`);
+  if (away.length) {
+    runs = runs.filter(([, , o]) => !o.os || o.os === host);
+    chose += `${chose ? "; " : ""}left out on ${host}: ${away.join(", ")} (they need ${host === "macos" ? "WebKitGTK, Linux's" : "another OS"})`;
   }
   if (opts.noClap) {
     const gone = runs.filter(([, , o]) => o.clap).map(([s, k]) => `${s}-${k}`);
@@ -453,7 +473,7 @@ function prepare(dir, kind) {
     fs.cpSync(path.join(E2E, "fixtures/cables"), cables, { recursive: true });
     fs.copyFileSync(path.join(cables, "song.ts"), path.join(dir, "cables-orig.ts"));
     open = cables;
-  } else if (kind === "empty" || kind === "none" || kind === "web") {
+  } else if (kind === "empty" || kind === "none" || WEB[kind]) {
     open = "-";
   }
   if (kind === "library") library(dir, home);
@@ -467,6 +487,8 @@ function prepare(dir, kind) {
     export: [dir, home, proj, cli],
     library: [dir, home, proj, cli],
     web: [dir, home, cli, webEngine],
+    firefox: [dir, home, cli, webEngine],
+    webkit: [dir, home, cli, webEngine],
   }[kind];
   return { home, open, args };
 }
@@ -545,9 +567,11 @@ async function serveBucket(dir) {
 }
 
 function envFor(home, clap, probe, kind) {
-  const env = { ...process.env, HOME: home, M2_AUDIO: "none", M2_MIDI: "inject", M2_AUDIO_INPUT: "inject", M2_AUDIO_INPUTS: "Test mic,USB mic", E2E_CHROME: chrome, E2E_REPO: opts.repo, E2E_HEADLESS: headless };
+  const env = { ...process.env, HOME: home, M2_AUDIO: "none", M2_MIDI: "inject", M2_AUDIO_INPUT: "inject", M2_AUDIO_INPUTS: "Test mic,USB mic", E2E_CHROME: chrome, E2E_FIREFOX: firefox, E2E_REPO: opts.repo, E2E_HEADLESS: headless };
   delete env.CLAP_PATH;
   delete env.M2_PROBE;
+  if (WEB[kind]) env.E2E_BROWSER = WEB[kind];
+  else delete env.E2E_BROWSER;
   // No suite reads a registry unless its kind serves one (the library kind's): never music2's own,
   // the default (REG-11), which would fetch its catalog from the internet as the server starts.
   env.M2_REGISTRY = "none";
@@ -578,9 +602,9 @@ async function runOne(suite, kind, o = {}, stream) {
       if (stream) process.stdout.write(s);
     };
 
-    // The web kind's suites serve what they test themselves: no headless server.
+    // The web kinds' suites serve what they test themselves: no headless server.
     const serverLog = fs.openSync(path.join(dir, "headless.log"), "w");
-    const server = kind === "web" ? null : spawn(headless, [open, session, `e2e${Date.now()}`], { env, stdio: ["ignore", serverLog, serverLog] });
+    const server = WEB[kind] ? null : spawn(headless, [open, session, `e2e${Date.now()}`], { env, stdio: ["ignore", serverLog, serverLog] });
     let serverExit = null;
     server?.on("exit", (code, sig) => (serverExit = sig ?? code));
     // It couldn't be started: say so in its run, not as a crash of every run.

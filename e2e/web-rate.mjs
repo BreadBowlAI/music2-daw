@@ -1,24 +1,26 @@
 // A song through a context at another rate than its own (the games note, section 4, track
-// `web-ground`; WEB-17, RENDER-31). On a static server of its own (weblib.mjs), in headless Chrome,
+// `web-ground`; WEB-17, RENDER-31). On a static server of its own (weblib.mjs), in headless Chrome
+// (or Firefox or WebKit, the same file: the `firefox` and `webkit` kinds, track `web-browsers`),
 // a page opens templates/starter (48 kHz) through @music2/web's `open`:
 //   - with the page's own AudioContext at 44.1 kHz, the frames the Worker writes into the ring are
 //     the app's resampler fed the song's live stream: their SHA-256 is e2e/resampled.sha256's, the
 //     record the native test `the_web_resample_record_is_the_apps_44_1_khz_play` holds the app's
 //     own 44.1 kHz play to; the engine's frames before the resampler are the render's, after the
 //     song's latency (RENDER-33); on a cross-origin isolated page (a SharedArrayBuffer ring) and on
-//     one that isn't (a MessagePort);
+//     one that isn't (a MessagePort); and on an isolated page without the SharedArrayBuffer
+//     constructor, as WebKitGTK's (a MessagePort, `isolated` false in its states; WEB-10);
 //   - at the song's own rate nothing converts: the ring's frames are the engine's, bit for bit;
 //   - the ring holds about the same time at any rate: 4,096 frames at 44.1 and 48 kHz, 8,192 at 96;
-//   - play() with no context makes one at the device's own rate (44.1 kHz in headless Chrome here),
+//   - play() with no context makes one at the device's own rate (44.1 kHz in all three here),
 //     and plays: the `time` states say where the worklet is, in the song's seconds; and a set while
 //     playing reaches the engine no more ahead of the worklet than the ring, one block and the
-//     resampler's look-ahead, counted in that context's frames.
+//     resampler's look-ahead, counted in that context's frames. It plays from a click on the page.
 // Only captured frames and counts are judged, never how fast: a busy machine changes none.
 //
-//   node e2e/web-rate.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+//   node e2e/web-rate.mjs <root> <home> <m2 cli> <engine>     (the web kinds)
 import fs from "node:fs";
 import path from "node:path";
-import { REPO, bundles, check, counts, open, serve } from "./weblib.mjs";
+import { REPO, bundles, check, counts, newPage, open, serve } from "./weblib.mjs";
 
 const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -45,17 +47,23 @@ const errors = [];
 const { browser, page } = await open(server.url, errors);
 
 /** On page `p`: the starter through the page's own context at `rate`, its first `frames` of the
- * ring and of the engine captured, and the SHA-256 of the ring's, planar f32 little-endian. */
-const resampled = (p, rate, frames) =>
+ * ring and of the engine captured, and the SHA-256 of the ring's, planar f32 little-endian. With
+ * `bare`, the page has no SharedArrayBuffer constructor while it opens and plays the song, as a
+ * WebKitGTK page has none though it is cross-origin isolated (WEB-10). */
+const resampled = (p, rate, frames, bare = false) =>
   p.evaluate(
-    async (rate, frames) => {
+    async (rate, frames, bare) => {
       const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
       const bits = (a) => new Uint32Array(a.buffer, a.byteOffset, a.length);
+      const SAB = globalThis.SharedArrayBuffer;
+      if (bare) delete globalThis.SharedArrayBuffer;
       try {
         const { open } = await import("/js/index.mjs");
         const context = new AudioContext({ sampleRate: rate });
         await context.resume();
         const song = await open("/bundles/templates-starter/", { context });
+        let play = null;
+        song.on("state", (s) => (play ??= s.why === "play" ? s : null));
         const tap = song[Symbol.for("@music2/web tap")];
         if (typeof tap.captureOut !== "function") return { error: "the tap has no captureOut: nothing captures the ring's frames apart from the engine's" };
         const late = tap.latency;
@@ -78,18 +86,25 @@ const resampled = (p, rate, frames) =>
         const peak = l.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
         await song.close();
         await context.close();
-        return { sha, from, efrom, late, engineDiffer, same, peak, rate: context.sampleRate, isolated: globalThis.crossOriginIsolated };
+        return { sha, from, efrom, late, engineDiffer, same, peak, rate: context.sampleRate, isolated: globalThis.crossOriginIsolated, ring: play?.isolated };
       } catch (e) {
         return { error: String(e?.message ?? e) };
+      } finally {
+        if (bare) globalThis.SharedArrayBuffer = SAB;
       }
     },
     rate,
     frames,
+    bare,
   );
 
 try {
-  // WEB-17: a 44.1 kHz context, isolated (a SharedArrayBuffer ring) and not (a MessagePort).
-  for (const [where, p] of [["isolated", page], ["not isolated", await plainPage()]]) {
+  // WEB-17: a 44.1 kHz context, isolated (a SharedArrayBuffer ring) and not (a MessagePort). Each
+  // page in front while it plays: Firefox hides a tab behind another, and a hidden page's song
+  // pauses (WEB-19).
+  for (const [where, made] of [["isolated", async () => page], ["not isolated", plainPage]]) {
+    const p = await made();
+    await p.bringToFront();
     const got = await resampled(p, 44100, FRAMES);
     if (got.error) {
       check(false, `${where}: the starter, a 48 kHz song, plays through a 44.1 kHz context: ${got.error}`);
@@ -103,7 +118,17 @@ try {
     check(got.sha === RECORD, `${where}: the ring's first ${FRAMES} frames at 44.1 kHz are the app's resampler fed the song's live stream: SHA-256 ${got.sha.slice(0, 16)}…, the record ${RECORD.slice(0, 16)}…`);
   }
 
+  // WEB-10: cross-origin isolated, but no SharedArrayBuffer constructor (WebKitGTK as it ships):
+  // a MessagePort, said so, the same frames.
+  await page.bringToFront();
+  const bare = await resampled(page, 44100, FRAMES, true);
+  check(
+    !bare.error && bare.isolated === true && bare.ring === false && bare.sha === RECORD,
+    `a cross-origin isolated page without the SharedArrayBuffer constructor plays through a MessagePort and says so (isolated: ${bare.ring}), the record's frames${bare.error ? `: ${bare.error}` : bare.sha === RECORD ? "" : `: SHA-256 ${bare.sha?.slice(0, 16)}…`}`,
+  );
+
   // At the song's own rate nothing converts.
+  await page.bringToFront();
   const own = await resampled(page, 48000, 2 * 48000);
   check(!own.error && own.same === -1 && own.engineDiffer === -1, `at the song's own rate the ring's frames are the engine's, bit for bit${own.error ? `: ${own.error}` : own.same === -1 ? "" : `: frame ${own.same} differs`}`);
 
@@ -128,20 +153,33 @@ try {
   );
 
   // play() with no context: one at the device's rate, the song's time in the song's seconds, and a
-  // set's lead over the worklet in that context's frames.
+  // set's lead over the worklet in that context's frames. It plays from a click on the page, as a
+  // game's would: a script's own user activation is the browser's to give (Firefox's BiDi gives
+  // none to a tab brought back to the front).
+  await page.evaluate(async () => {
+    const { open } = await import("/js/index.mjs");
+    globalThis.song = await open("/bundles/templates-starter/");
+    const go = document.createElement("button");
+    go.id = "go";
+    go.style.cssText = "position: fixed; inset: 0";
+    go.onclick = () => (globalThis.played = globalThis.song.play().then(() => "", (e) => String(e?.message ?? e)));
+    document.body.append(go);
+    const tap = globalThis.song[Symbol.for("@music2/web tap")];
+    globalThis.states = [];
+    // Each state with the worklet's count of frames read as it came.
+    globalThis.song.on("state", (s) => globalThis.states.push({ ...s, read: tap.state()?.read ?? null }));
+  });
+  await page.click("#go");
   const made = await page.evaluate(async () => {
     try {
       const device = new AudioContext();
       const rate = device.sampleRate;
       await device.close();
-      const { open } = await import("/js/index.mjs");
-      const song = await open("/bundles/templates-starter/");
-      globalThis.song = song;
+      const song = globalThis.song;
       const tap = song[Symbol.for("@music2/web tap")];
-      const states = [];
-      // Each state with the worklet's count of frames read as it came.
-      song.on("state", (s) => states.push({ ...s, read: tap.state()?.read ?? null }));
-      await song.play();
+      const states = globalThis.states;
+      const said = await globalThis.played;
+      if (said) return { error: said };
       const until = async (f, ms) => {
         const t0 = performance.now();
         while (!f() && performance.now() - t0 < ms) await new Promise((r) => setTimeout(r, 10));
@@ -188,13 +226,8 @@ try {
 }
 
 /** A page of the same server that isn't cross-origin isolated, its errors in `errors`. */
-async function plainPage() {
-  const p = await browser.newPage();
-  p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  p.on("pageerror", (e) => errors.push(String(e)));
-  p.on("workercreated", (w) => w.on("console", (m) => m.type() === "error" && errors.push(`Worker: ${m.text()}`)));
-  await p.goto(`${server.url}/plain/`);
-  return p;
+function plainPage() {
+  return newPage(browser, `${server.url}/plain/`, errors);
 }
 
 const { pass, fail } = counts();

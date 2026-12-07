@@ -149,6 +149,10 @@ case $ARCHIVE in ''|/*) ;; *) ARCHIVE=$CALLER/$ARCHIVE ;; esac
 CHROME_VERSION=133.0.6943.141
 if [ $OS = macos ]; then CHROME_DIR=mac_arm-$CHROME_VERSION/chrome-headless-shell-mac-arm64; else CHROME_DIR=linux-$CHROME_VERSION/chrome-headless-shell-linux64; fi
 CHROME=${E2E_CHROME:-$HOME/.cache/puppeteer/chrome-headless-shell/$CHROME_DIR/chrome-headless-shell}
+# The web suites' Firefox (the `firefox` kind): puppeteer-core 25.16.0's own pin.
+FIREFOX_VERSION=stable_158.0.1
+if [ $OS = macos ]; then FIREFOX_DIR=mac_arm-$FIREFOX_VERSION/Firefox.app/Contents/MacOS; else FIREFOX_DIR=linux-$FIREFOX_VERSION/firefox; fi
+FIREFOX=${E2E_FIREFOX:-$HOME/.cache/puppeteer/firefox/$FIREFOX_DIR/firefox}
 SHA=$(git rev-parse --short=12 HEAD) || exit 2
 START=$(date +%s)
 TAB=$(printf '\t')
@@ -243,7 +247,7 @@ plugins() {
   fi
 }
 # suites <run.mjs arguments>: the browser suites, each on a fresh headless server.
-suites() { env E2E_CHROME="$CHROME" M2_HEADLESS="$TARGET/debug/examples/headless" node e2e/run.mjs "$@"; }
+suites() { env E2E_CHROME="$CHROME" E2E_FIREFOX="$FIREFOX" M2_HEADLESS="$TARGET/debug/examples/headless" node e2e/run.mjs "$@"; }
 # build: the binaries the browser suites and the renders use, in one cargo run (two would resolve
 # features apart and build the shared crates twice).
 build() { cargo build --locked -p m2-server --example headless -p m2 -p m2-plugins --bin m2 --bin m2-plugin-host; }
@@ -513,13 +517,15 @@ case $STEP in
       tier="$tier --late-sleeps"
       late_sleeps "$(sleeps_runs) (e2e/run.mjs's sleeps tags)"
     fi
-    # The web kind's runs (web-renders, web-net, web-play) load the web engine: built only for a part that has one.
+    # The web kinds' runs (web-renders, web-net, web-play; in Firefox and WebKit too) load the web engine: built only for a part that has one.
     if plugins && check "web build" web.log web &&
        check build build.log build &&
-       { ! node e2e/run.mjs all $tier --shard "$PART" --list | grep -q -- '-web$' ||
+       { ! node e2e/run.mjs all $tier --shard "$PART" --list | grep -qE -- '-(web|firefox|webkit)$' ||
          check "web engine" web-engine.log cargo build --locked --release --target wasm32-unknown-unknown -p m2-web; } &&
        check "e2e npm" e2e-npm.log sh -c 'cd e2e && npm ci --no-audit --no-fund' &&
-       { [ -x "$CHROME" ] || check chrome chrome.log sh -c "cd e2e && node_modules/.bin/browsers install chrome-headless-shell@$CHROME_VERSION --path \"\$HOME/.cache/puppeteer\""; }; then
+       { [ -x "$CHROME" ] || check chrome chrome.log sh -c "cd e2e && node_modules/.bin/browsers install chrome-headless-shell@$CHROME_VERSION --path \"\$HOME/.cache/puppeteer\""; } &&
+       { [ -x "$FIREFOX" ] || ! node e2e/run.mjs all $tier --shard "$PART" --list | grep -q -- '-firefox$' ||
+         check firefox firefox.log sh -c "cd e2e && node_modules/.bin/browsers install firefox@$FIREFOX_VERSION --path \"\$HOME/.cache/puppeteer\""; }; then
       # $tier: no option, or any of "--tier pr", "--no-clap", "--late-sleeps": split into words on purpose.
       t0=$(date +%s)
       suites all $tier --shard "$PART" --jobs "$JOBS" --out "$OUT/e2e" > "$OUT/e2e.log" 2>&1 < /dev/null
