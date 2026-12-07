@@ -36,10 +36,13 @@ fn song(drums: &str, pad: &str) -> Result<Ir, Vec<Diagnostic>> {
 
 const PLAIN: &str = "return osc.sine(220);";
 
-/// Every constant of `m` (voices included) whose origin names a game value: (value's name, the
-/// constant, its origin's argument path, whether it is at the module's top).
-fn constants(m: &m2_ir::Module) -> Vec<(String, f64, Option<Unit>, Vec<String>, bool)> {
-    fn walk(ns: &[Node], top: bool, out: &mut Vec<(String, f64, Option<Unit>, Vec<String>, bool)>) {
+/// A constant that names a game value: the value's name, the constant and its unit, its origin's
+/// argument path, and whether it is at the module's top.
+type Named = (String, f64, Option<Unit>, Vec<String>, bool);
+
+/// Every constant of `m` (voices included) whose origin names a game value.
+fn constants(m: &m2_ir::Module) -> Vec<Named> {
+    fn walk(ns: &[Node], top: bool, out: &mut Vec<Named>) {
         for n in ns {
             if let (Op::Const { value, unit }, Some(o)) = (&n.op, &n.origin)
                 && let Some(name) = &o.value
