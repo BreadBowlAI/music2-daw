@@ -251,7 +251,7 @@ export interface GameAudio {
 export interface PlayOptions {
   /** Semitones up (or down, below 0), by playing it faster, as a tape: 0 unless given. */
   pitch?: number;
-  /** 0 to 1, times the take's own level: 1 unless given. */
+  /** 0 to 1, times the take's own level (as the bank's mixer set it): 1 unless given. */
   volume?: number;
   /** 0 to 1: a random spread of speed and volume for each play, such as 0.05: 0 unless given. */
   vary?: number;

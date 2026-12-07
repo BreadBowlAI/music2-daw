@@ -133,7 +133,7 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 | `audio.ears(camera)` | hears from the camera (or anything with a `matrixWorld`), followed each frame; `ears(null)` stops |
 | `audio.close()` | stops everything and lets it go |
 
-A take is its track's own sound, from its clip's start until it falls silent (10 s at most): the bank's mixer and master don't reach it. Start a take's notes at its clip's start, or the take starts with that silence.
+A take is what the sound bank plays when only that clip sounds, from its clip's start until it falls silent (10 s at most). It goes through the bank's mixer and master, so set each sound's level there: a quiet coin, a loud hit. Start a take's notes at its clip's start, or the take starts with that silence.
 
 ## On phones and in tabs
 

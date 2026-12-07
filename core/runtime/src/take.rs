@@ -3,11 +3,11 @@
 //!
 //! A **sound bank** is a song: each track with a clip on a notes or an audio lane is one sound
 //! effect, named by its key, and each of those clips is one of its **takes** ([`takes`]). A take is
-//! **baked** ([`bake`]) as a game loads: its track's `out` export alone (the song rooted at it, as
-//! `m2 bounce --track` renders it: [`m2_ir::Ir::rooted`]), with the song's data holding that one
-//! clip ([`DataSet::alone`]), started fresh at the clip's start with the transport there (a range
-//! render with no preroll, RENDER-4: [`Renderer::starting_at`]), through the clip's end and on until
-//! it falls silent by RENDER-6a's test, 10 s at most. The web's engine bakes with it in a page
+//! **baked** ([`bake`]) as a game loads: what the app plays when only that clip sounds, the whole
+//! song through its mixer and master with the song's data holding that one clip
+//! ([`DataSet::alone`]), started fresh at the clip's start with the transport there (a range render
+//! with no preroll, RENDER-4: [`Renderer::starting_at`]), through the clip's end and on until it
+//! falls silent by RENDER-6a's test, 10 s at most. The web's engine bakes with it in a page
 //! (`m2-web`), natively the same bits (RENDER-2).
 
 use anyhow::Result;
@@ -68,9 +68,9 @@ pub fn takes(ir: &Ir, data: &DataSet) -> Vec<Take> {
     out
 }
 
-/// Take `take` baked (GAME-22), its stereo frames at `sample_rate`: rendered by `flat`, the song
-/// rooted at its track's `out` ([`m2_ir::Ir::rooted`]), with `data`'s clip alone, fresh from the
-/// clip's start, the transport there. Through the clip's end, then on until 8 blocks in a row
+/// Take `take` baked (GAME-22), its stereo frames at `sample_rate`: the song `flat`, its output
+/// through its mixer and master, with `data`'s clip alone, fresh from the clip's start, the
+/// transport there. Through the clip's end, then on until 8 blocks in a row
 /// (counted from its start) are each quieter than -100 dBFS and nothing can sound
 /// ([`Renderer::can_idle`]), RENDER-6a's test; the frames up to the end of its last block that
 /// wasn't silent (one block, when none was). At most 10 s ([`TAIL_MAX`]), where a take still

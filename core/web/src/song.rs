@@ -33,7 +33,7 @@ pub struct Song {
     /// name, with ABI-7's name of it ("Spin on Spinner, from @test/spin,"): what the watchdog's
     /// words say (WEB-15).
     pub(crate) sounds: Vec<(String, String)>,
-    /// Its IR, which a take's render roots at its track (GAME-22).
+    /// Its IR: a sound bank's takes are its tracks' clips (GAME-21).
     pub(crate) ir: Ir,
 }
 
@@ -147,21 +147,15 @@ impl Song {
         m2_runtime::take::takes(&self.ir, &self.data)
     }
 
-    /// Take `clip` of lane `lane` of track `track` baked (GAME-22): its frames at the song's rate,
-    /// the bits the app's engine gives ([`m2_runtime::take::bake`]). Refused in words when the
-    /// song has no such take.
+    /// Take `clip` of lane `lane` of track `track` baked (GAME-22): the whole song with that clip
+    /// alone, its frames at the song's rate, the bits the app's engine gives
+    /// ([`m2_runtime::take::bake`]). Refused in words when the song has no such take.
     pub fn bake(&self, track: &str, lane: &str, clip: &str) -> Result<Vec<[f32; 2]>> {
         let takes = self.takes();
         let Some(take) = takes.iter().find(|t| t.track == track && t.lane == lane && t.clip == clip) else {
             bail!("The sound bank has no take {track}/{lane}:{clip}.");
         };
-        let ir = self.ir.rooted(track, "out").map_err(|e| anyhow!(e))?;
-        let packages = self.packages.viewing(&self.view);
-        let flat = m2_ir::check(&ir, &*packages).map_err(|e| {
-            let each: Vec<String> = e.iter().map(|d| format!("  {d}")).collect();
-            anyhow!("{track}'s out doesn't build alone:\n{}", each.join("\n"))
-        })?;
-        m2_runtime::take::bake(&flat, &self.data, &packages, self.sample_rate, take)
+        m2_runtime::take::bake(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, take)
     }
 
     /// Render it from `from` seconds, for `length`, as `m2 render` does: a 24-bit stereo WAV, the
