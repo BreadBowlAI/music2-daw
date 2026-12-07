@@ -26,7 +26,26 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
+        writable(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Make everything under `path` writable again, links not followed: `m2 new` installs music2's
+/// own packs read-only in the scratch HOME (PACK-6).
+fn writable(path: &Path) {
+    let Ok(m) = std::fs::symlink_metadata(path) else { return };
+    if m.file_type().is_symlink() {
+        return;
+    }
+    let mut p = m.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    p.set_readonly(false);
+    let _ = std::fs::set_permissions(path, p);
+    if m.is_dir() {
+        for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            writable(&e.path());
+        }
     }
 }
 
