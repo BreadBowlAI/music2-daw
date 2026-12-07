@@ -926,6 +926,49 @@ fn a_resampled_song_on_n_threads_matches_one_thread() {
     assert!(four.on_workers > 0);
 }
 
+/// The web's record of a resampled play (WEB-17): what a 44.1 kHz context must get of the
+/// starter, the SHA-256 of its first 6 s, planar `f32` little-endian (every left, then every right).
+const RESAMPLED: &str = "e2e/resampled.sha256";
+
+// WEB-17, RENDER-31: the resampler, fed the starter's live stream at 48 kHz (its render after its
+// latency, RENDER-33), gives for 6 s at 44.1 kHz the frames the app's player gives on a 44.1 kHz
+// device, bit for bit; and their SHA-256 is the record the web's suite `web-rate` holds a page's
+// 44.1 kHz context to. The resampler is the runtime's, so the web's Worker runs the same code.
+#[test]
+fn the_web_resample_record_is_the_apps_44_1_khz_play() {
+    let song = fixture("templates/starter");
+    assert_eq!(song.rate, 48_000);
+    let frames = 6 * 44_100;
+    let late = song.renderer().latency() as usize;
+    // The live stream: L frames of silence, then the render; a second more than the resampler takes.
+    let mut stream = vec![[0.0f32; 2]; late];
+    stream.extend(offline(&song, 7 * 48_000));
+    let mut out = vec![[0.0f32; 2]; frames];
+    let mut at = 0;
+    m2_runtime::resample::Resampler::new(48_000, 44_100)
+        .fill(&mut out, &mut |buf| {
+            buf.copy_from_slice(&stream[at..at + buf.len()]);
+            at += buf.len();
+            Ok(())
+        })
+        .unwrap();
+    assert!(peak(&out) > 0.1, "the starter sounds");
+    let (_player, mut d) = playing(song.renderer(), 44_100);
+    let app = hear(&mut d, frames, &mut |_, _| {});
+    assert_eq!(first_diff(&app, &out), None, "the app's player at 44.1 kHz plays the resampler fed the live stream");
+    let mut bytes = Vec::with_capacity(8 * frames);
+    for c in 0..2 {
+        bytes.extend(out.iter().flat_map(|f| f[c].to_le_bytes()));
+    }
+    let got = m2_song::Sha::of(&bytes).hex();
+    let record = std::fs::read_to_string(repo().join(RESAMPLED)).unwrap_or_default();
+    let want = record.split_whitespace().next().unwrap_or("none");
+    assert_eq!(
+        got, want,
+        "the starter's first 6 s at 44.1 kHz changed: if the starter or the resampler changed on purpose, write \"{got}  templates-starter-44100-6s.f32\" in {RESAMPLED}"
+    );
+}
+
 /// The host process, as `m2-plugin-host` (built beside the tests).
 fn remote() -> Arc<dyn m2_plugins::PluginHost> {
     Arc::new(m2_plugins::Remote::for_tests())
