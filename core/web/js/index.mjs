@@ -150,17 +150,15 @@ function song(p, given, hidden) {
     // The feeds go on: each sent to the new Worker, as the app sends a feed to a new plan.
     feeds.restarted(sent + (info.streaming && playing ? 1 : 0));
     await feeds.resend();
-    if (moving) {
-      await p.cmd("to", moving);
-      sent++;
-      feeds.restarted(sent + (info.streaming && playing ? 1 : 0));
-    }
     if (info.streaming && !closed) {
       if (armed) {
         p.capture(armed.frames).then(armed.resolve, armed.reject);
         armed = null;
       }
       await p.start({ context, frames: ringAt(context.sampleRate), play: playing });
+      // A move that waited waits again for its line, the song playing (GAME-12): sent once the
+      // new Worker has taken the song on.
+      if (moving && playing) move("to", moving);
     }
     info.resumed = performance.now();
   }
