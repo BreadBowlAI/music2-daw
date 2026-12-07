@@ -77,7 +77,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/puppeteer
-          key: chrome-headless-shell-133.0.6943.141-${{ runner.os }}
+          key: chrome-headless-shell-133.0.6943.141-firefox-stable_158.0.1-${{ runner.os }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/m2-test-plugins/dl
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/puppeteer
-          key: chrome-headless-shell-133.0.6943.141-${{ runner.os }}
+          key: chrome-headless-shell-133.0.6943.141-firefox-stable_158.0.1-${{ runner.os }}
       - run: ci/pr.sh toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
