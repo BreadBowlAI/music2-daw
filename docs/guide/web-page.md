@@ -29,7 +29,7 @@ It is plain JavaScript files and music2's engine, built from music2's code. In a
 ```bash
 cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
 mkdir -p mysite/music2-web
-cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs,life.mjs} mysite/music2-web/
+cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs,life.mjs,game.mjs} mysite/music2-web/
 cp target/wasm32-unknown-unknown/release/m2_web.wasm mysite/music2-web/engine.wasm
 ```
 
@@ -117,6 +117,23 @@ The bundle may be on another site; `@music2/web` itself may not.
 `why` in a state is `play`, `stop`, `seek` or `loop` (a call the engine has done), `ended` (the song played to its end and stopped), or `time` (where it is heard, ten times a second while it plays). `underruns` counts moments the speakers wanted sound the engine hadn't made yet: a busy computer, heard as a click.
 
 A song with no loop ends like `m2 render` ends it: after the last clip, once it has been silent for half a second (10 s at most).
+
+## A game's sound
+
+`gameAudio` is one object for a whole game: its music, and its sound effects. The sound effects are a **sound bank**: a music2 song in which each track is one sound effect, named by its key (`jump`), and each clip on that track is one **take** (one way it sounds). As the game loads, each take is made into sound once (**baked**), so `play()` sounds at once.
+
+| Call | What it does |
+|---|---|
+| `gameAudio({ music, sounds, context, hidden, seed, cache })` | opens the music's bundle and the sound bank's, at once, and bakes each take. `music` and `sounds` are each a bundle's address (give one or both); `context` your own `AudioContext`; `hidden` as `open`'s; `seed` a whole number, for the same random takes each run; `cache` (true unless given) keeps the baked takes, so the next visit bakes nothing |
+| `audio.context` | the one `AudioContext` everything plays through. With three.js's own audio too, call `THREE.AudioContext.setContext(audio.context)` first |
+| `audio.music` | the music: a song, as `open` gives it (the table above), or null |
+| `audio.sounds` | the sound effects' names |
+| `audio.start()` | starts sound; from a click, a key press or a tap's end only. It plays no music: `audio.music.play()` does |
+| `audio.play(name, { pitch, volume, vary, at, max })` | plays one take of a sound effect, now; never the same take twice in a row. `pitch` in semitones (2 is a little higher), `volume` 0 to 1, `vary` a random spread of pitch and volume for each play (0.05 is a little), `at` where it comes from in 3D (`{ x, y, z }`, or a three.js mesh, followed while it plays), `max` the most copies at once (8 unless given; one more stops the oldest). Gives `{ stop() }` |
+| `audio.ears(camera)` | hears from the camera (or anything with a `matrixWorld`), followed each frame; `ears(null)` stops |
+| `audio.close()` | stops everything and lets it go |
+
+A take is its track's own sound, from its clip's start until it falls silent (10 s at most): the bank's mixer and master don't reach it. Start a take's notes at its clip's start, or the take starts with that silence.
 
 ## On phones and in tabs
 

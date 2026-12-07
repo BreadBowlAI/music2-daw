@@ -49,6 +49,10 @@
 //                                            half from the next block line: { heard, silent }
 //                                            (each box, a node, of `leftOut` left out: WEB-15)
 //   song.slow(node, doing)                   the words of a call the watchdog stopped (WEB-15)
+//   song.takes()                             its takes, as a sound bank (GAME-21): [{ track, lane,
+//                                            clip, start, length }], in beats
+//   const [left, right] = song.bake(take)    a take ({ track, lane, clip }) baked (GAME-22): its
+//                                            frames at the song's rate, copied out
 //   song.forFeeds()                          what a page's feeds need of the song (WEB-14)
 //   const feeds = engine.feeds(info)         the song's feeds, in an instance on the page's
 //                                            thread (WEB-14; feeds.mjs): feeds.ask(req, at),
@@ -257,6 +261,21 @@ export async function load(bytes, { mark = null } = {}) {
         forFeeds() {
           check(engine.m2_feed_song());
           return JSON.parse(text.decode(given()));
+        },
+        /** Its takes, as a sound bank (GAME-21): [{ track, lane, clip, start, length }]. */
+        takes() {
+          check(engine.m2_takes());
+          return JSON.parse(text.decode(given()));
+        },
+        /** Take `{ track, lane, clip }` baked (GAME-22): [left, right], copies of its frames at
+         * the song's rate. */
+        bake({ track, lane, clip }) {
+          const t = utf8.encode(JSON.stringify({ track, lane, clip }));
+          const n = engine.m2_bake(put(t), t.length);
+          if (n < 0) throw new Error(text.decode(given()));
+          const memory = engine.memory.buffer;
+          const at = engine.m2_played();
+          return [new Float32Array(memory, at, n).slice(), new Float32Array(memory, at + 4 * n, n).slice()];
         },
         /** The song as the app plays it, each box (a node) of `leftOut` left out (WEB-15). */
         live(leftOut = []) {

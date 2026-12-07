@@ -302,6 +302,11 @@ Each line is one small gap, without a number.
 - **A game value steps at each block line** (GAME-4, RENDER-22a): something that reads it with no smoothing of its own (std's `scale`) clicks when it is set without `over`, and moves in small steps during a glide. A ramp over one block would end it, a change to RENDER-22a.
 - **`m2 render` can't render at a game value** without editing the code: `--value danger=0.8` would let an agent listen to each state.
 - **A page can't tell a game value from a knob** in `song.controls`, and `set` of a name the song lacks throws ("This song has no control dangr."); a game driving several songs may want it to do nothing. A value's `range` is a hint, never a clamp.
+- **A game's next visit still starts the engine to list its sound effects** (GAME-23): every take comes from the cache, but the second Worker loads the engine and opens the bundle first, about 270 ms for a bank of 12 (`web-sfx-bake`). A list of the takes kept beside them, by the bundle's hash, would need no Worker at all.
+- **A sound bank's mixer doesn't reach the game** (GAME-22): a take is its track's own sound, as a stem is, so a level, a pan or a shared reverb set in the bank's mixer is heard only in the app. A sound designer sets a sound's level in its track. Taking the channel's fader too would need a render of one channel alone.
+- **A game's sound effects can't play until every take is baked**: `gameAudio` resolves once all are, one after another in one Worker, and says nothing as it goes (no `progress`, no sound playable early). Nor does it take `integrity` for its two bundles, as `open` does.
+- **A stranger's sound stuck while it bakes** is stopped by the watchdog (WEB-15), and `gameAudio` refuses, "The sound bank didn't open: A sound took too long and was stopped.", without naming the sound as ABI-7's words do.
+- **Sound effects are tested in headless Chrome only** (GAME-24, GAME-25): Firefox's listener (no `positionX`, so `setPosition`), Safari, an iPhone, three.js itself, and the delay a player hears on a phone are untried (tracks `web-browsers` and `game-docs`).
 
 ### Export
 

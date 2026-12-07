@@ -107,6 +107,28 @@ pub fn feed_export(bus: &str) -> String {
     format!("bus:{bus}")
 }
 
+impl Ir {
+    /// The song heard through export `export` of track `track` alone: what `m2 bounce --track`
+    /// renders, a stem (C3), and a game's take (GAME-22). The root module stays the song's (ID-3)
+    /// and plays the track's export through a node of its own. Refused in words when there is no
+    /// such track.
+    pub fn rooted(&self, track: &str, export: &str) -> Result<Ir, String> {
+        if !self.modules.iter().any(|m| m.key == track) {
+            return Err(format!("there's no track `{track}`"));
+        }
+        let mut ir = self.clone();
+        let module = ir.root.module.clone();
+        let root = ir.modules.iter_mut().find(|m| m.key == module).ok_or("the song has no root module")?;
+        // A reference is `node.port`, so the node's id has no dot.
+        let id = "m2-bounce".to_string();
+        let op = Op::Import { module: track.to_string(), export: export.to_string() };
+        root.nodes.push(Node { id: id.clone(), op, src: None, origin: None, frame: None });
+        root.exports.insert(id.clone(), id.clone());
+        ir.root.export = id;
+        Ok(ir)
+    }
+}
+
 impl Module {
     /// What to show for the module: its label, or else its key.
     pub fn label(&self) -> &str {

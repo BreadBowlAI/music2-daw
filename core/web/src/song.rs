@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use m2_ir::{Flat, Ir};
 use m2_runtime::export::{Export, Length};
 use m2_runtime::files::Files;
+use m2_runtime::take::Take;
 use m2_runtime::{PackageSet, View};
 use m2_song::{DataSet, Project, Severity, Snapshot};
 
@@ -32,6 +33,8 @@ pub struct Song {
     /// name, with ABI-7's name of it ("Spin on Spinner, from @test/spin,"): what the watchdog's
     /// words say (WEB-15).
     pub(crate) sounds: Vec<(String, String)>,
+    /// Its IR, which a take's render roots at its track (GAME-22).
+    pub(crate) ir: Ir,
 }
 
 /// What the Worker was doing when the watchdog stopped it (WEB-15), as the page's mark says it.
@@ -104,7 +107,7 @@ impl Song {
         }
         let modules = ir.modules.iter().map(|m| (m.key.clone(), m.track)).collect();
         let sounds = files.get(&root.join("controls.json")).map(sounds_of).unwrap_or_default();
-        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds })
+        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds, ir })
     }
 
     /// The words the watchdog says of the call into node `node`'s box it stopped (WEB-15), in
@@ -137,6 +140,28 @@ impl Song {
     pub fn for_feeds(&self) -> serde_json::Value {
         let parts: Vec<&str> = self.modules.iter().filter(|(_, track)| !track).map(|(k, _)| k.as_str()).collect();
         serde_json::json!({"arrangement": &*self.data.arrangement, "sample_rate": self.sample_rate, "parts": parts})
+    }
+
+    /// Its takes, as a sound bank (GAME-21): each clip of each track's notes and audio lanes.
+    pub fn takes(&self) -> Vec<Take> {
+        m2_runtime::take::takes(&self.ir, &self.data)
+    }
+
+    /// Take `clip` of lane `lane` of track `track` baked (GAME-22): its frames at the song's rate,
+    /// the bits the app's engine gives ([`m2_runtime::take::bake`]). Refused in words when the
+    /// song has no such take.
+    pub fn bake(&self, track: &str, lane: &str, clip: &str) -> Result<Vec<[f32; 2]>> {
+        let takes = self.takes();
+        let Some(take) = takes.iter().find(|t| t.track == track && t.lane == lane && t.clip == clip) else {
+            bail!("The sound bank has no take {track}/{lane}:{clip}.");
+        };
+        let ir = self.ir.rooted(track, "out").map_err(|e| anyhow!(e))?;
+        let packages = self.packages.viewing(&self.view);
+        let flat = m2_ir::check(&ir, &*packages).map_err(|e| {
+            let each: Vec<String> = e.iter().map(|d| format!("  {d}")).collect();
+            anyhow!("{track}'s out doesn't build alone:\n{}", each.join("\n"))
+        })?;
+        m2_runtime::take::bake(&flat, &self.data, &packages, self.sample_rate, take)
     }
 
     /// Render it from `from` seconds, for `length`, as `m2 render` does: a 24-bit stereo WAV, the

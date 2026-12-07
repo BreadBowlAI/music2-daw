@@ -1,6 +1,7 @@
-// In short: the types of @music2/web (index.mjs), written by hand (WEB-9 to WEB-15). A music2 song
-// in a web page: open a song's web bundle, play, stop, seek, loop, set a knob, render, and hear
-// what happened; and feeds, an agent playing a track live (`song.feed`, `song.feeds`).
+// In short: the types of @music2/web (index.mjs), written by hand (WEB-9 to WEB-15, GAME-20 to
+// GAME-25). A music2 song in a web page: open a song's web bundle, play, stop, seek, loop, set a
+// knob, render, and hear what happened; feeds, an agent playing a track live (`song.feed`,
+// `song.feeds`); and a game's whole audio, its music and its sound effects (`gameAudio`).
 
 /**
  * Open the song whose web bundle (what `m2 export <song> --web <folder>` writes) is at `url`, a
@@ -193,4 +194,82 @@ export interface Relay {
   handle(act: "open" | "put" | "status" | "close", body: object): Promise<object>;
   /** `f` hears each feed's state as it is told, `{ "t": "feed", … }`. */
   on(f: (event: FeedState) => void): () => void;
+}
+
+/**
+ * A game's whole audio, one object (GAME-20): one AudioContext, the music, and the sound effects of
+ * a sound bank, a song whose tracks are sound effects (named by their keys) and whose clips are
+ * their takes. Both bundles open at once, each in a Worker of its own; each take is baked as the
+ * game loads, into an AudioBuffer the browser plays itself, and kept in Cache Storage, so the next
+ * visit bakes nothing (GAME-22, GAME-23). Rejects in words: no music and no sounds, an option it
+ * doesn't take, a seed that isn't a whole number, and what `open` refuses, saying which bundle.
+ */
+export function gameAudio(options: GameAudioOptions): Promise<GameAudio>;
+
+export interface GameAudioOptions {
+  /** The address of the music's web bundle (`m2 export --web`). */
+  music?: string;
+  /** The address of the sound bank's web bundle. */
+  sounds?: string;
+  /** The page's own AudioContext; without it, one at the device's own rate. */
+  context?: AudioContext;
+  /** While the page is hidden: "pause" (unless given) suspends the context; "play" plays on. */
+  hidden?: "pause" | "play";
+  /** A whole number: the same random takes and spreads each run (mulberry32). */
+  seed?: number;
+  /** Keep the bundles' files and the baked takes in Cache Storage: true unless given. */
+  cache?: boolean;
+}
+
+export interface GameAudio {
+  /** Everything plays through it. A game that also uses three.js's own audio calls
+   * `THREE.AudioContext.setContext(audio.context)` first, so all of it shares this one. */
+  readonly context: AudioContext;
+  /** The music, a Song on `context`; null when no `music` was given. */
+  readonly music: Song | null;
+  /** The sound bank's sound effects, by name, sorted. */
+  readonly sounds: string[];
+  /** Start sound. Call it from a click, a key press or a tap's end (`touchend`, never
+   * `touchstart`): the browser starts sound only then, and start() refuses in words otherwise. On
+   * an iPhone it sets the audio session to "playback". From then, a hidden page pauses the sound,
+   * and an interrupted one comes back at the next click, key or tap. It plays no music:
+   * `music.play()` does. */
+  start(): Promise<void>;
+  /** Play one take of sound effect `name` now: the browser plays it from its next block. A sound
+   * with several takes plays another than the last each time. Throws in words: before start(), a
+   * name the bank hasn't, and options that aren't these. While the page is hidden it plays
+   * nothing. */
+  play(name: string, options?: PlayOptions): Played;
+  /** Hear from `object` (a three.js camera, or anything with a `matrixWorld`), followed each
+   * animation frame; null stops. */
+  ears(object: { matrixWorld: { elements: ArrayLike<number> } } | null): void;
+  /** Stop every sound and the music, take every listener away, and close the context when
+   * gameAudio made it. Each call after it is refused: "This game's audio is closed." */
+  close(): Promise<void>;
+}
+
+export interface PlayOptions {
+  /** Semitones up (or down, below 0), by playing it faster, as a tape: 0 unless given. */
+  pitch?: number;
+  /** 0 to 1, times the take's own level: 1 unless given. */
+  volume?: number;
+  /** 0 to 1: a random spread of speed and volume for each play, such as 0.05: 0 unless given. */
+  vary?: number;
+  /** Where the sound comes from, followed each animation frame while it plays: a position, or
+   * a three.js mesh (anything with `getWorldPosition`). Through an HRTF panner. */
+  at?: Position | { getWorldPosition(target: any): any };
+  /** The most copies of this sound at once: 8 unless given. One more stops the oldest. */
+  max?: number;
+}
+
+export interface Position {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** One copy of a sound effect, playing. */
+export interface Played {
+  /** Stop it, faded out over 5 ms. */
+  stop(): void;
 }

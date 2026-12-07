@@ -7,7 +7,8 @@
 //   const p = await player({ engine })        the engine module's URL; the Worker loads it
 //   const song = await p.open(url, options)   a web bundle, fetched and checked in the Worker
 //                                             (bundle.mjs, WEB-8; options: integrity, maxBytes,
-//                                             cache, signal, progress), ready to play: the
+//                                             cache, signal, progress; live false: not built to
+//                                             play, as a sound bank to bake), ready to play: the
 //                                             manifest's `song` ({ name, sample_rate, seconds });
 //                                             p.manifest and p.controls are its files', and
 //                                             p.latency how late it plays, in frames (RENDER-19)
@@ -27,6 +28,9 @@
 //   const [left, right, from] = await p.capture(frames, { out })  the next frames the play makes:
 //                                             the engine's, at the song's rate; with `out`, the
 //                                             ring's, at the context's (WEB-17)
+//   await p.takes()                           the song's takes, as a sound bank (GAME-21)
+//   await p.bake(take, { cache })             a take baked (GAME-22), or read from the cache
+//                                             (GAME-23): { left, right, rate, baked }
 //   await p.feedSong()                        what a page's feeds need of the song (WEB-14)
 //   await p.feed(feed, lane, notes)           a feed's notes into its lane's feed half, at the
 //                                             next block line: { heard, silent, at }
@@ -218,7 +222,7 @@ export async function player({ engine }) {
     get streaming() {
       return playing !== null;
     },
-    async open(url, { integrity, maxBytes, cache, signal, progress } = {}) {
+    async open(url, { integrity, maxBytes, cache, signal, progress, live = true } = {}) {
       if (playing) await this.stop();
       song = null;
       if (signal?.aborted) throw new Error("Opening the song was stopped.");
@@ -229,9 +233,9 @@ export async function player({ engine }) {
         const bundle = new URL(url, globalThis.location?.href).href;
         sent = [];
         watch();
-        const got = await ask({ op: "open", bundle, integrity, maxBytes, cache }, [], progress);
+        const got = await ask({ op: "open", bundle, integrity, maxBytes, cache, live }, [], progress);
         [song, this.manifest, this.controls, this.latency] = [got.song, got.manifest, got.controls, got.latency];
-        asked = { bundle, integrity, maxBytes, cache };
+        asked = { bundle, integrity, maxBytes, cache, live };
         opened(got);
       } catch (e) {
         if (!e.stuck) unwatch();
@@ -294,6 +298,13 @@ export async function player({ engine }) {
     },
     set(origin, value, over = 0) {
       return ask({ op: "set", origin, value, over });
+    },
+    async takes() {
+      return (await ask({ op: "takes" })).takes;
+    },
+    async bake({ track, lane, clip }, { cache = true } = {}) {
+      const { left, right, rate, baked } = await ask({ op: "bake", track, lane, clip, cache });
+      return { left, right, rate, baked };
     },
     async feedSong() {
       return (await ask({ op: "feeds" })).song;

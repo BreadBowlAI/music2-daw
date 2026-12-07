@@ -73,6 +73,7 @@ pub mod resample;
 mod sandbox;
 pub mod sched;
 pub mod stream;
+pub mod take;
 mod taps;
 pub mod threads;
 pub mod trace;

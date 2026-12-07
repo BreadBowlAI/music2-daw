@@ -16,7 +16,9 @@
 //! - `js/worker.mjs`, `ring.mjs`, `worklet.mjs` and `player.mjs`: the engine in a dedicated
 //!   Worker, streaming the song into a `SharedArrayBuffer` ring that an AudioWorklet copies to the
 //!   speakers (WEB-7), each file found by a bundler or loaded from a Blob (WEB-16); `js/life.mjs`,
-//!   the song's context through the page's life (WEB-18, WEB-19); `js/bundle.mjs` fetches a web bundle and checks it: its paths, sizes and
+//!   the song's context through the page's life (WEB-18, WEB-19); `js/game.mjs`, a game's whole
+//!   audio (`gameAudio`: its music, and a sound bank's takes baked by [`Song::bake`] in a second
+//!   Worker and played by the browser itself, GAME-20 to GAME-25); `js/bundle.mjs` fetches a web bundle and checks it: its paths, sizes and
 //!   hashes, the page's `integrity`, kept in Cache Storage by hash (WEB-8, NET-7).
 
 mod feeds;

@@ -11,12 +11,20 @@
 //   song.set("song.ts#1/@db", -6);
 //   song.set("danger", 0.8, { over: 2 });   // a game value, by its name, glided over 2 s
 //
+// A game's whole audio, one object (game.mjs, GAME-20 to GAME-25): the music, and the sound
+// effects of a sound bank, baked as the game loads and played at once, in 3D when asked.
+//
+//   const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
+//   button.onclick = () => audio.start();
+//   audio.play("jump");
+//
 // It plays through a context at the device's own rate, the Worker converting the song's to it
 // (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
 // switch (WEB-18); and pauses while the page is hidden, and comes back after an interruption
 // (WEB-19, life.mjs).
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
+import { game } from "./game.mjs";
 import { follow, session, wrongEvent } from "./life.mjs";
 import { player } from "./player.mjs";
 
@@ -37,6 +45,12 @@ function lacking() {
   if (typeof Worker !== "function") return "Worker";
   if (typeof AudioWorkletNode !== "function" || typeof AudioContext !== "function") return "AudioWorklet";
   return null;
+}
+
+/** A game's whole audio (GAME-20, game.mjs): one context, the music, and a sound bank's sound
+ * effects, baked as it loads and played at once. */
+export function gameAudio(options) {
+  return game(options, { open, engine: ENGINE });
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */

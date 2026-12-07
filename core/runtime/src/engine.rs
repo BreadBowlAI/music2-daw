@@ -135,10 +135,10 @@ fn fade_len(rate: u32) -> u32 {
 pub const STASH: usize = 16;
 /// Applied stamps kept.
 pub const APPLIED: usize = 16;
-/// Blocks of silence before the engine may idle (RENDER-6a).
-const IDLE_AFTER: u32 = 8;
+/// Blocks of silence before the engine may idle (RENDER-6a); and a take falls silent (GAME-22).
+pub(crate) const IDLE_AFTER: u32 = 8;
 /// Silence: below -100 dBFS.
-const SILENT: f32 = 1e-5;
+pub(crate) const SILENT: f32 = 1e-5;
 
 /// What the engine reports after each callback.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

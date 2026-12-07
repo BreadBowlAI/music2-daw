@@ -54,6 +54,14 @@
 //                                        into its lane's feed half at the next block line (FEED-2,
 //                                        WEB-14): answers { heard, silent, at }, `heard` false when
 //                                        the lane plays nowhere, `at` as set's
+//   { op: "takes" }                      the song's takes, as a sound bank (GAME-21): answers
+//                                        { takes: [{ track, lane, clip, start, length }] }
+//   { op: "bake", track, lane, clip, cache }
+//                                        a take baked (GAME-22), or read from Cache Storage when
+//                                        this engine baked it for this bundle before (GAME-23;
+//                                        not with `cache` false): answers { left, right, rate,
+//                                        baked }, its frames at the song's rate (transferred),
+//                                        `baked` false when read from the cache
 //   { op: "capture", frames, out }       the next `frames` frames the play makes: the engine's, at
 //                                        the song's rate; with `out`, as they go into the ring,
 //                                        at the context's. Answers { left, right, from }, `from`
@@ -65,7 +73,7 @@
 // { event: "fault", fault } for each sound that stopped (WEB-12); and, while the stream runs, once
 // every 50 ms of song the worklet reads, { event: "heard", heard: { beat, playing, loop, cmds } }:
 // where it is heard, and how many transport commands were applied by then (WEB-14).
-import { fetchBundle } from "./bundle.mjs";
+import { CACHE, fetchBundle } from "./bundle.mjs";
 import { DOING, MARK, load } from "./engine.mjs";
 import { BLOCK, PortWriter, Shared } from "./ring.mjs";
 
@@ -104,6 +112,24 @@ let captureOut = null;
 let marks = null;
 let beats = null;
 let taken = 0;
+/** The engine module's bytes and the bundle's manifest, whose hashes key a baked take (GAME-23). */
+let engineBytes = null;
+let manifestBytes = null;
+const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
+/** GAME-23: where a take is kept, by the engine's hash, the bundle's, and the take's names. */
+async function takeKey({ track, lane, clip }) {
+  const parts = [await hex(engineBytes), await hex(manifestBytes), track, lane, clip];
+  return `https://music2.invalid/take/${parts.map(encodeURIComponent).join("/")}`;
+}
+/** Cache Storage's store of checked files and takes, or null where there is none (WEB-8). */
+async function store() {
+  try {
+    return globalThis.caches ? await caches.open(CACHE) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What this Worker does now, where the watchdog reads it. */
 const doing = (what) => marks && Atomics.store(marks, MARK.DOING, what);
 
@@ -206,7 +232,8 @@ const ops = {
     const answer = await fetch(url);
     if (!answer.ok) throw new Error(`Couldn't fetch the engine, ${url}: ${answer.status} ${answer.statusText}`);
     if (mark) [marks, beats] = [new Int32Array(mark, 0, 6), new Float64Array(mark, 0, MARK.BYTES / 8)];
-    engine = await load(await answer.arrayBuffer(), { mark });
+    engineBytes = await answer.arrayBuffer();
+    engine = await load(engineBytes, { mark });
     return {};
   },
   async open({ id, bundle, integrity, maxBytes, cache, leftOut = [], live: build = true }) {
@@ -219,6 +246,7 @@ const ops = {
       const progress = (done, total) => postMessage({ id, progress: [done, total] });
       const { manifest, files } = await fetchBundle(bundle, { reads: engine.reads(), integrity, maxBytes, cache, signal: stop.signal, progress });
       engine.forget();
+      manifestBytes = files[0][1];
       for (const [path, bytes] of files) engine.give(`${ROOT}/${path}`, bytes);
       doing(DOING.OPEN);
       song = engine.open(ROOT);
@@ -334,6 +362,52 @@ const ops = {
     opened();
     live.set(origin, value, over);
     return { at: made };
+  },
+  takes() {
+    return { takes: opened().takes() };
+  },
+  async bake({ track, lane, clip, cache = true }) {
+    const song = opened();
+    const take = { track, lane, clip };
+    const kept = cache ? await store() : null;
+    const key = kept ? await takeKey(take) : null;
+    const answer = (left, right, baked) => [{ left, right, rate, baked }, [left.buffer, right.buffer]];
+    if (kept) {
+      // A take kept is held to its size; one that isn't is dropped and baked again.
+      try {
+        const got = await kept.match(key);
+        if (got) {
+          const frames = Number(got.headers.get("x-m2-frames"));
+          const bytes = await got.arrayBuffer();
+          if (Number.isSafeInteger(frames) && frames > 0 && Number(got.headers.get("x-m2-rate")) === rate && bytes.byteLength === 8 * frames) {
+            return answer(new Float32Array(bytes.slice(0, 4 * frames)), new Float32Array(bytes.slice(4 * frames)), false);
+          }
+          await kept.delete(key);
+        }
+      } catch {
+        // A cache that can't be read is passed by.
+      }
+    }
+    doing(DOING.RENDER);
+    let left;
+    let right;
+    try {
+      [left, right] = song.bake(take);
+    } finally {
+      doing(DOING.PLAY);
+    }
+    if (kept) {
+      try {
+        const body = new Uint8Array(8 * left.length);
+        body.set(new Uint8Array(left.buffer, left.byteOffset, left.byteLength), 0);
+        body.set(new Uint8Array(right.buffer, right.byteOffset, right.byteLength), 4 * left.length);
+        const headers = { "Content-Type": "application/octet-stream", "x-m2-frames": String(left.length), "x-m2-rate": String(rate) };
+        await kept.put(key, new Response(body, { headers }));
+      } catch {
+        // A cache that can't be written (a full disk) is passed by.
+      }
+    }
+    return answer(left, right, true);
   },
   capture({ id, frames, out: ring = false }) {
     opened();

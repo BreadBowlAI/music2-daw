@@ -20,7 +20,8 @@
 //! `m2_played`, and what it did at `m2_stepped`), `m2_output` (the rate a stream plays at: WEB-17)
 //! and `m2_fill` (a stream's next frames at that rate, at `m2_played`, with the engine's blocks
 //! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds),
-//! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_feed_song` (what a page's feeds need of the
+//! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_takes` and `m2_bake` (a sound
+//! bank's takes, and one baked: GAME-21, GAME-22); `m2_feed_song` (what a page's feeds need of the
 //! song) and `m2_feed` (a feed's notes, into the lane's feed half: WEB-14); `m2_feeds`, with
 //! `m2_feeds_sending` and `m2_feeds_sending_len`, the song's feeds themselves, in a second
 //! instance of this module on the page's thread (WEB-14); `m2_asset_read` and `m2_scratch`, which serve a kernel's
@@ -473,6 +474,54 @@ pub extern "C" fn m2_faults() -> u32 {
         faults.into_iter().map(|(code, words)| serde_json::json!({ "code": code, "words": words })).collect();
     OUT.set(serde_json::to_vec(&list).unwrap_or_default());
     n
+}
+
+/// The takes of the song opened, as a sound bank (GAME-21, [`Song::takes`]), as JSON in
+/// [`m2_out`]: a list of `{"track", "lane", "clip", "start", "length"}` (beats). 0, or 1 with the
+/// words why not.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_takes() -> u32 {
+    out(SONG.with_borrow(|s| match s {
+        Some(s) => {
+            let list: Vec<serde_json::Value> = s
+                .takes()
+                .into_iter()
+                .map(|t| serde_json::json!({"track": t.track, "lane": t.lane, "clip": t.clip, "start": t.start, "length": t.length}))
+                .collect();
+            Ok(serde_json::to_vec(&list)?)
+        }
+        None => Err(anyhow::anyhow!("no song is open")),
+    }))
+}
+
+/// Bake a take of the song opened (GAME-22, [`Song::bake`]), named by the JSON in `take`
+/// (`{"track", "lane", "clip"}`, an [`m2_alloc`] buffer, which this takes): its frames at
+/// [`m2_played`], planar (every left, then every right), and how many; or -1 with the words why
+/// not in [`m2_out`].
+///
+/// # Safety
+/// `take` is from `m2_alloc(len)`, filled, and not given back already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2_bake(take: *mut u8, len: usize) -> i32 {
+    start();
+    let text = unsafe { taken(take, len) };
+    let baked = serde_json::from_slice::<serde_json::Value>(&text).map_err(anyhow::Error::from).and_then(|t| {
+        let field = |k: &str| t[k].as_str().unwrap_or_default().to_string();
+        SONG.with_borrow(|s| match s {
+            Some(s) => s.bake(&field("track"), &field("lane"), &field("clip")),
+            None => Err(anyhow::anyhow!("no song is open")),
+        })
+    });
+    match baked {
+        Ok(frames) => {
+            PLAYED.with_borrow_mut(|p| planar(&frames, p));
+            frames.len() as i32
+        }
+        Err(e) => {
+            out(Err(e));
+            -1
+        }
+    }
 }
 
 /// What the page's feeds need of the song opened ([`Song::for_feeds`], WEB-14), as JSON in

@@ -448,21 +448,10 @@ impl Render {
 }
 
 /// The song `ir` heard through export `export` of track `track` alone: what `m2 bounce --track`
-/// renders, and a stem (C3). The root module stays `song` (ID-3) and plays the track's export
-/// through a node of its own. Refused when there is no such track.
+/// renders, and a stem (C3), as a game's take is ([`m2_ir::Ir::rooted`], GAME-22). Refused when
+/// there is no such track.
 pub fn rooted(ir: &m2_ir::Ir, track: &str, export: &str) -> Result<m2_ir::Ir> {
-    if !ir.modules.iter().any(|m| m.key == track) {
-        bail!("there's no track `{track}`");
-    }
-    let mut ir = ir.clone();
-    let root = ir.modules.iter_mut().find(|m| m.key == m2_song::ROOT).context("the song has no root module")?;
-    // A reference is `node.port`, so the node's id has no dot.
-    let id = "m2-bounce".to_string();
-    let op = m2_ir::Op::Import { module: track.to_string(), export: export.to_string() };
-    root.nodes.push(m2_ir::Node { id: id.clone(), op, src: None, origin: None, frame: None });
-    root.exports.insert(id.clone(), id.clone());
-    ir.root.export = id;
-    Ok(ir)
+    ir.rooted(track, export).map_err(|e| anyhow!(e))
 }
 
 /// How long `m2 bounce` renders a song by default, and a stem: to 2 s past where its last clip ends.
