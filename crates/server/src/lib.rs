@@ -4,6 +4,7 @@
 //! `music2-desktop` hosts it in-process. Local scripts and agents use the same API with the tools
 //! key that `~/.music2/session.json` publishes; the page has a key of its own (AGENT-10).
 
+pub mod agents;
 pub mod api;
 pub mod bounce;
 pub mod caller;
