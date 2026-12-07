@@ -39,3 +39,11 @@ layer that comes in, as the game value `danger` rises, each track reading it fro
 tracks' files, and its glide's bits are `e2e/values.sha256`'s, which the browser suite
 `web-values` holds a page to: keep the tracks, their notes and that call as written, or record the
 glide again.
+
+`parts` is a song for music that follows a game (GAME-10 to GAME-15): three parts by its markers
+(`layout.json`: explore at 0, fight at 8, boss at 16, at 70 BPM so every beat and bar line falls
+inside a block), a blip on every beat, chords through the fight and the boss, and a stinger track,
+`win` (`stinger("win", …)`), whose clip at beat 0 plays only as a stinger. `core/play/tests/parts.rs`
+edits `track("beat", { name: "Beat" }`, `track("pad", { name: "Pad" }` and `stinger("win"` by exact
+text, and its scenarios' bits are `e2e/parts.sha256`'s, which the browser suite `web-parts` holds a
+page to: keep the tracks, their notes, the markers and the tempo as written, or record them again.

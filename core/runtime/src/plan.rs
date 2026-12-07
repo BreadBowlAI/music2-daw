@@ -837,6 +837,8 @@ impl Renderer {
                 s.resend_wheels();
             }
         }
+        // The lanes it kept are its stingers' or not as this plan says (GAME-13).
+        self.mark_stingers();
         self.plan.cells.carry(&self.plan.graph, &old.plan.cells, &e.cells, &e.voice_cells);
         // A window overlay with no new site keeps its old site's gain: a track muted, then deleted
         // or read elsewhere, stays silent through the window.

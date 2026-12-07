@@ -1,0 +1,16 @@
+{"clips": [
+  {"id": "chord001", "start": 8, "length": 16, "notes": [
+    {"pitch": "A3", "start": 0, "length": 4, "velocity": 0.5},
+    {"pitch": "C4", "start": 0, "length": 4, "velocity": 0.5},
+    {"pitch": "E4", "start": 0, "length": 4, "velocity": 0.5},
+    {"pitch": "F3", "start": 4, "length": 4, "velocity": 0.5},
+    {"pitch": "A3", "start": 4, "length": 4, "velocity": 0.5},
+    {"pitch": "C4", "start": 4, "length": 4, "velocity": 0.5},
+    {"pitch": "D3", "start": 8, "length": 4, "velocity": 0.5},
+    {"pitch": "F3", "start": 8, "length": 4, "velocity": 0.5},
+    {"pitch": "A3", "start": 8, "length": 4, "velocity": 0.5},
+    {"pitch": "E3", "start": 12, "length": 4, "velocity": 0.5},
+    {"pitch": "G#3", "start": 12, "length": 4, "velocity": 0.5},
+    {"pitch": "B3", "start": 12, "length": 4, "velocity": 0.5}
+  ]}
+]}

@@ -211,6 +211,9 @@ pub fn plan(s: &Session) -> Result<Plan> {
         json!({"name": rev.project.manifest.project.name, "sample_rate": rev.project.sample_rate(), "seconds": seconds}),
     );
     head.insert("tracks".into(), tracks(&c.ir));
+    // GAME-10: the song's markers are its parts; the bundle carries no layout.json (WEB-1).
+    let parts = crate::markers::parts(&crate::markers::on_disk(&rev.project.dir), &rev.project.arrangement, data.end());
+    head.insert("parts".into(), serde_json::to_value(parts)?);
     head.insert("packs".into(), Value::Array(packs.into_values().collect()));
     let credited: Vec<Value> = credits.iter().map(|c| json!({"path": c.path, "from": c.from})).collect();
     head.insert("credits".into(), Value::Array(credited));
@@ -331,7 +334,8 @@ fn listing(p: &Package, lock: &pack::Lock) -> Result<(Option<Source>, Option<Sha
 }
 
 /// The manifest's `tracks` (WEB-2): each track's key, label and lanes, and the notes lane a feed
-/// opens on when it isn't told one (FEED-1): null when it has none or several.
+/// opens on when it isn't told one (FEED-1): null when it has none or several; and `stinger` for a
+/// stinger track (GAME-13).
 fn tracks(ir: &Ir) -> Value {
     let tracks = ir.modules.iter().filter(|m| m.track).map(|m| {
         let lanes: Vec<Value> =
@@ -342,7 +346,12 @@ fn tracks(ir: &Ir) -> Value {
             [one] => json!(one),
             _ => Value::Null,
         };
-        json!({"key": m.key, "label": m.label(), "lanes": lanes, "feed": feed})
+        let mut t = json!({"key": m.key, "label": m.label(), "lanes": lanes, "feed": feed});
+        // GAME-13: a stinger track says so, and only it.
+        if m.stinger {
+            t["stinger"] = json!(true);
+        }
+        t
     });
     Value::Array(tracks.collect())
 }

@@ -389,3 +389,46 @@ fn samples_are_credited_and_said() {
     assert_eq!(credits[1]["path"], "assets/kick.wav");
     assert_eq!((&credits[1]["from"]["pack"], &credits[1]["from"]["license"]), (&"std".into(), &"MIT OR Apache-2.0".into()), "{m:#}");
 }
+
+// GAME-10, WEB-2: the song's markers are its parts, in the manifest: each from its marker to the
+// next, the last to the end of the last bar that plays, as `m2 sections` counts a marker's bars;
+// a marker past that end is no part. A stinger track says so (GAME-13). The starter, with no
+// markers, has no parts.
+#[test]
+fn the_markers_are_the_manifests_parts() {
+    let t = Temp::new("export-parts");
+    let song = t.0.join("parts");
+    copy(&repo().join("core/session/tests/fixtures/parts"), &song);
+    // A marker past the song's end, beat 24 being the end of its last bar.
+    let layout = std::fs::read_to_string(song.join("layout.json")).unwrap();
+    std::fs::write(
+        song.join("layout.json"),
+        layout
+            .replace("{\"beat\": 16, \"name\": \"boss\"}", "{\"beat\": 16, \"name\": \"boss\"},\n    {\"beat\": 30, \"name\": \"after\"}"),
+    )
+    .unwrap();
+    export(&song, &t.0.join("web"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(t.0.join("web/m2web.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["parts"],
+        serde_json::json!([
+            {"name": "explore", "start": 0.0, "end": 8.0},
+            {"name": "fight", "start": 8.0, "end": 16.0},
+            {"name": "boss", "start": 16.0, "end": 24.0}
+        ])
+    );
+    let stingers: Vec<(&str, bool)> = manifest["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["key"].as_str().unwrap(), t.get("stinger").and_then(Value::as_bool).unwrap_or(false)))
+        .collect();
+    assert_eq!(stingers, [("beat", false), ("pad", false), ("win", true)]);
+    assert!(!files(&t.0.join("web")).contains_key("layout.json"), "the markers go into the manifest, not the file (WEB-1)");
+    let plain = t.0.join("starter");
+    starter(&plain);
+    export(&plain, &t.0.join("plain-web"));
+    let manifest: Value = serde_json::from_slice(&std::fs::read(t.0.join("plain-web/m2web.json")).unwrap()).unwrap();
+    assert_eq!(manifest["parts"], serde_json::json!([]), "no markers, no parts");
+    assert!(manifest["tracks"].as_array().unwrap().iter().all(|t| t.get("stinger").is_none()));
+}

@@ -211,6 +211,8 @@ pub struct Flat {
     pub overlays: Vec<OverlaySite>,
     /// The tracks muted in the song (MON-5), by key, sorted: silent in every render.
     pub muted: Vec<String>,
+    /// The stinger tracks (GAME-13), by key, sorted: no render plays their clips where they sit.
+    pub stingers: Vec<String>,
     /// Which track reaches which bus through the song (MON-3, RENDER-34), `(track, bus)`, sorted:
     /// for each bus the song feeds, every track whose site into the song leads to the feed over
     /// the song's own nodes. A sidechain input isn't a site, so it leads nowhere. Empty with no bus.
@@ -725,8 +727,29 @@ impl<'a> Checker<'a> {
         let sidechain = self.sidechains(ir, &mut nodes);
         let overlays = self.overlays(ir, &nodes, &reach, out, out_kind);
         let muted = self.muted(ir);
+        let stingers = self.stingers(ir);
         let routes = self.routes(ir, &nodes, &overlays);
-        Some(Flat { nodes, order, out, out_kind, sidechain, overlays, muted, routes })
+        Some(Flat { nodes, order, out, out_kind, sidechain, overlays, muted, stingers, routes })
+    }
+
+    /// The stinger tracks, sorted (GAME-13): each a track, not a bus, with no audio lane, as
+    /// `@m2/core`'s `stinger()` makes one.
+    fn stingers(&mut self, ir: &'a Ir) -> Vec<String> {
+        let mut out = vec![];
+        for m in ir.modules.iter().filter(|m| m.stinger) {
+            let audio = m.lanes.iter().find(|l| matches!(l.kind, Kind::Audio(_)));
+            if !m.track {
+                self.diags.push(diag(m, None, format!("`{}` isn't a track: only a track can be a stinger", m.key)));
+            } else if m.bus {
+                self.diags.push(diag(m, None, format!("the bus `{}` can't be a stinger: a bus plays what the song feeds it", m.key)));
+            } else if let Some(l) = audio {
+                self.diags.push(diag(m, None, format!("the stinger `{}` has an audio lane, `{}`: a stinger plays notes", m.key, l.key)));
+            } else {
+                out.push(m.key.clone());
+            }
+        }
+        out.sort();
+        out
     }
 
     /// The tracks muted in the song, sorted. `muted` only on a track: never on the root module,
@@ -1964,6 +1987,37 @@ mod tests {
         // None: no `values` in its JSON, so its hash is what it was.
         let plain = song(json!([{"id": "o", "op": "kernel", "kernel": "t:saw"}]), "o");
         assert!(plain.values.is_empty() && !serde_json::to_string(&plain).unwrap().contains("values"));
+    }
+
+    // GAME-13: a stinger track is a track; on the root module, a bus or a track with an audio lane
+    // it is refused. An IR without one keeps its JSON.
+    #[test]
+    fn a_stinger_is_a_track_with_no_audio_lane() {
+        let with = |stinger: serde_json::Value| {
+            let mut win = json!({"key": "win", "track": true, "lanes": [{"key": "notes", "kind": "events<note>"}],
+                "nodes": [{"id": "o", "op": "kernel", "kernel": "t:saw"}], "exports": {"out": "o"}});
+            for (k, v) in stinger.as_object().unwrap() {
+                win[k] = v.clone();
+            }
+            ir(json!({"ir": crate::IR_VERSION, "root": {"module": "song", "export": "out"}, "modules": [win,
+                {"key": "song", "nodes": [{"id": "w", "op": "import", "module": "win", "export": "out"}], "exports": {"out": "w"}}]}))
+        };
+        let f = check(&with(json!({"stinger": true})), &kernels()).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(f.stingers, ["win"]);
+        let plain = with(json!({}));
+        assert!(check(&plain, &kernels()).unwrap().stingers.is_empty());
+        assert!(!serde_json::to_string(&plain).unwrap().contains("stinger"), "an IR without one keeps its JSON");
+        for (other, words) in [
+            (json!({"stinger": true, "track": false}), "`win` isn't a track: only a track can be a stinger"),
+            (json!({"stinger": true, "bus": true, "lanes": []}), "the bus `win` can't be a stinger"),
+            (
+                json!({"stinger": true, "lanes": [{"key": "notes", "kind": "events<note>"}, {"key": "take", "kind": "audio<2>"}]}),
+                "the stinger `win` has an audio lane, `take`: a stinger plays notes",
+            ),
+        ] {
+            let e = check(&with(other), &kernels()).unwrap_err();
+            assert!(e.iter().any(|d| d.code == "code.check" && d.message.contains(words)), "{words}: {e:?}");
+        }
     }
 
     #[test]

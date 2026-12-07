@@ -1,0 +1,7 @@
+{
+  "markers": [
+    {"beat": 0, "name": "explore"},
+    {"beat": 8, "name": "fight"},
+    {"beat": 16, "name": "boss"}
+  ]
+}

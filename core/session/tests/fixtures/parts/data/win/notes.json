@@ -1,0 +1,7 @@
+{"clips": [
+  {"id": "win00001", "start": 0, "length": 2, "notes": [
+    {"pitch": "C6", "start": 0, "length": 0.5, "velocity": 0.9},
+    {"pitch": "E6", "start": 0.5, "length": 0.5, "velocity": 0.9},
+    {"pitch": "G6", "start": 1, "length": 1, "velocity": 0.9}
+  ]}
+]}

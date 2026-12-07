@@ -45,6 +45,38 @@ pub fn read(layout: &Layout) -> Vec<Marker> {
     out
 }
 
+/// A part of the song (GAME-10): a marker's name, and the beats from it to the next marker, or to
+/// the end of the last bar that plays.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Part {
+    pub name: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// The end of the last bar that plays, in beats, of a song whose last clip ends at `end` (one bar
+/// at least): where the last marker's bars end, for `m2 sections` and a song's parts (GAME-10).
+pub fn last_bar_end(arrangement: &Arrangement, end: f64) -> f64 {
+    let last = end.max(arrangement.meter_at(0.0).bar());
+    let (n, into) = arrangement.bar_at(last);
+    crate::clips::bar_start(arrangement, if into > 0.0 { n + 1 } else { n })
+}
+
+/// The song's parts (GAME-10): each marker of `markers` (by beat) to the next, the last to the end
+/// of the last bar that plays, for a song whose last clip ends at `end`. A marker at or past that
+/// end marks no music, and is no part.
+pub fn parts(markers: &[Marker], arrangement: &Arrangement, end: f64) -> Vec<Part> {
+    let last = last_bar_end(arrangement, end);
+    let mut out = vec![];
+    for (i, m) in markers.iter().enumerate() {
+        let to = markers.get(i + 1).map_or(last, |n| n.beat.min(last));
+        if to > m.beat {
+            out.push(Part { name: m.name.clone(), start: m.beat, end: to });
+        }
+    }
+    out
+}
+
 /// The markers of the project at `dir`, as the disk has them: none while `layout.json` doesn't read.
 pub fn on_disk(dir: &std::path::Path) -> Vec<Marker> {
     match layout::read_disk(dir) {

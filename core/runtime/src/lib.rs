@@ -59,6 +59,7 @@ pub mod host;
 mod keep;
 pub mod latency;
 pub(crate) mod limit;
+pub mod lines;
 pub mod measure;
 mod notefx;
 mod offline;
@@ -101,7 +102,7 @@ pub use sandbox::{OutOfMemory, TooManySounds};
 pub use sched::{Caps, FEED, LaneSwap, LiveEv, NotesData};
 pub use taps::{Copies, Copying, METERS, Peaks, RING, RINGS, Reading, TapAt, TapSlots};
 pub use trace::{TraceEntry, TraceKind};
-pub use transport::{Cmd, Jump, Loop, MAX_RUNS, Run, Runs, Transport};
+pub use transport::{At, Cmd, Jump, Loop, MAX_RUNS, Move, Run, Runs, Transport};
 
 use crate::cells::{Cells, Write};
 use crate::fade::xfade;
@@ -2890,6 +2891,11 @@ pub struct Renderer {
     keyset: f32,
     sample_rate: f64,
     transport: Transport,
+    /// The beats where a part starts, and where the last ends, sorted: what a move `at: End` finds
+    /// when the transport doesn't loop (GAME-12). A page's song sets them; none otherwise.
+    part_lines: Vec<f64>,
+    /// The stinger tracks, by key (GAME-13): their notes lanes play only as stingers.
+    stingers: Vec<String>,
     /// The engine clock of the next block.
     clock: u64,
     /// The id the next note gets, across every lane: unique for the engine's life, as the
@@ -3348,7 +3354,7 @@ impl Renderer {
             report,
             late_plugins,
         };
-        Ok(Renderer {
+        let mut r = Renderer {
             plan,
             lanes: lanes.lanes,
             tempo,
@@ -3356,6 +3362,7 @@ impl Renderer {
             keyset: data.arrangement.keyset() as f32,
             sample_rate: rate,
             transport: Transport::new(0, true),
+            part_lines: vec![],
             clock: 0,
             next_note: 1,
             frames: [[0.0; 2]; BLOCK],
@@ -3374,7 +3381,34 @@ impl Renderer {
             lead: total as u64,
             past: delay::Past::new(reach),
             hush: false,
-        })
+            stingers: checked.stingers.clone(),
+        };
+        r.mark_stingers();
+        Ok(r)
+    }
+
+    /// Mark each notes lane of a stinger track (GAME-13): the transport plays none of its notes.
+    /// At a plan's birth, and as it takes over the lanes it keeps. Never allocates.
+    pub(crate) fn mark_stingers(&mut self) {
+        for (slot, r) in self.lanes.slots.iter_mut().zip(&self.lanes.refs) {
+            if let LaneSlot::Notes(Some(s)) = slot {
+                s.set_stinger(self.stingers.iter().any(|k| *k == r.module));
+            }
+        }
+    }
+
+    /// Play the stinger of notes lane `slot` (GAME-14) from the next line of `at` (GAME-11), as the
+    /// transport is at the next block line: its notes by the engine's clock from there. False when
+    /// the slot isn't a stinger track's notes lane. Never allocates.
+    pub fn stinger(&mut self, slot: usize, at: At) -> bool {
+        let (_, wait) = self.next_line(at);
+        match self.lanes.slots.get_mut(slot) {
+            Some(LaneSlot::Notes(Some(s))) if s.is_stinger() => {
+                s.stinger(wait);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// An offline render from 0, as [`Renderer::new`] makes one, playing the live engine's plugin
@@ -3800,7 +3834,74 @@ impl Renderer {
     /// note effect's notes there (RENDER-42). Never allocates.
     pub fn transport_cmd(&mut self, cmd: Cmd) {
         self.hush |= matches!(cmd, Cmd::Stop) && !self.transport.playing();
+        // A Stop ends every stinger, waiting or sounding (GAME-14).
+        if cmd == Cmd::Stop {
+            for slot in &mut self.lanes.slots {
+                if let LaneSlot::Notes(Some(s)) = slot
+                    && s.is_stinger()
+                {
+                    s.stop_stinger();
+                }
+            }
+        }
+        if let Cmd::To { start, end, at } = cmd {
+            // GAME-12: its line, found as the transport is now, with the move it replaces gone.
+            let mut t = self.transport;
+            t.unwait();
+            let line = self.line(&t, at).0;
+            self.transport.to(line, start, end, &self.tempo, self.sample_rate);
+            return;
+        }
         self.transport.apply(cmd, &self.tempo, self.sample_rate);
+    }
+
+    /// The beats where the song's parts start, and where the last ends (GAME-10): a move `at: End`
+    /// lands on the next of them while the transport doesn't loop (GAME-12).
+    pub fn set_part_lines(&mut self, mut beats: Vec<f64>) {
+        beats.retain(|b| b.is_finite());
+        beats.sort_by(f64::total_cmp);
+        self.part_lines = beats;
+    }
+
+    /// The next line of `at` (GAME-11), as the transport is at the next block line: its transport
+    /// frame and how many frames after that line it comes. Stopped, the line itself. Never past the
+    /// loop's end while the transport loops before it, nor past a waiting move's line: the
+    /// transport jumps there first. Never allocates.
+    pub fn next_line(&self, at: At) -> (u64, u64) {
+        let (frame, _) = self.line(&self.transport, at);
+        (frame, frame - self.transport.pos())
+    }
+
+    /// [`Renderer::next_line`] on transport `t`: the line's frame and beat.
+    fn line(&self, t: &Transport, at: At) -> (u64, f64) {
+        let (p, rate) = (t.pos(), self.sample_rate);
+        let beat = |f: u64| self.tempo.beat_at(f as f64 / rate);
+        if !t.playing() {
+            return (p, beat(p));
+        }
+        let looping = t.looping().filter(|l| p < l.end());
+        let (mut frame, mut b) = match at {
+            At::Now => (p, beat(p)),
+            At::Beat | At::Bar => lines::next(&self.tempo, &self.arrangement, rate, p, at == At::Bar),
+            At::End => match looping {
+                Some(l) => (l.end(), l.end_beat),
+                None => {
+                    let next = self.part_lines.iter().map(|&b| (transport::frame_of(&self.tempo, b, rate), b)).find(|&(f, _)| f > p);
+                    next.unwrap_or((p, beat(p)))
+                }
+            },
+        };
+        if let Some(l) = looping
+            && l.end() < frame
+        {
+            (frame, b) = (l.end(), l.end_beat);
+        }
+        if let Some(m) = t.waiting()
+            && m.at() < frame
+        {
+            (frame, b) = (m.at(), m.line());
+        }
+        (frame, b)
     }
 
     pub fn tempo(&self) -> &TempoMap {
@@ -4005,6 +4106,11 @@ impl Renderer {
     }
 
     /// Live notes held, across every lane (MON-7).
+    /// Whether a stinger waits or sounds (GAME-14): the engine doesn't idle then.
+    fn stingers_held(&self) -> bool {
+        self.lanes.slots.iter().any(|l| matches!(l, LaneSlot::Notes(Some(s)) if s.stinger_held()))
+    }
+
     pub fn live_notes(&self) -> usize {
         self.lanes.slots.iter().map(|l| if let LaneSlot::Notes(Some(s)) = l { s.live_held() } else { 0 }).sum()
     }
@@ -4109,6 +4215,7 @@ impl Renderer {
         !self.in_window()
             && self.active_voices() == 0
             && self.live_notes() == 0
+            && !self.stingers_held()
             && !self.effects_active()
             && !self.hearing()
             && self.plugins_sleep()
