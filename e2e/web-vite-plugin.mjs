@@ -57,8 +57,9 @@ fs.mkdirSync(installed, { recursive: true });
 fs.copyFileSync(path.join(REPO, "core/web/package.json"), path.join(installed, "package.json"));
 for (const file of pkg.files) {
   // The licences and notices are put beside the package's own files as `ci/npm.mjs` packs it
-  // (WEB-30), from a release's folder; no bundler reads them.
-  if (/^(LICENSE|THIRD-PARTY)/.test(file)) continue;
+  // (WEB-30), from a release's folder, and so are the docs (WEB-37), from the guide; no bundler
+  // reads them, nor the README or the example game.
+  if (/^(LICENSE|THIRD-PARTY|README|docs\/|examples\/)/.test(file)) continue;
   fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
   fs.copyFileSync(file === "js/engine.wasm" ? ENGINE : path.join(REPO, "core/web", file), path.join(installed, file));
 }
