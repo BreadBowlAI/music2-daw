@@ -423,7 +423,7 @@ fn the_markers_are_the_manifests_parts() {
         .iter()
         .map(|t| (t["key"].as_str().unwrap(), t.get("stinger").and_then(Value::as_bool).unwrap_or(false)))
         .collect();
-    assert_eq!(stingers, [("beat", false), ("pad", false), ("win", true)]);
+    assert_eq!(stingers, [("beat", false), ("lose", true), ("pad", false), ("win", true)]);
     assert!(!files(&t.0.join("web")).contains_key("layout.json"), "the markers go into the manifest, not the file (WEB-1)");
     let plain = t.0.join("starter");
     starter(&plain);

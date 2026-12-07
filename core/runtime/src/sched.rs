@@ -416,14 +416,13 @@ pub struct NoteScheduler {
 
 /// A stinger (GAME-14): the frames of it played before the next block (below 0 while it waits for
 /// its line), the next of its lane's notes to look at, and its take: the clip whose notes it plays,
-/// by its key, and the frames where the clip starts (the stinger's first frame) and ends.
+/// by its place among the data's clips (new data ends it, so the place holds). Small, so a lane's
+/// slot stays small.
 #[derive(Clone, Copy, Debug)]
 struct Phrase {
     done: i64,
     cursor: usize,
-    clip: ClipKey,
-    from: u64,
-    until: u64,
+    clip: u32,
 }
 
 impl NoteScheduler {
@@ -464,8 +463,8 @@ impl NoteScheduler {
     /// engine's clock; what plays or waits of another ends where this one starts. Only on a stinger
     /// track's lane, and a clip it has. Never allocates.
     pub fn stinger(&mut self, wait: u64, clip: usize) {
-        let Some(&(key, from, until)) = self.data.clips.get(clip).filter(|_| self.stinger) else { return };
-        self.phrase = Some(Phrase { done: -(wait as i64), cursor: self.data.seek(from), clip: key, from, until });
+        let Some(&(_, from, _)) = self.data.clips.get(clip).filter(|_| self.stinger) else { return };
+        self.phrase = Some(Phrase { done: -(wait as i64), cursor: self.data.seek(from), clip: clip as u32 });
     }
 
     /// A Stop (GAME-14): a stinger waiting is gone, and what one sounds ends at the next block's
@@ -715,16 +714,20 @@ impl NoteScheduler {
             true
         });
         let Some(p) = phrase else { return };
+        let Some(&(key, from, until)) = data.clips.get(p.clip as usize) else {
+            *phrase = None;
+            return;
+        };
         let (lo, hi) = (p.done, p.done + block);
-        while p.cursor < data.notes.len() && data.notes[p.cursor].start < p.until {
+        while p.cursor < data.notes.len() && data.notes[p.cursor].start < until {
             let n = data.notes[p.cursor];
-            let rel = n.start as i64 - p.from as i64;
+            let rel = n.start as i64 - from as i64;
             if rel >= hi {
                 break;
             }
             p.cursor += 1;
             // Another clip's note is no part of this take.
-            if n.key.clip != p.clip || rel < lo {
+            if n.key.clip != key || rel < lo {
                 continue;
             }
             if !events.room(2) || over.len() >= caps.sounding {
@@ -734,7 +737,7 @@ impl NoteScheduler {
             }
             let id = crate::event::take_id(next);
             events.push(Event::On { frame: (rel - lo) as u32, id, pitch: n.pitch, velocity: n.velocity, from_pitch: None });
-            let end = n.end as i64 - p.from as i64;
+            let end = n.end as i64 - from as i64;
             if end < hi {
                 events.push(Event::Off { frame: (end - lo) as u32, id, velocity: 0.0 });
             } else {
@@ -742,7 +745,7 @@ impl NoteScheduler {
             }
         }
         p.done = hi;
-        if p.cursor >= data.notes.len() || data.notes[p.cursor].start >= p.until {
+        if p.cursor >= data.notes.len() || data.notes[p.cursor].start >= until {
             *phrase = None;
         }
     }
