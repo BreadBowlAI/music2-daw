@@ -316,6 +316,9 @@ Each line is one small gap, without a number.
 - **Stingers, what's left** (GAME-13, GAME-14): notes only, no audio lane; a stinger's notes after its first are timed in frames from its clip's start, so each may be a frame off the song's grid; the app shows nothing to say a track is a stinger track, and can't audition one; one asked for before the first `play()` waits and plays from the first block.
 - **Beat and bar events, what's left** (GAME-15): the lines of a play's very first block are told once the worklet starts, a few ms late; an underrun after a line is told makes it sound a block late, and its time isn't corrected; the times are checked to the frame only at the song's own rate.
 - **Moving between parts, what's left** (GAME-12): crossfades and bridges; after a `to()` while stopped a page's feeds learn the new place only at their next look; a watchdog restart with a move waiting is untried.
+- **The Vite plugin, what's left** (WEB-33 to WEB-35): tried with Vite 8 only (it adds `optimizeDeps.exclude` for 5 to 7); the dev server reloads the page, it doesn't swap a song's plan while it plays; no plugin for webpack, Rollup, Parcel or esbuild (unplugin could give them); a dev server killed without closing leaves its `node_modules/.vite/music2/dev-*` folder; SSR and Vitest are untried. The build's URL uses Vite's own asset placeholder (`__VITE_ASSET__`), as vite-imagetools does, which Vite doesn't document.
+- **The release check doesn't run the installed Vite plugin** with the installed `m2` (WEB-32): only `ci/vite-test.mjs`'s stand-in platform package does.
+- **`web-rate-webkit` passed only on a retry once** (track `vite-plugin`'s check): watch it with WebKitGTK's other stalls (WEB-21).
 
 ### Export
 
