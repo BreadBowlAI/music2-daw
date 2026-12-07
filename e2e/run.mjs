@@ -269,7 +269,7 @@ export const SUITES = [
   ["web-rate", "firefox", { expect: 14, s: 30 }],
   ["web-life", "firefox", { expect: 17, s: 15 }],
   ["web-renders", "webkit", { expect: 44, s: 30, os: "linux" }],
-  ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of two runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
+  ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux" }],
   // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
   ["web-life", "webkit", { expect: 16, s: 10, os: "linux" }],

@@ -206,7 +206,7 @@ The nightly runs and why:
 | `zoom-bench-fix` | measure: it prints what each frame of a zoom costs, to compare builds by; it judges no speed, and a pull request gains nothing from its minute and a half |
 | `web-play-web` | speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code |
 | `web-vite-play-web` | speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code |
-| `web-bits-webkit` | flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of two runs), its cause in JavaScriptCore not found (see "WebKit and Firefox"); and it takes 5 min |
+| `web-bits-webkit` | flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (see "WebKit and Firefox"); and it takes 5 min |
 
 ## Byte-identity of renders
 
@@ -302,7 +302,7 @@ found:
   more), and a new thread starting during one can wait for ever. Players without a song, a GC, a
   module compiled from a call into WebAssembly, `fetch` and `crypto.subtle` start none.
   So `web-bits` gives each song a page of its own in WebKit, one at a time.
-- Even so, in one of two runs with a page a song, a song's shared ring stopped for good mid-play
+- Even so, in one of three runs with a page a song, a song's shared ring stopped for good mid-play
   (the 9th song; alone it played three times of three); `web-bits-webkit` is nightly for it, and
   now says where each ring and context stood when one stops. Through a MessagePort none stopped.
 Whether Safari does the same is for the iPhone check and a Mac.
