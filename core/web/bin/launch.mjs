@@ -5,6 +5,8 @@
 //
 //   main(args, { execve })   run m2 with `args`; `execve` false runs it as a child even where
 //                            Node has process.execve (the tests try both ways)
+//   find()                   this computer's m2: { bin }, or { words } why there is none (the
+//                            Vite plugin runs it too: ../js/vite.mjs)
 //   PLATFORMS                the platform packages: their names, and what npm reads (os, cpu, libc)
 //   here()                   this computer: { os, cpu, libc }
 //   packageFor(at)           the platform package for `at`, or null
@@ -131,20 +133,28 @@ function run(bin, args, execve) {
   });
 }
 
-export function main(args, { execve = typeof process.execve === "function" } = {}) {
+/** This computer's m2: `{ bin }`, the program of its platform package, or `{ words }`, why there
+ * is none, the fix first. The launcher runs it, and so does the Vite plugin (WEB-33). */
+export function find() {
   const at = here();
   const p = packageFor(at);
-  if (!p) return refuse(unsupported(at));
+  if (!p) return { words: unsupported(at) };
   // Found as Node finds a dependency of @music2/web: from where this file is installed.
   let dir;
   try {
     dir = path.dirname(createRequire(import.meta.url).resolve(`${p.pkg}/package.json`));
   } catch {
-    return refuse(missing(p));
+    return { words: missing(p) };
   }
   const read = (file) => JSON.parse(fs.readFileSync(file, "utf8")).version;
   const ours = read(fileURLToPath(new URL("../package.json", import.meta.url)));
   const theirs = read(path.join(dir, "package.json"));
-  if (theirs !== ours) return refuse(another(p, theirs, ours));
-  run(path.join(dir, "bin", "m2"), args, execve);
+  if (theirs !== ours) return { words: another(p, theirs, ours) };
+  return { bin: path.join(dir, "bin", "m2") };
+}
+
+export function main(args, { execve = typeof process.execve === "function" } = {}) {
+  const found = find();
+  if (found.words) return refuse(found.words);
+  run(found.bin, args, execve);
 }

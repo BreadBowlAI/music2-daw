@@ -17,8 +17,8 @@
 //                      (M2_REGISTRY names it); a path prefix written in <root>/library/drip is
 //                      answered half, then held until that file is gone
 //              web     no server: the suite serves the web engine itself (web-renders, web-net, web-player,
-//                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play, web-values,
-//                      web-parts, web-sfx, web-sfx-bake)
+//                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play,
+//                      web-vite-plugin, web-values, web-parts, web-sfx, web-sfx-bake)
 //                                                      node suite <root> <home> <m2 cli> <engine>
 //   --repo <dir>   the checkout examples/first-song is copied from (the <root>/proj of every kind),
 //                  passed on as E2E_REPO to the suites that copy an example themselves (live3b:
@@ -261,6 +261,8 @@ export const SUITES = [
   // Track web-ground: a game that installs @music2/web, built by Vite (vite build and the dev server): the Worker and the engine module carried, the worklet in the script; it plays from a click, isolated and not, the render's bits (WEB-16).
   ["web-vite", "web", { expect: 12, s: 60 }],
   ["web-vite-play", "web", { expect: 6, s: 45, tier: "nightly", why: "speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
+  // Track vite-plugin: a game that imports its songs with @music2/web/vite (?music2): typed by @music2/web/client; the dev server exports, serves and watches them, reloads the page when one changes, shows m2's words when one doesn't build; vite build emits each under one hashed folder, base / and ./; both play from a click (WEB-33 to WEB-36).
+  ["web-vite-plugin", "web", { expect: 23, s: 15 }],
   // Track game-values: a game value in a page: set by its name, in words when refused; without over the song m2 set writes; with over a glide, a step a block, the app's player's record's bits, isolated and through a MessagePort (GAME-5, GAME-6, WEB-13).
   ["web-values", "web", { expect: 15, s: 30 }],
   // Track game-music: music that follows a game: the markers are the parts; to() and stinger() refused in words; each move and a stinger the app's player's record's bits, landing on its line's frame, isolated and through a MessagePort; the states say a move waits and where it landed; a stinger's takes drawn as a sound effect's, never twice in a row, exact from a seed; each beat, bar and part told at its line's frame, its time when the worklet plays it (GAME-10 to GAME-15).

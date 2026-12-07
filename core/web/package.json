@@ -14,6 +14,13 @@
     ".": {
       "types": "./js/index.d.ts",
       "default": "./js/index.mjs"
+    },
+    "./vite": {
+      "types": "./js/vite.d.ts",
+      "default": "./js/vite.mjs"
+    },
+    "./client": {
+      "types": "./client.d.ts"
     }
   },
   "bin": {
@@ -37,6 +44,9 @@
     "js/game.mjs",
     "js/random.mjs",
     "js/engine.wasm",
+    "js/vite.mjs",
+    "js/vite.d.ts",
+    "client.d.ts",
     "bin/m2.mjs",
     "bin/launch.mjs",
     "LICENSE-MIT",
