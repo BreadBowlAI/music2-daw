@@ -1,5 +1,5 @@
 // The example game, and the games guide's examples (the games note, section 7, track `game-docs`;
-// WEB-38, WEB-39). In a scratch folder the suite installs core/web/examples/three-game as a
+// WEB-38, WEB-39, WEB-40). In a scratch folder the suite installs core/web/examples/three-game as a
 // developer would: @music2/web in its node_modules (core/web's files, the engine module as
 // js/engine.wasm), a stand-in for this computer's platform package whose bin/m2 is the m2 this
 // checkout built, and three (e2e/node_modules) and Vite (web/node_modules) beside them. Then:
@@ -7,6 +7,9 @@
 //     @music2/web's types (tsc from web/node_modules, strict, with @music2/web/client; three taken
 //     as it is, its types being a package of their own); each block of a song is the example's
 //     file it names, byte for byte; and the example's own src/main.ts type-checks too;
+//   - the guide's table of std's blocks (WEB-40, track `dogfood-docs`): a row for every block the
+//     starter and game sounds templates and the example's songs import from std, and each row's
+//     example type-checks against std's and @m2/core's types, as the code editor checks a song;
 //   - `vite build` of the game, with its own vite.config.ts (the plugin, and m2 found as the
 //     launcher finds it), served as it is, without COOP and COEP;
 //   - in Chrome (software WebGL), a click on Play: the music plays (its time states move on, and
@@ -96,6 +99,64 @@ function blocks(text) {
   return out;
 }
 
+/** The rows of the guide's table of std's blocks, the table under `<!-- std-blocks -->` (WEB-40):
+ * { block, from, example, line }, each cell's code, or null where a cell isn't one piece of code. */
+function stdRows(text) {
+  const lines = text.split("\n");
+  const at = lines.indexOf("<!-- std-blocks -->");
+  if (at < 0) return [];
+  const code = (cell) => /^`([^`]+)`$/.exec(cell ?? "")?.[1] ?? null;
+  const rows = [];
+  // The header and its line of dashes, then a row a line, to the table's end.
+  for (let i = at + 3; i < lines.length && lines[i].startsWith("|"); i++) {
+    const cells = lines[i].split("|").slice(1, -1).map((c) => c.trim());
+    rows.push({ block: code(cells[0]), from: code(cells[1]), example: code(cells.at(-1)), line: i + 1 });
+  }
+  return rows;
+}
+
+/** Each block the songs a game starts from import from std, as "vca from std/dsp": the starter and
+ * game sounds templates' songs, and the example game's; `osc` and `svf` by each member called. */
+function stdImports() {
+  const out = new Set();
+  for (const dir of ["templates/starter", "templates/game-sounds", "core/web/examples/three-game/audio"]) {
+    for (const f of fs.readdirSync(path.join(REPO, dir), { recursive: true })) {
+      if (!f.endsWith(".ts")) continue;
+      const text = fs.readFileSync(path.join(REPO, dir, f), "utf8");
+      for (const [, names, from] of text.matchAll(/import \{([^}]*)\} from "(std\/\w+)"/g)) {
+        for (const name of names.split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type "))) {
+          if (name !== "osc" && name !== "svf") out.add(`${name} from ${from}`);
+          else for (const [, member] of text.matchAll(new RegExp(`\\b${name}\\.(\\w+)`, "g"))) out.add(`${name}.${member} from ${from}`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** What tsc says of the table's examples, one file checked as the code editor checks a song (it
+ * extends core/script/sdk/check's tsconfig: strict, against the SDK, std and the packs' sources):
+ * each block imported from its row's module, the names the table says its examples use declared. */
+function stdCheck(rows) {
+  const dir = path.join(HERE, "std-blocks");
+  fs.mkdirSync(dir, { recursive: true });
+  const from = new Map();
+  for (const r of rows) from.set(r.from, new Set([...(from.get(r.from) ?? []), r.block.split(".")[0]]));
+  const text = [
+    'import { db, hz, khz, ms, secs, semis, value, type Audio, type Note } from "@m2/core";',
+    ...[...from].map(([m, names]) => `import { ${[...names].join(", ")} } from "${m}";`),
+    "",
+    "declare const sound: Audio, kick: Audio, n: Note;",
+    'const danger = value("danger", 0, { range: [0, 1] });',
+    ...rows.map((r) => `export const line${r.line} = ${r.example};`),
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(dir, "blocks.ts"), text);
+  fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify({ extends: path.join(REPO, "core/script/sdk/check/tsconfig.json"), files: ["blocks.ts"] }));
+  const r = spawnSync(process.execPath, [TSC, "-p", dir], { encoding: "utf8", timeout: 120_000 });
+  return { status: r.status, out: `${r.stdout}${r.stderr}`.trim() };
+}
+
 const errors = [];
 let browser = null;
 try {
@@ -119,6 +180,17 @@ try {
   check(main.status === 0, `the example's src/main.ts type-checks${main.out ? `:\n${main.out}` : ""}`);
   fs.rmSync(path.join(game, "guide"), { recursive: true });
   for (const f of ["three.d.ts", "tsconfig.check.json"]) fs.rmSync(path.join(game, f));
+
+  // The guide's table of std's blocks (WEB-40).
+  const rows = stdRows(fs.readFileSync(GUIDE, "utf8"));
+  const unwritten = rows.filter((r) => !(r.block && r.from && r.example));
+  const missing = [...stdImports()].filter((k) => !rows.some((r) => `${r.block} from ${r.from}` === k));
+  check(
+    rows.length >= 20 && unwritten.length === 0 && missing.length === 0,
+    `the guide's table of std's blocks has ${rows.length} rows, each its block, module and example written as code, and one for every block the starter and game sounds templates and the example's songs import from std${unwritten.length ? `: not the rows on lines ${unwritten.map((r) => r.line).join(", ")}` : ""}${missing.length ? `; no row for ${missing.join(", ")}` : ""}`,
+  );
+  const std = stdCheck(rows.filter((r) => r.block && r.from && r.example));
+  check(rows.length >= 20 && std.status === 0, `the table's ${rows.length} examples type-check against std's and @m2/core's types, as the code editor checks a song${std.out ? `:\n${std.out}` : ""}`);
 
   // vite build, with the game's own config (WEB-38).
   const dist = path.join(HERE, "dist");

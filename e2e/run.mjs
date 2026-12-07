@@ -269,8 +269,8 @@ export const SUITES = [
   ["web-parts", "web", { expect: 34, s: 60 }],
   // Track game-sfx: a game's sound effects: a sound bank's takes baked by a second Worker, each m2 bounce's bits of the whole song with its clip alone; start() from a click; play() at once, its takes never repeating, pitch, volume, vary and max; 3D following a mesh and a camera, never ramped; the cache; every refusal in words (GAME-20 to GAME-25).
   ["web-sfx", "web", { expect: 22, s: 45 }],
-  // Track game-docs: the example game (core/web/examples/three-game), built by Vite with its own config and played in Chrome's software WebGL: the music, a game value and a move to a part, its sound effects, in 3D, and the stinger; and the games guide's examples, each run as written (WEB-38, WEB-39).
-  ["web-game", "web", { expect: 15, s: 20 }],
+  // Track game-docs: the example game (core/web/examples/three-game), built by Vite with its own config and played in Chrome's software WebGL: the music, a game value and a move to a part, its sound effects, in 3D, and the stinger; and the games guide's examples, each run as written, with its table of std's blocks (WEB-38, WEB-39, WEB-40).
+  ["web-game", "web", { expect: 17, s: 20 }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
