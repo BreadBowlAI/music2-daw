@@ -173,7 +173,10 @@ export function worklet() {
     }
   }
 
-  if (typeof registerProcessor === "function" && typeof AudioWorkletProcessor === "function") {
+  // Once in a worklet's scope: this file and its Blob may both be added to one context.
+  const once = Symbol.for("@music2/web m2-ring");
+  if (typeof registerProcessor === "function" && typeof AudioWorkletProcessor === "function" && !globalThis[once]) {
+    globalThis[once] = true;
     class Copy extends AudioWorkletProcessor {
       constructor(options) {
         super();

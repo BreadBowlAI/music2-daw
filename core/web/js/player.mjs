@@ -73,6 +73,10 @@ import { worklet } from "./worklet.mjs";
 /** How often the watchdog looks, in ms: ABI-6's tick. */
 const LOOK = 10;
 
+/** Each context's worklet module, added once for every song that plays through it: a worklet's
+ * scope registers a processor's name only once (Firefox says so in the page's console). */
+const added = new WeakMap();
+
 /** The worklet's module added to `context`: `worklet`'s source, as a Blob (WEB-16). */
 async function addWorklet(context) {
   const url = URL.createObjectURL(new Blob([`(${worklet})();\n`], { type: "text/javascript" }));
@@ -142,8 +146,6 @@ export async function player({ engine }) {
 
   spawn();
   await ask({ op: "load", engine: url, mark });
-  /** Each context's worklet module, added once. */
-  const added = new WeakMap();
   let song = null;
   let playing = null;
 
