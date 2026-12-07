@@ -165,7 +165,8 @@ pub const COMMANDS: &[Command] = &[
                 a call leaves out (inherited: its default)",
         more: "An id names a file, a call in it and an argument: `song.ts#2/0.hats.pan` is, in `song.ts`, call number \
                2 (the mixer), its first argument (`0`), and `hats.pan` inside that. A control the call leaves out is \
-               named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`.",
+               named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`. A game value, \
+               `value(\"danger\", 0)` in the code, is named by its name (`danger`), and `m2 set` writes every call of it.",
     },
     Command {
         name: "set",
