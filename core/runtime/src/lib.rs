@@ -3397,14 +3397,15 @@ impl Renderer {
         }
     }
 
-    /// Play the stinger of notes lane `slot` (GAME-14) from the next line of `at` (GAME-11), as the
-    /// transport is at the next block line: its notes by the engine's clock from there. False when
-    /// the slot isn't a stinger track's notes lane. Never allocates.
-    pub fn stinger(&mut self, slot: usize, at: At) -> bool {
+    /// Play take `clip` of notes lane `slot` (its clip at that place, GAME-14) as a stinger from the
+    /// next line of `at` (GAME-11), as the transport is at the next block line: its notes by the
+    /// engine's clock from there. False when the slot isn't a stinger track's notes lane. Never
+    /// allocates.
+    pub fn stinger(&mut self, slot: usize, clip: usize, at: At) -> bool {
         let (_, wait) = self.next_line(at);
         match self.lanes.slots.get_mut(slot) {
             Some(LaneSlot::Notes(Some(s))) if s.is_stinger() => {
-                s.stinger(wait);
+                s.stinger(wait, clip);
                 true
             }
             _ => false,

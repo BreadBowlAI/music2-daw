@@ -19,7 +19,7 @@
 //! transport command), `m2_set` (a control's cells, WEB-13), `m2_step` (its next block, at
 //! `m2_played`, and what it did at `m2_stepped`), `m2_output` (the rate a stream plays at: WEB-17)
 //! and `m2_fill` (a stream's next frames at that rate, at `m2_played`, with the engine's blocks
-//! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds), `m2_to` (a move to a part, GAME-12), `m2_stinger` (a stinger, GAME-14), `m2_lines` and
+//! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds), `m2_to` (a move to a part, GAME-12), `m2_stinger` (a stinger's take, GAME-14), `m2_stingers` (each stinger track's takes), `m2_lines` and
 //! `m2_lines_len` (the lines a fill's blocks played, GAME-15),
 //! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_feed_song` (what a page's feeds need of the
 //! song) and `m2_feed` (a feed's notes, into the lane's feed half: WEB-14); `m2_feeds`, with
@@ -351,20 +351,30 @@ pub extern "C" fn m2_to(start: f64, end: f64, at: u32) -> u32 {
     out(done.map(|()| vec![]))
 }
 
-/// Play the stinger of the track whose key is in `module` (an [`m2_alloc`] buffer, which this
-/// takes) from the next line of `at` ([`at_of`], GAME-14): 0 with `{"heard"}` in [`m2_out`],
-/// `heard` false when none of its notes lanes plays here; or 1 with the words why not.
+/// Play take `take` of the stinger track whose key is in `module` (an [`m2_alloc`] buffer, which
+/// this takes) from the next line of `at` ([`at_of`], GAME-14): 0 with `{"heard"}` in [`m2_out`],
+/// `heard` false when its lane plays nowhere here; or 1 with the words why not.
 ///
 /// # Safety
 /// `module` is from `m2_alloc(len)`, filled, and not given back already.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m2_stinger(module: *mut u8, len: usize, at: u32) -> u32 {
+pub unsafe extern "C" fn m2_stinger(module: *mut u8, len: usize, take: u32, at: u32) -> u32 {
     let module = String::from_utf8_lossy(&unsafe { taken(module, len) }).into_owned();
     let done = LIVE.with_borrow_mut(|l| match l {
-        Some(l) => Ok(serde_json::json!({"heard": l.stinger(&module, at_of(at))}).to_string().into_bytes()),
+        Some(l) => Ok(serde_json::json!({"heard": l.stinger(&module, take as usize, at_of(at))}).to_string().into_bytes()),
         None => Err(anyhow::anyhow!("nothing is ready to play")),
     });
     out(done)
+}
+
+/// How many takes each stinger track of the song opened has (GAME-14), as JSON in [`m2_out`]:
+/// `{"<track>": n}`. 0, or 1 with the words why not.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_stingers() -> u32 {
+    out(SONG.with_borrow(|s| match s {
+        Some(s) => Ok(s.stingers().to_string().into_bytes()),
+        None => Err(anyhow::anyhow!("no song is open")),
+    }))
 }
 
 /// Write `value` to the cells of the control whose IR origin is the JSON in `origin` (an

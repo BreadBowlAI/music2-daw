@@ -14,7 +14,8 @@
 //                                        to the engine and opened, ready to play (built with each
 //                                        box of `leftOut` left out; not built when `live` is
 //                                        false): answers { song, manifest, controls, latency,
-//                                        strangers }, `latency` how late it plays, in frames
+//                                        strangers, stingers }, `stingers` how many takes each
+//                                        stinger track has (GAME-14), `latency` how late it plays, in frames
 //                                        (RENDER-19; 0 when not built), `strangers` whether the
 //                                        watchdog must watch. Meanwhile { id, progress: [done,
 //                                        total] }, in bytes, as they come
@@ -46,10 +47,10 @@
 //                                        line of `at`, GAME-12), at the next block line; with no
 //                                        play running, applied at once, by a block rendered while
 //                                        stopped. Answers {}
-//   { op: "stinger", track, at }         the stinger of `track` from the next line of `at`
-//                                        (GAME-14), at the next block line (with no play
+//   { op: "stinger", track, take, at }   take `take` of stinger track `track` from the next line
+//                                        of `at` (GAME-14), at the next block line (with no play
 //                                        running, the play's first). Answers { heard }: false
-//                                        when none of its lanes plays
+//                                        when its lane plays nowhere
 //   { op: "set", origin, value, over }   a control's cells: answers { at }, the frame of the play
 //                                        (the engine's, at the song's rate) whose block line it is
 //                                        heard from; with `over` seconds, a game value glides there,
@@ -292,6 +293,7 @@ const ops = {
         controls: controls ? JSON.parse(new TextDecoder().decode(controls)) : { controls: [] },
         latency: live ? live.latency() : 0,
         strangers: engine.strangers(),
+        stingers: song.stingers(),
       };
     } finally {
       opening.delete(id);
@@ -383,10 +385,10 @@ const ops = {
     if (!playing) block(null);
     return {};
   },
-  stinger({ track, at }) {
+  stinger({ track, take, at }) {
     opened();
     // Before the first play, it waits in the engine's inbox for the stream's first block.
-    return { heard: live.stinger(track, at).heard };
+    return { heard: live.stinger(track, take, at).heard };
   },
   feeds() {
     return { song: opened().forFeeds() };

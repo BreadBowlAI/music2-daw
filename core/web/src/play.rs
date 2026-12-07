@@ -98,6 +98,8 @@ pub struct Live {
     out: Vec<[f32; 2]>,
     /// The song's parts, by their frames (GAME-10), and the one the transport plays in.
     parts: Vec<(u64, u64)>,
+    /// Each stinger track's takes, by its key: each a lane and a clip's place in it (GAME-14).
+    takes: HashMap<String, Vec<(String, usize)>>,
     part: Option<usize>,
     /// The lines the last fill's blocks played, each with its block's place in the fill (GAME-15).
     lines: Vec<(u32, Line)>,
@@ -160,6 +162,7 @@ impl Song {
             parts,
             part: None,
             lines: vec![],
+            takes: self.flat.stingers.iter().map(|k| (k.clone(), self.takes(k))).collect(),
         })
     }
 }
@@ -184,23 +187,18 @@ impl Live {
         self.cmd(Cmd::To { start, end, at });
     }
 
-    /// Play the stinger of track `module` from the next line of `at` (GAME-14): each of its notes
-    /// lanes that plays here, found at the next block line. Whether one does.
-    pub fn stinger(&mut self, module: &str, at: At) -> bool {
+    /// Play take `take` of stinger track `module` from the next line of `at` (GAME-14): its clip, on
+    /// its lane, found at the next block line. Whether that lane plays here.
+    pub fn stinger(&mut self, module: &str, take: usize, at: At) -> bool {
+        let Some((lane, clip)) = self.takes.get(module).and_then(|t| t.get(take)).cloned() else { return false };
         let r = self.engine.current().expect("a song's engine plays its renderer");
         let generation = r.generation();
-        let slots: Vec<u32> = r
-            .lane_slots()
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.module == module && matches!(l.kind, Kind::Events(_)))
-            .map(|(i, _)| i as u32)
-            .collect();
-        for &slot in &slots {
-            self.seq += 1;
-            self.inbox.push_back(Envelope { seq: self.seq, msg: Msg::Stinger { generation, slot, at } });
-        }
-        !slots.is_empty()
+        let notes = |l: &&m2_runtime::LaneRef| l.module == module && l.lane == lane && matches!(l.kind, Kind::Events(_));
+        let Some(slot) = r.lane_slots().iter().position(|l| notes(&l)) else { return false };
+        self.seq += 1;
+        let msg = Msg::Stinger { generation, slot: slot as u32, clip: clip as u32, at };
+        self.inbox.push_back(Envelope { seq: self.seq, msg });
+        true
     }
 
     /// The lines the last [`Live::fill`] played (GAME-15), each with the place of its block among

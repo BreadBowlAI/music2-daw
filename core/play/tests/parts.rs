@@ -44,9 +44,27 @@ fn to(player: &Player, start: f64, end: f64, at: At) {
     player.transport(Cmd::To { start, end, at }).unwrap();
 }
 
-/// The `win` lane's slot in the song's plan.
+/// The slot of track `track`'s notes lane in the song's plan.
+fn slot_of(song: &Song, track: &str) -> u32 {
+    song.renderer().lane_slots().iter().position(|l| l.module == track).unwrap() as u32
+}
+
+/// The `win` lane's slot.
 fn win(song: &Song) -> u32 {
-    song.renderer().lane_slots().iter().position(|l| l.module == "win").unwrap() as u32
+    slot_of(song, "win")
+}
+
+/// mulberry32 (GAME-14, GAME-24): a number in [0, 1) each call, from a 32-bit seed, as a page draws
+/// a stinger's take.
+fn mulberry32(seed: u32) -> impl FnMut() -> f64 {
+    let mut a = seed;
+    move || {
+        a = a.wrapping_add(0x6d2b_79f5);
+        let mut t = a;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        f64::from(t ^ (t >> 14)) / 4_294_967_296.0
+    }
 }
 
 // GAME-12: playing the fight (moved there while stopped, so it loops), a move back to explore at
@@ -159,7 +177,7 @@ fn a_stinger_plays_its_clip_from_its_lines_frame() {
         let heard = live(&alone, frame(line) + frame(3.0), &mut |p, block, generation| match block {
             0 => p.play(),
             10 => {
-                p.stinger(generation, slot, at).unwrap();
+                p.stinger(generation, slot, 0, at).unwrap();
                 if moving {
                     // A move that lands on the stinger's line, back to the start, and loops there.
                     to(p, 0.0, 0.5, At::Beat);
@@ -201,7 +219,10 @@ fn sha(frames: &[[f32; 2]]) -> String {
 fn what_a_page_plays_is_the_records_bits() {
     let song = fixture(PARTS);
     let slot = win(&song);
-    let scenarios: [Scenario; 4] = [
+    let lose = slot_of(&song, "lose");
+    // The first of three takes a page seeded 7 draws: the ⌊r × 3⌋th.
+    let first = (mulberry32(7)() * 3.0).floor() as u32;
+    let scenarios: [Scenario; 5] = [
         // Play from 0, then to("fight", { at: "bar" }): it lands on beat 4.
         ("parts-to-fight-at-bar.f32", 6.0, &|p, block, _| match block {
             0 => p.play(),
@@ -230,13 +251,30 @@ fn what_a_page_plays_is_the_records_bits() {
         ("parts-stinger-win-at-beat.f32", 3.0, &|p, block, generation| match block {
             0 => p.play(),
             1 => {
-                p.stinger(generation, slot, At::Beat).unwrap();
+                p.stinger(generation, slot, 0, At::Beat).unwrap();
+            }
+            _ => {}
+        }),
+        // Opened with seed 7, play from 0, then stinger("lose"): its first take drawn, beat 1.
+        ("parts-stinger-lose-seed-7.f32", 3.0, &|p, block, generation| match block {
+            0 => p.play(),
+            1 => {
+                p.stinger(generation, lose, first, At::Beat).unwrap();
             }
             _ => {}
         }),
     ];
+    // The song played on with no command: each scenario is something else.
+    let plain = |seconds: f64| {
+        sha(&live(&song, (seconds * SR as f64) as usize, &mut |p, block, _| {
+            if block == 0 {
+                p.play();
+            }
+        }))
+    };
     for (name, seconds, before) in scenarios {
         let heard = live(&song, (seconds * SR as f64) as usize, &mut |p, block, g| before(p, block, g));
         assert_eq!(sha(&heard), recorded(name), "{name}");
+        assert_ne!(sha(&heard), plain(seconds), "{name} plays something");
     }
 }

@@ -42,6 +42,18 @@ const EVENTS = ["state", "fault", "beat", "bar", "part"];
 const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
 const shown = (x) => (typeof x === "string" ? `"${x}"` : String(x));
 
+/** mulberry32 (GAME-14, as GAME-24's): a number in [0, 1) each call, from a 32-bit seed. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** WEB-9: what a browser must have to play a song, the first it lacks. */
 function lacking() {
   if (typeof WebAssembly !== "object") return "WebAssembly";
@@ -51,9 +63,11 @@ function lacking() {
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
-export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause" } = {}) {
+export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause", seed } = {}) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
+  // GAME-14: what a stinger's take is drawn from.
+  if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (signal?.aborted) throw fail("Opening the song was stopped.");
   const p = await player({ engine: ENGINE });
   try {
@@ -65,12 +79,12 @@ export async function open(url, { integrity, maxBytes, cache, context, signal, p
     p.close();
     throw words ? fail(words) : e;
   }
-  return song(p, context ?? null, hidden);
+  return song(p, context ?? null, hidden, seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
 }
 
 /** The Song of player `p`, which has a bundle open; `hidden`, what it does while the page is
- * hidden (WEB-19). */
-function song(p, given, hidden) {
+ * hidden (WEB-19); `seed`, its stingers' takes' (GAME-14). */
+function song(p, given, hidden, seed) {
   const m = p.manifest;
   const listed = p.controls.controls ?? [];
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
@@ -84,6 +98,10 @@ function song(p, given, hidden) {
   let moving = null;
   /** Every line told, for the suites (GAME-15). */
   const told = [];
+  /** GAME-14: the stingers' generator, the take each track played last, and every take drawn. */
+  const random = mulberry32(seed);
+  const last = new Map();
+  const drawn = [];
   let context = given;
   let made = false;
   let closed = false;
@@ -309,7 +327,21 @@ function song(p, given, hidden) {
       }
       const at = options?.at ?? "beat";
       if (!STINGS.includes(at)) throw fail(`at is "beat" or "bar", not ${shown(at)}.`);
-      after(() => p.stinger(track, at)).catch(() => {});
+      // The take: never the one played last, drawn as a sound effect's is (GAME-14, GAME-24).
+      const n = p.stingers?.[track] ?? 0;
+      let k = 0;
+      if (n > 1) {
+        const before = last.get(track);
+        if (before === undefined) k = Math.floor(random() * n);
+        else {
+          k = Math.floor(random() * (n - 1));
+          if (k >= before) k++;
+        }
+      }
+      if (n === 0) return;
+      last.set(track, k);
+      drawn.push([track, k]);
+      after(() => p.stinger(track, k, at)).catch(() => {});
     },
     set(control, value, options) {
       open();
@@ -400,6 +432,8 @@ function song(p, given, hidden) {
       },
       /** GAME-15: every line told so far, { kind, value, frame, time }. */
       lines: told,
+      /** GAME-14: every take a stinger drew, [track, take]. */
+      takes: drawn,
       /** WEB-15: each stop of the watchdog's, with its times. */
       get stops() {
         return p.stops;

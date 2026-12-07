@@ -72,12 +72,13 @@ pub enum Msg {
         beats: u32,
         frames_per_beat: f64,
     },
-    /// Play the stinger of notes lane `slot` of the renderer with this generation from the next line
-    /// of `at` (GAME-14), found at the block line it applies at. In order behind activations, as
-    /// `Live` is.
+    /// Play take `clip` of notes lane `slot` of the renderer with this generation as a stinger from
+    /// the next line of `at` (GAME-14), found at the block line it applies at. In order behind
+    /// activations, as `Live` is.
     Stinger {
         generation: u64,
         slot: u32,
+        clip: u32,
         at: crate::At,
     },
     /// Hear a live input on audio lane `slot` of the renderer with this generation (MON-8), or with
@@ -579,9 +580,9 @@ impl Engine {
                 };
                 self.refused_live += u64::from(!took);
             }
-            Msg::Stinger { generation, slot, at } => {
+            Msg::Stinger { generation, slot, clip, at } => {
                 let took = match &mut self.current {
-                    Some(r) if r.generation() == generation => r.stinger(slot as usize, at),
+                    Some(r) if r.generation() == generation => r.stinger(slot as usize, clip as usize, at),
                     _ => false,
                 };
                 self.refused_live += u64::from(!took);

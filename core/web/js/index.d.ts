@@ -28,6 +28,9 @@ export interface OpenOptions {
   /** While the page is hidden (another tab, a locked phone): "pause" (unless given) suspends the
    * song's context, so it goes on from there when the page is shown; "play" plays on. */
   hidden?: "pause" | "play";
+  /** A whole number: the stingers' takes are drawn in the same order each time (GAME-14). Without
+   * it, the browser's random numbers. */
+  seed?: number;
 }
 
 export interface Song {
@@ -68,10 +71,11 @@ export interface Song {
    * one. */
   to(part: string, options?: { at?: "now" | "beat" | "bar" | "end" }): void;
   /** Play the stinger track `track` (declared with `stinger("win", …)` in the song's code) over the
-   * music, from the next beat or bar line (`at`, "beat" unless given): its notes, timed from its
-   * first clip's start, by the engine's own clock, so a move or a loop doesn't cut it; a stop does
-   * (GAME-14). Throws in words for a track that isn't one of the song's stinger tracks (naming
-   * them) or an `at` that isn't one. */
+   * music, from the next beat or bar line (`at`, "beat" unless given): one of its takes (each clip
+   * is one), at random, never the one it played last (`open`'s `seed` makes the order the same
+   * each time), its notes timed from the clip's start, by the engine's own clock, so a move or a
+   * loop doesn't cut it; a stop does (GAME-14). Throws in words for a track that isn't one of the
+   * song's stinger tracks (naming them) or an `at` that isn't one. */
   stinger(track: string, options?: { at?: "beat" | "bar" }): void;
   /** The file `m2 render` writes: the whole song, or `seconds` from `from` seconds. A set doesn't
    * reach it: it is the song as the bundle has it. Rejects in ABI-7's words when a stranger's sound

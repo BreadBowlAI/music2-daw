@@ -24,8 +24,9 @@
 //                                             (beat), "loop" (start and end beats; neither for
 //                                             none), "to" (the part `part`, from beat `start` to
 //                                             `end`, at the next line of `at`: GAME-12)
-//   await p.stinger(track, at)                the stinger of `track` from the next line of `at`
-//                                             (GAME-14): { heard }
+//   await p.stinger(track, take, at)          take `take` of stinger track `track` from the next
+//                                             line of `at` (GAME-14): { heard }; p.stingers is
+//                                             how many takes each stinger track has
 //   await p.set(origin, value, over)          a control's cells: { at }, the play's frame its
 //                                             block line is; a game value glides over `over` s
 //   const [left, right, from] = await p.capture(frames, { out })  the next frames the play makes:
@@ -214,6 +215,7 @@ export async function player({ engine }) {
     manifest: null,
     controls: null,
     latency: null,
+    stingers: null,
     get isolated() {
       return playing ? playing.ring !== null : globalThis.crossOriginIsolated === true;
     },
@@ -238,7 +240,7 @@ export async function player({ engine }) {
         sent = [];
         watch();
         const got = await ask({ op: "open", bundle, integrity, maxBytes, cache }, [], progress);
-        [song, this.manifest, this.controls, this.latency] = [got.song, got.manifest, got.controls, got.latency];
+        [song, this.manifest, this.controls, this.latency, this.stingers] = [got.song, got.manifest, got.controls, got.latency, got.stingers ?? {}];
         asked = { bundle, integrity, maxBytes, cache };
         opened(got);
       } catch (e) {
@@ -300,8 +302,8 @@ export async function player({ engine }) {
       if (!broke) sent.push({ cmd, beat, start, end, at, part });
       return asking;
     },
-    stinger(track, at) {
-      return ask({ op: "stinger", track, at });
+    stinger(track, take, at) {
+      return ask({ op: "stinger", track, take, at });
     },
     set(origin, value, over = 0) {
       return ask({ op: "set", origin, value, over });

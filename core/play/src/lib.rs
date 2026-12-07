@@ -1370,10 +1370,10 @@ impl Player {
         self.envelope(EngineMsg::Live { generation, slot, ev })
     }
 
-    /// Play the stinger of notes lane `slot` of the plan with this generation from the next line of
-    /// `at` (GAME-14), found at the block line the engine takes it at.
-    pub fn stinger(&self, generation: u64, slot: u32, at: m2_runtime::At) -> Result<u64> {
-        self.envelope(EngineMsg::Stinger { generation, slot, at })
+    /// Play take `clip` of notes lane `slot` of the plan with this generation as a stinger from the
+    /// next line of `at` (GAME-14), found at the block line the engine takes it at.
+    pub fn stinger(&self, generation: u64, slot: u32, clip: u32, at: m2_runtime::At) -> Result<u64> {
+        self.envelope(EngineMsg::Stinger { generation, slot, clip, at })
     }
 
     /// Every note off and every instance reset (RENDER-10).

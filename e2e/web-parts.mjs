@@ -1,7 +1,7 @@
 // Music that follows a game in a page (the games note, section 3, track `game-music`; GAME-10 to
 // GAME-15). On a static server of its own, a page opens the web bundle of `parts`
 // (core/session/tests/fixtures/parts: explore, fight and boss, 8 beats each at 70 BPM, so every
-// beat and bar line falls inside a block, and the stinger track `win`) through @music2/web's
+// beat and bar line falls inside a block, and the stinger tracks `win`, one take, and `lose`, three) through @music2/web's
 // `open`, in headless Chrome, and:
 //   - its parts are the manifest's, its markers' (GAME-10), and `win` is a stinger track;
 //   - `to` and `stinger` refuse in words, the fix first, naming the song's parts or stinger tracks;
@@ -13,6 +13,10 @@
 //     line's own frame (core/play/tests/parts.rs); on a cross-origin isolated page (the ring), and
 //     two of them on one that isn't (a MessagePort);
 //   - the states say the move waits for its line, and where it landed;
+//   - a stinger track's clips are its takes (GAME-14): `lose` has three, and twelve stingers on a
+//     song opened with seed 7 play them in the order mulberry32 draws them, never one twice in a
+//     row, the same on a second song; without a seed, never one twice in a row either; `win`, with
+//     one, draws nothing; and the take drawn first is the record's bits;
 //   - on a context at the song's rate, each beat, bar and part told is at its line's frame of the
 //     play, and its `time` is when the worklet plays that frame: a recorder on the worklet's output
 //     hears each beat's blip start there, to the frame (a block later for each underrun between).
@@ -59,9 +63,9 @@ function scenarios(p, list) {
       const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b))].map((x) => x.toString(16).padStart(2, "0")).join("");
       const tap = (s) => s[Symbol.for("@music2/web tap")];
       const { open } = await import("/js/index.mjs");
-      const run = async ({ name, seconds, before, after }) => {
+      const run = async ({ name, seconds, before, after, options }) => {
         try {
-          const s = await open(`/bundles/${song}/`);
+          const s = await open(`/bundles/${song}/`, options);
           const states = [];
           s.on("state", (st) => states.push(st));
           for (const [verb, ...args] of before) s[verb](...args);
@@ -91,7 +95,32 @@ const SCENARIOS = [
   { name: "parts-fight-to-boss-at-beat.f32", seconds: 3, before: [["to", "fight"]], after: [["to", "boss", { at: "beat" }]] },
   { name: "parts-fight-to-explore-at-end.f32", seconds: 8, before: [["to", "fight"]], after: [["to", "explore", { at: "end" }]] },
   { name: "parts-stinger-win-at-beat.f32", seconds: 3, before: [], after: [["stinger", "win", { at: "beat" }]] },
+  { name: "parts-stinger-lose-seed-7.f32", seconds: 3, before: [], after: [["stinger", "lose"]], options: { seed: 7 } },
 ];
+
+/** mulberry32 (GAME-14, GAME-24), as a page draws a stinger's take. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The takes `count` stingers of a track with `n` takes draw from `random`: the first the ⌊r × n⌋th,
+ * then the ⌊r × (n − 1)⌋th, counting past the last one played. */
+function draws(random, n, count) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    let k = Math.floor(random() * (out.length ? n - 1 : n));
+    if (out.length && k >= out.at(-1)) k++;
+    out.push(k);
+  }
+  return out;
+}
 
 try {
   // GAME-10, GAME-13: the markers are the parts, in the manifest; win is a stinger track.
@@ -122,7 +151,7 @@ try {
         at: said(() => s.to("fight", { at: "bars" })),
         options: said(() => s.to("fight", 2)),
         notStinger: said(() => s.stinger("beat")),
-        noStinger: said(() => s.stinger("lose")),
+        noStinger: said(() => s.stinger("fanfare")),
         stingAt: said(() => s.stinger("win", { at: "end" })),
         stingOptions: said(() => s.stinger("win", "bar")),
         event: said(() => s.on("beats", () => {})),
@@ -130,6 +159,10 @@ try {
       await s.close();
       const p = await open(`/bundles/${plain}/`);
       out.noParts = said(() => p.to("verse"));
+      out.seed = await open(`/bundles/${song}/`, { seed: 1.5 }).then(
+        () => "no refusal",
+        (e) => String(e?.message ?? e),
+      );
       out.none = said(() => p.stinger("win"));
       out.plainParts = p.parts;
       await p.close();
@@ -138,7 +171,7 @@ try {
     SONG,
     PLAIN,
   );
-  check(JSON.stringify(opened.parts) === JSON.stringify(want) && JSON.stringify(opened.stinger) === '["win"]', `Song.parts are the manifest's, and win is a stinger track: ${JSON.stringify(opened.parts)}, ${JSON.stringify(opened.stinger)}`);
+  check(JSON.stringify(opened.parts) === JSON.stringify(want) && JSON.stringify(opened.stinger) === '["lose","win"]', `Song.parts are the manifest's, and win is a stinger track: ${JSON.stringify(opened.parts)}, ${JSON.stringify(opened.stinger)}`);
   check(opened.unknown === "Name one of the song's parts: explore, fight or boss. It has no part figth." && opened.cased === "no refusal", `an unknown part is refused naming the song's parts, and a part's name in another case is it: "${opened.unknown}"`);
   check(opened.at === 'at is "now", "beat", "bar" or "end", not "bars".' && opened.options === 'to takes its options as { at }: { at: "bar" }, not 2.', `to's at and options are refused in words: "${opened.at}", "${opened.options}"`);
   check(
@@ -146,9 +179,10 @@ try {
       JSON.stringify(opened.plainParts) === "[]",
     `a song without markers has no parts, and says how to mark one: "${opened.noParts}"`,
   );
+  check(opened.seed === "seed takes a whole number, such as 1: not 1.5.", `a seed that isn't a whole number is refused in words: "${opened.seed}"`);
   check(
     opened.notStinger === 'Declare beat with stinger("beat", …) in the song\'s code, so its clips don\'t also play in the arrangement: a stinger plays a stinger track.' &&
-      opened.noStinger === "Name one of the song's stinger tracks: win. It has no stinger track lose.",
+      opened.noStinger === "Name one of the song's stinger tracks: lose or win. It has no stinger track fanfare.",
     `a track that isn't a stinger track is refused, the fix first: "${opened.notStinger}", "${opened.noStinger}"`,
   );
   check(
@@ -179,8 +213,33 @@ try {
   const stopped = (ring[1].states ?? []).find((s) => s.why === "to");
   check(stopped?.waiting === null && Math.abs(stopped?.beat - 8) < 1e-4 && stopped?.part === "fight", `to("fight") while stopped is at its start at once: ${JSON.stringify(stopped && { beat: stopped.beat, waiting: stopped.waiting })}`);
 
+  // GAME-14: takes, drawn as a sound effect's are.
+  const takes = await page.evaluate(async (song) => {
+    const tap = (s) => s[Symbol.for("@music2/web tap")];
+    const { open } = await import("/js/index.mjs");
+    const run = async (options, calls) => {
+      const s = await open(`/bundles/${song}/`, options);
+      for (const track of calls) s.stinger(track);
+      const got = tap(s).takes.map(([t, k]) => `${t}${k}`);
+      await s.close();
+      return got;
+    };
+    const twelve = Array(12).fill("lose");
+    return {
+      seeded: await run({ seed: 7 }, twelve),
+      again: await run({ seed: 7 }, twelve),
+      win: await run({ seed: 7 }, ["win", ...twelve]),
+      unseeded: await run({}, Array(40).fill("lose")),
+    };
+  }, SONG);
+  const want7 = draws(mulberry32(7), 3, 12).map((k) => `lose${k}`);
+  check(JSON.stringify(takes.seeded) === JSON.stringify(want7) && JSON.stringify(takes.again) === JSON.stringify(want7), `seed 7: twelve stingers of lose play its takes as mulberry32 draws them, the same each time: ${takes.seeded?.join(" ")}`);
+  const repeats = (list) => (list ?? []).some((t, i) => i > 0 && t === list[i - 1]);
+  check(!repeats(takes.seeded) && !repeats(takes.unseeded) && new Set(takes.unseeded).size === 3, `never one take twice in a row, seeded or not (${takes.unseeded?.join(" ")})`);
+  check(JSON.stringify(takes.win) === JSON.stringify(["win0", ...want7]), `win, with one take, plays it and draws nothing: ${takes.win?.slice(0, 3).join(" ")}…`);
+
   const port = await plainPage();
-  const plain = await scenarios(port, [SCENARIOS[1], SCENARIOS[3]]);
+  const plain = await scenarios(port, [SCENARIOS[1], SCENARIOS[4]]);
   for (const r of plain) {
     check(!r.error && !r.isolated && r.sha === RECORD.get(r.name), `through a MessagePort: ${r.name} is the record's bits${r.error ? `: ${r.error}` : ` (${r.sha?.slice(0, 12)})`}`);
   }

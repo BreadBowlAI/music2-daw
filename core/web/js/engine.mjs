@@ -33,8 +33,9 @@
 //     live.to(start, end, at)                a move to the part from beat `start` to `end` at the
 //                                            next line of `at` ("now", "beat", "bar", "end"), and
 //                                            its loop (GAME-12): a transport command
-//     live.stinger(track, at)                the stinger of `track` from the next line of `at`
-//                                            (GAME-14): { heard }, false when nothing plays it
+//     live.stinger(track, take, at)          take `take` of stinger track `track` from the next
+//                                            line of `at` (GAME-14): { heard }, false when
+//                                            nothing plays it
 //     live.step()                            the next block: { left, right } (128 frames each,
 //                                            over the engine's memory: copy them out), line and
 //                                            heard (transport frames), playing, ended, loop, and
@@ -59,6 +60,8 @@
 //                                            half from the next block line: { heard, silent }
 //                                            (each box, a node, of `leftOut` left out: WEB-15)
 //   song.slow(node, doing)                   the words of a call the watchdog stopped (WEB-15)
+//   song.stingers()                          how many takes each stinger track has (GAME-14):
+//                                            { win: 1, … }
 //   song.forFeeds()                          what a page's feeds need of the song (WEB-14)
 //   const feeds = engine.feeds(info)         the song's feeds, in an instance on the page's
 //                                            thread (WEB-14; feeds.mjs): feeds.ask(req, at),
@@ -284,6 +287,10 @@ export async function load(bytes, { mark = null } = {}) {
           check(engine.m2_feed_song());
           return JSON.parse(text.decode(given()));
         },
+        stingers() {
+          check(engine.m2_stingers());
+          return JSON.parse(text.decode(given()));
+        },
         /** The song as the app plays it, each box (a node) of `leftOut` left out (WEB-15). */
         live(leftOut = []) {
           const nodes = new Uint32Array(leftOut);
@@ -299,9 +306,9 @@ export async function load(bytes, { mark = null } = {}) {
             to(start, end, at) {
               check(engine.m2_to(start, end, AT[at]));
             },
-            stinger(track, at) {
+            stinger(track, take, at) {
               const t = utf8.encode(track);
-              check(engine.m2_stinger(put(t), t.length, AT[at]));
+              check(engine.m2_stinger(put(t), t.length, take, AT[at]));
               return JSON.parse(text.decode(given()));
             },
             step() {

@@ -137,6 +137,28 @@ impl Song {
         }
     }
 
+    /// The takes of stinger track `module` (GAME-14, as GAME-21 counts a track's takes): each clip of
+    /// its notes lanes, the lanes by key, each lane's clips in the order it holds them, as (lane,
+    /// the clip's place in it). None for a track that isn't a stinger track.
+    pub fn takes(&self, module: &str) -> Vec<(String, usize)> {
+        if !self.flat.stingers.iter().any(|s| s == module) {
+            return vec![];
+        }
+        let lanes = self.data.lanes().filter(|(a, _)| a.module.as_str() == module);
+        lanes
+            .filter_map(|(a, l)| match &**l {
+                m2_song::LaneData::Notes(clips) => Some((a.lane.to_string(), clips.len())),
+                _ => None,
+            })
+            .flat_map(|(lane, n)| (0..n).map(move |i| (lane.clone(), i)))
+            .collect()
+    }
+
+    /// How many takes each stinger track has (GAME-14), by its key: what a page draws among.
+    pub fn stingers(&self) -> serde_json::Value {
+        self.flat.stingers.iter().map(|k| (k.clone(), serde_json::json!(self.takes(k).len()))).collect::<serde_json::Map<_, _>>().into()
+    }
+
     /// Its parts (GAME-10), in order.
     pub fn parts(&self) -> &[Part] {
         &self.parts
