@@ -323,6 +323,7 @@ Each line is one small gap, without a number.
 - **The games guide's TypeScript is type-checked with three.js as `any`** (WEB-39): its types are a package of their own, `@types/three`, which the suites don't install, so a wrong three.js call in the guide isn't caught.
 - **The games guide's row for top-level await quotes esbuild's words** ("Top-level await is not available in the configured target environment"): Vite 8 builds with Rolldown, whose words for it no one has seen yet.
 - **`web-rate-webkit` passed only on a retry once** (track `vite-plugin`'s check): watch it with WebKitGTK's other stalls (WEB-21).
+- **The game sounds template, what's left** (GAME-30 to GAME-32): its sounds wait for the owner's ears against the real recordings; the explosion has no crackle or debris, as no std kernel makes sparse random clicks ("dust"); the door only opens; the explosion's take runs 5.8 s, its reverb tail to −100 dBFS (2.2 MB as floats). In New Song its card has a generic icon, alone on a second row. `m2 listen` can't read a take's loudest 400 ms, which GAME-31's balance uses.
 
 ### Export
 

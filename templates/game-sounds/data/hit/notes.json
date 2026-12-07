@@ -1,0 +1,11 @@
+{"clips": [
+  {"id": "hit00001", "start": 20, "length": 1, "notes": [
+    {"pitch": "C3", "start": 0, "length": 0.1, "velocity": 1}
+  ]},
+  {"id": "hit00002", "start": 21, "length": 1, "notes": [
+    {"pitch": "D3", "start": 0, "length": 0.1, "velocity": 1}
+  ]},
+  {"id": "hit00003", "start": 22, "length": 1, "notes": [
+    {"pitch": "A#2", "start": 0, "length": 0.1, "velocity": 1}
+  ]}
+]}

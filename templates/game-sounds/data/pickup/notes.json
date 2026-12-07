@@ -1,0 +1,5 @@
+{"clips": [
+  {"id": "pickup01", "start": 40, "length": 1, "notes": [
+    {"pitch": "A4", "start": 0, "length": 0.3, "velocity": 1}
+  ]}
+]}

@@ -33,7 +33,7 @@ const graphName = async () => (await api("graph")).json?.name;
 // ---------------------------------------------------------------- the catalog
 const cat = await api("project/templates");
 check(cat.status === 200, `GET /api/project/templates: ${cat.status}`);
-check(JSON.stringify(cat.json.templates.map((t) => t.id)) === '["starter","empty"]', `templates: ${cat.json.templates.map((t) => `${t.id} (${t.name})`).join(", ")}`);
+check(JSON.stringify(cat.json.templates.map((t) => t.id)) === '["starter","empty","game-sounds"]', `templates: ${cat.json.templates.map((t) => `${t.id} (${t.name})`).join(", ")}`);
 check(cat.json.templates.every((t) => t.name && t.description), "each with a name and a description");
 check(cat.json.examples.some((e) => e.id === "first-song" && e.name === "First song"), `examples: ${cat.json.examples.map((e) => e.id).join(", ")}`);
 check(cat.json.songs === songs, `the songs folder is under HOME: ${cat.json.songs}`);
