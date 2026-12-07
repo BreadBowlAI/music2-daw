@@ -1,0 +1,17 @@
+{
+  "order": ["click", "hover", "coin", "jump", "powerup", "laser", "hit", "explosion", "footstep", "door", "pickup", "lose"],
+  "tracks": {
+    "click": { "colour": "blue" },
+    "hover": { "colour": "blue" },
+    "coin": { "colour": "amber" },
+    "jump": { "colour": "amber" },
+    "powerup": { "colour": "amber" },
+    "laser": { "colour": "rose" },
+    "hit": { "colour": "rose" },
+    "explosion": { "colour": "rose" },
+    "footstep": { "colour": "green" },
+    "door": { "colour": "green" },
+    "pickup": { "colour": "green" },
+    "lose": { "colour": "plum" }
+  }
+}

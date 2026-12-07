@@ -1,0 +1,8 @@
+{"clips": [
+  {"id": "lose0001", "start": 44, "length": 8, "notes": [
+    {"pitch": "G4", "start": 0, "length": 0.7, "velocity": 0.9},
+    {"pitch": "F#4", "start": 0.8, "length": 0.7, "velocity": 0.9},
+    {"pitch": "F4", "start": 1.6, "length": 0.7, "velocity": 0.9},
+    {"pitch": "E4", "start": 2.4, "length": 2.4, "velocity": 0.9}
+  ]}
+]}

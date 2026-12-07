@@ -75,8 +75,8 @@ pub const COMMANDS: &[Command] = &[
         name: "new",
         also: &[],
         usage: "m2 new <folder> [--template ID | --example ID]",
-        words: "make a new song in exactly `<folder>` from a template (`starter`, the default, or `empty`) or a copy \
-                of an example (`--example first-song`). A folder that is there, in any capitals, is refused",
+        words: "make a new song in exactly `<folder>` from a template (`starter`, the default, `empty`, or `game-sounds`, \
+                a game's sound effects) or a copy of an example (`--example first-song`). A folder that is there, in any capitals, is refused",
         more: "The song is named after its folder. It gets `AGENTS.md`, for agents working on it, which names this \
                `m2` by its full path, and `CLAUDE.md`, which imports it for Claude Code. Try the commands below on \
                such a copy, never on the examples themselves.",

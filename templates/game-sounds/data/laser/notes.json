@@ -1,0 +1,5 @@
+{"clips": [
+  {"id": "laser001", "start": 16, "length": 1, "notes": [
+    {"pitch": "C3", "start": 0, "length": 0.4, "velocity": 1}
+  ]}
+]}

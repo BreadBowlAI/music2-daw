@@ -24,7 +24,7 @@ std, the templates and the examples are found at `$M2_STD`, `$M2_TEMPLATES` and 
 m2 new <folder> [--template ID | --example ID]
 ```
 
-Make a new song in exactly `<folder>` from a template (`starter`, the default, or `empty`) or a copy of an example (`--example first-song`). A folder that is there, in any capitals, is refused. The song is named after its folder. It gets `AGENTS.md`, for agents working on it, which names this `m2` by its full path, and `CLAUDE.md`, which imports it for Claude Code. Try the commands below on such a copy, never on the examples themselves.
+Make a new song in exactly `<folder>` from a template (`starter`, the default, `empty`, or `game-sounds`, a game's sound effects) or a copy of an example (`--example first-song`). A folder that is there, in any capitals, is refused. The song is named after its folder. It gets `AGENTS.md`, for agents working on it, which names this `m2` by its full path, and `CLAUDE.md`, which imports it for Claude Code. Try the commands below on such a copy, never on the examples themselves.
 
 ## m2 check
 
