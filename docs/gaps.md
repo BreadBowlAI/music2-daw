@@ -487,7 +487,6 @@ Each line is one small gap, without a number.
 - **The AppImage's tools are pinned by checksum** (`ci/appimage-tools.sha256`), but its GTK and WebKit libraries are copied from the build machine, so a rebuild on a newer runner image carries newer ones.
 - **The AppImage's system libraries** (GTK, WebKitGTK and the rest linuxdeploy copies) carry only the Debian copyright files linuxdeploy brings; `THIRD-PARTY-NOTICES.txt` lists music2's crates, npm packages and font.
 - **`m2` from npm needs ALSA and glibc 2.35** (WEB-30): `m2` links `libasound.so.2`, so `npx m2` doesn't start in a slim Docker image without libasound2, nor on Vercel's build image (glibc 2.34); the person then sees the loader's error, not the launcher's words. Loading ALSA only when sound plays would fix the first.
-- **A song made by `npx m2 new` names `m2` by its path in `node_modules`** in its `AGENTS.md` (FMT-23): a reinstall, or pnpm's store, can move it. For a game the line should say `npx m2` (track `game-docs`).
 - **`m2` from npm is tried with npm only** (WEB-31): pnpm, Yarn (Plug'n'Play too) and Bun are untried, and the Mac's package has run only in the release workflow.
 
 ## Checked on Linux only

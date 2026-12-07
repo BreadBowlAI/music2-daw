@@ -1,0 +1,6 @@
+{"clips": [
+  {"id": "jump0001", "start": 0, "length": 1, "notes": [
+    {"pitch": "C5", "start": 0, "length": 0.1, "velocity": 0.8},
+    {"pitch": "G5", "start": 0.12, "length": 0.15, "velocity": 0.8}
+  ]}
+]}
