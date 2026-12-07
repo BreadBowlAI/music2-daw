@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>music2 iPhone check</title>
+<!-- In short: the iPhone check's page (serve.mjs; e2e/README.md, "The iPhone check"). It plays a
+     song through @music2/web, asks you what you hear at each step, and keeps everything it saw and
+     everything you answered on screen. -->
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --dim: #666; --card: #f2f2f4; --ok: #1a7f37; --no: #b42318; --pad: #dbe4ff; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #eee; --dim: #999; --card: #1c1c1e; --ok: #4ade80; --no: #f87171; --pad: #1e2a4a; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 16px/1.4 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  .now { font: 13px/1.5 ui-monospace, Menlo, monospace; color: var(--dim); white-space: pre-wrap; margin-bottom: 12px; }
+  .step { background: var(--card); border-radius: 12px; padding: 12px; margin: 12px 0; }
+  .step h2 { font-size: 16px; margin: 0 0 6px; }
+  .step p { margin: 6px 0; }
+  .said { font-weight: 600; }
+  .yes { color: var(--ok); } .no { color: var(--no); }
+  button { font: inherit; padding: 10px 14px; margin: 4px 8px 4px 0; border-radius: 10px; border: 1px solid var(--dim); background: var(--bg); color: var(--fg); }
+  #pad { height: 120px; border-radius: 12px; background: var(--pad); display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #log { font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 40vh; overflow: auto; background: var(--card); border-radius: 12px; padding: 8px; }
+  textarea { width: 100%; height: 120px; font: 12px ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<h1>music2 iPhone check</h1>
+<div class="now" id="now">Loading the song…</div>
+
+<div class="step" id="s1">
+  <h2>1. A touch that starts nothing</h2>
+  <p>Put a finger on the blue pad and hold it there for a second. Then lift it.</p>
+  <div id="pad">Touch, hold, lift</div>
+  <p>When the finger went down: <span class="said" data-said="touchstart">not yet</span></p>
+  <p>When it lifted: <span class="said" data-said="touchend">not yet</span></p>
+  <p>Did the music start only when you lifted your finger?</p>
+  <button data-answer="1 music only after lifting" data-value="yes">Yes</button><button data-answer="1 music only after lifting" data-value="no">No</button>
+</div>
+
+<div class="step" id="s2">
+  <h2>2. The silent switch</h2>
+  <p>While the music plays, turn the silent switch on (the orange side; on a phone with an Action button, set it to Silent mode). Audio session: <span class="said" id="session">?</span> (should be "playback").</p>
+  <p>Do you still hear the music?</p>
+  <button data-answer="2 heard with the silent switch on" data-value="yes">Yes</button><button data-answer="2 heard with the silent switch on" data-value="no">No</button>
+  <p>Turn the switch back off.</p>
+</div>
+
+<div class="step" id="s3">
+  <h2>3. Siri or a call</h2>
+  <p>While the music plays, ask Siri something (hold the side button), or have someone call you and hang up. Come back to this page.</p>
+  <p>The context went: <span class="said" id="states">running</span></p>
+  <p>Did the music stop during Siri or the call?</p>
+  <button data-answer="3 silent during the interruption" data-value="yes">Yes</button><button data-answer="3 silent during the interruption" data-value="no">No</button>
+  <p>Back on this page, tap anywhere once. Did the music come back?</p>
+  <button data-answer="3 back after a tap" data-value="yes">Yes</button><button data-answer="3 back after a tap" data-value="no">No</button>
+</div>
+
+<div class="step" id="s4">
+  <h2>4. Locking the screen</h2>
+  <p>While the music plays, lock the phone (side button), wait about 5 seconds, then unlock it and come back here.</p>
+  <p>Seen: <span class="said" id="locked">nothing yet</span></p>
+  <p>Was it silent while the phone was locked?</p>
+  <button data-answer="4 silent while locked" data-value="yes">Yes</button><button data-answer="4 silent while locked" data-value="no">No</button>
+  <p>After unlocking, did the music go on from where it stopped (not from the start)?</p>
+  <button data-answer="4 went on where it stopped" data-value="yes">Yes</button><button data-answer="4 went on where it stopped" data-value="no">No</button>
+</div>
+
+<div class="step" id="s5">
+  <h2>5. Bluetooth headphones</h2>
+  <p>Connect Bluetooth headphones while the music plays. The context's rate: <span class="said" id="rate">?</span> Hz.</p>
+  <p>Does the music move to the headphones, and sound right (not too fast, too slow or crackling)?</p>
+  <button data-answer="5 right in the headphones" data-value="yes">Yes</button><button data-answer="5 right in the headphones" data-value="no">No</button>
+  <p>Now switch the headphones off while it plays. What happened?</p>
+  <button data-answer="5 headphones off" data-value="moved to the speaker">Moved to the speaker</button><button data-answer="5 headphones off" data-value="stopped">Stopped</button>
+</div>
+
+<div class="step">
+  <h2>Done</h2>
+  <p>Copy the report and send it back. It holds what the page saw and your answers, nothing else.</p>
+  <button id="copy">Copy report</button><button id="stop">Stop the music</button>
+  <textarea id="report" readonly></textarea>
+</div>
+
+<h2>What the page saw</h2>
+<div id="log"></div>
+<script type="module" src="check.mjs"></script>
+</body>
+</html>
