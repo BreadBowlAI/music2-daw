@@ -138,10 +138,10 @@ fn a_pack_made_for_another_major_of_core_is_refused_in_words() {
     for (asks, said) in [
         (
             "1",
-            "is made for @m2/core 1, and this app has @m2/core 2.5.0, whose changes may break it. Get a version of it made for \
+            "is made for @m2/core 1, and this app has @m2/core 2.6.0, whose changes may break it. Get a version of it made for \
              @m2/core 2 (its m2pkg.toml says \"@m2/core\" = \"2\")",
         ),
-        ("3", "is made for @m2/core 3, newer than this app's 2.5.0. Update music2 to use it"),
+        ("3", "is made for @m2/core 3, newer than this app's 2.6.0. Update music2 to use it"),
     ] {
         let root = scratch(&format!("core-{asks}"));
         copy(&fixtures(), &root);
@@ -163,11 +163,11 @@ fn a_pack_made_for_another_major_of_core_is_refused_in_words() {
 // (KIT-3), which reach its descriptor, every other byte of it as it was but its category. A descriptor that names none has
 // no `kits` at all, so a 2.1 pack's keeps its bytes. One made for 2.4 may read the song's key and name a face (CARD-40);
 // one made for 2.5 may declare a note effect (PKG-21), read the song's tempo (RENDER-7), and draw a curve measured with
-// a quiet click (CARD-80) at the song's rate (CARD-87).
+// a quiet click (CARD-80) at the song's rate (CARD-87); one made for 2.6 may read a game value (GAME-1).
 #[test]
 fn a_pack_made_for_an_older_minor_of_core_still_builds() {
     let mut first: Option<String> = None;
-    for asks in ["2", "2.0", "2.1", "2.2", "2.3", "2.4", "2.5"] {
+    for asks in ["2", "2.0", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6"] {
         let root = scratch(&format!("core-minor-{asks}"));
         copy(&fixtures(), &root);
         let manifest = root.join("tiny/m2pkg.toml");
@@ -198,6 +198,9 @@ fn a_pack_made_for_an_older_minor_of_core_still_builds() {
                    /** A lowpass whose curve is measured with a quiet click. */\nexport const quietCurve = component(\n  { id: \"quiet-curve\", label: \"Quiet curve\", inputs: { in: port.audio() }, controls: { cutoff: control.hz(1000) }, output: port.audio(),\n    \
                    editor: { category: \"Filter\", views: { curve: view.picture({ x: axis.log(\"hz\", 20, 20000), y: axis.lin(\"db\", -24, 24) }) } } },\n  \
                    (x: Audio, { cutoff }: Params): Audio => svf.lowpass(x, cutoff),\n  { curve: { draw: (v: any, p: any) => [p.response({ level: -80 }), p.mark(\"x\", p.rate / 2, \"half the rate\")], words: () => \"measured quietly\" } },\n);\n",
+            // A sound that reads a game value (GAME-1).
+            "2.6" => code.replace("import { component, control,", "import { component, control, value,")
+                + "\n/** A level a game sets. */\nexport const danger = () => value(\"danger\", 0, { range: [0, 1] });\n",
             _ => code,
         };
         std::fs::write(&index, code).unwrap();

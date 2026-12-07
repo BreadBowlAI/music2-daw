@@ -320,17 +320,18 @@ pub extern "C" fn m2_cmd(kind: u32, a: f64, b: f64) -> u32 {
 }
 
 /// Write `value` to the cells of the control whose IR origin is the JSON in `origin` (an
-/// [`m2_alloc`] buffer, which this takes), as the app writes a `SetCell` (WEB-13): 0, or 1 with
-/// the words why not in [`m2_out`].
+/// [`m2_alloc`] buffer, which this takes), as the app writes a `SetCell` (WEB-13), or, with `over`
+/// seconds above 0, glide a game value there (GAME-6): 0, or 1 with the words why not in
+/// [`m2_out`].
 ///
 /// # Safety
 /// `origin` is from `m2_alloc(len)`, filled, and not given back already.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m2_set(origin: *mut u8, len: usize, value: f64) -> u32 {
+pub unsafe extern "C" fn m2_set(origin: *mut u8, len: usize, value: f64, over: f64) -> u32 {
     let text = unsafe { taken(origin, len) };
     let done = serde_json::from_slice::<m2_ir::Origin>(&text).map_err(anyhow::Error::from).and_then(|o| {
         LIVE.with_borrow_mut(|l| match l {
-            Some(l) => l.set(&o, value),
+            Some(l) => l.set(&o, value, over),
             None => Err(anyhow::anyhow!("nothing is ready to play")),
         })
     });

@@ -108,6 +108,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 | `song.seek(beat)` | goes to a beat, playing or not; at once, wherever it is |
 | `song.loop({ start, end })` | loops between two beats; `loop(null)` stops looping |
 | `song.set(id, value)` | turns a knob, in its unit; heard at once (about 0.1 s: the sound the engine has made ahead) |
+| `song.set(name, value, { over })` | sets a game value (`value("danger", 0)` in the song's code) by its name; with `over`, in seconds, it moves there smoothly, in a straight line |
 | `song.render({ from, seconds })` | the WAV `m2 render` writes (seconds, as its `--from` and `--seconds`; the whole song without): `{ left, right, wav() }`. Your knob turns don't reach it: it renders the song as the bundle has it |
 | `song.on("state", f)` | tells `f` each change: `{ why, playing, beat, bar, seconds, loop, underruns, isolated }` |
 | `song.on("fault", f)` | tells `f` a sound that stopped while it played: `{ code, words }`; the rest plays on ([a sound that takes too long](#when-a-sound-takes-too-long)) |

@@ -32,3 +32,10 @@ Tiny sampler (std's Sampler playing the pack's own `samples/pluck.wav` through
 uses it from its folder (`{ path = "../tiny" }`), and `packs/song-store` from the store, with
 a `music2.lock` that pins its hash: any change to the pack's files changes that hash, and
 `a_song_builds_with_a_locked_pack_from_the_store` says the lock to write.
+
+`layers` is a song for game values (GAME-1 to GAME-6): a pad whose filter opens, and a drum
+layer that comes in, as the game value `danger` rises, each track reading it from its own call,
+`value("danger", 0, { range: [0, 1] })`. `core/play/tests/values.rs` edits that text in both
+tracks' files, and its glide's bits are `e2e/values.sha256`'s, which the browser suite
+`web-values` holds a page to: keep the tracks, their notes and that call as written, or record the
+glide again.

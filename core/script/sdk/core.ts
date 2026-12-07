@@ -217,7 +217,7 @@ export type Note = {
 // ---------------------------------------------------------------- building
 
 /** As the IR has it: the call, the argument path, and the declared control the constant is (PKG-3). */
-type Origin = { site: number; arg?: string[]; scale?: number; control?: { frame: number; slot: string; inherited?: boolean; smooth?: boolean } };
+type Origin = { site: number; arg?: string[]; scale?: number; control?: { frame: number; slot: string; inherited?: boolean; smooth?: boolean }; value?: string };
 type IrNode = { id: string; op: string; src?: string; origin?: Origin; frame?: number; [k: string]: unknown };
 
 class ModuleBuild {
@@ -872,6 +872,99 @@ export function key<T>(k: string, fn: () => T): T {
     closeFrame(m, frame);
     chain.pop();
   }
+}
+
+// ---------------------------------------------------------------- game values
+
+/** A game value's options (GAME-1): its unit, the span a knob shows, and whether it moves logarithmically. */
+export type ValueOptions<U extends Unit = Unit> = {
+  /** What it is in, one of the units (`"hz"`, `"db"`, …). A quantity's default has one already. Left out, a plain number that fits any input. */
+  readonly unit?: U;
+  /** `[lo, hi]` in its unit: the span a knob shows. A hint, never a clamp (PKG-8). */
+  readonly range?: readonly [number, number];
+  /** A knob that moves logarithmically; needs a range above 0. */
+  readonly log?: boolean;
+};
+
+/** A game value as declared (GAME-1): kept here, where song code can't reach it. */
+type ValueRecord = { default: number; unit?: Unit; range?: readonly [number, number]; log: boolean; at: Place };
+
+/** Every game value declared so far, by name. */
+const gameValues = new Map<string, ValueRecord>();
+
+/** How a declaration reads in words: `0`, `800 hz, from 200 to 4000 on a log scale`. */
+function saidValue(r: ValueRecord): string {
+  const range = r.range ? `, from ${r.range[0]} to ${r.range[1]}${r.log ? " on a log scale" : ""}` : "";
+  return `${r.default}${r.unit ? ` ${r.unit}` : ""}${range}`;
+}
+
+/**
+ * A game value (GAME-1): a named number a game sets while the song plays, which the whole song
+ * reads, as `value("danger", 0, { range: [0, 1] })`. It is a control signal: give it to any input
+ * that takes a number, a channel's `db`, a filter's cutoff, std's `range` and `scale`. Its name is
+ * a key, what the game sets it by. Called with one name in two places, in one file or in two, it
+ * is one value, and every call says the same default, unit and range (GAME-2).
+ */
+export function value<U extends Unit>(name: string, d: Quantity<U>, options?: ValueOptions<NoInfer<U>>): Control<U>;
+export function value<U extends Unit>(name: string, d: number, options: ValueOptions<U> & { readonly unit: U }): Control<U>;
+export function value(name: string, d: number, options?: ValueOptions<never>): Control;
+export function value(name: string, d: number | Quantity, options?: ValueOptions): Control {
+  const site = takeSite(arguments);
+  const m = need("value()").module;
+  checkKey("the game value's name", name, m.key);
+  const call = `value(${JSON.stringify(name)})`;
+  if (d === undefined) throw new Error(`Give ${call} its default, as value(${JSON.stringify(name)}, 0)`);
+  const amount = d instanceof Quantity ? amounts.get(d)! : d;
+  if (typeof amount !== "number" || !Number.isFinite(amount)) {
+    throw new Error(`${call}: its default is a number, as 0, or a quantity, as hz(800); not ${shown(d)}`);
+  }
+  const o = valueOptions(call, options);
+  if (d instanceof Quantity && o.unit !== undefined && o.unit !== d.unit) {
+    const [spelling, written] = writings.get(d) ?? [d.unit, amount];
+    throw new Error(`${call}: its default ${spelling}(${written}) is in ${d.unit}, and unit says ${o.unit}: give it one unit`);
+  }
+  const unit = d instanceof Quantity ? d.unit : o.unit;
+  // Written where the code writes it: the call's second argument, or a quantity's own call.
+  const origin: Origin =
+    d instanceof Quantity && d.site !== undefined
+      ? { site: d.site, arg: ["0"], ...(d.scale !== 1 ? { scale: d.scale } : {}), value: name }
+      : { site: site ?? -1, arg: ["1"], value: name };
+  if (origin.site < 0) throw new Error(`${call}: call value() itself, as value(${JSON.stringify(name)}, 0), not through a function such as map`);
+  const here: ValueRecord = { default: amount, unit, range: o.range, log: o.log === true, at: place(site) };
+  const first = gameValues.get(name);
+  if (!first) gameValues.set(name, here);
+  else if (saidValue(first) !== saidValue(here)) {
+    throw new BuildError(
+      "value.conflict",
+      `Write the same default, unit and range in both, or give this one another name: the game value ${JSON.stringify(name)} is ` +
+        `${saidValue(first)}${first.range ? "," : ""} at ${describe(first.at)}, and ${saidValue(here)}${here.range ? "," : ""} at ${describe(here.at)}`,
+      m.key,
+    );
+  }
+  // At the module's top, wherever the call is: a voice reads it from there (GAME-3).
+  const id = push(m.root, { op: "const", value: amount, ...(unit ? { unit } : {}) }, origin);
+  return produced(site, new Signal(id, m.root, unit)) as Control;
+}
+
+/** A game value's options, checked (GAME-1). */
+function valueOptions(call: string, options: unknown): ValueOptions {
+  if (options === undefined) return {};
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw new Error(`${call}: options are an object, as { range: [0, 1] }; not ${shown(options)}`);
+  }
+  const o = options as Record<string, unknown>;
+  for (const k of Object.keys(o)) {
+    if (!["unit", "range", "log"].includes(k)) throw new Error(`${call}: unknown option ${JSON.stringify(k)} (options: unit, range, log)`);
+  }
+  if (o.unit !== undefined && !UNIT_NAMES.includes(o.unit as Unit)) {
+    throw new Error(`${call}: no unit ${shown(o.unit)} (units: ${UNIT_NAMES.join(", ")})`);
+  }
+  const r = o.range;
+  const pair = Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === "number" && Number.isFinite(x)) && r[0] < r[1];
+  if (r !== undefined && !pair) throw new Error(`${call}: a range is [lo, hi], two numbers with lo below hi, not ${shownPair(r)}`);
+  if (o.log !== undefined && typeof o.log !== "boolean") throw new Error(`${call}: log is true or false, not ${shown(o.log)}`);
+  if (o.log === true && !(pair && (r as number[])[0] > 0)) throw new Error(`${call}: log needs a range above 0, as range: [20, 20000]`);
+  return { unit: o.unit as Unit | undefined, range: pair ? [(r as number[])[0], (r as number[])[1]] : undefined, log: o.log as boolean | undefined };
 }
 
 // ---------------------------------------------------------------- components
@@ -3580,9 +3673,14 @@ export function __build(root: unknown): string {
   // For editors and gestures (PKG-11): every descriptor this build loaded, and the unit table.
   (globalThis as any).__m2_components = `[${[...registry.values()].map((c) => c.json).join(",")}]`;
   (globalThis as any).__m2_units = unitTable();
+  // The game values (GAME-3), each once, sorted by name; none, and the IR keeps its bytes.
+  const values = [...gameValues]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, v]) => ({ name, default: v.default, unit: v.unit, range: v.range, log: v.log || undefined }));
   return JSON.stringify({
     ir: 2,
     root: { module: "song", export: "out" },
+    values: values.length ? values : undefined,
     modules: modules.map((m) => {
       const t = tracks.get(m.key);
       const lanes = [...infoOf(m).lanes].map(([key, l]) => {

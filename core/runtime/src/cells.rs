@@ -80,13 +80,16 @@ fn smooth(o: &Origin) -> bool {
 }
 
 /// The cells of each value in the code ([`Origin::same_value`]): one written literal, wherever it
-/// reaches, or one inherited control of one call. What a lease on a control writes.
+/// reaches, or one inherited control of one call; or one game value, whatever calls wrote it
+/// (GAME-4). What a lease on a control writes, and a page's `set`.
 #[derive(Debug, Default)]
 pub struct CellMap {
     groups: Vec<(Origin, Vec<CellId>)>,
     /// The groups at each site: one value's origins share their site, so a lookup compares only
     /// these (thousands of cells at 50 tracks).
     by_site: HashMap<u32, Vec<usize>>,
+    /// Each game value's group, by its name: its calls' sites differ.
+    by_name: HashMap<String, usize>,
 }
 
 impl CellMap {
@@ -97,7 +100,13 @@ impl CellMap {
             match map.group(&c.origin) {
                 Some(g) => map.groups[g].1.push(id),
                 None => {
-                    map.by_site.entry(c.origin.site).or_default().push(map.groups.len());
+                    let g = map.groups.len();
+                    match &c.origin.value {
+                        Some(name) => {
+                            map.by_name.insert(name.clone(), g);
+                        }
+                        None => map.by_site.entry(c.origin.site).or_default().push(g),
+                    }
                     map.groups.push((c.origin.clone(), vec![id]));
                 }
             }
@@ -106,12 +115,65 @@ impl CellMap {
     }
 
     fn group(&self, origin: &Origin) -> Option<usize> {
-        self.by_site.get(&origin.site)?.iter().copied().find(|&g| self.groups[g].0.same_value(origin))
+        match &origin.value {
+            Some(name) => self.by_name.get(name).copied(),
+            None => self.by_site.get(&origin.site)?.iter().copied().find(|&g| self.groups[g].0.same_value(origin)),
+        }
     }
 
     /// The cells that hold the value written at `origin`: none when it reaches no cell here.
     pub fn cells(&self, origin: &Origin) -> &[CellId] {
         self.group(origin).map_or(&[], |g| &self.groups[g].1)
+    }
+}
+
+/// A glide (GAME-6): a value moved in a straight line from `from` to `to`, a step at each block
+/// line: `n = round(over × rate / BLOCK)` steps, at least one. Step `k` (from 1) is
+/// `from + (to − from) × (k / n)`, worked out in `f64`, and the last is `to` exactly, so one glide
+/// gives the same numbers every time, on every platform. Its writer sends each to the cells, as
+/// `f32`, before the block it starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glide {
+    from: f64,
+    to: f64,
+    steps: u64,
+    done: u64,
+}
+
+impl Glide {
+    /// A glide from `from` to `to` over `over` seconds at `rate` frames a second.
+    pub fn new(from: f64, to: f64, over: f64, rate: f64) -> Glide {
+        let steps = (over * rate / BLOCK as f64).round().max(1.0) as u64;
+        Glide { from, to, steps, done: 0 }
+    }
+
+    /// The value for the next block line; none once it has arrived.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Option<f64> {
+        if self.done == self.steps {
+            return None;
+        }
+        self.done += 1;
+        Some(self.now())
+    }
+
+    /// Where it is: its start before its first step, then the last step taken.
+    pub fn now(&self) -> f64 {
+        match self.done {
+            0 => self.from,
+            k if k == self.steps => self.to,
+            k => self.from + (self.to - self.from) * (k as f64 / self.steps as f64),
+        }
+    }
+
+    /// Where it ends.
+    pub fn to(&self) -> f64 {
+        self.to
+    }
+
+    /// Whether it has taken its last step.
+    pub fn arrived(&self) -> bool {
+        self.done == self.steps
     }
 }
 

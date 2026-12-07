@@ -80,14 +80,15 @@ fn one(s: &mut Session, c: &Control, value: &Json, expect: Option<&Json>) -> Res
         }
     }
     let insert = matches!(c.edit, Edit::Insert(_));
-    let Some(part) = part(s, c, number, text)? else {
+    let parts = parts(s, c, value, number, text)?;
+    let Some(first) = parts.first() else {
         // Closing a preview at its starting value is a real gesture, but not a source edit:
         // spellings such as `0x320`, `8e2` and `-0` stay.
         let shown = if insert { String::new() } else { c.literal.clone() };
         let (revision, file) = (s.accepted().number, c.file.clone());
         return Ok(Committed { revision, file, before: shown.clone(), after: shown, origin: c.origin.clone(), value: c.value });
     };
-    let edits = part.edits();
+    let edits = first.edits();
     let label = match insert {
         true => crate::label::inserted(s, c, &edits),
         false => (c.literal.clone(), edits[0].2.clone()),
@@ -96,8 +97,8 @@ fn one(s: &mut Session, c: &Control, value: &Json, expect: Option<&Json>) -> Res
         true => EditError::Rejected(format!("writing this value into the call would change more than this value ({why})")),
         false => EditError::Rejected(format!("the edit would change more than this value ({why})")),
     };
-    let value = part.value;
-    let done = commit(s, vec![part], label.clone(), said)?;
+    let value = first.value;
+    let done = commit(s, parts, label.clone(), said)?;
     Ok(Committed { revision: done.number, file: c.file.clone(), before: label.0, after: label.1, origin: origin_now(s, c, value), value })
 }
 
@@ -124,7 +125,7 @@ pub fn write_all(s: &mut Session, at: u64, values: &[(String, Json)]) -> Result<
         let was = if c.written { c.literal.clone() } else { "(default)".to_string() };
         before.push(format!("{} {was}", name_of(&c)));
         after.push(format!("{} {}", name_of(&c), if number == c.value { was } else { text.clone() }));
-        parts.extend(part(s, &c, number, text)?);
+        parts.extend(self::parts(s, &c, value, number, text)?);
         controls.push((c, number));
     }
     let revision = s.accepted().number;
@@ -206,6 +207,17 @@ fn spelled(c: &Control, value: &Json) -> String {
         }
         other => other.to_string(),
     }
+}
+
+/// Control `c`'s parts of a value edit, written as `text` (playing `number`, from `value`): its own,
+/// and a game value's at each of its other calls, each spelled as that call writes it (GAME-5).
+fn parts(s: &Session, c: &Control, value: &Json, number: f64, text: String) -> Result<Vec<Part>, EditError> {
+    let mut parts: Vec<Part> = part(s, c, number, text)?.into_iter().collect();
+    for x in &c.also {
+        let (number, text) = spell(x, value)?;
+        parts.extend(part(s, x, number, text)?);
+    }
+    Ok(parts)
 }
 
 /// One control's part of a value edit: where it is written, what core checks, and the value it
