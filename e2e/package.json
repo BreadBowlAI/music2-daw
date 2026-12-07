@@ -8,7 +8,7 @@
     "test": "node run.mjs all"
   },
   "dependencies": {
-    "puppeteer-core": "25.16.0",
+    "puppeteer-core": "25.19.0",
     "three": "0.187.0"
   }
 }
