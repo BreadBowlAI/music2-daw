@@ -1,0 +1,356 @@
+#!/usr/bin/env node
+// ci/npm.mjs: the npm tarballs of m2 and @music2/web, made and checked (WEB-30 to WEB-32).
+// ci/release.sh runs it: build packs, check checks.
+//
+//   node ci/npm.mjs pack <out> <prefix> <engine.wasm> [<needs>]
+//       this computer's platform package of m2 (WEB-30), from <prefix>, laid out as m2's .tar.gz
+//       is (bin/m2, lib/music2/, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt), with
+//       <needs> (what m2 needs to run, in words) in its README; and @music2/web's own: core/web's
+//       files, with <engine.wasm> as js/engine.wasm and the same licences and notices. Each by
+//       `npm pack` into <out>, and each must hold exactly the files put in it
+//   node ci/npm.mjs check <out>
+//       the tarballs in <out>: each one's files and fields; then both installed with npm into a
+//       scratch project from the tarballs alone (offline, an empty cache: no registry is asked),
+//       under a scratch HOME, and through the launcher `npx m2 --version`, `npx m2 new` and
+//       `npx m2 export --web`, the bundle accepted by the installed @music2/web's own loader and
+//       rendered by its engine; and the launcher's words in a project installed without its
+//       platform package. Prints each tarball's size
+//
+// In short: the version is core/web/package.json's, which ci/release.sh version holds to music2's.
+// Scratch files in M2_NPM_SCRATCH (default <tmp>/m2-npm), replaced at each run. Node's own modules,
+// npm and tar.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { PLATFORMS, here, named, packageFor } from "../core/web/bin/launch.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEB = path.join(ROOT, "core/web");
+const REPO = "git+https://github.com/BreadBowlAI/music2-daw.git";
+/** Beside every package's own files: music2's licences, and the notices of what others wrote. */
+const LICENCES = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt"];
+
+/** A platform package's package.json (WEB-30): npm installs it only where os, cpu and libc match. */
+export function manifest(p, version) {
+  return {
+    name: p.pkg,
+    version,
+    description: `m2, music2's command line, for ${p.words}. @music2/web installs it: install that, and run npx m2.`,
+    license: "MIT OR Apache-2.0",
+    repository: { type: "git", url: REPO },
+    os: [p.os],
+    cpu: [p.cpu],
+    ...(p.libc ? { libc: [p.libc] } : {}),
+    preferUnplugged: true,
+  };
+}
+
+/** A size in words, as the loader says it: `393 KB`, `1.8 MB`. */
+const size = (b) => (b < 1000 ? `${b} bytes` : b < 1e6 ? `${Math.round(b / 1000)} KB` : `${(b / 1e6).toFixed(1)} MB`);
+const say = (words) => console.log(`npm.mjs: ${words}`);
+class Failed extends Error {}
+const fail = (words) => {
+  throw new Failed(words);
+};
+const json = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+/** Every file under `dir`, by its path relative to it, `/`-separated. */
+function walk(dir, under = dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, under, out);
+    else out.push(path.relative(under, p).split(path.sep).join("/"));
+  }
+  return out.sort();
+}
+
+/** The scratch folder `name`, empty. A pack m2 installed in a scratch HOME is read-only (PACK-6). */
+function fresh(name) {
+  const dir = path.join(process.env.M2_NPM_SCRATCH || path.join(os.tmpdir(), "m2-npm"), name);
+  if (fs.existsSync(dir)) {
+    execFileSync("chmod", ["-R", "u+w", dir]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** What differs between two sorted lists of files, in words, or "". */
+function differ(want, got) {
+  const lost = want.filter((f) => !got.includes(f));
+  const more = got.filter((f) => !want.includes(f));
+  return [lost.length ? `missing ${lost.join(", ")}` : "", more.length ? `more: ${more.join(", ")}` : ""].filter(Boolean).join("; ");
+}
+
+/** A program run to its end, as spawnSync gives it, failing when it can't start or takes 10 min. */
+function run(cmd, args, opts) {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 600_000, ...opts });
+  if (r.error) fail(`${cmd} ${args.join(" ")}: ${r.error.message}`);
+  return r;
+}
+
+// pack <out> <prefix> <engine.wasm> [<needs>] ------------------------------------------------------
+
+/** `from` copied to `to`, its mode kept; a folder whole, but for each `.gitignore` in it. npm never
+ * packs one (it reads it as .npmignore), and `m2 new` writes a song's own (FMT-20). */
+function copy(from, to) {
+  if (fs.statSync(from).isDirectory()) {
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) if (name !== ".gitignore") copy(path.join(from, name), path.join(to, name));
+  } else {
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    fs.chmodSync(to, fs.statSync(from).mode & 0o777);
+  }
+}
+
+/** `npm pack` of `dir` into `out`, which must hold exactly the files in `dir`: npm leaves some
+ * names out without a word (.gitignore, .npmrc, node_modules, package-lock.json, ...). */
+function packed(dir, out) {
+  const r = run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", out], { cwd: dir });
+  if (r.status !== 0) fail(`npm pack in ${dir} failed:\n${r.stderr}`);
+  const [t] = JSON.parse(r.stdout);
+  const d = differ(walk(dir), t.files.map((f) => f.path).sort());
+  if (d) fail(`${t.filename} doesn't hold exactly what was put in it: ${d}`);
+  say(`${t.filename}: ${size(t.size)}, ${size(t.unpackedSize)} unpacked, ${t.entryCount} files`);
+}
+
+/** The README of the platform package `p`. */
+function readme(p, version, needs) {
+  return `# ${p.pkg}
+
+m2, the command line of [music2](https://github.com/BreadBowlAI/music2-daw), version ${version}, for ${p.words}.
+
+Don't install this package yourself. Install \`@music2/web\`: it installs the package of m2 for your computer and runs it as \`npx m2\`.
+
+It holds \`bin/m2\` and what m2 finds beside it in \`lib/music2\`: std, music2's own packs, the song templates and the examples.${needs ? ` m2 needs ${needs}.` : ""}
+
+music2 is MIT OR Apache-2.0 (\`LICENSE-MIT\`, \`LICENSE-APACHE\`). \`THIRD-PARTY-NOTICES.txt\` holds the licences of the code inside m2 that others wrote.
+`;
+}
+
+function pack(out, prefix, engine, needs) {
+  out = path.resolve(out);
+  fs.mkdirSync(out, { recursive: true });
+  const web = json(path.join(WEB, "package.json"));
+  const at = here();
+  const p = packageFor(at);
+  if (!p) fail(`music2 makes no package of m2 for ${named(at)}`);
+  for (const f of ["bin/m2", "lib/music2", ...LICENCES]) if (!fs.existsSync(path.join(prefix, f))) fail(`nothing at ${path.join(prefix, f)}`);
+
+  // The platform package: m2's .tar.gz laid out the same, so m2 finds lib/music2 (PLAT-8).
+  const cli = fresh("cli");
+  copy(path.join(prefix, "bin/m2"), path.join(cli, "bin/m2"));
+  copy(path.join(prefix, "lib/music2"), path.join(cli, "lib/music2"));
+  for (const f of LICENCES) copy(path.join(prefix, f), path.join(cli, f));
+  fs.writeFileSync(path.join(cli, "package.json"), `${JSON.stringify(manifest(p, web.version), null, 2)}\n`);
+  fs.writeFileSync(path.join(cli, "README.md"), readme(p, web.version, needs));
+  packed(cli, out);
+
+  // @music2/web: its files, the engine built for it, and the same licences and notices (they name
+  // every crate the engine is built from: it is built from m2's).
+  const w = fresh("web");
+  const from = (f) => (f === "js/engine.wasm" ? engine : LICENCES.includes(f) ? path.join(prefix, f) : path.join(WEB, f));
+  copy(path.join(WEB, "package.json"), path.join(w, "package.json"));
+  for (const f of web.files) copy(from(f), path.join(w, f));
+  packed(w, out);
+}
+
+// check <out> ------------------------------------------------------------------------------------
+
+/** No script npm would run as it installs, packs or publishes. */
+function scriptless(m, name) {
+  if (m.scripts && Object.keys(m.scripts).length) fail(`${name} has scripts (${Object.keys(m.scripts).join(", ")}), and it may have none`);
+  if (m.gypfile) fail(`${name} has a gypfile, which npm builds as it installs`);
+}
+
+/** The tarball `file` unpacked into `dir`: its root, its package.json, and its files. */
+function unpack(file, dir) {
+  run("tar", ["-xzf", file, "-C", dir]);
+  const root = path.join(dir, "package");
+  if (!fs.existsSync(path.join(root, "package.json"))) fail(`${path.basename(file)} holds no package/package.json`);
+  return { root, m: json(path.join(root, "package.json")), files: walk(root) };
+}
+
+/** The tarballs' files and fields: { web, clis }, each { file, root, m }. */
+function fields(out, version) {
+  const scratch = fresh("unpacked");
+  const tarballs = fs.readdirSync(out).filter((f) => f.endsWith(".tgz")).sort();
+  if (!tarballs.length) fail(`no npm tarballs (.tgz) in ${out}`);
+  let web = null;
+  const clis = [];
+  for (const name of tarballs) {
+    const file = path.join(out, name);
+    const into = path.join(scratch, name);
+    fs.mkdirSync(into);
+    const { root, m, files } = unpack(file, into);
+    if (m.version !== version) fail(`${name} is ${m.name} ${m.version}, not ${version}, music2's version`);
+    scriptless(m, name);
+    if (m.name === "@music2/web") {
+      if (web) fail(`two tarballs of @music2/web: ${web.file} and ${name}`);
+      if (m.private !== true) fail(`${name}: @music2/web isn't private, and publishing it is the owner's call`);
+      if (m.bin?.m2 !== "bin/m2.mjs" || Object.keys(m.bin).length !== 1) fail(`${name}: its bin isn't { m2: bin/m2.mjs }, the launcher`);
+      const want = Object.fromEntries(PLATFORMS.map((p) => [p.pkg, version]));
+      if (JSON.stringify(m.optionalDependencies) !== JSON.stringify(want)) {
+        fail(`${name}: its optionalDependencies are ${JSON.stringify(m.optionalDependencies)}, not ${JSON.stringify(want)}`);
+      }
+      if (m.dependencies) fail(`${name} has dependencies, and @music2/web has none but its platform packages (WEB-9)`);
+      for (const f of LICENCES) if (!m.files.includes(f)) fail(`${name}: its files don't name ${f}`);
+      const d = differ([...m.files, "package.json"].sort(), files);
+      if (d) fail(`${name} doesn't hold exactly its package.json's files: ${d}`);
+      web = { file, root, m };
+    } else {
+      const p = PLATFORMS.find((p) => p.pkg === m.name);
+      if (!p) fail(`${name} is ${m.name}, which is neither @music2/web nor one of its platform packages`);
+      const want = manifest(p, version);
+      for (const k of ["os", "cpu", "libc", "preferUnplugged"]) {
+        if (JSON.stringify(m[k]) !== JSON.stringify(want[k])) fail(`${name}: its ${k} is ${JSON.stringify(m[k])}, not ${JSON.stringify(want[k])}`);
+      }
+      if (m.bin) fail(`${name} has a bin of its own: the launcher, @music2/web's, runs its m2`);
+      const m2 = path.join(root, "bin/m2");
+      if (!fs.existsSync(m2) || !(fs.statSync(m2).mode & 0o100)) fail(`${name}: bin/m2 isn't there, or isn't a program`);
+      for (const f of [...LICENCES, "lib/music2/std/m2pkg.toml", "lib/music2/templates/starter/music2.toml"]) {
+        if (!files.includes(f)) fail(`${name} has no ${f}`);
+      }
+      clis.push({ file, root, m });
+    }
+    const unpacked = files.reduce((n, f) => n + fs.statSync(path.join(root, f)).size, 0);
+    say(`${name}: ${size(fs.statSync(file).size)}, ${size(unpacked)} unpacked, ${files.length} files`);
+  }
+  if (!web) fail(`no tarball of @music2/web in ${out}`);
+  if (!clis.length) fail(`no platform package of m2 in ${out}`);
+  say(`the files and fields of ${tarballs.length} tarballs: as WEB-30 says`);
+  return { web, clis };
+}
+
+/** The environment m2 and npm run in: a scratch HOME, an empty npm cache, offline, no sound, and
+ * nothing else from this one but PATH, so no M2_STD or the like reaches m2. */
+function env(home) {
+  return {
+    PATH: process.env.PATH,
+    HOME: home,
+    npm_config_cache: path.join(home, "npm-cache"),
+    npm_config_offline: "true",
+    npm_config_yes: "false",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+    npm_config_update_notifier: "false",
+    M2_AUDIO: "none",
+    M2_MIDI: "none",
+    M2_REGISTRY: "none",
+  };
+}
+
+/** A scratch project with `tarballs` installed by npm from their files: its folder. */
+function installed(name, tarballs, e, extra = []) {
+  const dir = fresh(name);
+  fs.writeFileSync(path.join(dir, "package.json"), `${JSON.stringify({ name: "m2-npm-check", private: true, type: "module" }, null, 2)}\n`);
+  const r = run("npm", ["install", "--no-save", ...extra, ...tarballs], { cwd: dir, env: e });
+  if (r.status !== 0) fail(`npm install of ${tarballs.map((t) => path.basename(t)).join(", ")} failed:\n${r.stdout}${r.stderr}`);
+  return dir;
+}
+
+/** `npx m2 <args>` in `dir`, as a user types it: the project's own bin, never one npx would fetch
+ * (env's npm_config_yes is false, and npm is offline). */
+const npx = (dir, e, args) => run("npx", ["m2", ...args], { cwd: dir, env: e });
+
+/** A folder served over http on this computer, as a page would fetch a bundle: its URL and stop. */
+async function serve(dir) {
+  const server = http.createServer((req, res) => {
+    const rel = decodeURIComponent(new URL(req.url, "http://x").pathname).slice(1);
+    const file = path.join(dir, rel);
+    if (rel.split("/").includes("..") || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(fs.readFileSync(file));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${server.address().port}/`, stop: () => new Promise((r) => server.close(r)) };
+}
+
+/** The bundle at `bundle`, by the installed @music2/web's own loader and engine: fetched and
+ * checked against its manifest and `integrity` (WEB-8), opened, and a second rendered. */
+async function played(game, bundle, integrity) {
+  const pkg = path.join(game, "node_modules/@music2/web/js");
+  const { load } = await import(pathToFileURL(path.join(pkg, "engine.mjs")).href);
+  const { fetchBundle } = await import(pathToFileURL(path.join(pkg, "bundle.mjs")).href);
+  const engine = await load(fs.readFileSync(path.join(pkg, "engine.wasm")));
+  const { url, stop } = await serve(bundle);
+  let got;
+  try {
+    got = await fetchBundle(url, { reads: engine.reads(), integrity, cache: false });
+  } catch (e) {
+    fail(`the installed @music2/web's loader refused the bundle: ${e.message}`);
+  } finally {
+    await stop();
+  }
+  for (const [p, bytes] of got.files) engine.give(`/song/${p}`, bytes);
+  const song = engine.open("/song");
+  const wav = song.render({ seconds: 1 });
+  const rate = got.manifest.song.sample_rate;
+  if (Buffer.from(wav.subarray(0, 4)).toString("latin1") !== "RIFF" || wav.length < rate * 6) fail(`the engine's render of the bundle isn't a second of WAV (${wav.length} bytes)`);
+  return { manifest: got.manifest, files: got.files.length, bytes: wav.length };
+}
+
+async function check(out) {
+  out = path.resolve(out);
+  const version = json(path.join(WEB, "package.json")).version;
+  const { web, clis } = fields(out, version);
+  const at = here();
+  const p = packageFor(at);
+  if (!p) fail(`music2 makes no package of m2 for ${named(at)}, so none can be installed here`);
+  const cli = clis.find((c) => c.m.name === p.pkg);
+  if (!cli) fail(`no tarball of ${p.pkg} in ${out}, the package of m2 for this computer`);
+
+  // As a game's build would: @music2/web, and npm finds its platform package (here, the tarball's).
+  const home = fresh("home");
+  const e = env(home);
+  const game = installed("game", [web.file, cli.file], e);
+  const v = npx(game, e, ["--version"]);
+  if (v.status !== 0 || v.stdout.trim() !== `m2 ${version}`) fail(`npx m2 --version said "${v.stdout.trim()}" (${v.status}), not "m2 ${version}":\n${v.stderr}`);
+  say(`npx m2 --version: ${v.stdout.trim()}`);
+  const made = npx(game, e, ["new", "music/theme"]);
+  if (made.status !== 0) fail(`npx m2 new music/theme failed:\n${made.stdout}${made.stderr}`);
+  const song = path.join(game, "music/theme");
+  for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx m2 new made no ${f}`);
+  // FMT-23: the song's AGENTS.md names the m2 it was made by, the platform package's.
+  const m2 = fs.realpathSync(path.join(game, "node_modules", p.pkg, "bin/m2"));
+  if (!fs.readFileSync(path.join(song, "AGENTS.md"), "utf8").includes(`m2 for this song: \`${m2}\``)) fail(`the new song's AGENTS.md doesn't name ${m2}`);
+  say("npx m2 new music/theme: a song, its .gitignore and its AGENTS.md");
+  const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
+  if (exported.status !== 0) fail(`npx m2 export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
+  const integrity = /sha256-[A-Za-z0-9+/]{43}=/.exec(exported.stdout)?.[0];
+  if (!integrity) fail(`npx m2 export printed no integrity:\n${exported.stdout}`);
+  const heard = await played(game, path.join(game, "public/music/theme"), integrity);
+  say(`npx m2 export --web: ${heard.files} files, format ${heard.manifest.format}, IR ${heard.manifest.ir}, ABI ${heard.manifest.abi}, accepted by the installed @music2/web's loader with its integrity; its engine rendered a second (${size(heard.bytes)})`);
+
+  // Without the platform package: the launcher's words (WEB-31).
+  const be = env(fresh("home-bare"));
+  const bare = installed("bare", [web.file], be, ["--omit=optional"]);
+  const missing = npx(bare, be, ["--version"]);
+  const first = `m2 isn't installed for this computer: delete node_modules and package-lock.json, then run npm install, without --omit=optional.`;
+  if (missing.status !== 1 || missing.stderr.split("\n")[0] !== first || !missing.stderr.includes(p.pkg)) {
+    fail(`without ${p.pkg}, npx m2 --version exited ${missing.status} and said:\n${missing.stderr}`);
+  }
+  say(`without ${p.pkg}: exit 1, "${first}"`);
+  say(`PASS: ${[web, ...clis].map((t) => path.basename(t.file)).join(", ")}`);
+}
+
+// main -------------------------------------------------------------------------------------------
+
+async function main([cmd, ...args]) {
+  if (cmd === "pack" && (args.length === 3 || args.length === 4)) return pack(...args);
+  if (cmd === "check" && args.length === 1) return check(args[0]);
+  console.error(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(4, 17).map((l) => l.slice(3)).join("\n"));
+  process.exitCode = 2;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((e) => {
+    console.error(e instanceof Failed ? `npm.mjs: ${e.message}` : e);
+    process.exitCode = 1;
+  });
+}

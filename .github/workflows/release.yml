@@ -6,12 +6,19 @@
 # run its m2 from outside the source tree on a new song from every template and example) and, on
 # Linux, app (the .deb's app opened on an invisible screen). Then, on a tag only, one job adds
 # SHA256SUMS and makes the draft, with the notes in docs/releases/<version>.md. A pull request that
-# changes this file, ci/release.sh, the bundle's config, how resources are found, or what goes into
-# the bundle runs both builds and keeps the files as workflow artifacts, with no release; so does
-# main every Monday. This is no part of ci-ok.
+# changes this file, ci/release.sh, the bundle's config, how resources are found, what goes into
+# the bundle, or the npm packages (core/web/package.json, its launcher, ci/npm.mjs) runs both
+# builds and keeps the files as workflow artifacts, with no release; so does main every Monday.
+# This is no part of ci-ok.
 #
 # Files: music2-<v>-macos-arm64.zip (Apple silicon), music2_<v>_amd64.deb,
 # music2-<v>-linux-x86_64.AppImage, m2-<v>-linux-x86_64.tar.gz, SHA256SUMS.
+#
+# npm (WEB-30 to WEB-32): each job also builds and checks the npm tarballs of its platform, m2's
+# package (music2-cli-darwin-arm64-<v>.tgz, music2-cli-linux-x64-gnu-<v>.tgz) and @music2/web's
+# (music2-web-<v>.tgz, with its engine), and keeps them as workflow artifacts of their own,
+# npm-macos and npm-linux: never in the draft release, and never published. Publishing them is the
+# owner's call, later (the games note's decision 8); no job here can.
 #
 # Signing (from 0.4.0): on a tag, the mac job runs in the environment "release", which only v*
 # tags may use and the owner approves each run of; a ruleset lets only the owner make v* tags.
@@ -51,6 +58,9 @@ on:
       - apps/music2-desktop/Info.plist
       - apps/music2-desktop/icons/**
       - crates/server/src/resources.rs
+      - core/web/package.json
+      - core/web/bin/**
+      - ci/npm.mjs
       - docs/releases/**
       - ci/appimage-tools.sha256
       - ci/notices.mjs
@@ -139,10 +149,19 @@ jobs:
       - run: ci/release.sh build dist
       - run: CLAP_PATH="$HOME/.local/share/m2-test-plugins/clap" ci/release.sh check dist
       - run: ci/release.sh app dist pictures
+      # The release's files; the npm tarballs apart, so the release job never takes them.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: music2-linux
-          path: dist/
+          path: |
+            dist/
+            !dist/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-linux
+          path: dist/*.tgz
           if-no-files-found: error
           retention-days: 14
       - if: ${{ !cancelled() }}
@@ -191,10 +210,19 @@ jobs:
           M2_RELEASE_SCRATCH: ${{ runner.temp }}/m2-release
         run: ci/release.sh build dist
       - run: ci/release.sh check dist
+      # The release's files; the npm tarballs apart, so the release job never takes them.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: music2-macos
-          path: dist/
+          path: |
+            dist/
+            !dist/*.tgz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-macos
+          path: dist/*.tgz
           if-no-files-found: error
           retention-days: 14
 
