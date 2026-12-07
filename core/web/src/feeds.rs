@@ -345,6 +345,9 @@ impl Feeds {
                 self.transport = Transport { beat: to, at, ..self.transport.clone() };
             }
             "loop" => self.transport = Transport { beat: now.beat, at, looping: range(&req["loop"]), ..self.transport.clone() },
+            // A move to a part (GAME-12) waits for its line: where it lands is a jump the look
+            // finds, as a loop's wrap is.
+            "to" => {}
             other => bail!("no transport command `{other}`"),
         }
         Ok(())

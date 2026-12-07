@@ -10,6 +10,9 @@
 //   button.onclick = () => song.play();
 //   song.set("song.ts#1/@db", -6);
 //   song.set("danger", 0.8, { over: 2 });   // a game value, by its name, glided over 2 s
+//   song.to("fight", { at: "bar" });        // the part marked "fight", from the next bar line
+//   song.stinger("win", { at: "beat" });    // the stinger track "win", over the music
+//   song.on("beat", (beat, time) => {});    // each beat, with the AudioContext time it sounds at
 //
 // It plays through a context at the device's own rate, the Worker converting the song's to it
 // (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
@@ -30,6 +33,14 @@ const RING = 4096;
 const ringAt = (rate) => 2 ** Math.round(Math.log2((RING * rate) / 48000));
 const ENGINE = new URL("./engine.wasm", import.meta.url);
 const fail = (words) => new Error(words);
+/** What `to` and `stinger` wait for (GAME-11): the next line of each. */
+const MOVES = ["now", "beat", "bar", "end"];
+const STINGS = ["beat", "bar"];
+/** What a song tells (WEB-12, GAME-15). */
+const EVENTS = ["state", "fault", "beat", "bar", "part"];
+/** `words` in a list: "a", "a or b", "a, b or c". */
+const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+const shown = (x) => (typeof x === "string" ? `"${x}"` : String(x));
 
 /** WEB-9: what a browser must have to play a song, the first it lacks. */
 function lacking() {
@@ -65,7 +76,14 @@ function song(p, given, hidden) {
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
   const origins = new Map(listed.map((c, i) => [c.id, { origin: c.origin, shown: controls[i] }]));
   const settings = new Map((p.controls.settings ?? []).map((s) => [s.id, s]));
-  const listeners = { state: new Set(), fault: new Set() };
+  const listeners = Object.fromEntries(EVENTS.map((e) => [e, new Set()]));
+  // GAME-10: the song's parts, by its markers; GAME-13: its stinger tracks.
+  const parts = (m.parts ?? []).map(({ name, start, end }) => ({ name, start, end }));
+  const stingers = m.tracks.filter((t) => t.stinger === true).map((t) => t.key);
+  /** A move asked for that hasn't landed (GAME-12): a new Worker is sent it again (WEB-15). */
+  let moving = null;
+  /** Every line told, for the suites (GAME-15). */
+  const told = [];
   let context = given;
   let made = false;
   let closed = false;
@@ -79,7 +97,8 @@ function song(p, given, hidden) {
   /** The stream's start, while it starts: a second play() waits for it. */
   let starting = null;
   const sampleRate = m.song.sample_rate;
-  const tracks = m.tracks.map(({ key, label, lanes, feed }) => ({ key, label, lanes, feed }));
+  // A stinger track says so (GAME-13); no other track has the field.
+  const tracks = m.tracks.map(({ key, label, lanes, feed, stinger }) => ({ key, label, lanes, feed, ...(stinger === true ? { stinger } : {}) }));
   // WEB-14: the song's feeds, on this thread.
   const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
@@ -131,6 +150,11 @@ function song(p, given, hidden) {
     // The feeds go on: each sent to the new Worker, as the app sends a feed to a new plan.
     feeds.restarted(sent + (info.streaming && playing ? 1 : 0));
     await feeds.resend();
+    if (moving) {
+      await p.cmd("to", moving);
+      sent++;
+      feeds.restarted(sent + (info.streaming && playing ? 1 : 0));
+    }
     if (info.streaming && !closed) {
       if (armed) {
         p.capture(armed.frames).then(armed.resolve, armed.reject);
@@ -143,9 +167,20 @@ function song(p, given, hidden) {
   /** `f` once no new Worker is being made. */
   const after = (f) => (recovering ? recovering.then(f, f) : f());
 
-  p.on(({ event, state, fault, heard }) => {
+  p.on(({ event, state, fault, heard, lines }) => {
     if (event === "heard") return feeds.heard(heard);
+    if (event === "lines") {
+      for (const l of lines) {
+        told.push(l);
+        for (const f of listeners[l.kind]) f(l.value, l.time);
+      }
+      return;
+    }
     if (event === "state") {
+      if (state.why === "moved" || (state.why === "to" && state.waiting === null)) {
+        moving = null;
+        looped = state.loop;
+      }
       if (state.why === "ended") {
         ended = true;
         sounding = false;
@@ -164,6 +199,8 @@ function song(p, given, hidden) {
   /** A transport command, told to the feeds as it is sent (WEB-14). */
   const move = (c, args = {}) => {
     if (c === "loop") looped = args.start === undefined ? null : { start: args.start, end: args.end };
+    // A seek, a stop or a loop takes a waiting move away (GAME-12).
+    if (c !== "play") moving = c === "to" ? args : null;
     feeds.moved(c, { beat: args.beat, loop: c === "loop" ? (args.start === undefined ? null : args) : undefined });
     cmd(c, args);
   };
@@ -174,6 +211,7 @@ function song(p, given, hidden) {
     seconds: m.song.seconds,
     tracks,
     controls,
+    parts,
 
     async play() {
       open();
@@ -240,6 +278,41 @@ function song(p, given, hidden) {
       if (!beat(start) || !beat(end) || !(start < end)) throw fail("A loop is { start, end } in beats, 0 or more, with start before end; or null for none.");
       move("loop", { start, end });
     },
+    /** GAME-12: move to `part` at the next line of `at`, and loop it. */
+    to(part, options) {
+      open();
+      if (parts.length === 0) {
+        throw fail("Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none.");
+      }
+      const p = typeof part === "string" ? (parts.find((x) => x.name === part) ?? parts.find((x) => x.name.toLowerCase() === part.toLowerCase())) : null;
+      if (!p) throw fail(`Name one of the song's parts: ${either(parts.map((x) => x.name))}. It has no part ${String(part)}.`);
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`to takes its options as { at }: { at: "bar" }, not ${String(options)}.`);
+      }
+      const at = options?.at ?? "bar";
+      if (!MOVES.includes(at)) throw fail(`at is "now", "beat", "bar" or "end", not ${shown(at)}.`);
+      ended = false;
+      move("to", { part: p.name, start: p.start, end: p.end, at });
+    },
+    /** GAME-14: play the stinger track `track` over the music from the next line of `at`. */
+    stinger(track, options) {
+      open();
+      if (stingers.length === 0) {
+        throw fail('Declare a stinger track in the song\'s code first: stinger("win", fn), whose clips play only as a stinger. This song has none.');
+      }
+      if (!stingers.includes(track)) {
+        if (tracks.some((t) => t.key === track)) {
+          throw fail(`Declare ${track} with stinger("${track}", …) in the song's code, so its clips don't also play in the arrangement: a stinger plays a stinger track.`);
+        }
+        throw fail(`Name one of the song's stinger tracks: ${either(stingers)}. It has no stinger track ${String(track)}.`);
+      }
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`stinger takes its options as { at }: { at: "beat" }, not ${String(options)}.`);
+      }
+      const at = options?.at ?? "beat";
+      if (!STINGS.includes(at)) throw fail(`at is "beat" or "bar", not ${shown(at)}.`);
+      after(() => p.stinger(track, at)).catch(() => {});
+    },
     set(control, value, options) {
       open();
       const c = origins.get(control);
@@ -287,7 +360,7 @@ function song(p, given, hidden) {
     on(event, f) {
       open();
       const set = listeners[event];
-      if (!set) throw fail(`A song tells "state" and "fault", not "${event}".`);
+      if (!set) throw fail(`A song tells "state", "fault", "beat", "bar" and "part", not "${event}".`);
       set.add(f);
       return () => set.delete(f);
     },
@@ -323,6 +396,12 @@ function song(p, given, hidden) {
       get context() {
         return context;
       },
+      /** The play's AudioWorkletNode, once a play has started. */
+      get node() {
+        return p.node;
+      },
+      /** GAME-15: every line told so far, { kind, value, frame, time }. */
+      lines: told,
       /** WEB-15: each stop of the watchdog's, with its times. */
       get stops() {
         return p.stops;

@@ -199,6 +199,7 @@ A choice and a switch aren't numbers. A choice is written by one of its names (`
 |---|---|
 | `track(key, { name }?, fn)` | a track: `fn` gets `{ key, lane, time }` and returns its sound, or an object of named outputs such as `{ out, env }`. `name` is its label; code never sees it |
 | `song(fn)` | the root module in `song.ts`, with the key `song`: whatever it returns is what you hear |
+| `stinger(key, { name }?, fn)` | a stinger track: a track as `track` makes one, whose clip a game plays over the music from the next beat or bar (`song.stinger("win")` in a [web page](web-page.md)), and which no render plays where it sits: not the app, not `m2 render`. It plays notes, so it has no audio lane |
 | `lane.notes(key)`, `lane.control(key, unit, fallback)`, `lane.mask(key)`, `lane.audio(key)` | the timeline lanes, each with an optional last argument `{ name, shared }`. For a choice the unit is `"choice"` and the fallback a name (`lane.control("shape", "choice", "saw")`); for a switch, `"switch"` and `true` or `false` |
 | `key(k, fn)` | runs `fn` in a frame named `k`, which files the saved settings of the plugins built inside it under `k` |
 | `value(name, default, { unit, range, log })` | a game value: a number a game sets while the song plays, read anywhere a number goes (`vca(drums, scale(danger, danger))` brings a layer in as `danger` rises). Its name is a key; called in two files it is one value, so each call says the same default, unit and range. `m2 controls` lists it by its name and `m2 set <song> danger 0.5` sets every call |

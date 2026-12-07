@@ -101,7 +101,8 @@ The bundle may be on another site; `@music2/web` itself may not.
 |---|---|
 | `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
 | `song.name`, `sampleRate`, `seconds` | the song's name, its rate in Hz, and its length to the last clip's end |
-| `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null) |
+| `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null); and `stinger: true` for a stinger track |
+| `song.parts` | the song's parts: each marker in the song names one, from it to the next marker (the last to the end of its last bar): `{ name, start, end }`, in beats. None without markers |
 | `song.controls` | each knob: `id`, `label`, `unit`, `value`, `range`, `log`, `default` |
 | `song.play()` | plays from where the song is; from a click, a key press or a tap's end only. After the song ended, from the start |
 | `song.stop()` | stops; sounds ring out, as in the app |
@@ -109,12 +110,15 @@ The bundle may be on another site; `@music2/web` itself may not.
 | `song.loop({ start, end })` | loops between two beats; `loop(null)` stops looping |
 | `song.set(id, value)` | turns a knob, in its unit; heard at once (about 0.1 s: the sound the engine has made ahead) |
 | `song.set(name, value, { over })` | sets a game value (`value("danger", 0)` in the song's code) by its name; with `over`, in seconds, it moves there smoothly, in a straight line |
+| `song.to(part, { at })` | moves to a part, by its marker's name, and loops it: at the next bar line, or `at: "beat"`, `"end"` (the end of the part that plays) or `"now"`. It lands exactly on that line. Stopped, the song waits at the part's start, and `play()` plays from there |
+| `song.stinger(track, { at })` | plays a stinger track over the music, from the next beat, or `at: "bar"`. A stinger track is one the song's code declares with `stinger("win", …)` in place of `track(…)`: its clip plays only so, never where it sits. A move or a loop doesn't cut it; `stop()` does |
+| `song.on("beat" \| "bar" \| "part", f)` | tells `f(value, time)` each beat, bar line and part the song plays: the beat, the bar (from 1) or the part's name, and the `AudioContext` time it sounds at, about 0.1 s ahead, so a game can play a sound or draw a frame exactly on it |
 | `song.render({ from, seconds })` | the WAV `m2 render` writes (seconds, as its `--from` and `--seconds`; the whole song without): `{ left, right, wav() }`. Your knob turns don't reach it: it renders the song as the bundle has it |
-| `song.on("state", f)` | tells `f` each change: `{ why, playing, beat, bar, seconds, loop, underruns, isolated }` |
+| `song.on("state", f)` | tells `f` each change: `{ why, playing, beat, bar, seconds, loop, part, waiting, underruns, isolated }` |
 | `song.on("fault", f)` | tells `f` a sound that stopped while it played: `{ code, words }`; the rest plays on ([a sound that takes too long](#when-a-sound-takes-too-long)) |
 | `song.close()` | stops and lets the engine go |
 
-`why` in a state is `play`, `stop`, `seek` or `loop` (a call the engine has done), `ended` (the song played to its end and stopped), or `time` (where it is heard, ten times a second while it plays). `underruns` counts moments the speakers wanted sound the engine hadn't made yet: a busy computer, heard as a click.
+`why` in a state is `play`, `stop`, `seek`, `loop` or `to` (a call the engine has done), `moved` (a move to a part landed), `ended` (the song played to its end and stopped), or `time` (where it is heard, ten times a second while it plays). `part` is the part the state's beat is in, and `waiting` a move that waits for its line: `{ part, at, beat }`, the beat it lands on. `underruns` counts moments the speakers wanted sound the engine hadn't made yet: a busy computer, heard as a click.
 
 A song with no loop ends like `m2 render` ends it: after the last clip, once it has been silent for half a second (10 s at most).
 
@@ -196,7 +200,7 @@ A stranger's pack is someone else's code. If its sound hangs (it never finishes 
 
 ## When it says no
 
-Each refusal is an `Error` with these words; `set`, `seek` and `loop` throw at once, the others reject.
+Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `stinger` throw at once, the others reject.
 
 | When | Words |
 |---|---|
@@ -208,6 +212,10 @@ Each refusal is an `Error` with these words; `set`, `seek` and `loop` throw at o
 | `set` with a value that isn't a number | "tracks/bass.ts#3/0 takes a number, not abc." |
 | `seek` to no beat | "seek takes a beat: a number, 0 or more, not -1." |
 | `loop` with no range | "A loop is { start, end } in beats, 0 or more, with start before end; or null for none." |
+| `to` a part the song hasn't | "Name one of the song's parts: explore, fight or boss. It has no part figth." |
+| `to` in a song without markers | "Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none." |
+| `stinger` on a track that isn't a stinger track | "Declare drums with stinger("drums", …) in the song's code, so its clips don't also play in the arrangement: a stinger plays a stinger track." |
+| `stinger` in a song without one | "Declare a stinger track in the song's code first: stinger("win", fn), whose clips play only as a stinger. This song has none." |
 | a call after `close()` | "This song is closed." |
 | a stranger's pack, on a page without the two headers | "This song plays @alice/felt-piano, which isn't one of music2's own packs. A page plays other packs' code only when it can stop a sound that takes too long, and for that the page must be cross-origin isolated (served with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp)." |
 | a stranger's sound too slow to get ready, as the song opens | "Spin on Spinner, from @test/spin, took too long to get ready and was stopped, so the song didn't open." |

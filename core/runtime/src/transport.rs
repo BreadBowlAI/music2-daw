@@ -296,15 +296,16 @@ impl Transport {
                 self.loop_refused = false;
             }
             Cmd::Loop(Some((start, end))) => self.set_loop(start, end, tempo, rate),
-            Cmd::To { start, end, .. } => self.to(self.pos, start, end, tempo, rate),
+            Cmd::To { start, end, .. } => self.to((self.pos, tempo.beat_at(self.pos as f64 / rate)), start, end, tempo, rate),
         }
     }
 
-    /// Move to the part from beat `start` to `end` (GAME-12) at transport frame `line`: the pos or
-    /// later, and never past the loop's end while the transport loops before it (GAME-11). Stopped,
-    /// at once: the transport is at the part's start, and loops it. Playing, it waits for its line,
-    /// in place of a move that waited; [`Transport::advance`] lands it. Never allocates.
-    pub fn to(&mut self, line: u64, start: f64, end: f64, tempo: &TempoMap, rate: f64) {
+    /// Move to the part from beat `start` to `end` (GAME-12) at `line`, a transport frame and its
+    /// beat: the pos or later, and never past the loop's end while the transport loops before it
+    /// (GAME-11). Stopped, at once: the transport is at the part's start, and loops it. Playing, it
+    /// waits for its line, in place of a move that waited; [`Transport::advance`] lands it. Never
+    /// allocates.
+    pub fn to(&mut self, (line, beat): (u64, f64), start: f64, end: f64, tempo: &TempoMap, rate: f64) {
         self.waiting = None;
         if !(start.is_finite() && end.is_finite() && start >= 0.0) {
             return;
@@ -315,7 +316,8 @@ impl Transport {
             return;
         }
         let at = line.max(self.pos);
-        self.waiting = Some(Move { at, line: tempo.beat_at(at as f64 / rate), start, end, to: 0, part: None });
+        let line = if at == line { beat } else { tempo.beat_at(at as f64 / rate) };
+        self.waiting = Some(Move { at, line, start, end, to: 0, part: None });
         self.place(tempo, rate);
     }
 
@@ -608,7 +610,7 @@ mod tests {
             t.advance();
         }
         // Beat 1 is frame 24,000, 64 frames into block 187; the part is beats 8 to 16.
-        t.to(24_000, 8.0, 16.0, &tempo, RATE);
+        t.to((24_000, 1.0), 8.0, 16.0, &tempo, RATE);
         assert_eq!(t.waiting().map(|m| m.at()), Some(24_000), "it waits for its line");
         for k in 10..187 {
             let runs = t.advance();
@@ -638,7 +640,7 @@ mod tests {
         let tempo = at(120.0);
         // On a block line: beat 2 is frame 48,000, block 375's line.
         let mut t = Transport::new(47_872, true);
-        t.to(48_000, 0.0, 4.0, &tempo, RATE);
+        t.to((48_000, 2.0), 0.0, 4.0, &tempo, RATE);
         assert_eq!(t.advance().as_slice(), [Run { off: 0, n: 128, at: 47_872, moving: true, jump: Jump::None }]);
         assert_eq!(t.landed(), None);
         assert_eq!(*t.advance().first(), Run { off: 0, n: 128, at: 0, moving: true, jump: Jump::Wrap });
@@ -648,14 +650,14 @@ mod tests {
         let mut t = Transport::new(0, true);
         t.apply(Cmd::Loop(Some((0.0, 256.0 / 24_000.0))), &tempo, RATE);
         t.advance();
-        t.to(256, 8.0, 16.0, &tempo, RATE);
+        t.to((256, 256.0 / 24_000.0), 8.0, 16.0, &tempo, RATE);
         assert_eq!(t.advance().as_slice(), [Run { off: 0, n: 128, at: 128, moving: true, jump: Jump::None }]);
         assert_eq!(*t.advance().first(), Run { off: 0, n: 128, at: 192_000, moving: true, jump: Jump::Wrap });
         assert_eq!(t.landed(), Some(0));
         // At the loop's end, mid-block (beats 0 to 1: frame 24,000).
         let mut t = Transport::new(23_900, true);
         t.apply(Cmd::Loop(Some((0.0, 1.0))), &tempo, RATE);
-        t.to(24_000, 8.0, 16.0, &tempo, RATE);
+        t.to((24_000, 1.0), 8.0, 16.0, &tempo, RATE);
         assert_eq!(
             t.advance().as_slice(),
             [
@@ -665,7 +667,7 @@ mod tests {
         );
         // Into the part that starts at the line: the loop is set, and nothing jumps.
         let mut t = Transport::new(23_900, true);
-        t.to(24_000, 1.0, 3.0, &tempo, RATE);
+        t.to((24_000, 1.0), 1.0, 3.0, &tempo, RATE);
         assert_eq!(t.advance().as_slice(), [Run { off: 0, n: 128, at: 23_900, moving: true, jump: Jump::None }]);
         assert_eq!(t.landed(), Some(100));
         assert_eq!(t.looping().map(|l| (l.start(), l.end())), Some((24_000, 72_000)));
@@ -678,13 +680,13 @@ mod tests {
     fn a_move_while_stopped_replaced_or_taken_away() {
         let tempo = at(120.0);
         let mut t = Transport::new(1_000, false);
-        t.to(1_000, 8.0, 16.0, &tempo, RATE);
+        t.to((1_000, 1_000.0 / 24_000.0), 8.0, 16.0, &tempo, RATE);
         assert_eq!((t.pos(), t.waiting()), (192_000, None), "stopped: at the part's start at once");
         assert_eq!(t.looping().map(|l| (l.start_beat, l.end_beat)), Some((8.0, 16.0)));
         t.apply(Cmd::Play, &tempo, RATE);
         assert_eq!(*t.advance().first(), Run { off: 0, n: 128, at: 192_000, moving: true, jump: Jump::Start });
-        t.to(240_000, 0.0, 4.0, &tempo, RATE);
-        t.to(216_000, 4.0, 8.0, &tempo, RATE);
+        t.to((240_000, 10.0), 0.0, 4.0, &tempo, RATE);
+        t.to((216_000, 9.0), 4.0, 8.0, &tempo, RATE);
         assert_eq!(t.waiting().map(|m| m.at()), Some(216_000), "the second replaces the first");
         for cmd in [Cmd::Seek(9.0), Cmd::Stop, Cmd::Loop(None)] {
             let mut u = t;
@@ -694,7 +696,7 @@ mod tests {
         t.apply(Cmd::Play, &tempo, RATE);
         assert!(t.waiting().is_some(), "Play leaves it");
         let mut u = Transport::new(0, true);
-        u.to(0, 2.0, 2.001, &tempo, RATE);
+        u.to((0, 0.0), 2.0, 2.001, &tempo, RATE);
         u.advance();
         assert_eq!((u.landed(), u.looping()), (Some(0), None), "too short to loop: it plays on from its start");
         assert_eq!(u.pos(), 48_000 + 128);

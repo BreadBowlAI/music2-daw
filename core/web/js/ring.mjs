@@ -1,5 +1,5 @@
 // In short: the ring between the engine's Worker and the AudioWorklet (WEB-7; the web engine
-// note, decision 1 and track `web-chrome`). One SharedArrayBuffer: four counts, then the frames,
+// note, decision 1 and track `web-chrome`). One SharedArrayBuffer: eight counts, then the frames,
 // planar (every left, then every right). The Worker writes the song's frames in; the worklet
 // copies them out to the speakers, a block at a time. Frames move only by
 // `TypedArray.prototype.set`, never a sample at a time: on the worklet's thread, which flushes
@@ -12,7 +12,11 @@
 //   r.read(left, right) → boolean   the reader: fills a block (each array's length) from the ring,
 //                                   or silence; false once the ring is stopped
 //   r.stop()                        either side: the reader plays silence, the writer stops
-//   r.counts()                      { written, read, underruns, filled, stopped }
+//   r.counts()                      { written, read, underruns, filled, stopped, start }: `start`
+//                                   the context's frame at which the reader read the ring's
+//                                   first frame (null until it has), so frame `n` of the ring
+//                                   sounds at the context's frame start + n + 128 × underruns
+//                                   (GAME-15)
 //
 // The ring fills before it plays: until it has first held `frames` frames, the reader plays
 // silence and counts nothing. After, a block it needs and the ring doesn't hold is an underrun:
@@ -91,10 +95,12 @@ export class PortWriter {
     this.underruns = 0;
     this.filled = false;
     this.stopped = false;
+    this.start = null;
     this.waiting = [];
     port.onmessage = ({ data }) => {
       this.read = data.read;
       this.underruns = data.underruns;
+      this.start = data.start ?? this.start;
       this.wake();
     };
   }
@@ -134,6 +140,6 @@ export class PortWriter {
   }
 
   counts() {
-    return { written: this.written, read: this.read, underruns: this.underruns, filled: this.filled, stopped: this.stopped };
+    return { written: this.written, read: this.read, underruns: this.underruns, filled: this.filled, stopped: this.stopped, start: this.start };
   }
 }

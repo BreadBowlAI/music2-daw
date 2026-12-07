@@ -5,8 +5,10 @@
 //! line (GAME-6); a sound that fails stops alone and is told
 //! (RENDER-25); a feed's notes are swapped in as the app's server sends them (FEED-2, WEB-14). A
 //! song with no loop ends where `m2 render` ends it. A stream plays at the page's context's rate,
-//! through the app's own resampler when that isn't the song's (WEB-17). Plain Rust, as
-//! [`crate::Song`] is: it runs on any platform, with any kernel host.
+//! through the app's own resampler when that isn't the song's (WEB-17). A move to a part waits
+//! for its line and lands there (GAME-12), a stinger plays a stinger track's notes from its line
+//! (GAME-14), and each block says the beat and bar lines and the parts it played (GAME-15). Plain
+//! Rust, as [`crate::Song`] is: it runs on any platform, with any kernel host.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -18,7 +20,7 @@ use m2_runtime::export::{SILENT, TAIL_MAX, TAIL_SILENCE};
 use m2_runtime::fault::{Code, Fault, Faults, Subject};
 use m2_runtime::resample::Resampler;
 use m2_runtime::transport::frame_of;
-use m2_runtime::{BLOCK, CallbackStamp, CellId, CellMap, CellSlots, Cmd, Engine, Envelope, Glide, LaneSwap, Msg, Renderer};
+use m2_runtime::{At, BLOCK, CallbackStamp, CellId, CellMap, CellSlots, Cmd, Engine, Envelope, Glide, LaneSwap, Msg, Renderer, Runs};
 use m2_song::{Arrangement, Note, TempoMap};
 
 use crate::Song;
@@ -39,6 +41,27 @@ pub struct Step {
     /// This block's line stopped the song at its end (WEB-11).
     pub ended: bool,
     pub looping: Option<(f64, f64)>,
+    /// A move landed in this block (GAME-12): the block's frame its part's first frame plays at, and
+    /// that frame of the transport.
+    pub landed: Option<(u32, u64)>,
+    /// The beat of the line a waiting move lands on, after this block (GAME-12).
+    pub waiting: Option<f64>,
+}
+
+/// A line one of the engine's blocks played (GAME-15): its frame in the block, and what it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub off: u32,
+    pub kind: LineKind,
+}
+
+/// What a line is: a beat line (its beat), a bar line (its bar, from 1), or the start of a part
+/// (its place among the song's parts).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LineKind {
+    Part(usize),
+    Bar(u64),
+    Beat(f64),
 }
 
 /// A song playing: the live engine, its inbox, and how to reach its cells.
@@ -73,6 +96,11 @@ pub struct Live {
     /// frames at the stream's rate.
     blocks: Vec<Made>,
     out: Vec<[f32; 2]>,
+    /// The song's parts, by their frames (GAME-10), and the one the transport plays in.
+    parts: Vec<(u64, u64)>,
+    part: Option<usize>,
+    /// The lines the last fill's blocks played, each with its block's place in the fill (GAME-15).
+    lines: Vec<(u32, Line)>,
 }
 
 /// A stream at another rate than the song's (WEB-17): the app's resampler, and the engine block it
@@ -102,6 +130,11 @@ impl Song {
         let rate = self.sample_rate as f64;
         let tempo = self.data.tempo().clone();
         let end = frame_of(&tempo, self.data.end(), rate);
+        // A move `at: End` with no loop lands on the next part's line (GAME-12).
+        let mut lines: Vec<f64> = self.parts.iter().map(|p| p.start).collect();
+        lines.extend(self.parts.last().map(|p| p.end));
+        r.set_part_lines(lines);
+        let parts = self.parts.iter().map(|p| (frame_of(&tempo, p.start, rate), frame_of(&tempo, p.end, rate))).collect();
         Ok(Live {
             engine: Engine::filling(Box::new(r)),
             inbox: VecDeque::new(),
@@ -124,6 +157,9 @@ impl Song {
             output: None,
             blocks: Vec::with_capacity(3),
             out: Vec::with_capacity(BLOCK),
+            parts,
+            part: None,
+            lines: vec![],
         })
     }
 }
@@ -140,6 +176,37 @@ impl Live {
         if !matches!(cmd, Cmd::Loop(_)) {
             self.ending = false;
         }
+    }
+
+    /// Move to the part from beat `start` to `end` at the next line of `at`, and loop it (GAME-12): a
+    /// transport command, at the next block line.
+    pub fn to(&mut self, start: f64, end: f64, at: At) {
+        self.cmd(Cmd::To { start, end, at });
+    }
+
+    /// Play the stinger of track `module` from the next line of `at` (GAME-14): each of its notes
+    /// lanes that plays here, found at the next block line. Whether one does.
+    pub fn stinger(&mut self, module: &str, at: At) -> bool {
+        let r = self.engine.current().expect("a song's engine plays its renderer");
+        let generation = r.generation();
+        let slots: Vec<u32> = r
+            .lane_slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.module == module && matches!(l.kind, Kind::Events(_)))
+            .map(|(i, _)| i as u32)
+            .collect();
+        for &slot in &slots {
+            self.seq += 1;
+            self.inbox.push_back(Envelope { seq: self.seq, msg: Msg::Stinger { generation, slot, at } });
+        }
+        !slots.is_empty()
+    }
+
+    /// The lines the last [`Live::fill`] played (GAME-15), each with the place of its block among
+    /// the fill's.
+    pub fn lines(&self) -> &[(u32, Line)] {
+        &self.lines
     }
 
     /// Write `value` (the constant's units) to the cells of the value written at `origin`, as the
@@ -206,12 +273,23 @@ impl Live {
         let Status { pos: heard, .. } = self.engine.status();
         let r = self.engine.current().expect("a song's engine plays its renderer");
         let t = r.transport();
-        let line = r.last_runs().first().at;
+        let runs = *r.last_runs();
+        let line = runs.first().at;
         let (playing, pos) = (t.playing(), t.pos());
         let looping = t.looping().map(|l| (l.start_beat, l.end_beat));
+        let (moved, waiting) = (t.landed(), t.waiting().map(|m| m.line()));
+        let landed = moved.map(|off| (off, runs.frame(off)));
+        // The lines it played (GAME-15), for the fill it is part of: in the song's tempo and meter,
+        // which a page's plan never changes.
+        let block = self.blocks.len() as u32;
+        if block == 0 {
+            self.lines.clear();
+        }
+        let Live { tempo, arrangement, rate, parts, part, lines, .. } = self;
+        lines_of(&runs, tempo, arrangement, *rate, parts, moved, part, &mut |l| lines.push((block, l)));
         let ended = std::mem::take(&mut self.ending) && !playing;
         self.end_check(playing, looping.is_some(), pos);
-        (&self.frames, Step { line, heard, playing, ended, looping })
+        (&self.frames, Step { line, heard, playing, ended, looping, landed, waiting })
     }
 
     /// The stream from here plays at `rate` frames a second (WEB-17): through the app's resampler,
@@ -321,6 +399,61 @@ impl Live {
             None => format!("A sound stopped: {why}. It is silent from here, and the rest of the song plays on."),
         }
     }
+}
+
+/// The lines `runs` play (GAME-15), told to `tell` in order: in each run that moves, each part it
+/// plays from its start (where playing starts in one, where a move lands, and where the transport
+/// plays on past a marker into the next, not where a loop wraps to the start of the part it plays),
+/// then each bar line and each beat line, a bar line a beat line too, by the grid of GAME-11.
+/// `parts` are the song's, by their frames; `now`, the part the transport played in after the last
+/// block, is kept up; `landed`, where in the block a move landed. Never allocates.
+pub(crate) fn lines_of(
+    runs: &Runs,
+    tempo: &TempoMap,
+    arr: &Arrangement,
+    rate: f64,
+    parts: &[(u64, u64)],
+    landed: Option<u32>,
+    now: &mut Option<usize>,
+    tell: &mut dyn FnMut(Line),
+) {
+    let part_at = |f: u64| parts.iter().position(|&(a, b)| a <= f && f < b);
+    for run in runs.as_slice() {
+        if !run.moving {
+            *now = None;
+            continue;
+        }
+        let (a, b) = (run.at, run.at + run.n as u64);
+        let off = |f: u64| run.off + (f - a) as u32;
+        let p = part_at(a);
+        if let Some(i) = p.filter(|_| p != *now || landed == Some(run.off)) {
+            tell(Line { off: run.off, kind: LineKind::Part(i) });
+        }
+        // The parts it plays on into after its first frame, and its lines, in the order of their
+        // frames: a part before the lines at its frame.
+        let after = |f: u64| parts.iter().map(|&(s, _)| s).filter(|&s| s > f && s < b).min();
+        let mut next = after(a);
+        m2_runtime::lines::grid(tempo, arr, rate, a, b, &mut |f, beat, bar| {
+            while let Some(s) = next.filter(|&s| s <= f) {
+                tell(Line { off: off(s), kind: LineKind::Part(part_at(s).unwrap_or_default()) });
+                next = after(s);
+            }
+            line(tell, off(f), arr, beat, bar);
+        });
+        while let Some(s) = next {
+            tell(Line { off: off(s), kind: LineKind::Part(part_at(s).unwrap_or_default()) });
+            next = after(s);
+        }
+        *now = part_at(b - 1);
+    }
+}
+
+/// Tell the line at `beat`: its bar first when it starts one, then its beat.
+fn line(tell: &mut dyn FnMut(Line), off: u32, arr: &Arrangement, beat: f64, bar: bool) {
+    if bar {
+        tell(Line { off, kind: LineKind::Bar(arr.bar_at(beat).0 + 1) });
+    }
+    tell(Line { off, kind: LineKind::Beat(beat) });
 }
 
 /// The glides under way, and the value each value's cells were last set to (GAME-6): plain numbers,

@@ -24,8 +24,8 @@ mod play;
 mod song;
 
 pub use feeds::Feeds;
-pub use play::{Live, Step};
-pub use song::{Doing, FORMAT, Song};
+pub use play::{Line, LineKind, Live, Step};
+pub use song::{Doing, FORMAT, Part, Song};
 
 #[cfg(target_arch = "wasm32")]
 mod page;

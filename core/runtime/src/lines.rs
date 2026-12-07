@@ -9,17 +9,20 @@ use m2_song::{Arrangement, TempoMap};
 
 use crate::transport::frame_of;
 
-/// How far a grid point may sit outside the beats looked at and still be looked at: its frame
-/// decides.
-const SLACK: f64 = 1e-6;
+/// The beats looked at reach a frame past each end: a point's frame is its beat's rounded, so a
+/// point whose frame is the first looked at may have a beat a little before that frame's own. Its
+/// frame decides.
+fn beat_at(tempo: &TempoMap, frame: f64, rate: f64) -> f64 {
+    tempo.beat_at(frame.max(0.0) / rate)
+}
 
 /// Each line whose frame is in `[a, b)`, in order: its frame, its beat, and whether it starts a
 /// bar. A meter's grid is every `4 / unit` quarter notes from its start, and a meter change falls
 /// on a bar line of the meter before it, which is one of its grid points, so walking from point to
 /// point by the step of the meter at each meets every meter's grid.
 pub fn grid(tempo: &TempoMap, arr: &Arrangement, rate: f64, a: u64, b: u64, hit: &mut dyn FnMut(u64, f64, bool)) {
-    let lo = tempo.beat_at(a as f64 / rate) - SLACK;
-    let hi = tempo.beat_at(b as f64 / rate) + SLACK;
+    let lo = beat_at(tempo, a as f64 - 1.0, rate);
+    let hi = beat_at(tempo, b as f64 + 1.0, rate);
     let m = arr.meter_at(lo.max(0.0));
     let step = 4.0 / m.unit as f64;
     let mut g = m.beat + ((lo - m.beat) / step).ceil() * step;
@@ -40,7 +43,7 @@ fn starts_bar(arr: &Arrangement, beat: f64) -> bool {
 /// The first line at frame `from` or after: a bar line when `bar`, else a beat line. Its frame and
 /// its beat.
 pub fn next(tempo: &TempoMap, arr: &Arrangement, rate: f64, from: u64, bar: bool) -> (u64, f64) {
-    let lo = (tempo.beat_at(from as f64 / rate) - SLACK).max(0.0);
+    let lo = beat_at(tempo, from as f64 - 1.0, rate);
     let m = arr.meter_at(lo);
     let step = if bar { m.bar() } else { 4.0 / m.unit as f64 };
     let mut g = m.beat + ((lo - m.beat) / step).ceil() * step;
@@ -95,5 +98,19 @@ mod tests {
         assert_eq!(next(&tempo, &a, RATE, four, true), (four, 4.0), "a line on the frame is the next");
         assert_eq!(next(&tempo, &a, RATE, four + 1, true).1, 8.0);
         assert_eq!(next(&tempo, &a, RATE, four + 1, false).1, 5.0);
+    }
+
+    // GAME-11: a line whose frame is rounded up from its beat's is still the first of a run that
+    // starts on that frame: at 70 BPM beat 8 is frame 329,142.86, so 329,143, a little after it.
+    #[test]
+    fn a_line_on_a_runs_first_frame_is_in_it() {
+        let a = arr(json!({"tempo": [{"beat": 0, "bpm": 70}]}));
+        let tempo = a.tempo_map();
+        let eight = frame_of(&tempo, 8.0, RATE);
+        assert_eq!(eight, 329_143);
+        assert!(tempo.beat_at(eight as f64 / RATE) - 8.0 > 1e-6, "its frame's beat is after it");
+        assert_eq!(all(&tempo, &a, eight, eight + 128), [(eight, 8.0, true)]);
+        assert!(all(&tempo, &a, eight - 128, eight).is_empty(), "and in no run before it");
+        assert_eq!(next(&tempo, &a, RATE, eight, true), (eight, 8.0));
     }
 }

@@ -3848,7 +3848,7 @@ impl Renderer {
             // GAME-12: its line, found as the transport is now, with the move it replaces gone.
             let mut t = self.transport;
             t.unwait();
-            let line = self.line(&t, at).0;
+            let line = self.line(&t, at);
             self.transport.to(line, start, end, &self.tempo, self.sample_rate);
             return;
         }
