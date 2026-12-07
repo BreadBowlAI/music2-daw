@@ -35,6 +35,9 @@ export function makeGame(root, cli, engine) {
   fs.mkdirSync(installed, { recursive: true });
   fs.copyFileSync(path.join(REPO, "core/web/package.json"), path.join(installed, "package.json"));
   for (const file of pkg.files) {
+    // The licences and notices are put beside the package's own files as `ci/npm.mjs` packs it
+    // (WEB-30), from a release's folder; no bundler reads them.
+    if (!file.startsWith("js/") && !file.startsWith("bin/")) continue;
     fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
     fs.copyFileSync(file === "js/engine.wasm" ? engine : path.join(REPO, "core/web", file), path.join(installed, file));
   }

@@ -299,6 +299,9 @@ Each line is one small gap, without a number.
 - **Vite's dev server misses a `public/` file whose name holds `+ , ; = & $ :`** (WEB-8): it looks files up with `decodeURI`, which leaves what `encodeURIComponent` encoded; `@` is now sent as it is. Worth reporting to Vite.
 - **A strict Content-Security-Policy must allow `blob:` scripts** for the worklet (WEB-16); no suite tries one.
 - **What only WebKit or an iPhone shows** (WEB-18, WEB-19): Safari's "interrupted" state, the silent switch, a call, a locked screen, and a `touchstart` that starts nothing (track `web-browsers`, and the owner's iPhone). Headless Chrome starts a context the page makes already running, so the autoplay rule is tested only on the context `play()` makes.
+- **A game value steps at each block line** (GAME-4, RENDER-22a): something that reads it with no smoothing of its own (std's `scale`) clicks when it is set without `over`, and moves in small steps during a glide. A ramp over one block would end it, a change to RENDER-22a.
+- **`m2 render` can't render at a game value** without editing the code: `--value danger=0.8` would let an agent listen to each state.
+- **A page can't tell a game value from a knob** in `song.controls`, and `set` of a name the song lacks throws ("This song has no control dangr."); a game driving several songs may want it to do nothing. A value's `range` is a hint, never a clamp.
 
 ### Export
 
