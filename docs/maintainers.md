@@ -49,8 +49,8 @@ Repository **Settings → Advanced Security** (called "Code security" on some ac
 
 A fix Dependabot can't make: when a library pins an exact version of one it uses, an alert on that one stays open
 until the library moves. Then `overrides` in `web/package.json` names the fixed version. Today: Monaco 0.57 pins
-DOMPurify 3.4.15, so `web/package.json` asks for 3.4.17 (five alerts, October 2026). Once a Monaco update pins 3.4.17
-or later, delete that `overrides` entry.
+DOMPurify 3.4.15, so `web/package.json` asks for 3.5.0 (five alerts in October 2026, two more in December). Once a
+Monaco update pins 3.5.0 or later, delete that `overrides` entry.
 
 ## 4. The community
 
