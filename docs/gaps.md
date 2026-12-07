@@ -319,6 +319,7 @@ Each line is one small gap, without a number.
 - **The Vite plugin, what's left** (WEB-33 to WEB-35): tried with Vite 8 only (it adds `optimizeDeps.exclude` for 5 to 7); the dev server reloads the page, it doesn't swap a song's plan while it plays; no plugin for webpack, Rollup, Parcel or esbuild (unplugin could give them); a dev server killed without closing leaves its `node_modules/.vite/music2/dev-*` folder; SSR and Vitest are untried. The build's URL uses Vite's own asset placeholder (`__VITE_ASSET__`), as vite-imagetools does, which Vite doesn't document.
 - **The release check doesn't run the installed Vite plugin** with the installed `m2` (WEB-32): only `ci/vite-test.mjs`'s stand-in platform package does.
 - **`web-rate-webkit` passed only on a retry once** (track `vite-plugin`'s check): watch it with WebKitGTK's other stalls (WEB-21).
+- **The game sounds template, what's left** (GAME-30 to GAME-32): its sounds wait for the owner's ears against the real recordings; the explosion has no crackle or debris, as no std kernel makes sparse random clicks ("dust"); the door only opens; the explosion's take runs 5.8 s, its reverb tail to −100 dBFS (2.2 MB as floats). In New Song its card has a generic icon, alone on a second row. `m2 listen` can't read a take's loudest 400 ms, which GAME-31's balance uses.
 
 ### Export
 

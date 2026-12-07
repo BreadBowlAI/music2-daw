@@ -1,0 +1,10 @@
+{
+  "from": {
+    "pack": "RPG Audio",
+    "file": "OGG/footstep06.ogg",
+    "author": "Kenney Vleugels (kenney.nl)",
+    "license": "CC0-1.0",
+    "url": "https://opengameart.org/content/50-rpg-sound-effects"
+  },
+  "edited": "its two sides summed to mono, trimmed, faded out over its last 10 ms, and its level set"
+}

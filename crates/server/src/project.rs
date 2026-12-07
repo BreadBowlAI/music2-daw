@@ -1027,7 +1027,7 @@ mod tests {
             "{\n  \"tempo\": [\n    {\"beat\": 0, \"bpm\": 140}\n  ],\n  \"meter\": []\n}\n"
         );
         let tempos: Vec<(String, f64)> = templates().into_iter().map(|s| (s.id, s.tempo)).collect();
-        assert_eq!(tempos, vec![("starter".into(), 116.0), ("empty".into(), 120.0)]);
+        assert_eq!(tempos, vec![("starter".into(), 116.0), ("empty".into(), 120.0), ("game-sounds".into(), 120.0)]);
         let e = tempo_of(&m2_song::Arrangement::default(), 1000.0).unwrap_err().to_string();
         assert_eq!(e, "the tempo: 1000 bpm is outside 20 to 999");
         // Through New Song, in the songs folder or another: refused first, so no folder is made,

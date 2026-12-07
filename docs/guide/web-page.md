@@ -171,6 +171,8 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 
 A take is what the sound bank plays when only that clip sounds, from its clip's start until it falls silent (10 s at most). It goes through the bank's mixer and master, so set each sound's level there: a quiet coin, a loud hit. Start a take's notes at its clip's start, or the take starts with that silence.
 
+**A sound bank to start from:** `m2 new audio/sounds --template game-sounds` makes one with twelve sound effects, balanced in its mixer: `click`, `hover`, `coin`, `jump`, `powerup`, `laser`, `hit`, `explosion`, `footstep`, `door`, `pickup` and `lose`. Its code says how each is made, so change them, or copy one to make another.
+
 ## On phones and in tabs
 
 | What happens | What music2 does |

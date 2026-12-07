@@ -1,0 +1,4 @@
+# How the New Song dialog lists this template. Not copied into the song.
+name = "Game sounds"
+description = "Twelve sound effects for a game, from a button's click to an explosion"
+order = 3

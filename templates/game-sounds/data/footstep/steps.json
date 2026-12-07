@@ -1,0 +1,6 @@
+{"clips": [
+  {"id": "step0001", "start": 32, "length": 0.75, "asset": "footstep-1.wav", "hash": "e130b6997c01e74c", "offset": 0, "gain_db": 0, "fade_in": 0, "fade_out": 0, "reverse": false, "pitch": 0, "warp": []},
+  {"id": "step0002", "start": 33, "length": 0.75, "asset": "footstep-2.wav", "hash": "db5dbe00622fce33", "offset": 0, "gain_db": 0, "fade_in": 0, "fade_out": 0, "reverse": false, "pitch": 0, "warp": []},
+  {"id": "step0003", "start": 34, "length": 0.75, "asset": "footstep-3.wav", "hash": "777864398f235f76", "offset": 0, "gain_db": 0, "fade_in": 0, "fade_out": 0, "reverse": false, "pitch": 0, "warp": []},
+  {"id": "step0004", "start": 35, "length": 0.75, "asset": "footstep-4.wav", "hash": "4670c87656e8a01b", "offset": 0, "gain_db": 0, "fade_in": 0, "fade_out": 0, "reverse": false, "pitch": 0, "warp": []}
+]}

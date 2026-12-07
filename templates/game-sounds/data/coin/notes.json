@@ -1,0 +1,10 @@
+{"clips": [
+  {"id": "coin0001", "start": 4, "length": 1, "notes": [
+    {"pitch": "B5", "start": 0, "length": 0.15, "velocity": 1},
+    {"pitch": "E6", "start": 0.15, "length": 0.8, "velocity": 1}
+  ]},
+  {"id": "coin0002", "start": 6, "length": 1, "notes": [
+    {"pitch": "C6", "start": 0, "length": 0.15, "velocity": 1},
+    {"pitch": "F6", "start": 0.15, "length": 0.8, "velocity": 1}
+  ]}
+]}
