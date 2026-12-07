@@ -121,7 +121,7 @@ fn a_take_is_its_clip_alone_from_its_start_until_it_falls_silent() {
     for t in take::takes(&b.ir, &b.data) {
         let what = format!("{}/{}:{}", t.track, t.lane, t.clip);
         let baked = b.bake(&t);
-        assert!(!baked.is_empty() && baked.len() % BLOCK == 0, "{what}: whole blocks, {} frames", baked.len());
+        assert!(!baked.is_empty() && baked.len().is_multiple_of(BLOCK), "{what}: whole blocks, {} frames", baked.len());
         assert!(!silent(&baked[baked.len() - BLOCK..]), "{what}: its last block sounds");
         let flat = b.rooted(&t.track);
         let exact = b.exact(&flat, &t, baked.len() + 8 * BLOCK);
