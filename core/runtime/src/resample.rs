@@ -1,6 +1,8 @@
 //! Rate conversion at the device boundary (RENDER-31): the engine renders at the project's
 //! rate, and when the device runs at another, its output is converted here, after the engine
-//! and before the device. Offline renders never pass through it.
+//! and before the device. Offline renders never pass through it. The app's player (`m2-play`)
+//! and the web's Worker (`m2-web`, WEB-17) both use this one, so a page at the device's rate
+//! plays the app's bits; it lives in the runtime because the runtime builds for the web.
 //!
 //! A windowed-sinc interpolator with a fixed ratio. The position between input frames is kept
 //! as an exact fraction, so it never drifts, and the filter's cutoff sits below the lower of

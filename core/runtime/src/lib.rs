@@ -69,6 +69,7 @@ mod plan;
 pub mod plugins;
 mod poly;
 mod renders;
+pub mod resample;
 mod sandbox;
 pub mod sched;
 pub mod stream;

@@ -10,10 +10,12 @@
 #[test]
 fn the_player_never_blocks_on_its_channels() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The resampler the audio thread runs is the runtime's (`m2_runtime::resample`), since track
+    // `web-ground` moved it so the web's Worker shares it: read where it lives.
     let blocking = [".send(", ".recv(", "recv_timeout(", "send_timeout(", ".lock(", "recv_deadline(", "send_deadline("];
     let allowed = ["ready_tx.send(", "ready.recv(", "self.send(", "player.send(Msg::Threads(", "self.state.lock("];
     let mut found = vec![];
-    for file in ["lib.rs", "resample.rs", "cells.rs", "engines.rs", "timing.rs"] {
+    for file in ["lib.rs", "../../runtime/src/resample.rs", "cells.rs", "engines.rs", "timing.rs"] {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
         for (i, line) in text.lines().enumerate() {
             let code = line.trim_start();
