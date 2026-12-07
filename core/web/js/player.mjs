@@ -14,16 +14,19 @@
 //   const wav = await p.render({ from, seconds })  a WAV's bytes, as `m2 render` writes it
 //   const [left, right] = await p.stream({ from, frames, block })  the offline render's frames
 //   await p.start({ context, frames, play, seek, from })  the song's live stream through `context`
-//                                             (an AudioContext at the song's rate), the ring
-//                                             `frames` long (4096: 85 ms at 48 kHz), its first
+//                                             (an AudioContext at any rate: the Worker converts
+//                                             to it, WEB-17), the ring `frames` long, in the
+//                                             context's frames (4096: 85 ms at 48 kHz), its first
 //                                             block seeking to beat `seek` (or `from` seconds) and
 //                                             playing, as asked; once the ring has first filled
 //   await p.play({ context, from, frames })   p.start, from `from` seconds, playing
 //   p.cmd(cmd, { beat, start, end })          a transport command: "play", "stop", "seek" (beat),
 //                                             "loop" (start and end beats; neither for none)
-//   await p.set(origin, value)                a control's cells: { at }, the play's frame its
-//                                             block line is
-//   const [left, right, from] = await p.capture(frames)  the next frames the play makes
+//   await p.set(origin, value, over)          a control's cells: { at }, the play's frame its
+//                                             block line is; a game value glides over `over` s
+//   const [left, right, from] = await p.capture(frames, { out })  the next frames the play makes:
+//                                             the engine's, at the song's rate; with `out`, the
+//                                             ring's, at the context's (WEB-17)
 //   await p.feedSong()                        what a page's feeds need of the song (WEB-14)
 //   await p.feed(feed, lane, notes)           a feed's notes into its lane's feed half, at the
 //                                             next block line: { heard, silent, at }
@@ -58,12 +61,27 @@
 //   await p.slow(box, doing)                  the words of a call the watchdog stopped, by the
 //                                             Worker's engine, in ABI-7's words
 //   p.stops                                   each stop's { … } as above, for the suites
+//
+// Its own files (WEB-16): the Worker by the literal `new Worker(new URL("./worker.mjs",
+// import.meta.url), { type: "module" })`, written in place, which bundlers find and carry with its
+// imports; the worklet from a Blob of `worklet`'s own source, which comes in this module's graph,
+// so no bundler has to find a worklet file.
 import { MARK } from "./engine.mjs";
 import { Ring, ring } from "./ring.mjs";
+import { worklet } from "./worklet.mjs";
 
-const here = (file) => new URL(file, import.meta.url).href;
 /** How often the watchdog looks, in ms: ABI-6's tick. */
 const LOOK = 10;
+
+/** The worklet's module added to `context`: `worklet`'s source, as a Blob (WEB-16). */
+async function addWorklet(context) {
+  const url = URL.createObjectURL(new Blob([`(${worklet})();\n`], { type: "text/javascript" }));
+  try {
+    await context.audioWorklet.addModule(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export async function player({ engine }) {
   const url = new URL(engine, globalThis.location?.href).href;
@@ -94,7 +112,7 @@ export async function player({ engine }) {
   };
   /** A new Worker, which every message goes to from now on. */
   const spawn = () => {
-    const w = new Worker(here("./worker.mjs"), { type: "module" });
+    const w = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
     w.onmessage = ({ data }) => {
       if (w !== worker) return;
       if (data.event) {
@@ -233,12 +251,9 @@ export async function player({ engine }) {
     async start({ context, frames = 4096, play = false, seek, from }) {
       if (!song) throw new Error("No song is open");
       if (playing) throw new Error("The song is playing already");
-      if (context.sampleRate !== song.sample_rate) {
-        throw new Error(`The song plays at ${song.sample_rate} Hz, and this AudioContext runs at ${context.sampleRate} Hz: make it with { sampleRate: ${song.sample_rate} }`);
-      }
       // WEB-7's ring where the page may share memory, else a MessagePort (WEB-10).
       const shared = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === "function";
-      if (!added.has(context)) added.set(context, context.audioWorklet.addModule(here("./worklet.mjs")));
+      if (!added.has(context)) added.set(context, addWorklet(context));
       await added.get(context);
       const sab = shared ? ring(frames) : null;
       if (!shared && !(frames >= 256 && (frames & (frames - 1)) === 0)) throw new Error(`a ring holds a power of two frames, 256 or more, not ${frames}`);
@@ -251,7 +266,7 @@ export async function player({ engine }) {
       }
       node.connect(context.destination);
       const id = next + 1;
-      const filled = ask({ op: "play", ring: sab, port, frames, play, seek, from }, port ? [port] : []);
+      const filled = ask({ op: "play", ring: sab, port, frames, play, seek, from, rate: context.sampleRate }, port ? [port] : []);
       if (Number.isFinite(from) && from > 0) sent.push({ cmd: "seek" });
       else if (Number.isFinite(seek)) sent.push({ cmd: "seek", beat: seek });
       if (play) sent.push({ cmd: "play" });
@@ -277,8 +292,8 @@ export async function player({ engine }) {
       if (!broke) sent.push({ cmd, beat, start, end });
       return asking;
     },
-    set(origin, value) {
-      return ask({ op: "set", origin, value });
+    set(origin, value, over = 0) {
+      return ask({ op: "set", origin, value, over });
     },
     async feedSong() {
       return (await ask({ op: "feeds" })).song;
@@ -286,8 +301,8 @@ export async function player({ engine }) {
     feed(feed, lane, notes) {
       return ask({ op: "feed", feed, lane, notes }, [notes.buffer]);
     },
-    async capture(frames) {
-      const { left, right, from } = await ask({ op: "capture", frames });
+    async capture(frames, { out = false } = {}) {
+      const { left, right, from } = await ask({ op: "capture", frames, out });
       return [left, right, from];
     },
     on(f) {

@@ -33,6 +33,7 @@
     "js/engine.mjs",
     "js/bundle.mjs",
     "js/feeds.mjs",
+    "js/life.mjs",
     "js/engine.wasm",
     "bin/m2.mjs",
     "bin/launch.mjs",

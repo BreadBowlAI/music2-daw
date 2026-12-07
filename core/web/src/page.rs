@@ -17,7 +17,9 @@
 //! 1 as `m2_open` is; `m2_live` (the song ready to play as the app plays it: WEB-11, with the
 //! boxes the watchdog stopped left out: WEB-15), `m2_cmd` (a
 //! transport command), `m2_set` (a control's cells, WEB-13), `m2_step` (its next block, at
-//! `m2_played`, and what it did at `m2_stepped`), `m2_at` (a frame's beat, bar and seconds),
+//! `m2_played`, and what it did at `m2_stepped`), `m2_output` (the rate a stream plays at: WEB-17)
+//! and `m2_fill` (a stream's next frames at that rate, at `m2_played`, with the engine's blocks
+//! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds),
 //! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_feed_song` (what a page's feeds need of the
 //! song) and `m2_feed` (a feed's notes, into the lane's feed half: WEB-14); `m2_feeds`, with
 //! `m2_feeds_sending` and `m2_feeds_sending_len`, the song's feeds themselves, in a second
@@ -132,6 +134,9 @@ thread_local! {
     /// The song as the app plays it (WEB-11), and what its last block and its last look said.
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
     static STEP: RefCell<[f64; 6]> = const { RefCell::new([0.0; 6]) };
+    /// What the last [`m2_fill`] made: the engine's blocks, planar, and what each did.
+    static BLOCKS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+    static STEPS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static AT: RefCell<[f64; 3]> = const { RefCell::new([0.0; 3]) };
     /// The song's feeds, in the instance on the page's thread (WEB-14).
     static FEEDS: RefCell<Option<Feeds>> = const { RefCell::new(None) };
@@ -315,17 +320,18 @@ pub extern "C" fn m2_cmd(kind: u32, a: f64, b: f64) -> u32 {
 }
 
 /// Write `value` to the cells of the control whose IR origin is the JSON in `origin` (an
-/// [`m2_alloc`] buffer, which this takes), as the app writes a `SetCell` (WEB-13): 0, or 1 with
-/// the words why not in [`m2_out`].
+/// [`m2_alloc`] buffer, which this takes), as the app writes a `SetCell` (WEB-13), or, with `over`
+/// seconds above 0, glide a game value there (GAME-6): 0, or 1 with the words why not in
+/// [`m2_out`].
 ///
 /// # Safety
 /// `origin` is from `m2_alloc(len)`, filled, and not given back already.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn m2_set(origin: *mut u8, len: usize, value: f64) -> u32 {
+pub unsafe extern "C" fn m2_set(origin: *mut u8, len: usize, value: f64, over: f64) -> u32 {
     let text = unsafe { taken(origin, len) };
     let done = serde_json::from_slice::<m2_ir::Origin>(&text).map_err(anyhow::Error::from).and_then(|o| {
         LIVE.with_borrow_mut(|l| match l {
-            Some(l) => l.set(&o, value),
+            Some(l) => l.set(&o, value, over),
             None => Err(anyhow::anyhow!("nothing is ready to play")),
         })
     });
@@ -340,21 +346,91 @@ pub extern "C" fn m2_step() -> u32 {
     let done = LIVE.with_borrow_mut(|l| {
         let Some(l) = l else { anyhow::bail!("nothing is ready to play") };
         let (frames, step) = l.step();
-        PLAYED.with_borrow_mut(|out| {
-            out.resize(2 * frames.len(), 0.0);
-            let (left, right) = out.split_at_mut(frames.len());
-            for ((l, r), [a, b]) in left.iter_mut().zip(right.iter_mut()).zip(frames.iter()) {
-                (*l, *r) = (*a, *b);
-            }
-        });
-        let (start, end) = step.looping.unwrap_or((f64::NAN, f64::NAN));
-        STEP.set([step.line as f64, step.heard as f64, f64::from(u8::from(step.playing)), f64::from(u8::from(step.ended)), start, end]);
+        PLAYED.with_borrow_mut(|p| planar(frames, p));
+        STEP.set(stepped(&step));
         Ok(())
     });
     match done {
         Ok(()) => 0,
         Err(e) => out(Err(e)),
     }
+}
+
+/// Streams from here play at `rate` frames a second (WEB-17): through the app's resampler when
+/// that isn't the song's rate, made new as each stream starts. 0, or 1 with the words in
+/// [`m2_out`] when nothing is ready to play.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_output(rate: u32) -> u32 {
+    let done = LIVE.with_borrow_mut(|l| match l {
+        Some(l) => {
+            l.output(rate);
+            Ok(())
+        }
+        None => Err(anyhow::anyhow!("nothing is ready to play")),
+    });
+    out(done.map(|()| vec![]))
+}
+
+/// The stream's next `frames` frames at its rate ([`m2_output`]), planar at [`m2_played`]
+/// (`frames` lefts, then as many rights), rendering each engine block they need: how many blocks,
+/// their frames at [`m2_blocks`] (every block's lefts, then every block's rights, 128 a block),
+/// and what each did at [`m2_steps`] (six `f64`s a block, as [`m2_stepped`] says them). At the
+/// song's own rate `frames` is 128, and the one block made is the frames. -1 with the words in
+/// [`m2_out`] when nothing is ready to play.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_fill(frames: u32) -> i32 {
+    let done = LIVE.with_borrow_mut(|l| {
+        let Some(l) = l else { anyhow::bail!("nothing is ready to play") };
+        let (made, blocks) = l.fill(frames as usize);
+        PLAYED.with_borrow_mut(|p| planar(made, p));
+        BLOCKS.with_borrow_mut(|b| {
+            b.clear();
+            for c in 0..2 {
+                b.extend(blocks.iter().flat_map(|(f, _)| f.iter().map(move |x| x[c])));
+            }
+        });
+        STEPS.with_borrow_mut(|s| {
+            s.clear();
+            for (_, step) in blocks {
+                s.extend(stepped(step));
+            }
+        });
+        Ok(blocks.len() as i32)
+    });
+    match done {
+        Ok(n) => n,
+        Err(e) => {
+            out(Err(e));
+            -1
+        }
+    }
+}
+
+/// Where the last [`m2_fill`] put the engine's blocks it made.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_blocks() -> *const f32 {
+    BLOCKS.with_borrow(|b| b.as_ptr())
+}
+
+/// Where the last [`m2_fill`] put what each block did.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_steps() -> *const f64 {
+    STEPS.with_borrow(|s| s.as_ptr())
+}
+
+/// `frames` as the page reads them: every left, then every right.
+fn planar(frames: &[[f32; 2]], to: &mut Vec<f32>) {
+    to.resize(2 * frames.len(), 0.0);
+    let (left, right) = to.split_at_mut(frames.len());
+    for ((l, r), [a, b]) in left.iter_mut().zip(right.iter_mut()).zip(frames.iter()) {
+        (*l, *r) = (*a, *b);
+    }
+}
+
+/// What a block did, as six `f64`s: [`m2_stepped`]'s.
+fn stepped(step: &crate::Step) -> [f64; 6] {
+    let (start, end) = step.looping.unwrap_or((f64::NAN, f64::NAN));
+    [step.line as f64, step.heard as f64, f64::from(u8::from(step.playing)), f64::from(u8::from(step.ended)), start, end]
 }
 
 /// What the last [`m2_step`] did, six `f64`s: the transport's frame at its block line, the frame
@@ -477,7 +553,7 @@ pub extern "C" fn m2_feeds_sending_len() -> usize {
     FEEDS.with_borrow(|f| f.as_ref().map_or(0, |f| f.sending().len()))
 }
 
-/// Where the last [`m2_next`] or [`m2_step`] put its frames.
+/// Where the last [`m2_next`], [`m2_step`] or [`m2_fill`] put its frames.
 #[unsafe(no_mangle)]
 pub extern "C" fn m2_played() -> *const f32 {
     PLAYED.with_borrow(|p| p.as_ptr())

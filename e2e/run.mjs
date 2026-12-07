@@ -17,7 +17,7 @@
 //                      (M2_REGISTRY names it); a path prefix written in <root>/library/drip is
 //                      answered half, then held until that file is gone
 //              web     no server: the suite serves the web engine itself (web-renders, web-net, web-player,
-//                      web-bits, web-play)
+//                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play, web-values)
 //                                                      node suite <root> <home> <m2 cli> <engine>
 //   --repo <dir>   the checkout examples/first-song is copied from (the <root>/proj of every kind),
 //                  passed on as E2E_REPO to the suites that copy an example themselves (live3b:
@@ -244,7 +244,7 @@ export const SUITES = [
   // Track web-chrome: the engine in a Chrome Worker: 24 of the 26 renders (examples/sounds is too big for a tab, gap 64), the stream, the worklet's copy (WEB-7, PLAT-4).
   ["web-renders", "web", { expect: 44, s: 40 }],
   // Track web-net: how a page fetches a bundle: its paths, limits, hashes and cache, each refusal in words; no cookie, no referrer (NET-7, WEB-8).
-  ["web-net", "web", { expect: 35, s: 20 }],
+  ["web-net", "web", { expect: 36, s: 20 }],
   // Track web-player: @music2/web's API in a page with the browser's own autoplay rule: open, play from a click, set, stop, seek, loop, the end, render, the MessagePort path, CORS; each refusal in words (WEB-9 to WEB-13).
   ["web-player", "web", { expect: 47, s: 45 }],
   // Track web-feeds: feeds in a page: the feed/1 fixture through song.feeds, the relay; low, empty and jump once each; a put while playing lands on its beats, bit for bit (FEED-8, WEB-14).
@@ -253,6 +253,15 @@ export const SUITES = [
   ["web-bits", "web", { expect: 69, s: 110 }],
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
   ["web-watchdog", "web", { expect: 18, s: 50 }],
+  // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; the ring about 85 ms at 44.1, 48 and 96 kHz; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
+  ["web-rate", "web", { expect: 13, s: 35 }],
+  // Track web-ground: sound starts from a touchend, not a touchstart; the audio session plays; a hidden page pauses the song and it goes on, or plays on with { hidden: "play" }; a context suspended from outside is resumed by a click, a key, a touchend or a show, while the song plays (WEB-18, WEB-19).
+  ["web-life", "web", { expect: 17, s: 40 }],
+  // Track web-ground: a game that installs @music2/web, built by Vite (vite build and the dev server): the Worker and the engine module carried, the worklet in the script; it plays from a click, isolated and not, the render's bits (WEB-16).
+  ["web-vite", "web", { expect: 12, s: 60 }],
+  ["web-vite-play", "web", { expect: 6, s: 45, tier: "nightly", why: "speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
+  // Track game-values: a game value in a page: set by its name, in words when refused; without over the song m2 set writes; with over a glide, a step a block, the app's player's record's bits, isolated and through a MessagePort (GAME-5, GAME-6, WEB-13).
+  ["web-values", "web", { expect: 15, s: 30 }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
 ];
 const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web"];

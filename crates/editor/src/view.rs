@@ -515,8 +515,14 @@ pub fn view(session: &Session) -> GraphView {
     let reads_key = crate::songkey::readers(&rev.compiled);
     let sites: HashMap<u32, &Site> = rev.compiled.sites.iter().map(|s| (s.id, s)).collect();
     let in_project = |id: u32| sites.get(&id).is_some_and(|s| s.in_project);
-    let controls: HashMap<(u32, Vec<String>), Control> =
-        controls(session).into_iter().filter_map(|c| Some((value_key(&c.origin)?, c))).collect();
+    // A game value's control is found at each call that writes its default (GAME-5).
+    let controls: HashMap<(u32, Vec<String>), Control> = controls(session)
+        .into_iter()
+        .flat_map(|c| {
+            let places: Vec<Origin> = std::iter::once(&c).chain(&c.also).map(|x| x.origin.clone()).collect();
+            places.into_iter().filter_map(move |o| Some((value_key(&o)?, c.clone())))
+        })
+        .collect();
     let outlets = outlets(session);
     let inlets = inlets(session);
     // The modules each value's constants are in, and each module function's parameters (read once
@@ -739,15 +745,21 @@ pub fn view(session: &Session) -> GraphView {
             // The declared range and default when every control it feeds agrees (D4); a
             // raw kernel input's port range (never a log scale: nothing declares one).
             let (range, log) = match agreed(&c.declared, |d| (d.range, d.log)) {
+                // A game value's, as declared (GAME-5).
+                _ if c.game.is_some() => {
+                    (c.game.as_ref().and_then(|g| g.range).map(|[lo, hi]| (lo, hi)), c.game.as_ref().is_some_and(|g| g.log))
+                }
                 _ if c.declared.is_empty() => (port.and_then(|p| p.range), false),
                 Some((Some(range), log)) => (Some(range), log),
                 _ => (None, false),
             };
-            let default = agreed(&c.declared, |d| d.default).flatten();
+            let default = c.game.as_ref().map(|g| g.default).or_else(|| agreed(&c.declared, |d| d.default).flatten());
             let single = c.declared.first().filter(|_| c.declared.len() == 1);
-            let name = match single {
-                Some(d) => kind::Name { label: d.label.clone(), entry: d.entry.clone() },
-                None => name,
+            let name = match (single, &c.game) {
+                // A game value by its name, wherever it is read (GAME-5).
+                (_, Some(g)) => kind::Name { label: g.name.clone(), entry: None },
+                (Some(d), None) => kind::Name { label: d.label.clone(), entry: d.entry.clone() },
+                (None, None) => name,
             };
             // Written values in the order the call writes them; the ones it leaves out after.
             let place = if inherited { at.end } else { at.arg(&o.arg).map_or(at.start, |a| a.span().0) };

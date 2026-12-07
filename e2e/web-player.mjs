@@ -21,6 +21,11 @@
 //   - a page that isn't cross-origin isolated plays through a MessagePort, the same frames;
 //   - a bundle on another origin opens when it sends CORS headers, and is refused in words when not;
 //   - after close(), a call is refused in words; no error on the page or in a Worker.
+// The song the checks above play is given a context the page makes at the song's rate, 48 kHz:
+// until track `web-ground`, play() made its own at the song's rate, and these checks count the
+// ring's frames as the song's. play() now makes its own at the device's rate (WEB-17; 44.1 kHz in
+// headless Chrome here), which `web-rate` tests, with the set's lead over the worklet in that
+// context's frames. The page that isn't isolated still plays through play()'s own context.
 //
 //   node e2e/web-player.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
 import { execFileSync } from "node:child_process";
@@ -231,7 +236,12 @@ try {
     const { open } = await import("/js/index.mjs");
     const progress = [];
     try {
-      globalThis.song = await open("/bundles/templates-starter/", { cache: false, progress: (done, total) => progress.push([done, total]) });
+      // The song's own rate (see the top): the page's context, which play() resumes from a click.
+      // Suspended, as a browser that applies its autoplay rule to it makes it before a click
+      // (headless Chrome starts it running), so play() outside a click is refused as before.
+      const context = new AudioContext({ sampleRate: 48000 });
+      await context.suspend();
+      globalThis.song = await open("/bundles/templates-starter/", { cache: false, context, progress: (done, total) => progress.push([done, total]) });
       globalThis.listen(globalThis.song);
       const s = globalThis.song;
       return { name: s.name, sampleRate: s.sampleRate, seconds: s.seconds, tracks: s.tracks, controls: s.controls, progress };

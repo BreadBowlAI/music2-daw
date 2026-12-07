@@ -5,7 +5,9 @@
 - It plays the song's **web bundle**, the folder `m2 export <song> --web <folder>` writes ([Export for a web page](songs.md#export-for-a-web-page)). Put that folder on any web host, over https.
 - It sounds like the app: the same engine, the same sounds, the same bits as `m2 render`.
 - It isn't on npm yet. Copy its files from music2's code into your site (below).
-- A browser starts sound only after a click or a key press. Call `play()` from one.
+- A browser starts sound only after a click, a key press or the end of a tap. Call `play()` from one: `click`, `keydown` or `touchend`, never `touchstart`.
+- It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
+- A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
 
 This page is for people who make web pages. The words a page uses:
@@ -27,11 +29,27 @@ It is plain JavaScript files and music2's engine, built from music2's code. In a
 ```bash
 cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
 mkdir -p mysite/music2-web
-cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs} mysite/music2-web/
+cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs,life.mjs} mysite/music2-web/
 cp target/wasm32-unknown-unknown/release/m2_web.wasm mysite/music2-web/engine.wasm
 ```
 
 Keep the files together: `index.mjs` loads the others from beside itself. They must be on the same site as your page (a browser starts a Worker only from its own site). `index.d.ts` gives your editor the types.
+
+### In a game built with Vite
+
+A bundler gathers a game's files into a few. It finds the engine's Worker and `engine.wasm` by themselves, and the engine's part that sends sound to the speakers comes inside the script, so Vite needs no setting for music2.
+
+1. Put the package in your game's `node_modules/@music2/web/`: `core/web/package.json`, and the files its `files` list names, with `m2_web.wasm` as `js/engine.wasm`. (Once it is on npm: `npm install @music2/web`.)
+2. Export the song into your game's `public/` folder: `m2 export audio/music --web public/music`. Vite copies that folder as it is.
+3. In your game's code:
+
+```js
+import { open } from "@music2/web";
+const song = await open(new URL("./music/", location.href).href);
+startButton.onclick = () => song.play();
+```
+
+`vite build` and `vite` (the dev server) both play it, tested with Vite 8. webpack 5 and Parcel should find the same files but aren't tried yet. esbuild doesn't carry a Worker: copy the files as in [Get @music2/web](#get-music2web).
 
 ## Put the song on the web
 
@@ -52,7 +70,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 
 **Shared memory.** Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and the engine hands sound to the speakers through shared memory. Without them it uses messages instead. Both play the same sound; `state.isolated` says which. With the two headers, every file from another site needs CORS (or `Cross-Origin-Resource-Policy`), images too. A song that plays a stranger's pack needs the two headers ([below](#when-a-sound-takes-too-long)).
 
-**Content-Security-Policy.** A strict policy may block the engine: it needs `'wasm-unsafe-eval'` to run WebAssembly and `worker-src 'self'`. Not tested yet.
+**Content-Security-Policy.** A strict policy may block the engine: it needs `'wasm-unsafe-eval'` to run WebAssembly, `worker-src 'self'`, and `blob:` scripts (`script-src 'self' blob:`), as the part that sends sound to the speakers loads from one. Not tested yet.
 
 ## A page
 
@@ -81,15 +99,16 @@ The bundle may be on another site; `@music2/web` itself may not.
 
 | Call | What it does |
 |---|---|
-| `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at the song's rate), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
+| `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
 | `song.name`, `sampleRate`, `seconds` | the song's name, its rate in Hz, and its length to the last clip's end |
 | `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null) |
 | `song.controls` | each knob: `id`, `label`, `unit`, `value`, `range`, `log`, `default` |
-| `song.play()` | plays from where the song is; from a click or a key press only. After the song ended, from the start |
+| `song.play()` | plays from where the song is; from a click, a key press or a tap's end only. After the song ended, from the start |
 | `song.stop()` | stops; sounds ring out, as in the app |
 | `song.seek(beat)` | goes to a beat, playing or not; at once, wherever it is |
 | `song.loop({ start, end })` | loops between two beats; `loop(null)` stops looping |
 | `song.set(id, value)` | turns a knob, in its unit; heard at once (about 0.1 s: the sound the engine has made ahead) |
+| `song.set(name, value, { over })` | sets a game value (`value("danger", 0)` in the song's code) by its name; with `over`, in seconds, it moves there smoothly, in a straight line |
 | `song.render({ from, seconds })` | the WAV `m2 render` writes (seconds, as its `--from` and `--seconds`; the whole song without): `{ left, right, wav() }`. Your knob turns don't reach it: it renders the song as the bundle has it |
 | `song.on("state", f)` | tells `f` each change: `{ why, playing, beat, bar, seconds, loop, underruns, isolated }` |
 | `song.on("fault", f)` | tells `f` a sound that stopped while it played: `{ code, words }`; the rest plays on ([a sound that takes too long](#when-a-sound-takes-too-long)) |
@@ -98,6 +117,18 @@ The bundle may be on another site; `@music2/web` itself may not.
 `why` in a state is `play`, `stop`, `seek` or `loop` (a call the engine has done), `ended` (the song played to its end and stopped), or `time` (where it is heard, ten times a second while it plays). `underruns` counts moments the speakers wanted sound the engine hadn't made yet: a busy computer, heard as a click.
 
 A song with no loop ends like `m2 render` ends it: after the last clip, once it has been silent for half a second (10 s at most).
+
+## On phones and in tabs
+
+| What happens | What music2 does |
+|---|---|
+| the speakers run at another rate than the song (44.1 kHz speakers, a 48 kHz song) | the engine makes the song at its own rate and converts it to the speakers', with the app's own converter: the same sound the app plays there |
+| a tap | sound starts at the tap's end (`touchend`). An iPhone starts none at `touchstart`, so `play()` refuses there, in words |
+| an iPhone's silent switch is on | the song still plays, as music does: `play()` sets the page's audio session to `"playback"` (unless you set another type) |
+| your page is hidden: another tab, a locked phone, another app | the song pauses where it is, and goes on from there when the page is shown. `open(url, { hidden: "play" })` plays on |
+| a phone call, Siri or another app takes the sound | when your page is shown again, or at the next click, key or tap, the sound comes back, while the song plays. To keep it quiet, call `stop()` |
+
+A song listens for clicks, keys and taps on the whole page to bring its sound back. It never stops one or changes what it does.
 
 ## Let an agent play
 
@@ -171,7 +202,7 @@ Each refusal is an `Error` with these words; `set`, `seek` and `loop` throw at o
 |---|---|
 | the browser lacks what it needs | "This browser can't play music2 songs: it has no AudioWorklet." (or WebAssembly, or Worker) |
 | `play()` outside a click or a key press | "The browser starts sound only after a click or a key press on the page: call play() from one." |
-| your `context` runs at another rate | "The song plays at 48000 Hz, and this AudioContext runs at 44100 Hz: make it with { sampleRate: 48000 }" |
+| `play()` from `touchstart` | "Sound starts at the end of a tap, a click or a key: call play() from touchend, click or keydown, not touchstart." |
 | `set` on a setting | "\`voices\` decides what is built, so changing it needs the song's code, which a web bundle doesn't carry." |
 | `set` on an id the song hasn't | "This song has no control tracks/bass.ts#9/@cutoff." |
 | `set` with a value that isn't a number | "tracks/bass.ts#3/0 takes a number, not abc." |
@@ -191,6 +222,5 @@ Each refusal is an `Error` with these words; `set`, `seek` and `loop` throw at o
 
 - Change a setting or the song's code: export the song again from the app.
 - Play a song with a CLAP plugin ([Export for a web page](songs.md#export-for-a-web-page)), or a stranger's pack on a page without the two headers for shared memory.
-- Play at another rate than the song's: make your `AudioContext` with `{ sampleRate: song.sampleRate }`, or give none.
 - `render()` while the song plays holds the engine, so the sound stops for that long.
-- Chrome is the browser it is tested in; Firefox and Safari aren't tried yet.
+- Chrome is the browser it is tested in; Firefox and Safari aren't tried yet, nor a real iPhone's calls, lock screen and silent switch.

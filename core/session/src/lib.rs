@@ -107,7 +107,7 @@ impl Code {
             routes: vec![],
         };
         Code {
-            ir: Ir { ir: m2_ir::IR_VERSION, modules: vec![], root },
+            ir: Ir { ir: m2_ir::IR_VERSION, modules: vec![], root, values: vec![] },
             flat,
             sites: Arc::new([]),
             outputs: vec![],
@@ -541,13 +541,17 @@ export default song(() => v.out);
         // descriptors show, or `"2.4"` once its code reads the song's key (VOX-12), or its descriptors
         // draw a picture or name a face (CARD-60, CARD-40), or `"2.5"` once it has a note effect (PKG-21),
         // its code reads the song's tempo (RENDER-7), or a picture measures its curve with a quiet click
-        // (CARD-80) or reads the song's rate (CARD-87); a pack of recordings alone may ask for none.
+        // (CARD-80) or reads the song's rate (CARD-87), or `"2.6"` once its code reads a game value
+        // (GAME-1); a pack of recordings alone may ask for none.
         let major = sdk.map(|v| v.0.to_string());
         // The packs whose components read `time.key`: a time node of the key in a frame of one of
         // theirs (review U5), in every-component's graph.
         let mut keyed = std::collections::BTreeSet::new();
         // And those whose components read `time.tempo`, found the same way.
         let mut timed = std::collections::BTreeSet::new();
+        // And those whose components read a game value: a constant that names one, made in a frame
+        // of one of theirs (GAME-3).
+        let mut valued = std::collections::BTreeSet::new();
         let s = crate::gate_tests::every_component().open();
         for m in &s.accepted().compiled.ir.modules {
             fn walk(nodes: &[m2_ir::Node], f: &mut dyn FnMut(&m2_ir::Node)) {
@@ -564,6 +568,7 @@ export default song(() => v.out);
                 match n.op {
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Key } => keyed.extend(packs()),
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Tempo } => timed.extend(packs()),
+                    _ if n.origin.as_ref().is_some_and(|o| o.value.is_some()) => valued.extend(packs()),
                     _ => {}
                 }
             });
@@ -613,7 +618,10 @@ export default song(() => v.out);
                     serde_json::from_str::<m2_script::pictures::Drawing>(&json).is_ok_and(|d| !d.uses.is_empty())
                 })
             });
+            // A game value read (2.6, GAME-1), which only the graph shows, as the song's key.
+            let valued = valued.contains(name);
             match (major.as_deref(), optional, kits, labelled) {
+                (Some(m), ..) if valued => format!("{m}.6"),
                 (Some(m), ..) if noted || quiet => format!("{m}.5"),
                 (Some(m), ..) if keyed || pictured => format!("{m}.4"),
                 (Some(m), true, ..) => format!("{m}.3"),

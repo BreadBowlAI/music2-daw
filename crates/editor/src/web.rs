@@ -365,6 +365,13 @@ fn controls(s: &Session) -> Result<Vec<u8>> {
         .into_iter()
         .map(|c| {
             let declared = c.declared.first();
+            // A game value by its name, with what its declaration says (GAME-5).
+            if let Some(g) = &c.game {
+                return json!({
+                    "id": c.id, "label": g.name, "unit": c.unit.map(|u| u.name()), "value": c.value, "range": g.range,
+                    "log": g.log, "default": g.default, "origin": c.origin,
+                });
+            }
             json!({
                 "id": c.id,
                 "label": declared.map(|d| d.label.clone()),

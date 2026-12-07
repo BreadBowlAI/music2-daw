@@ -9,15 +9,25 @@
 //   const song = await open("https://example.com/songs/starter/", { integrity: "sha256-…" });
 //   button.onclick = () => song.play();
 //   song.set("song.ts#1/@db", -6);
+//   song.set("danger", 0.8, { over: 2 });   // a game value, by its name, glided over 2 s
+//
+// It plays through a context at the device's own rate, the Worker converting the song's to it
+// (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
+// switch (WEB-18); and pauses while the page is hidden, and comes back after an interruption
+// (WEB-19, life.mjs).
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
+import { follow, session, wrongEvent } from "./life.mjs";
 import { player } from "./player.mjs";
 
 /** What the suites reach a song's engine by (music2's own, not the API). */
 const TAP = Symbol.for("@music2/web tap");
-/** The ring between the Worker and the worklet, in frames (85 ms at 48 kHz): the feeds' lock is
+/** The ring between the Worker and the worklet, in frames at 48 kHz (85 ms): the feeds' lock is
  * two of it (WEB-14). */
 const RING = 4096;
+/** The ring at a context's `rate`, in its frames: about as long, the power of two nearest (WEB-17:
+ * 4,096 at 44.1 and 48 kHz, 8,192 at 96), so 60 to 121 ms, inside the feeds' lock. */
+const ringAt = (rate) => 2 ** Math.round(Math.log2((RING * rate) / 48000));
 const ENGINE = new URL("./engine.wasm", import.meta.url);
 const fail = (words) => new Error(words);
 
@@ -30,7 +40,7 @@ function lacking() {
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
-export async function open(url, { integrity, maxBytes, cache, context, signal, progress } = {}) {
+export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause" } = {}) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
   if (signal?.aborted) throw fail("Opening the song was stopped.");
@@ -44,11 +54,12 @@ export async function open(url, { integrity, maxBytes, cache, context, signal, p
     p.close();
     throw words ? fail(words) : e;
   }
-  return song(p, context ?? null);
+  return song(p, context ?? null, hidden);
 }
 
-/** The Song of player `p`, which has a bundle open. */
-function song(p, given) {
+/** The Song of player `p`, which has a bundle open; `hidden`, what it does while the page is
+ * hidden (WEB-19). */
+function song(p, given, hidden) {
   const m = p.manifest;
   const listed = p.controls.controls ?? [];
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
@@ -58,6 +69,10 @@ function song(p, given) {
   let context = given;
   let made = false;
   let closed = false;
+  /** The context through the page's life, from the first play() (WEB-19); and whether the song
+   * plays, as the page last moved it. */
+  let life = null;
+  let sounding = false;
   /** The song ended, and no seek since: the next play() is from beat 0 (WEB-11). */
   let ended = false;
   let lastSet = null;
@@ -66,7 +81,7 @@ function song(p, given) {
   const sampleRate = m.song.sample_rate;
   const tracks = m.tracks.map(({ key, label, lanes, feed }) => ({ key, label, lanes, feed }));
   // WEB-14: the song's feeds, on this thread.
-  const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / sampleRate });
+  const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
   // the loop sent, and the boxes left out.
   const sets = new Map();
@@ -121,7 +136,7 @@ function song(p, given) {
         p.capture(armed.frames).then(armed.resolve, armed.reject);
         armed = null;
       }
-      await p.start({ context, frames: RING, play: playing });
+      await p.start({ context, frames: ringAt(context.sampleRate), play: playing });
     }
     info.resumed = performance.now();
   }
@@ -133,6 +148,7 @@ function song(p, given) {
     if (event === "state") {
       if (state.why === "ended") {
         ended = true;
+        sounding = false;
         feeds.moved("ended");
       }
       const s = { ...state, isolated: p.isolated };
@@ -161,16 +177,26 @@ function song(p, given) {
 
     async play() {
       open();
-      // WEB-10: the autoplay rule, decided now, while the click that called this is still on.
+      // WEB-10, WEB-18: the autoplay rule, decided now, while the event that called this is still
+      // on; a context paused for a hidden page waits for the show (WEB-19), and needs no gesture.
       const running = context?.state === "running";
-      if (!running && navigator.userActivation && !navigator.userActivation.isActive) {
-        throw fail("The browser starts sound only after a click or a key press on the page: call play() from one.");
+      const waiting = life?.waiting() ?? false;
+      if (!running && !waiting) {
+        const touch = wrongEvent();
+        if (touch) throw fail(touch);
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+          throw fail("The browser starts sound only after a click or a key press on the page: call play() from one.");
+        }
       }
+      session();
       if (!context) {
-        context = new AudioContext({ sampleRate: s.sampleRate, latencyHint: "playback" });
+        // WEB-17: the device's own rate; the Worker converts the song's to it.
+        context = new AudioContext({ latencyHint: "playback" });
         made = true;
       }
-      const resumed = running ? null : context.resume();
+      life ??= follow(context, { hidden, playing: () => sounding && !closed });
+      sounding = true;
+      const resumed = running || waiting ? null : context.resume();
       await recovering?.catch(() => {});
       const fromStart = ended;
       ended = false;
@@ -182,7 +208,7 @@ function song(p, given) {
       } else {
         if (fromStart) feeds.moved("seek", { beat: 0 });
         feeds.moved("play");
-        starting = p.start({ context, frames: RING, play: true, seek: fromStart ? 0 : undefined });
+        starting = p.start({ context, frames: ringAt(context.sampleRate), play: true, seek: fromStart ? 0 : undefined });
         try {
           await starting;
         } catch (e) {
@@ -197,6 +223,7 @@ function song(p, given) {
     },
     stop() {
       open();
+      sounding = false;
       move("stop");
     },
     seek(beat) {
@@ -213,7 +240,7 @@ function song(p, given) {
       if (!beat(start) || !beat(end) || !(start < end)) throw fail("A loop is { start, end } in beats, 0 or more, with start before end; or null for none.");
       move("loop", { start, end });
     },
-    set(control, value) {
+    set(control, value, options) {
       open();
       const c = origins.get(control);
       if (!c) {
@@ -222,9 +249,17 @@ function song(p, given) {
         throw fail(`This song has no control ${control}.`);
       }
       if (typeof value !== "number" || !Number.isFinite(value)) throw fail(`${control} takes a number, not ${String(value)}.`);
+      // GAME-6: a game value, by its name, glides there over `over` seconds.
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`set takes its options as { over }, in seconds: { over: 2 }, not ${String(options)}.`);
+      }
+      const over = options?.over ?? 0;
+      if (typeof over !== "number" || !Number.isFinite(over) || over < 0) throw fail(`over takes seconds: a number, 0 or more, not ${String(over)}.`);
+      if (over > 0 && c.origin?.value === undefined) throw fail(`Set ${control} without over: only a game value glides.`);
       c.shown.value = value;
+      // A new Worker (WEB-15) is sent where a glide was going, as a step.
       sets.set(control, { origin: c.origin, value });
-      lastSet = after(() => p.set(c.origin, value));
+      lastSet = after(() => p.set(c.origin, value, over));
       lastSet.catch(() => {});
     },
     async render({ from = 0, seconds } = {}) {
@@ -259,6 +294,7 @@ function song(p, given) {
     async close() {
       if (closed) return;
       closed = true;
+      life?.close();
       feeds.close();
       await recovering?.catch(() => {});
       await starting?.catch(() => {});
@@ -271,7 +307,13 @@ function song(p, given) {
     value: {
       stream: (o) => p.stream(o),
       capture: (frames) => p.capture(frames),
+      /** WEB-17: the next frames as they go into the ring, at the context's rate. */
+      captureOut: (frames) => p.capture(frames, { out: true }),
       state: () => p.state(),
+      /** WEB-17: the ring's length, in the context's frames, once a play has started. */
+      get ring() {
+        return context ? ringAt(context.sampleRate) : null;
+      },
       /** How late the song plays, in frames: live from beat 0, its first `latency` frames are
        * silence, and the render's follow (RENDER-19, RENDER-33). */
       latency: p.latency,

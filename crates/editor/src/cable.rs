@@ -487,6 +487,9 @@ pub fn connect(s: &mut Session, at: u64, from: &str, to: &str) -> Result<Edited,
 /// note effect plays before the song's sounds. In the card's own words, for `connect`'s refusal and
 /// the knob the patch doesn't offer to a dragged cable (DV-6).
 pub(crate) fn cable_refused(s: &Session, c: &crate::controls::Control) -> Option<String> {
+    if let Some(g) = &c.game {
+        return Some(game_words(&g.name, "cable"));
+    }
     let components = &s.accepted().compiled.components;
     let (sound, d) = c.declared.iter().find_map(|d| components.get(&d.component).filter(|x| x.is_note_effect()).map(|x| (x, d)))?;
     let mut label = d.label.chars();
@@ -495,6 +498,11 @@ pub(crate) fn cable_refused(s: &Session, c: &crate::controls::Control) -> Option
         "The {}'s {knob} can't take a cable: a note effect plays before the song's sounds. Draw it on the timeline instead (Automate)",
         sound.label
     ))
+}
+
+/// Why game value `name`'s default takes no `what` (a lane, a cable): the game sets it (GAME-5).
+pub(crate) fn game_words(name: &str, what: &str) -> String {
+    format!("Leave {name} as a number: it is a game value, which the game sets while the song plays, so its default takes no {what}")
 }
 
 /// The unit of the choice or the switch the cable `outlet` carries, when it is one: a lane of

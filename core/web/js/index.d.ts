@@ -18,34 +18,44 @@ export interface OpenOptions {
   maxBytes?: number;
   /** Keep the files in Cache Storage, by hash: true unless given. */
   cache?: boolean;
-  /** The page's own AudioContext, at the song's rate. Without it, play() makes one. */
+  /** The page's own AudioContext, at any rate: the engine converts the song's rate to it with the
+   * app's own resampler. Without it, play() makes one at the device's rate. */
   context?: AudioContext;
   /** Stops the downloads: open rejects with "Opening the song was stopped." */
   signal?: AbortSignal;
   /** The bytes fetched so far, of all the bundle's. */
   progress?: (done: number, total: number) => void;
+  /** While the page is hidden (another tab, a locked phone): "pause" (unless given) suspends the
+   * song's context, so it goes on from there when the page is shown; "play" plays on. */
+  hidden?: "pause" | "play";
 }
 
 export interface Song {
   readonly name: string;
-  /** Hz: an AudioContext given to open must run at this rate. */
+  /** Hz: the rate the song renders at. A context at another rate plays it, converted. */
   readonly sampleRate: number;
   /** To the last clip's end, as `m2 render` counts it. */
   readonly seconds: number;
   readonly tracks: Track[];
   /** What `set` takes. A control's `value` is the one set last. */
   readonly controls: Control[];
-  /** Start playing, from where the song is (from beat 0 after it ended). Call it from a click or a
-   * key press: the browser starts sound only then, and play() refuses in words otherwise. */
+  /** Start playing, from where the song is (from beat 0 after it ended). Call it from a click, a
+   * key press or a tap's end (`touchend`, never `touchstart`): the browser starts sound only then,
+   * and play() refuses in words otherwise. On an iPhone it sets the audio session to "playback", so
+   * the silent switch doesn't mute the song. While the song plays, a context the system interrupts
+   * (a call) is resumed at the next click, key or tap, or when the page is shown again. */
   play(): Promise<void>;
   stop(): void;
   /** Go to `beat` (quarter notes from the start), playing or not. */
   seek(beat: number): void;
   /** Loop from `start` to `end`, in beats; null for none. */
   loop(range: { start: number; end: number } | null): void;
-  /** Change a control (a number the song plays, in its unit), heard at the next block. Throws in
-   * words for a setting, an id the song hasn't, or a value that isn't a number. */
-  set(control: string, value: number): void;
+  /** Change a control (a number the song plays, in its unit), heard at the next block. A game value
+   * (`value("danger", 0)` in the song's code) is set by its name: with `over`, in seconds, it glides
+   * there in a straight line, a step each block, from where it is (GAME-6). Throws in words for a
+   * setting, an id the song hasn't, a value that isn't a number, `over` that isn't seconds, or
+   * `over` on a control that isn't a game value. */
+  set(control: string, value: number, options?: { over?: number }): void;
   /** The file `m2 render` writes: the whole song, or `seconds` from `from` seconds. A set doesn't
    * reach it: it is the song as the bundle has it. Rejects in ABI-7's words when a stranger's sound
    * takes too long (5 s), and the song plays on (WEB-15). */
@@ -74,7 +84,7 @@ export interface Track {
 }
 
 export interface Control {
-  /** "tracks/bass.ts#3/0": the file, the call, the argument. */
+  /** "tracks/bass.ts#3/0": the file, the call, the argument. A game value's is its name: "danger". */
   id: string;
   label: string | null;
   unit: string | null;

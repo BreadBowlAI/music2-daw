@@ -39,6 +39,28 @@ pub struct Ir {
     pub modules: Vec<Module>,
     /// The export that is the song's output.
     pub root: Root,
+    /// The song's game values (GAME-3), each once, sorted by name. Written only when there are
+    /// some, so an IR without them keeps its JSON and hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<GameValue>,
+}
+
+/// A game value's declaration (GAME-1, GAME-3): a named number a game sets while the song plays,
+/// which the whole song reads. Each `value()` call makes a constant whose origin names it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GameValue {
+    /// A key (ID-1): what a game, a page and `m2` set it by.
+    pub name: String,
+    /// In its unit's base, as its constants hold it.
+    pub default: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<Unit>,
+    /// The span a knob shows, in its unit: a hint, never a clamp (PKG-8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
+    /// A knob that moves logarithmically.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -204,6 +226,10 @@ pub struct Origin {
     /// The declared control this constant is, when a component descriptor declared it (PKG-3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<Slot>,
+    /// The game value this constant is, by its name (GAME-3): every constant of one name is one
+    /// value of the graph (GAME-4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 /// A declared control of one component instance (PKG-3, ID-15).
@@ -224,9 +250,14 @@ pub struct Slot {
 
 impl Origin {
     /// Whether two origins are the same value in the code: one written literal (whatever slots
-    /// it reaches), or one inherited slot of one call (every evaluation of it).
+    /// it reaches), or one inherited slot of one call (every evaluation of it); or one game value,
+    /// by its name, whatever call wrote it (GAME-4).
     pub fn same_value(&self, other: &Origin) -> bool {
-        self.site == other.site && self.arg == other.arg && (!self.arg.is_empty() || self.slot() == other.slot())
+        match (&self.value, &other.value) {
+            (Some(a), Some(b)) => a == b,
+            (None, None) => self.site == other.site && self.arg == other.arg && (!self.arg.is_empty() || self.slot() == other.slot()),
+            _ => false,
+        }
     }
 
     /// The declared control's name, when the constant is one.

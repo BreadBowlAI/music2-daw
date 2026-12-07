@@ -1,12 +1,14 @@
 //! The song playing as the app plays it (WEB-11 to WEB-13): the app's live engine
 //! ([`m2_runtime::Engine`]) on the caller's thread, the web's Worker. Transport commands are its
 //! messages, applied at the next block line (RENDER-9); a control's value is written to its cells
-//! as the app writes a `SetCell` (RENDER-22); a sound that fails stops alone and is told
+//! as the app writes a `SetCell` (RENDER-22), or a game value glides there, a step at each block
+//! line (GAME-6); a sound that fails stops alone and is told
 //! (RENDER-25); a feed's notes are swapped in as the app's server sends them (FEED-2, WEB-14). A
-//! song with no loop ends where `m2 render` ends it. Plain Rust, as [`crate::Song`]
-//! is: it runs on any platform, with any kernel host.
+//! song with no loop ends where `m2 render` ends it. A stream plays at the page's context's rate,
+//! through the app's own resampler when that isn't the song's (WEB-17). Plain Rust, as
+//! [`crate::Song`] is: it runs on any platform, with any kernel host.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
@@ -14,14 +16,18 @@ use m2_ir::{Flat, Kind, Origin};
 use m2_runtime::engine::Status;
 use m2_runtime::export::{SILENT, TAIL_MAX, TAIL_SILENCE};
 use m2_runtime::fault::{Code, Fault, Faults, Subject};
+use m2_runtime::resample::Resampler;
 use m2_runtime::transport::frame_of;
-use m2_runtime::{BLOCK, CallbackStamp, CellMap, CellSlots, Cmd, Engine, Envelope, LaneSwap, Msg, Renderer};
+use m2_runtime::{BLOCK, CallbackStamp, CellId, CellMap, CellSlots, Cmd, Engine, Envelope, Glide, LaneSwap, Msg, Renderer};
 use m2_song::{Arrangement, Note, TempoMap};
 
 use crate::Song;
 
 /// Cell writes count from here, as the app's do (`m2_play`'s `CELL_SEQ`): never a message's seq.
 const CELL_SEQ: u64 = 1 << 48;
+
+/// One of the engine's blocks: its frames, and what it did.
+pub type Made = ([[f32; 2]; BLOCK], Step);
 
 /// What one block did: where the transport was at its line, after any jump, and where the song is
 /// heard after it (RENDER-19's `L` frames behind), in frames; whether it plays, and its loop.
@@ -43,6 +49,10 @@ pub struct Live {
     cell_seq: u64,
     slots: Arc<CellSlots>,
     map: Arc<CellMap>,
+    /// Each cell's value as built: where the first write to a value starts from.
+    built: Vec<f64>,
+    /// The game values' glides (GAME-6).
+    glides: Glides,
     faults: Arc<Faults>,
     /// Each top-level node's name, module and place in the code, for a fault's words.
     nodes: Vec<(String, String, Option<String>)>,
@@ -57,6 +67,21 @@ pub struct Live {
     /// The engine was told to stop at the end, at the next block line.
     ending: bool,
     frames: [[f32; 2]; BLOCK],
+    /// The stream's rate, when it isn't the song's (WEB-17).
+    output: Option<Box<Output>>,
+    /// What the last [`Live::fill`] made: the engine's blocks, each with what it did, and the
+    /// frames at the stream's rate.
+    blocks: Vec<Made>,
+    out: Vec<[f32; 2]>,
+}
+
+/// A stream at another rate than the song's (WEB-17): the app's resampler, and the engine block it
+/// takes its frames from.
+struct Output {
+    resampler: Resampler,
+    block: [[f32; 2]; BLOCK],
+    /// The frames of `block` the resampler has taken.
+    taken: usize,
 }
 
 impl Song {
@@ -73,6 +98,7 @@ impl Song {
         r.set_strict(false);
         r.set_transport(m2_runtime::Transport::new(0, false));
         let (slots, map, faults) = (r.cell_slots(), r.cell_map(), r.faults().clone());
+        let built = m2_runtime::cells::cells(&self.flat).iter().map(|c| c.value).collect();
         let rate = self.sample_rate as f64;
         let tempo = self.data.tempo().clone();
         let end = frame_of(&tempo, self.data.end(), rate);
@@ -83,6 +109,8 @@ impl Song {
             cell_seq: CELL_SEQ,
             slots,
             map,
+            built,
+            glides: Glides::default(),
             faults,
             nodes: nodes(&self.flat),
             tempo,
@@ -93,6 +121,9 @@ impl Song {
             sounding: 0,
             ending: false,
             frames: [[0.0; 2]; BLOCK],
+            output: None,
+            blocks: Vec::with_capacity(3),
+            out: Vec::with_capacity(BLOCK),
         })
     }
 }
@@ -112,16 +143,29 @@ impl Live {
     }
 
     /// Write `value` (the constant's units) to the cells of the value written at `origin`, as the
-    /// app writes a `SetCell`: heard at the next block line. Refused when it reaches no cell that
-    /// plays.
-    pub fn set(&mut self, origin: &Origin, value: f64) -> Result<()> {
-        let cells = self.map.cells(origin);
-        if cells.is_empty() {
+    /// app writes a `SetCell`: heard at the next block line. With `over` seconds above 0, glide
+    /// there instead (GAME-6): from where its cells are, a glide under way included, a step at each
+    /// block line from the next. Either ends a glide under way. Refused when it reaches no cell that
+    /// plays, but for a game value, which takes it and moves nothing.
+    pub fn set(&mut self, origin: &Origin, value: f64, over: f64) -> Result<()> {
+        let cells = self.map.cells(origin).to_vec();
+        let Some(&first) = cells.first() else {
+            if origin.value.is_some() {
+                return Ok(());
+            }
             bail!("that control reaches no sound this song plays");
+        };
+        let built = self.built[first.0 as usize];
+        if let Some(now) = self.glides.set(cells.clone(), built, value, over, self.rate) {
+            self.write(&cells, now);
         }
+        Ok(())
+    }
+
+    /// `value` into `cells`, for the next block line.
+    fn write(&mut self, cells: &[CellId], value: f64) {
         self.cell_seq += 1;
         self.slots.set(cells, value as f32, self.cell_seq);
-        Ok(())
     }
 
     /// Play `notes` (song beats) as the feed of `module`'s notes lane `lane` from the next block
@@ -141,8 +185,14 @@ impl Live {
         (true, silent)
     }
 
-    /// Render the next block: its frames, and what it did.
+    /// Render the next block: its frames, and what it did. Each glide under way takes its next
+    /// step at its line (GAME-6).
     pub fn step(&mut self) -> (&[[f32; 2]; BLOCK], Step) {
+        let Live { glides, slots, cell_seq, .. } = self;
+        glides.step(|cells, v| {
+            *cell_seq += 1;
+            slots.set(cells, v as f32, *cell_seq);
+        });
         let inbox = &mut self.inbox;
         self.engine.process(
             &mut self.frames,
@@ -162,6 +212,52 @@ impl Live {
         let ended = std::mem::take(&mut self.ending) && !playing;
         self.end_check(playing, looping.is_some(), pos);
         (&self.frames, Step { line, heard, playing, ended, looping })
+    }
+
+    /// The stream from here plays at `rate` frames a second (WEB-17): through the app's resampler,
+    /// made new, when that isn't the song's rate, so the stream's first frame is the engine's next
+    /// one's; else as the engine makes it.
+    pub fn output(&mut self, rate: u32) {
+        let song = self.rate as u32;
+        self.output =
+            (rate != song).then(|| Box::new(Output { resampler: Resampler::new(song, rate), block: [[0.0; 2]; BLOCK], taken: BLOCK }));
+    }
+
+    /// The stream's next `frames` frames, at its rate ([`Live::output`]), rendering each engine
+    /// block they need, and what each of those blocks did, in order. At the song's rate a fill
+    /// is one block: `frames` must be [`BLOCK`] then, and its frames are the block's.
+    pub fn fill(&mut self, frames: usize) -> (&[[f32; 2]], &[Made]) {
+        self.blocks.clear();
+        let Some(mut o) = self.output.take() else {
+            assert_eq!(frames, BLOCK, "at the song's own rate a stream is filled a block at a time");
+            let (made, step) = self.step();
+            let made = *made;
+            self.blocks.push((made, step));
+            self.out.clear();
+            self.out.extend_from_slice(&made);
+            return (&self.out, &self.blocks);
+        };
+        let mut out = std::mem::take(&mut self.out);
+        out.clear();
+        out.resize(frames, [0.0; 2]);
+        let Output { resampler, block, taken } = &mut *o;
+        // The resampler pulls the engine's frames as it needs them; a pull never fails here.
+        let _ = resampler.fill(&mut out, &mut |want| {
+            for frame in want {
+                if *taken == BLOCK {
+                    let (made, step) = self.step();
+                    *block = *made;
+                    self.blocks.push((*block, step));
+                    *taken = 0;
+                }
+                *frame = block[*taken];
+                *taken += 1;
+            }
+            Ok(())
+        });
+        self.out = out;
+        self.output = Some(o);
+        (&self.out, &self.blocks)
     }
 
     /// The end (WEB-11), as `m2 render` finds it: past the last clip's end, once the song has been
@@ -226,3 +322,47 @@ impl Live {
         }
     }
 }
+
+/// The glides under way, and the value each value's cells were last set to (GAME-6): plain numbers,
+/// so what a set does is tested without an engine.
+#[derive(Default)]
+struct Glides {
+    /// The value each value's cells were last set to, by its first cell: where its next glide starts.
+    held: HashMap<CellId, f64>,
+    /// Each value's cells, and its glide.
+    under_way: Vec<(Vec<CellId>, Glide)>,
+}
+
+impl Glides {
+    /// Set one value's `cells` (its first holding `built` as built) to `value`: with `over` seconds
+    /// above 0, a glide there at `rate`, from where the cells are, a glide under way included;
+    /// else the value to write at the next block line. Either ends a glide under way.
+    fn set(&mut self, cells: Vec<CellId>, built: f64, value: f64, over: f64, rate: f64) -> Option<f64> {
+        let first = cells[0];
+        let from = match self.under_way.iter().position(|(c, _)| c[0] == first) {
+            Some(g) => self.under_way.remove(g).1.now(),
+            None => self.held.get(&first).copied().unwrap_or(built),
+        };
+        self.held.insert(first, value);
+        if over <= 0.0 {
+            return Some(value);
+        }
+        self.under_way.push((cells, Glide::new(from, value, over, rate)));
+        None
+    }
+
+    /// Each glide's step at the block line about to come, as `write(cells, value)`; a glide that
+    /// arrived goes.
+    fn step(&mut self, mut write: impl FnMut(&[CellId], f64)) {
+        for (cells, g) in &mut self.under_way {
+            if let Some(v) = g.next() {
+                write(cells, v);
+            }
+        }
+        self.under_way.retain(|(_, g)| !g.arrived());
+    }
+}
+
+#[cfg(test)]
+#[path = "play_tests.rs"]
+mod tests;

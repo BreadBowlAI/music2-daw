@@ -26,7 +26,6 @@ mod disk;
 mod engines;
 mod inputs;
 pub mod outputs;
-mod resample;
 pub mod ring;
 mod timing;
 
@@ -45,7 +44,9 @@ use m2_runtime::engine::{APPLIED, Msg as EngineMsg};
 pub use m2_runtime::engine::{Applied, CallbackStamp, Engine, Envelope, Heard, Retired};
 use m2_runtime::{CellTarget, Cmd, LaneSwap, LiveEv, Renderer, Runner, Transport, fpenv};
 pub use outputs::{Choice, Freed, Output, default_output, output_ready, outputs};
-pub use resample::Resampler;
+// The rate converter at the device boundary is the runtime's, so the web's Worker runs the same code
+// (RENDER-31, WEB-17).
+pub use m2_runtime::resample::Resampler;
 pub use timing::{BUCKET_NS, Timing};
 
 use crate::cells::{CELL_SEQ, Writer};

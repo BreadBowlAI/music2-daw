@@ -26,11 +26,15 @@
 //   { op: "stream", from, frames, block } the offline render's stream of `frames` frames from
 //                                        `from` s, pulled `block` frames at a time: answers
 //                                        { left, right } (transferred; for tests)
-//   { op: "play", ring | port, frames, play, seek, from }
+//   { op: "play", ring | port, frames, play, seek, from, rate }
 //                                        the song as it plays, into the ring (a SharedArrayBuffer,
 //                                        ring.mjs) or a MessagePort to the worklet, `frames` long,
 //                                        a block at a time, waiting on the worklet while it is
-//                                        full, until "end"; `seek` (a beat, or `from` seconds) and
+//                                        full, until "end"; at `rate`, the context's: converted
+//                                        by the app's resampler when it isn't the song's (WEB-17),
+//                                        each engine block it needs made as it needs it, so
+//                                        frames and counts of the ring are the context's, and
+//                                        every frame told the page is the song's; `seek` (a beat, or `from` seconds) and
 //                                        `play` are its first block's commands. Answers { filled } once the ring
 //                                        has first filled, then, at the end, { stopped, written,
 //                                        busy } (busy: ms spent in the engine)
@@ -39,8 +43,10 @@
 //                                        loop without `start` is none), at the next block line;
 //                                        with no play running, applied at once, by a block
 //                                        rendered while stopped. Answers {}
-//   { op: "set", origin, value }         a control's cells: answers { at }, the frame of the play
-//                                        (its ring's count) whose block line it is heard from
+//   { op: "set", origin, value, over }   a control's cells: answers { at }, the frame of the play
+//                                        (the engine's, at the song's rate) whose block line it is
+//                                        heard from; with `over` seconds, a game value glides there,
+//                                        a step at each block line from that one (GAME-6)
 //   { op: "feeds" }                      what a page's feeds need of the song (WEB-14): answers
 //                                        { song }: its arrangement, rate and the parts that aren't
 //                                        tracks
@@ -48,9 +54,11 @@
 //                                        into its lane's feed half at the next block line (FEED-2,
 //                                        WEB-14): answers { heard, silent, at }, `heard` false when
 //                                        the lane plays nowhere, `at` as set's
-//   { op: "capture", frames }            the next `frames` frames the play makes, as they go into
-//                                        the ring: answers { left, right, from }, `from` the
-//                                        play's frame it starts at (for tests)
+//   { op: "capture", frames, out }       the next `frames` frames the play makes: the engine's, at
+//                                        the song's rate; with `out`, as they go into the ring,
+//                                        at the context's. Answers { left, right, from }, `from`
+//                                        the play's frame it starts at, counted the same way
+//                                        (for tests)
 //
 // And, unasked: { event: "state", state } for each command applied (`why`: play, stop, seek,
 // loop), the song's end (ended) and, while it plays, once every 100 ms of song heard (time);
@@ -68,13 +76,16 @@ let engine = null;
 let song = null;
 let live = null;
 let rate = 48000;
+/** The rate the play running plays at: its context's (WEB-17). */
+let outRate = 48000;
 /** The opens under way, by id: what stops each. */
 const opening = new Map();
 /** The play running: its ring's writer. */
 let playing = null;
-/** Frames the play running has made (its ring's count), and the commands given since the last
- * block. */
+/** Frames the play running has made: the engine's, and the ring's (at the context's rate); and
+ * the commands given since the last block. */
 let made = 0;
+let out = 0;
 let given = [];
 /** The last blocks made, [end, heard after it, playing, loop, applied], to place what the worklet
  * reads. */
@@ -87,6 +98,7 @@ let toldFeeds = 0;
 let applied = 0;
 let underruns = 0;
 let capture = null;
+let captureOut = null;
 /** The watchdog's mark (WEB-15), when the page shares one; and the page's transport commands
  * applied so far. */
 let marks = null;
@@ -101,9 +113,37 @@ function state(why, frame, s) {
   return { why, playing: s.playing, beat, bar, seconds, loop: s.loop, underruns };
 }
 
-/** One block of the song: into the ring and the capture, and the states it gives. */
+/** The next block of the ring: as many of the song's blocks as it takes, at the context's rate
+ * (WEB-17); with no play running, one of the song's, which goes nowhere. */
 function block(writer) {
-  const s = live.step();
+  if (!writer) return stepped(live.step(), false);
+  const f = live.fill(BLOCK);
+  // Into the ring first: the frames are over the engine's memory, which a later call may move.
+  writer.write(f.left, f.right);
+  if (captureOut) captureOut = into(captureOut, f.left, f.right);
+  out += BLOCK;
+  const was = made;
+  for (const s of f.blocks) stepped(s, true);
+  // The sounds that stopped, looked at once every 16 of the song's blocks.
+  const every = 16 * BLOCK;
+  if (Math.floor(made / every) > Math.floor(was / every)) for (const fault of live.faults()) postMessage({ event: "fault", fault });
+}
+
+/** `frames` into a capture, sent once it is full: the capture, or null once sent. */
+function into(c, left, right) {
+  const n = Math.min(left.length, c.left.length - c.at);
+  c.left.set(left.subarray(0, n), c.at);
+  c.right.set(right.subarray(0, n), c.at);
+  c.at += n;
+  if (c.at < c.left.length) return c;
+  postMessage({ id: c.id, left: c.left, right: c.right, from: c.from }, [c.left.buffer, c.right.buffer]);
+  return null;
+}
+
+/** One of the song's blocks made: the states it gives, and, in a play, where it is heard. */
+function stepped(s, playing) {
+  // Its frames first, while they are where the engine left them.
+  if (playing && capture) capture = into(capture, s.left, s.right);
   for (const why of given) postMessage({ event: "state", state: state(why, s.line, s) });
   applied += given.length;
   taken += given.length;
@@ -121,28 +161,17 @@ function block(writer) {
     postMessage({ event: "state", state: state("ended", s.line, s) });
   }
   // A block rendered while no play runs goes nowhere, and counts as no frame of a play.
-  if (!writer) return;
-  writer.write(s.left, s.right);
-  if (capture) {
-    const n = Math.min(BLOCK, capture.left.length - capture.at);
-    capture.left.set(s.left.subarray(0, n), capture.at);
-    capture.right.set(s.right.subarray(0, n), capture.at);
-    capture.at += n;
-    if (capture.at === capture.left.length) {
-      const { id, left, right, from } = capture;
-      capture = null;
-      postMessage({ id, left, right, from }, [left.buffer, right.buffer]);
-    }
-  }
+  if (!playing) return;
   made += BLOCK;
   history.push([made, s.heard, s.playing, s.loop, applied]);
   if (history.length > 1024) history.splice(0, history.length - 1024);
-  if (made % (16 * BLOCK) === 0) for (const fault of live.faults()) postMessage({ event: "fault", fault });
 }
 
 /** While it plays, where the worklet is: a `time` state once every 100 ms of song it has read;
- * and, for the page's feeds, once every 50 ms, stopped or not (WEB-14). */
-function look(read) {
+ * and, for the page's feeds, once every 50 ms, stopped or not (WEB-14). `count` is the frames it
+ * has read, at the context's rate: where that is in the song's frames, the history's (WEB-17). */
+function look(count) {
+  const read = outRate === rate ? count : (count * rate) / outRate;
   if (read - toldFeeds >= rate / 20) {
     toldFeeds = read;
     const h = history.find(([end]) => end > read);
@@ -195,7 +224,7 @@ const ops = {
       song = engine.open(ROOT);
       live = build ? song.live(leftOut) : null;
       rate = manifest.song.sample_rate;
-      [made, given, told, toldFeeds, applied, underruns, capture, taken] = [0, [], 0, 0, 0, 0, null, 0];
+      [made, out, given, told, toldFeeds, applied, underruns, capture, captureOut, taken] = [0, 0, [], 0, 0, 0, 0, null, null, 0];
       history.length = 0;
       const controls = files.find(([p]) => p === "controls.json")?.[1];
       return {
@@ -239,14 +268,17 @@ const ops = {
     doing(DOING.PLAY);
     return [{ left, right }, [left.buffer, right.buffer]];
   },
-  async play({ id, ring, port, frames, play, seek, from }) {
+  async play({ id, ring, port, frames, play, seek, from, rate: at = rate }) {
     opened();
     if (playing) throw new Error("The song is playing already");
+    live.output(at);
+    outRate = at;
     const writer = ring ? new Shared(ring) : new PortWriter(port, frames);
     playing = writer;
-    [made, told, toldFeeds] = [0, 0, 0];
+    [made, out, told, toldFeeds] = [0, 0, 0, 0];
     history.length = 0;
     if (capture?.at === 0) capture.from = 0;
+    if (captureOut?.at === 0) captureOut.from = 0;
     if (Number.isFinite(from) && from > 0) seek = live.at(Math.round(from * rate)).beat;
     if (Number.isFinite(seek)) command({ cmd: "seek", beat: seek });
     if (play) command({ cmd: "play" });
@@ -298,14 +330,16 @@ const ops = {
     opened();
     return { ...live.feed(feed, lane, notes), at: made };
   },
-  set({ origin, value }) {
+  set({ origin, value, over = 0 }) {
     opened();
-    live.set(origin, value);
+    live.set(origin, value, over);
     return { at: made };
   },
-  capture({ id, frames }) {
+  capture({ id, frames, out: ring = false }) {
     opened();
-    capture = { id, left: new Float32Array(frames), right: new Float32Array(frames), at: 0, from: made };
+    const c = { id, left: new Float32Array(frames), right: new Float32Array(frames), at: 0, from: ring ? out : made };
+    if (ring) captureOut = c;
+    else capture = c;
     return null;
   },
 };

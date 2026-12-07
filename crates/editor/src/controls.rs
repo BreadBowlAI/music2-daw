@@ -54,6 +54,11 @@ pub struct Control {
     /// The sites of the component instances' calls whose declared controls it feeds, each once.
     pub(crate) calls: Vec<u32>,
     pub(crate) edit: Edit,
+    /// A game value's declaration (GAME-5): then `id` is its name.
+    pub game: Option<m2_ir::GameValue>,
+    /// A game value's other calls, each where its default is written (GAME-5): a set writes them
+    /// all. Empty for any other control.
+    pub also: Vec<Control>,
 }
 
 /// A declared control (PKG-3) a value feeds, as its component's descriptor declares it, for a
@@ -252,9 +257,11 @@ fn control(rev: &Revision, sites: &HashMap<u32, &Site>, m: &Module, origin: &Ori
             None => unit.is_some(),
         };
         let expression = if quantity { (site.start, site.end) } else { (lens.start, lens.end) };
-        let id = format!("{}#{}/{}", site.file, site.ordinal, origin.arg.join("."));
+        // A game value is named by its name, wherever it is written (GAME-5).
+        let id = origin.value.clone().unwrap_or_else(|| format!("{}#{}/{}", site.file, site.ordinal, origin.arg.join(".")));
         (id, lens.literal.clone(), lens.scale, Edit::Literal { lens, expression })
     };
+    let game = origin.value.as_ref().and_then(|name| rev.compiled.ir.values.iter().find(|v| &v.name == name)).cloned();
     Some(Control {
         id,
         revision: rev.number,
@@ -271,6 +278,8 @@ fn control(rev: &Revision, sites: &HashMap<u32, &Site>, m: &Module, origin: &Ori
         declared: declared(&rev.compiled, m, origin, unit).into_iter().collect(),
         calls: origin.control.as_ref().and_then(|c| m.frames.get(c.frame as usize)).map(|f| f.site).into_iter().collect(),
         edit,
+        game,
+        also: vec![],
     })
 }
 
@@ -315,6 +324,14 @@ pub(crate) fn controls_in(rev: &Revision) -> Vec<Control> {
             let (Op::Const { value, unit }, Some(o)) = (&n.op, &n.origin) else { return };
             let Some(c) = control(rev, &sites, m, o, *value, *unit) else { return };
             match found.get_mut(&c.id) {
+                // Another call of a game value, written elsewhere: a set writes it too (GAME-5).
+                Some(k) if k.game.is_some() => {
+                    k.uses += 1;
+                    let place = |x: &Control| (x.origin.site, x.origin.arg.clone());
+                    if place(k) != place(&c) && !k.also.iter().any(|x| place(x) == place(&c)) {
+                        k.also.push(c);
+                    }
+                }
                 Some(k) => {
                     k.uses += 1;
                     for d in c.declared {
@@ -358,7 +375,8 @@ pub(crate) fn resolve(s: &Session, at: u64, id: &str) -> Result<Control, EditErr
 
 fn resolve_with(s: &Session, at: u64, id: &str, find: impl Fn(&str) -> Option<Control>) -> Result<Control, EditError> {
     let accepted = s.accepted();
-    if at == accepted.number {
+    // A game value's id is its name, which no change to the code moves (GAME-5).
+    if at == accepted.number || m2_ir::key::is_key(id) {
         return find(id).ok_or_else(|| EditError::NotFound(id.to_string()));
     }
     // Carry the target from revision `at`: its call must be untouched and in place.
@@ -397,3 +415,7 @@ pub(crate) fn site_by_id<'a>(sites: &'a [Site], id: &str) -> Option<(&'a Site, V
     let site = sites.iter().find(|s| s.file == file && s.ordinal == ordinal)?;
     Some((site, arg.split('.').map(str::to_string).collect()))
 }
+
+#[cfg(test)]
+#[path = "game_tests.rs"]
+mod game_tests;

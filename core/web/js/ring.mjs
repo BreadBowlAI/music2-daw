@@ -27,105 +27,23 @@
 //                                            wait() (until the reader tells more, or a second),
 //                                            stop(), counts()
 //   const r = new PortReader(port, frames)   the worklet's side: read(left, right) → boolean
+//                                            (worklet.mjs's, as Ring is)
 //   new Shared(sab)                          the SharedArrayBuffer ring as a writer of the same
 //                                            shape: room(), write(), wait(), stop(), counts()
 
-/** The frames of a block of the Web Audio API (a render quantum). */
-export const BLOCK = 128;
-/** The counts, as Int32Array indices: frames written, frames read (each wrapping at 2^32),
- * underruns, and the ring's state. */
-export const WRITTEN = 0;
-export const READ = 1;
-export const UNDERRUNS = 2;
-export const STATE = 3;
-const FILLING = 0;
-const PLAYING = 1;
-const STOPPED = 2;
-const HEAD = 16;
+import { reading } from "./worklet.mjs";
+
+// The reading side, and what both sides count by, is the worklet's own code (worklet.mjs): the
+// worklet runs it from a Blob, so it lives there whole (WEB-16).
+/** The frames of a block of the Web Audio API (a render quantum); the counts, as Int32Array
+ * indices: frames written, frames read (each wrapping at 2^32), underruns, and the ring's state. */
+export const { BLOCK, WRITTEN, READ, UNDERRUNS, STATE, Ring, PortReader } = reading;
+const { HEAD } = reading;
 
 /** A new ring of `frames` frames. */
 export function ring(frames) {
   if (!(frames >= 256 && (frames & (frames - 1)) === 0)) throw new Error(`a ring holds a power of two frames, 256 or more, not ${frames}`);
   return new SharedArrayBuffer(HEAD + 8 * frames);
-}
-
-export class Ring {
-  constructor(sab) {
-    this.counts32 = new Int32Array(sab, 0, 4);
-    this.frames = (sab.byteLength - HEAD) / 8;
-    this.left = new Float32Array(sab, HEAD, this.frames);
-    this.right = new Float32Array(sab, HEAD + 4 * this.frames, this.frames);
-  }
-
-  /** Frames the ring holds now. */
-  held() {
-    return (Atomics.load(this.counts32, WRITTEN) - Atomics.load(this.counts32, READ)) >>> 0;
-  }
-
-  room() {
-    return this.frames - this.held();
-  }
-
-  write(left, right) {
-    const c = this.counts32;
-    const n = left.length;
-    const w = Atomics.load(c, WRITTEN);
-    put(this.left, left, w >>> 0, this.frames);
-    put(this.right, right, w >>> 0, this.frames);
-    Atomics.store(c, WRITTEN, (w + n) | 0);
-    if (Atomics.load(c, STATE) === FILLING && this.room() === 0) Atomics.compareExchange(c, STATE, FILLING, PLAYING);
-  }
-
-  read(left, right) {
-    const c = this.counts32;
-    const state = Atomics.load(c, STATE);
-    const n = left.length;
-    if (state !== PLAYING || this.held() < n) {
-      left.fill(0);
-      right.fill(0);
-      if (state === PLAYING) Atomics.add(c, UNDERRUNS, 1);
-      return state !== STOPPED;
-    }
-    const r = Atomics.load(c, READ);
-    take(left, this.left, r >>> 0, this.frames);
-    take(right, this.right, r >>> 0, this.frames);
-    Atomics.store(c, READ, (r + n) | 0);
-    Atomics.notify(c, READ);
-    return true;
-  }
-
-  stop() {
-    Atomics.store(this.counts32, STATE, STOPPED);
-    Atomics.notify(this.counts32, READ);
-  }
-
-  counts() {
-    const c = this.counts32;
-    const state = Atomics.load(c, STATE);
-    return {
-      written: Atomics.load(c, WRITTEN) >>> 0,
-      read: Atomics.load(c, READ) >>> 0,
-      underruns: Atomics.load(c, UNDERRUNS),
-      filled: state !== FILLING,
-      stopped: state === STOPPED,
-    };
-  }
-}
-
-/** `from` into the ring `to` at count `at`: one or two copies, as it wraps. */
-function put(to, from, at, frames) {
-  const i = at % frames;
-  const first = Math.min(from.length, frames - i);
-  to.set(first === from.length ? from : from.subarray(0, first), i);
-  if (first < from.length) to.set(from.subarray(first), 0);
-}
-
-/** The ring `from`'s frames at count `at` into `to`: one or two copies, as it wraps. */
-function take(to, from, at, frames) {
-  const i = at % frames;
-  const first = Math.min(to.length, frames - i);
-  to.set(from.subarray(i, i + first), 0);
-  if (first < to.length) to.set(from.subarray(0, to.length - first), first);
 }
 
 /** The writer's side of a ring in a SharedArrayBuffer, in the shape of a PortWriter. */
@@ -217,59 +135,5 @@ export class PortWriter {
 
   counts() {
     return { written: this.written, read: this.read, underruns: this.underruns, filled: this.filled, stopped: this.stopped };
-  }
-}
-
-/** The worklet's side of a ring that is a MessagePort. */
-export class PortReader {
-  constructor(port, frames) {
-    this.port = port;
-    this.frames = frames;
-    /** The blocks given, each [left, right], and how far into the first one has been read. */
-    this.blocks = [];
-    this.into = 0;
-    this.held = 0;
-    this.state = FILLING;
-    this.done = 0;
-    this.underruns = 0;
-    port.onmessage = ({ data }) => {
-      if (data.stop) {
-        this.state = STOPPED;
-        return;
-      }
-      this.blocks.push([data.left, data.right]);
-      this.held += data.left.length;
-      if (this.state === FILLING && this.held >= this.frames) this.state = PLAYING;
-    };
-  }
-
-  read(left, right) {
-    const n = left.length;
-    if (this.state !== PLAYING || this.held < n) {
-      left.fill(0);
-      right.fill(0);
-      if (this.state === PLAYING) {
-        this.underruns++;
-        this.port.postMessage({ read: this.done, underruns: this.underruns });
-      }
-      return this.state !== STOPPED;
-    }
-    let at = 0;
-    while (at < n) {
-      const [l, r] = this.blocks[0];
-      const take = Math.min(n - at, l.length - this.into);
-      left.set(l.subarray(this.into, this.into + take), at);
-      right.set(r.subarray(this.into, this.into + take), at);
-      at += take;
-      this.into += take;
-      if (this.into === l.length) {
-        this.blocks.shift();
-        this.into = 0;
-      }
-    }
-    this.held -= n;
-    this.done += n;
-    this.port.postMessage({ read: this.done, underruns: this.underruns });
-    return true;
   }
 }

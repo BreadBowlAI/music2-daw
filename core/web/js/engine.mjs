@@ -28,10 +28,18 @@
 //     live.cmd(kind, a, b)                   a transport command at the next block line: 0 play,
 //                                            1 stop, 2 seek to beat a, 3 loop from beat a to b,
 //                                            4 no loop
-//     live.set(origin, value)                a control's cells, by its IR origin (WEB-13)
+//     live.set(origin, value, over)          a control's cells, by its IR origin (WEB-13); with
+//                                            `over` seconds, a game value glides there (GAME-6)
 //     live.step()                            the next block: { left, right } (128 frames each,
 //                                            over the engine's memory: copy them out), line and
 //                                            heard (transport frames), playing, ended, loop
+//     live.output(rate)                      streams from here play at `rate` frames a second: the
+//                                            app's resampler when that isn't the song's (WEB-17)
+//     live.fill(frames)                      the stream's next frames at that rate: { left, right,
+//                                            blocks }, `blocks` the engine's blocks made for them,
+//                                            each as step() gives it; at the song's rate `frames`
+//                                            is 128 and one block is the frames (all over the
+//                                            engine's memory: copy them out)
 //     live.at(frame)                         { beat, bar, seconds } of a song frame
 //     live.latency()                         how late it plays, in frames (RENDER-19's L): a
 //                                            block's frames are the song L frames before its line
@@ -258,9 +266,9 @@ export async function load(bytes, { mark = null } = {}) {
             cmd(kind, a = 0, b = 0) {
               check(engine.m2_cmd(kind, a, b));
             },
-            set(origin, value) {
+            set(origin, value, over = 0) {
               const o = utf8.encode(JSON.stringify(origin));
-              check(engine.m2_set(put(o), o.length, value));
+              check(engine.m2_set(put(o), o.length, value, over));
             },
             step() {
               check(engine.m2_step());
@@ -276,6 +284,31 @@ export async function load(bytes, { mark = null } = {}) {
                 ended: ended === 1,
                 loop: Number.isNaN(start) ? null : { start, end },
               };
+            },
+            output(rate) {
+              check(engine.m2_output(rate));
+            },
+            fill(frames) {
+              const n = engine.m2_fill(frames);
+              if (n < 0) throw new Error(text.decode(given()));
+              const memory = engine.memory.buffer;
+              const at = engine.m2_played();
+              const made = engine.m2_blocks();
+              const steps = new Float64Array(memory, engine.m2_steps(), 6 * n);
+              const blocks = [];
+              for (let i = 0; i < n; i++) {
+                const [line, heard, playing, ended, start, end] = steps.subarray(6 * i, 6 * i + 6);
+                blocks.push({
+                  left: new Float32Array(memory, made + 4 * 128 * i, 128),
+                  right: new Float32Array(memory, made + 4 * 128 * (n + i), 128),
+                  line,
+                  heard,
+                  playing: playing === 1,
+                  ended: ended === 1,
+                  loop: Number.isNaN(start) ? null : { start, end },
+                });
+              }
+              return { left: new Float32Array(memory, at, frames), right: new Float32Array(memory, at + 4 * frames, frames), blocks };
             },
             at(frame) {
               const [beat, bar, seconds] = new Float64Array(engine.memory.buffer, engine.m2_at(frame), 3);

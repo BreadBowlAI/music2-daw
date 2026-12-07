@@ -48,7 +48,7 @@ pub const SDK: &str = include_str!("../sdk/core.ts");
 /// The version of `@m2/core` that [`SDK`] is. A project's `[dependencies] "@m2/core"`
 /// requirement is checked against it (FMT-2, FMT-3). From 2.0.0 it is the pack contract: a change
 /// that breaks a pack's code is a new major (PACK-22).
-pub const SDK_VERSION: &str = "2.5.0";
+pub const SDK_VERSION: &str = "2.6.0";
 
 const CORE: &str = "@m2/core";
 
@@ -68,6 +68,7 @@ const CODES: &[&str] = &[
     "lane.shared",
     "pkg.undeclared",
     "pkg.unsatisfied",
+    "value.conflict",
 ];
 
 const OUTSIDE: &str = "is outside the project: code imports only the project's own .ts files and its packages";
@@ -1506,3 +1507,5 @@ mod pictures_tests;
 mod poly_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod value_tests;

@@ -69,6 +69,7 @@ mod plan;
 pub mod plugins;
 mod poly;
 mod renders;
+pub mod resample;
 mod sandbox;
 pub mod sched;
 pub mod stream;
@@ -87,7 +88,7 @@ use m2_ir::{Alloc, FNode, FOp, Flat, Input, Kind, Mode, NoteField, PortRef, Time
 use m2_song::{Arrangement, DataSet, LaneData, TempoMap};
 
 pub use audio::LiveInput;
-pub use cells::{CellAt, CellId, CellInfo, CellMap, CellSlots, CellTarget};
+pub use cells::{CellAt, CellId, CellInfo, CellMap, CellSlots, CellTarget, Glide};
 pub use data::{decls, lane_kind};
 pub use engine::{Applied, CallbackStamp, Engine, Envelope, Heard, Msg, Retired};
 pub use event::{Event, Events};

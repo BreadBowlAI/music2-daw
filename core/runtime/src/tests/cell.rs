@@ -246,6 +246,55 @@ fn a_value_maps_to_every_cell_that_holds_it() {
     assert_eq!(map.cells(&origin(7)), [] as [CellId; 0]);
 }
 
+// GAME-4: every cell of one game value is one group, whatever call wrote it: a write by any of its
+// origins reaches them all, and nothing else; another name, or a number written at the same place,
+// is another value.
+#[test]
+fn a_game_value_is_one_group_whatever_call_wrote_it() {
+    let named = |site: u32, name: &str| Origin { site, arg: vec!["1".into()], value: Some(name.into()), ..Origin::default() };
+    let cell = |origin: Origin| CellInfo { at: CellAt::Top(0), origin, value: 0.0, smooth: false };
+    let map = CellMap::of(&[
+        cell(named(3, "danger")),
+        cell(origin(3)),
+        cell(named(9, "danger")),
+        cell(named(9, "speed")),
+        cell(named(3, "danger")),
+    ]);
+    let all = [CellId(0), CellId(2), CellId(4)];
+    assert_eq!(map.cells(&named(3, "danger")), all, "two calls, one at site 3 twice");
+    assert_eq!(map.cells(&named(9, "danger")), all, "asked for by another call's origin");
+    assert_eq!(map.cells(&named(40, "danger")), all, "or by one no cell has");
+    assert_eq!(map.cells(&named(9, "speed")), [CellId(3)]);
+    assert_eq!(map.cells(&origin(3)), [CellId(1)], "a number written there is no game value");
+    assert_eq!(map.cells(&named(3, "calm")), [] as [CellId; 0]);
+    assert!(named(3, "danger").same_value(&named(9, "danger")) && !named(3, "danger").same_value(&origin(3)));
+}
+
+// GAME-6: a glide moves in a straight line, a step at each block line: n = round(over × rate / 128)
+// steps, at least one; step k is from + (to − from) × (k / n) in f64, the last `to` exactly; each
+// worked out the same way every time.
+#[test]
+fn a_glide_steps_in_a_straight_line_a_block_at_a_time() {
+    let steps = |mut g: Glide| std::iter::from_fn(|| g.next()).collect::<Vec<f64>>();
+    // 0.016 s at 48 kHz is 768 frames: 6 blocks.
+    let g = steps(Glide::new(0.0, 1.0, 0.016, 48_000.0));
+    assert_eq!(g, (1..=6).map(|k| k as f64 / 6.0).collect::<Vec<_>>());
+    assert_eq!(g[5], 1.0);
+    // Down, from where it was, with a last step that lands exactly.
+    let g = steps(Glide::new(0.7, 0.1, 0.01, 48_000.0));
+    assert_eq!(g.len(), 4, "480 frames, 3.75 blocks, rounded");
+    assert_eq!(g, [0.7 + (0.1 - 0.7) * 0.25, 0.7 + (0.1 - 0.7) * 0.5, 0.7 + (0.1 - 0.7) * 0.75, 0.1]);
+    // Shorter than a block is one step: the value at the next block line.
+    assert_eq!(steps(Glide::new(2.0, 3.0, 0.0001, 48_000.0)), [3.0]);
+    // Where it is: its start, then each step taken.
+    let mut g = Glide::new(0.0, 1.0, 0.016, 48_000.0);
+    assert_eq!(g.now(), 0.0);
+    g.next();
+    g.next();
+    assert_eq!(g.now(), 2.0 / 6.0);
+    assert_eq!(steps(g).len(), 4);
+}
+
 // RENDER-6a: a cell write wakes an idle engine within a block, as a message does, though it
 // sends none.
 #[test]
