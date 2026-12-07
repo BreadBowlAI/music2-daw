@@ -19,7 +19,7 @@ export default track("hit", { name: "Hit" }, ({ lane }) =>
       const body = vca(svf.bandpass(noise(12), hz(1500), 1), env(0.6));
       const thud = vca(osc.sine(add(n.pitch, range(env(0.05), 0, 12))), env(0.15));
       const click = vca(svf.highpass(noise(5), hz(6000)), env(0.01));
-      return sum(smack, scale(body, 0.5), scale(thud, 0.045), scale(click, 0.05));
+      return sum(smack, scale(body, 0.3), scale(thud, 0.035), scale(click, 0.05));
     },
     { voices: 3 },
   ),

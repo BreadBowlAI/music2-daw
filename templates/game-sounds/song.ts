@@ -48,7 +48,7 @@ export default song(() =>
       powerup: { in: powerup.out, db: db(-15) }, // -17
       // Action: the loudest.
       laser: { in: laser.out, db: db(-7) }, // -17
-      hit: { in: hit.out, db: db(3) }, // -21: short, so it sounds louder than its number
+      hit: { in: hit.out, db: db(4) }, // -22: short, so it sounds louder than its number
       explosion: { in: explosion.out, db: db(-3) }, // -11, the loudest
       // The world: footsteps play all the time, so they stay low.
       footstep: { in: footstep.out, db: db(-3) }, // -24
