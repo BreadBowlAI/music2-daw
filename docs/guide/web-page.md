@@ -78,7 +78,7 @@ import sounds from "../audio/sounds?music2";
 const audio = await gameAudio({ music, sounds });
 ```
 
-With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it knows the import is an address (a string): `"types": ["@music2/web/client"]`.
+With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`'s `compilerOptions`, beside what is there, so it knows the import is an address (a string): in a Vite game, `"types": ["vite/client", "@music2/web/client"]`. A name left out of `types` isn't loaded, so never replace the list. To check types, install TypeScript in the game, `npm install --save-dev typescript`: without it, `npx tsc` fetches npm's unrelated package `tsc`.
 
 | When you run | What the plugin does |
 |---|---|
@@ -86,6 +86,7 @@ With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it know
 | `vite build` | puts each song's files in `assets/<name>-<hash>/` beside the game's. `<hash>` changes whenever the song does, so a web host may keep the files for ever |
 
 - Keep each song in a folder of its own, outside `src/` (here `audio/music`), so the game's TypeScript doesn't check the song's code.
+- A GitHub Pages project site lives at `/<repo>/`, where a game built for `/` finds none of its files: set `base: "./"` in the Vite config, and the plugin follows it. [Hosting](games.md#hosting) has a whole workflow that builds and publishes it.
 - The plugin runs the `m2` that npm installs with `@music2/web`. Without npm, name yours: `music2({ m2: "/Applications/music2.app/Contents/MacOS/m2" })` on a Mac, `music2({ m2: "/usr/bin/m2" })` with music2's Linux package.
 
 ## Put the song on the web

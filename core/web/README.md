@@ -11,11 +11,13 @@
 ```bash
 npm install @music2/web
 npx @music2/web new audio/music
-npx @music2/web new audio/sounds --template empty
+npx @music2/web new audio/sounds --template game-sounds
 npx @music2/web agents
 ```
 
-`m2` runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). `npx @music2/web agents` tells your coding agent where these docs are.
+`audio/music` starts as a short song that plays, `audio/sounds` as twelve game sounds to keep, change or drop (`--template empty` starts with none). `npx @music2/web agents` tells your coding agent where these docs are.
+
+`m2` runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). It runs in `vite build` too, so a CI build needs one of those: on Linux, glibc 2.35 or newer and ALSA's library (the package `libasound2`, or `libasound2t64` on Ubuntu 24.04 and newer).
 
 ## A game's sound
 
@@ -38,13 +40,17 @@ audio.music?.set("danger", 0.8, { over: 2 }); // a game value the song reads
 audio.music?.to("fight", { at: "bar" }); // the part marked "fight", from the next bar line
 ```
 
+With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, beside what is there: `"types": ["vite/client", "@music2/web/client"]`. To check types, `npm install --save-dev typescript` first: without it, `npx tsc` fetches npm's unrelated `tsc`.
+
+On GitHub Pages a game lives at `/<repo>/`: set `base: "./"` in `vite.config.ts`. The games guide's Hosting has a whole workflow that builds and publishes it.
+
 ## Docs
 
 They come with the package, matched to its version:
 
 | Where | What |
 |---|---|
-| `node_modules/@music2/web/docs/games.md` | start here: a game's sound, every call with an example, every refusal with its fix |
+| `node_modules/@music2/web/docs/games.md` | start here: a game's sound, every call with an example, std's blocks a sound is built from, hosting, every refusal with its fix |
 | `node_modules/@music2/web/docs/web-page.md` | every call of `@music2/web` |
 | `node_modules/@music2/web/docs/llms.txt` | the index of these docs, for agents |
 | `node_modules/@music2/web/examples/three-game/` | a small three.js game with music and sound effects, to copy from |
