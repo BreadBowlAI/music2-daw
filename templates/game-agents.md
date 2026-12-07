@@ -64,7 +64,7 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
 | `npx m2 check audio/music` | build the song, and say what is wrong |
 | `npx m2 search <words>` | find instruments, effects and samples, each with its id |
 | `npx m2 add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
-| `echo '<gesture>' \| npx m2 clips audio/sounds json -` | write clips and notes as JSON |
+| `npx m2 clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx m2 docs api` shows each) |
 | `npx m2 write audio/music layout.json -` | write a whole file of the song, from standard input |
 | `npx m2 controls audio/music` | every knob and game value, with its id |
 | `npx m2 render audio/music mix.wav` | the song as a WAV |
