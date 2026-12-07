@@ -7,7 +7,7 @@
 - It isn't on npm yet. Copy its files from music2's code into your site (below).
 - A browser starts sound only after a click, a key press or the end of a tap. Call `play()` from one: `click`, `keydown` or `touchend`, never `touchstart`.
 - It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
-- A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)).
+- A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)), and with music2's plugin it imports a song's folder and gets the song's bundle ([With Vite](#with-vite-import-the-song)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
 
 This page is for people who make web pages. The words a page uses:
@@ -50,6 +50,38 @@ startButton.onclick = () => song.play();
 ```
 
 `vite build` and `vite` (the dev server) both play it, tested with Vite 8. webpack 5 and Parcel should find the same files but aren't tried yet. esbuild doesn't carry a Worker: copy the files as in [Get @music2/web](#get-music2web).
+
+### With Vite: import the song
+
+`@music2/web/vite` is a plugin for Vite. It makes the song's bundle from the song's folder each time the game builds, so you never run `m2 export` yourself.
+
+In `vite.config.js`:
+
+```js
+import music2 from "@music2/web/vite";
+
+export default { plugins: [music2()] };
+```
+
+In your game's code, import the song's folder with `?music2` at the end. You get the address of its bundle:
+
+```js
+import { gameAudio } from "@music2/web";
+import music from "../audio/music?music2";
+import sounds from "../audio/sounds?music2";
+
+const audio = await gameAudio({ music, sounds });
+```
+
+With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it knows the import is an address (a string): `"types": ["@music2/web/client"]`.
+
+| When you run | What the plugin does |
+|---|---|
+| `vite` (the dev server) | makes the bundle as the page first loads, and again each time you save a change to the song: the page reloads with the new sound. A song that doesn't build shows `m2`'s words, with the file and line, over the page |
+| `vite build` | puts each song's files in `assets/<name>-<hash>/` beside the game's. `<hash>` changes whenever the song does, so a web host may keep the files for ever |
+
+- Keep each song in a folder of its own, outside `src/` (here `audio/music`), so the game's TypeScript doesn't check the song's code.
+- The plugin runs the `m2` that npm installs with `@music2/web`. Until it is on npm, name yours: `music2({ m2: "/Applications/music2.app/Contents/MacOS/m2" })` on a Mac, `music2({ m2: "/usr/bin/m2" })` with music2's Linux package.
 
 ## Put the song on the web
 
