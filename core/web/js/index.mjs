@@ -10,6 +10,16 @@
 //   button.onclick = () => song.play();
 //   song.set("song.ts#1/@db", -6);
 //   song.set("danger", 0.8, { over: 2 });   // a game value, by its name, glided over 2 s
+//   song.to("fight", { at: "bar" });        // the part marked "fight", from the next bar line
+//   song.stinger("win", { at: "beat" });    // the stinger track "win", over the music
+//   song.on("beat", (beat, time) => {});    // each beat, with the AudioContext time it sounds at
+//
+// A game's whole audio, one object (game.mjs, GAME-20 to GAME-25): the music, and the sound
+// effects of a sound bank, baked as the game loads and played at once, in 3D when asked.
+//
+//   const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
+//   button.onclick = () => audio.start();
+//   audio.play("jump");
 //
 // It plays through a context at the device's own rate, the Worker converting the song's to it
 // (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
@@ -17,8 +27,10 @@
 // (WEB-19, life.mjs).
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
+import { game } from "./game.mjs";
 import { follow, session, wrongEvent } from "./life.mjs";
 import { player } from "./player.mjs";
+import { mulberry32, take } from "./random.mjs";
 
 /** What the suites reach a song's engine by (music2's own, not the API). */
 const TAP = Symbol.for("@music2/web tap");
@@ -30,6 +42,15 @@ const RING = 4096;
 const ringAt = (rate) => 2 ** Math.round(Math.log2((RING * rate) / 48000));
 const ENGINE = new URL("./engine.wasm", import.meta.url);
 const fail = (words) => new Error(words);
+/** What `to` and `stinger` wait for (GAME-11): the next line of each. */
+const MOVES = ["now", "beat", "bar", "end"];
+const STINGS = ["beat", "bar"];
+/** What a song tells (WEB-12, GAME-15). */
+const EVENTS = ["state", "fault", "beat", "bar", "part"];
+/** `words` in a list: "a", "a or b", "a, b or c". */
+const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+const shown = (x) => (typeof x === "string" ? `"${x}"` : String(x));
+
 
 /** WEB-9: what a browser must have to play a song, the first it lacks. */
 function lacking() {
@@ -39,10 +60,18 @@ function lacking() {
   return null;
 }
 
+/** A game's whole audio (GAME-20, game.mjs): one context, the music, and a sound bank's sound
+ * effects, baked as it loads and played at once. */
+export function gameAudio(options) {
+  return game(options, { open, engine: ENGINE });
+}
+
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
-export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause" } = {}) {
+export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause", seed } = {}) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
+  // GAME-14: what a stinger's take is drawn from.
+  if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (signal?.aborted) throw fail("Opening the song was stopped.");
   const p = await player({ engine: ENGINE });
   try {
@@ -54,18 +83,29 @@ export async function open(url, { integrity, maxBytes, cache, context, signal, p
     p.close();
     throw words ? fail(words) : e;
   }
-  return song(p, context ?? null, hidden);
+  return song(p, context ?? null, hidden, seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
 }
 
 /** The Song of player `p`, which has a bundle open; `hidden`, what it does while the page is
- * hidden (WEB-19). */
-function song(p, given, hidden) {
+ * hidden (WEB-19); `seed`, its stingers' takes' (GAME-14). */
+function song(p, given, hidden, seed) {
   const m = p.manifest;
   const listed = p.controls.controls ?? [];
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
   const origins = new Map(listed.map((c, i) => [c.id, { origin: c.origin, shown: controls[i] }]));
   const settings = new Map((p.controls.settings ?? []).map((s) => [s.id, s]));
-  const listeners = { state: new Set(), fault: new Set() };
+  const listeners = Object.fromEntries(EVENTS.map((e) => [e, new Set()]));
+  // GAME-10: the song's parts, by its markers; GAME-13: its stinger tracks.
+  const parts = (m.parts ?? []).map(({ name, start, end }) => ({ name, start, end }));
+  const stingers = m.tracks.filter((t) => t.stinger === true).map((t) => t.key);
+  /** A move asked for that hasn't landed (GAME-12): a new Worker is sent it again (WEB-15). */
+  let moving = null;
+  /** Every line told, for the suites (GAME-15). */
+  const told = [];
+  /** GAME-14: the stingers' generator, the take each track played last, and every take drawn. */
+  const random = mulberry32(seed);
+  const last = new Map();
+  const drawn = [];
   let context = given;
   let made = false;
   let closed = false;
@@ -79,7 +119,8 @@ function song(p, given, hidden) {
   /** The stream's start, while it starts: a second play() waits for it. */
   let starting = null;
   const sampleRate = m.song.sample_rate;
-  const tracks = m.tracks.map(({ key, label, lanes, feed }) => ({ key, label, lanes, feed }));
+  // A stinger track says so (GAME-13); no other track has the field.
+  const tracks = m.tracks.map(({ key, label, lanes, feed, stinger }) => ({ key, label, lanes, feed, ...(stinger === true ? { stinger } : {}) }));
   // WEB-14: the song's feeds, on this thread.
   const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
@@ -137,15 +178,29 @@ function song(p, given, hidden) {
         armed = null;
       }
       await p.start({ context, frames: ringAt(context.sampleRate), play: playing });
+      // A move that waited waits again for its line, the song playing (GAME-12): sent once the
+      // new Worker has taken the song on.
+      if (moving && playing) move("to", moving);
     }
     info.resumed = performance.now();
   }
   /** `f` once no new Worker is being made. */
   const after = (f) => (recovering ? recovering.then(f, f) : f());
 
-  p.on(({ event, state, fault, heard }) => {
+  p.on(({ event, state, fault, heard, lines }) => {
     if (event === "heard") return feeds.heard(heard);
+    if (event === "lines") {
+      for (const l of lines) {
+        told.push(l);
+        for (const f of listeners[l.kind]) f(l.value, l.time);
+      }
+      return;
+    }
     if (event === "state") {
+      if (state.why === "moved" || (state.why === "to" && state.waiting === null)) {
+        moving = null;
+        looped = state.loop;
+      }
       if (state.why === "ended") {
         ended = true;
         sounding = false;
@@ -164,6 +219,8 @@ function song(p, given, hidden) {
   /** A transport command, told to the feeds as it is sent (WEB-14). */
   const move = (c, args = {}) => {
     if (c === "loop") looped = args.start === undefined ? null : { start: args.start, end: args.end };
+    // A seek, a stop or a loop takes a waiting move away (GAME-12).
+    if (c !== "play") moving = c === "to" ? args : null;
     feeds.moved(c, { beat: args.beat, loop: c === "loop" ? (args.start === undefined ? null : args) : undefined });
     cmd(c, args);
   };
@@ -174,6 +231,7 @@ function song(p, given, hidden) {
     seconds: m.song.seconds,
     tracks,
     controls,
+    parts,
 
     async play() {
       open();
@@ -240,6 +298,47 @@ function song(p, given, hidden) {
       if (!beat(start) || !beat(end) || !(start < end)) throw fail("A loop is { start, end } in beats, 0 or more, with start before end; or null for none.");
       move("loop", { start, end });
     },
+    /** GAME-12: move to `part` at the next line of `at`, and loop it. */
+    to(part, options) {
+      open();
+      if (parts.length === 0) {
+        throw fail("Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none.");
+      }
+      const p = typeof part === "string" ? (parts.find((x) => x.name === part) ?? parts.find((x) => x.name.toLowerCase() === part.toLowerCase())) : null;
+      if (!p) throw fail(`Name one of the song's parts: ${either(parts.map((x) => x.name))}. It has no part ${String(part)}.`);
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`to takes its options as { at }: { at: "bar" }, not ${String(options)}.`);
+      }
+      const at = options?.at ?? "bar";
+      if (!MOVES.includes(at)) throw fail(`at is "now", "beat", "bar" or "end", not ${shown(at)}.`);
+      ended = false;
+      move("to", { part: p.name, start: p.start, end: p.end, at });
+    },
+    /** GAME-14: play the stinger track `track` over the music from the next line of `at`. */
+    stinger(track, options) {
+      open();
+      if (stingers.length === 0) {
+        throw fail('Declare a stinger track in the song\'s code first: stinger("win", fn), whose clips play only as a stinger. This song has none.');
+      }
+      if (!stingers.includes(track)) {
+        if (tracks.some((t) => t.key === track)) {
+          throw fail(`Declare ${track} with stinger("${track}", …) in the song's code, so its clips don't also play in the arrangement: a stinger plays a stinger track.`);
+        }
+        throw fail(`Name one of the song's stinger tracks: ${either(stingers)}. It has no stinger track ${String(track)}.`);
+      }
+      if (options !== undefined && (options === null || typeof options !== "object")) {
+        throw fail(`stinger takes its options as { at }: { at: "beat" }, not ${String(options)}.`);
+      }
+      const at = options?.at ?? "beat";
+      if (!STINGS.includes(at)) throw fail(`at is "beat" or "bar", not ${shown(at)}.`);
+      // The take: never the one played last, drawn as a sound effect's is (GAME-14, GAME-24).
+      const n = p.stingers?.[track] ?? 0;
+      if (n === 0) return;
+      const k = take(random, n, last.get(track));
+      last.set(track, k);
+      drawn.push([track, k]);
+      after(() => p.stinger(track, k, at)).catch(() => {});
+    },
     set(control, value, options) {
       open();
       const c = origins.get(control);
@@ -287,7 +386,7 @@ function song(p, given, hidden) {
     on(event, f) {
       open();
       const set = listeners[event];
-      if (!set) throw fail(`A song tells "state" and "fault", not "${event}".`);
+      if (!set) throw fail(`A song tells "state", "fault", "beat", "bar" and "part", not "${event}".`);
       set.add(f);
       return () => set.delete(f);
     },
@@ -323,6 +422,14 @@ function song(p, given, hidden) {
       get context() {
         return context;
       },
+      /** The play's AudioWorkletNode, once a play has started. */
+      get node() {
+        return p.node;
+      },
+      /** GAME-15: every line told so far, { kind, value, frame, time }. */
+      lines: told,
+      /** GAME-14: every take a stinger drew, [track, take]. */
+      takes: drawn,
       /** WEB-15: each stop of the watchdog's, with its times. */
       get stops() {
         return p.stops;

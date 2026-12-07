@@ -19,8 +19,10 @@
 //! transport command), `m2_set` (a control's cells, WEB-13), `m2_step` (its next block, at
 //! `m2_played`, and what it did at `m2_stepped`), `m2_output` (the rate a stream plays at: WEB-17)
 //! and `m2_fill` (a stream's next frames at that rate, at `m2_played`, with the engine's blocks
-//! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds),
-//! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_feed_song` (what a page's feeds need of the
+//! made for them at `m2_blocks` and what each did at `m2_steps`), `m2_at` (a frame's beat, bar and seconds), `m2_to` (a move to a part, GAME-12), `m2_stinger` (a stinger's take, GAME-14), `m2_stingers` (each stinger track's takes), `m2_lines` and
+//! `m2_lines_len` (the lines a fill's blocks played, GAME-15),
+//! `m2_latency` (how late it plays: RENDER-19's `L`), `m2_faults` (the sounds that stopped, WEB-12); `m2_takes` and `m2_bake` (a sound
+//! bank's takes, and one baked: GAME-21, GAME-22); `m2_feed_song` (what a page's feeds need of the
 //! song) and `m2_feed` (a feed's notes, into the lane's feed half: WEB-14); `m2_feeds`, with
 //! `m2_feeds_sending` and `m2_feeds_sending_len`, the song's feeds themselves, in a second
 //! instance of this module on the page's thread (WEB-14); `m2_asset_read` and `m2_scratch`, which serve a kernel's
@@ -133,7 +135,9 @@ thread_local! {
     static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The song as the app plays it (WEB-11), and what its last block and its last look said.
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
-    static STEP: RefCell<[f64; 6]> = const { RefCell::new([0.0; 6]) };
+    static STEP: RefCell<[f64; STEPPED]> = const { RefCell::new([0.0; STEPPED]) };
+    /// The lines the last [`m2_fill`] played (GAME-15), four `f64`s each.
+    static LINES: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     /// What the last [`m2_fill`] made: the engine's blocks, planar, and what each did.
     static BLOCKS: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
     static STEPS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
@@ -141,6 +145,9 @@ thread_local! {
     /// The song's feeds, in the instance on the page's thread (WEB-14).
     static FEEDS: RefCell<Option<Feeds>> = const { RefCell::new(None) };
 }
+
+/// The `f64`s that say what a block did: [`m2_stepped`]'s.
+const STEPPED: usize = 9;
 
 /// A buffer of `len` bytes for the page to fill, to be given back with [`m2_free`], or to a call
 /// that takes it.
@@ -319,6 +326,58 @@ pub extern "C" fn m2_cmd(kind: u32, a: f64, b: f64) -> u32 {
     out(done.map(|()| vec![]))
 }
 
+/// Which line `at` names (GAME-11): 0 the next block line, 1 a beat line, 2 a bar line, 3 the end
+/// of the part that plays.
+fn at_of(at: u32) -> m2_runtime::At {
+    use m2_runtime::At;
+    match at {
+        1 => At::Beat,
+        2 => At::Bar,
+        3 => At::End,
+        _ => At::Now,
+    }
+}
+
+/// Move to the part from beat `start` to beat `end` at the next line of `at` ([`at_of`]), and loop
+/// it (GAME-12): a transport command at the next block line. 0, or 1 when nothing is ready to play.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_to(start: f64, end: f64, at: u32) -> u32 {
+    let done = LIVE.with_borrow_mut(|l| match l {
+        Some(l) => {
+            l.to(start, end, at_of(at));
+            Ok(())
+        }
+        None => Err(anyhow::anyhow!("nothing is ready to play")),
+    });
+    out(done.map(|()| vec![]))
+}
+
+/// Play take `take` of the stinger track whose key is in `module` (an [`m2_alloc`] buffer, which
+/// this takes) from the next line of `at` ([`at_of`], GAME-14): 0 with `{"heard"}` in [`m2_out`],
+/// `heard` false when its lane plays nowhere here; or 1 with the words why not.
+///
+/// # Safety
+/// `module` is from `m2_alloc(len)`, filled, and not given back already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2_stinger(module: *mut u8, len: usize, take: u32, at: u32) -> u32 {
+    let module = String::from_utf8_lossy(&unsafe { taken(module, len) }).into_owned();
+    let done = LIVE.with_borrow_mut(|l| match l {
+        Some(l) => Ok(serde_json::json!({"heard": l.stinger(&module, take as usize, at_of(at))}).to_string().into_bytes()),
+        None => Err(anyhow::anyhow!("nothing is ready to play")),
+    });
+    out(done)
+}
+
+/// How many takes each stinger track of the song opened has (GAME-14), as JSON in [`m2_out`]:
+/// `{"<track>": n}`. 0, or 1 with the words why not.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_stingers() -> u32 {
+    out(SONG.with_borrow(|s| match s {
+        Some(s) => Ok(s.stingers().to_string().into_bytes()),
+        None => Err(anyhow::anyhow!("no song is open")),
+    }))
+}
+
 /// Write `value` to the cells of the control whose IR origin is the JSON in `origin` (an
 /// [`m2_alloc`] buffer, which this takes), as the app writes a `SetCell` (WEB-13), or, with `over`
 /// seconds above 0, glide a game value there (GAME-6): 0, or 1 with the words why not in
@@ -374,7 +433,8 @@ pub extern "C" fn m2_output(rate: u32) -> u32 {
 /// The stream's next `frames` frames at its rate ([`m2_output`]), planar at [`m2_played`]
 /// (`frames` lefts, then as many rights), rendering each engine block they need: how many blocks,
 /// their frames at [`m2_blocks`] (every block's lefts, then every block's rights, 128 a block),
-/// and what each did at [`m2_steps`] (six `f64`s a block, as [`m2_stepped`] says them). At the
+/// and what each did at [`m2_steps`] ([`STEPPED`] `f64`s a block, as [`m2_stepped`] says them), and
+/// the lines they played at [`m2_lines`] (GAME-15). At the
 /// song's own rate `frames` is 128, and the one block made is the frames. -1 with the words in
 /// [`m2_out`] when nothing is ready to play.
 #[unsafe(no_mangle)]
@@ -395,7 +455,20 @@ pub extern "C" fn m2_fill(frames: u32) -> i32 {
                 s.extend(stepped(step));
             }
         });
-        Ok(blocks.len() as i32)
+        let n = blocks.len() as i32;
+        LINES.with_borrow_mut(|out| {
+            use crate::LineKind;
+            out.clear();
+            for (block, line) in l.lines() {
+                let (kind, value) = match line.kind {
+                    LineKind::Part(i) => (0.0, i as f64),
+                    LineKind::Bar(b) => (1.0, b as f64),
+                    LineKind::Beat(b) => (2.0, b),
+                };
+                out.extend([*block as f64, line.off as f64, kind, value]);
+            }
+        });
+        Ok(n)
     });
     match done {
         Ok(n) => n,
@@ -410,6 +483,20 @@ pub extern "C" fn m2_fill(frames: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn m2_blocks() -> *const f32 {
     BLOCKS.with_borrow(|b| b.as_ptr())
+}
+
+/// Where the last [`m2_fill`] put the lines its blocks played (GAME-15): four `f64`s each, its
+/// block's place among the fill's, its frame in the block, its kind (0 a part, 1 a bar line, 2 a
+/// beat line) and its value (the part's place among the song's, the bar from 1, the beat).
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_lines() -> *const f64 {
+    LINES.with_borrow(|l| l.as_ptr())
+}
+
+/// How many `f64`s [`m2_lines`] holds: four a line.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_lines_len() -> usize {
+    LINES.with_borrow(Vec::len)
 }
 
 /// Where the last [`m2_fill`] put what each block did.
@@ -427,15 +514,18 @@ fn planar(frames: &[[f32; 2]], to: &mut Vec<f32>) {
     }
 }
 
-/// What a block did, as six `f64`s: [`m2_stepped`]'s.
-fn stepped(step: &crate::Step) -> [f64; 6] {
+/// What a block did, as [`STEPPED`] `f64`s: [`m2_stepped`]'s.
+fn stepped(step: &crate::Step) -> [f64; STEPPED] {
     let (start, end) = step.looping.unwrap_or((f64::NAN, f64::NAN));
-    [step.line as f64, step.heard as f64, f64::from(u8::from(step.playing)), f64::from(u8::from(step.ended)), start, end]
+    let (off, at) = step.landed.map_or((-1.0, f64::NAN), |(o, f)| (o as f64, f as f64));
+    let flag = |b: bool| f64::from(u8::from(b));
+    [step.line as f64, step.heard as f64, flag(step.playing), flag(step.ended), start, end, off, at, step.waiting.unwrap_or(f64::NAN)]
 }
 
-/// What the last [`m2_step`] did, six `f64`s: the transport's frame at its block line, the frame
-/// heard after it, playing (1 or 0), stopped at the song's end (1 or 0), and the loop's start and
-/// end beats (NaN for none).
+/// What the last [`m2_step`] did, nine `f64`s: the transport's frame at its block line, the frame
+/// heard after it, playing (1 or 0), stopped at the song's end (1 or 0), the loop's start and end
+/// beats (NaN for none); where in the block a move landed (-1 for none) and the transport's frame
+/// there (GAME-12); and the beat of the line a waiting move lands on (NaN for none).
 #[unsafe(no_mangle)]
 pub extern "C" fn m2_stepped() -> *const f64 {
     STEP.with_borrow(|s| s.as_ptr())
@@ -473,6 +563,54 @@ pub extern "C" fn m2_faults() -> u32 {
         faults.into_iter().map(|(code, words)| serde_json::json!({ "code": code, "words": words })).collect();
     OUT.set(serde_json::to_vec(&list).unwrap_or_default());
     n
+}
+
+/// The takes of the song opened, as a sound bank (GAME-21, [`Song::takes`]), as JSON in
+/// [`m2_out`]: a list of `{"track", "lane", "clip", "start", "length"}` (beats). 0, or 1 with the
+/// words why not.
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_takes() -> u32 {
+    out(SONG.with_borrow(|s| match s {
+        Some(s) => {
+            let list: Vec<serde_json::Value> = s
+                .takes()
+                .into_iter()
+                .map(|t| serde_json::json!({"track": t.track, "lane": t.lane, "clip": t.clip, "start": t.start, "length": t.length}))
+                .collect();
+            Ok(serde_json::to_vec(&list)?)
+        }
+        None => Err(anyhow::anyhow!("no song is open")),
+    }))
+}
+
+/// Bake a take of the song opened (GAME-22, [`Song::bake`]), named by the JSON in `take`
+/// (`{"track", "lane", "clip"}`, an [`m2_alloc`] buffer, which this takes): its frames at
+/// [`m2_played`], planar (every left, then every right), and how many; or -1 with the words why
+/// not in [`m2_out`].
+///
+/// # Safety
+/// `take` is from `m2_alloc(len)`, filled, and not given back already.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn m2_bake(take: *mut u8, len: usize) -> i32 {
+    start();
+    let text = unsafe { taken(take, len) };
+    let baked = serde_json::from_slice::<serde_json::Value>(&text).map_err(anyhow::Error::from).and_then(|t| {
+        let field = |k: &str| t[k].as_str().unwrap_or_default().to_string();
+        SONG.with_borrow(|s| match s {
+            Some(s) => s.bake(&field("track"), &field("lane"), &field("clip")),
+            None => Err(anyhow::anyhow!("no song is open")),
+        })
+    });
+    match baked {
+        Ok(frames) => {
+            PLAYED.with_borrow_mut(|p| planar(&frames, p));
+            frames.len() as i32
+        }
+        Err(e) => {
+            out(Err(e));
+            -1
+        }
+    }
 }
 
 /// What the page's feeds need of the song opened ([`Song::for_feeds`], WEB-14), as JSON in

@@ -7,7 +7,8 @@
 //   const p = await player({ engine })        the engine module's URL; the Worker loads it
 //   const song = await p.open(url, options)   a web bundle, fetched and checked in the Worker
 //                                             (bundle.mjs, WEB-8; options: integrity, maxBytes,
-//                                             cache, signal, progress), ready to play: the
+//                                             cache, signal, progress; live false: not built to
+//                                             play, as a sound bank to bake), ready to play: the
 //                                             manifest's `song` ({ name, sample_rate, seconds });
 //                                             p.manifest and p.controls are its files', and
 //                                             p.latency how late it plays, in frames (RENDER-19)
@@ -20,13 +21,21 @@
 //                                             block seeking to beat `seek` (or `from` seconds) and
 //                                             playing, as asked; once the ring has first filled
 //   await p.play({ context, from, frames })   p.start, from `from` seconds, playing
-//   p.cmd(cmd, { beat, start, end })          a transport command: "play", "stop", "seek" (beat),
-//                                             "loop" (start and end beats; neither for none)
+//   p.cmd(cmd, { beat, start, end, at, part })  a transport command: "play", "stop", "seek"
+//                                             (beat), "loop" (start and end beats; neither for
+//                                             none), "to" (the part `part`, from beat `start` to
+//                                             `end`, at the next line of `at`: GAME-12)
+//   await p.stinger(track, take, at)          take `take` of stinger track `track` from the next
+//                                             line of `at` (GAME-14): { heard }; p.stingers is
+//                                             how many takes each stinger track has
 //   await p.set(origin, value, over)          a control's cells: { at }, the play's frame its
 //                                             block line is; a game value glides over `over` s
 //   const [left, right, from] = await p.capture(frames, { out })  the next frames the play makes:
 //                                             the engine's, at the song's rate; with `out`, the
 //                                             ring's, at the context's (WEB-17)
+//   await p.takes()                           the song's takes, as a sound bank (GAME-21)
+//   await p.bake(take, { cache })             a take baked (GAME-22), or read from the cache
+//                                             (GAME-23): { left, right, rate, baked }
 //   await p.feedSong()                        what a page's feeds need of the song (WEB-14)
 //   await p.feed(feed, lane, notes)           a feed's notes into its lane's feed half, at the
 //                                             next block line: { heard, silent, at }
@@ -35,7 +44,8 @@
 //                                             Worker tells; returns the off
 //   p.state()                                 { written, read, underruns, filled, stopped } of a
 //                                             SharedArrayBuffer ring (null with a MessagePort)
-//   p.isolated, p.context, p.streaming        the play's kind, its context, and whether it runs
+//   p.isolated, p.context, p.streaming        the play's kind, its context, and whether it runs;
+//   p.node                                    the play's AudioWorkletNode (for the suites)
 //   await p.stop()                            the stream ended: { written, busy }, the frames the
 //                                             Worker wrote and the ms it spent in the engine
 //   p.close()                                 the Worker ended
@@ -211,6 +221,7 @@ export async function player({ engine }) {
     manifest: null,
     controls: null,
     latency: null,
+    stingers: null,
     get isolated() {
       return playing ? playing.ring !== null : globalThis.crossOriginIsolated === true;
     },
@@ -220,7 +231,10 @@ export async function player({ engine }) {
     get streaming() {
       return playing !== null;
     },
-    async open(url, { integrity, maxBytes, cache, signal, progress } = {}) {
+    get node() {
+      return playing?.node ?? null;
+    },
+    async open(url, { integrity, maxBytes, cache, signal, progress, live = true } = {}) {
       if (playing) await this.stop();
       song = null;
       if (signal?.aborted) throw new Error("Opening the song was stopped.");
@@ -231,9 +245,9 @@ export async function player({ engine }) {
         const bundle = new URL(url, globalThis.location?.href).href;
         sent = [];
         watch();
-        const got = await ask({ op: "open", bundle, integrity, maxBytes, cache }, [], progress);
-        [song, this.manifest, this.controls, this.latency] = [got.song, got.manifest, got.controls, got.latency];
-        asked = { bundle, integrity, maxBytes, cache };
+        const got = await ask({ op: "open", bundle, integrity, maxBytes, cache, live }, [], progress);
+        [song, this.manifest, this.controls, this.latency, this.stingers] = [got.song, got.manifest, got.controls, got.latency, got.stingers ?? {}];
+        asked = { bundle, integrity, maxBytes, cache, live };
         opened(got);
       } catch (e) {
         if (!e.stuck) unwatch();
@@ -289,13 +303,23 @@ export async function player({ engine }) {
       if (playing) await this.stop();
       return this.start({ context, frames, play: true, from });
     },
-    cmd(cmd, { beat, start, end } = {}) {
-      const asking = ask({ op: "cmd", cmd, beat, start, end });
-      if (!broke) sent.push({ cmd, beat, start, end });
+    cmd(cmd, { beat, start, end, at, part } = {}) {
+      const asking = ask({ op: "cmd", cmd, beat, start, end, at, part });
+      if (!broke) sent.push({ cmd, beat, start, end, at, part });
       return asking;
+    },
+    stinger(track, take, at) {
+      return ask({ op: "stinger", track, take, at });
     },
     set(origin, value, over = 0) {
       return ask({ op: "set", origin, value, over });
+    },
+    async takes() {
+      return (await ask({ op: "takes" })).takes;
+    },
+    async bake({ track, lane, clip }, { cache = true } = {}) {
+      const { left, right, rate, baked } = await ask({ op: "bake", track, lane, clip, cache });
+      return { left, right, rate, baked };
     },
     async feedSong() {
       return (await ask({ op: "feeds" })).song;

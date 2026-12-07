@@ -306,6 +306,16 @@ Each line is one small gap, without a number.
 - **A game value steps at each block line** (GAME-4, RENDER-22a): something that reads it with no smoothing of its own (std's `scale`) clicks when it is set without `over`, and moves in small steps during a glide. A ramp over one block would end it, a change to RENDER-22a.
 - **`m2 render` can't render at a game value** without editing the code: `--value danger=0.8` would let an agent listen to each state.
 - **A page can't tell a game value from a knob** in `song.controls`, and `set` of a name the song lacks throws ("This song has no control dangr."); a game driving several songs may want it to do nothing. A value's `range` is a hint, never a clamp.
+- **A game's next visit still starts the engine to list its sound effects** (GAME-23): every take comes from the cache, but the second Worker loads the engine and opens the bundle first, 145 to 190 ms for a bank of 12 (`web-sfx-bake`). A list of the takes kept beside them, by the bundle's hash, would need no Worker at all.
+- **A sound bank's track that sounds with no notes is heard in every take** (GAME-22): a take is the whole song with its clip alone, through the mixer, so a drone or a noise bed with no notes plays under each. A bank has none, unless a designer adds one.
+- **Each take renders every track of the bank** (GAME-22), the silent ones too: a bank's bake grows with its sounds times its takes. 12 sounds, 16 takes: under 0.75 s here; a bank of 50 isn't measured, nor any on a phone.
+- **A game's sound effects can't play until every take is baked**: `gameAudio` resolves once all are, one after another in one Worker, and says nothing as it goes (no `progress`, no sound playable early). Nor does it take `integrity` for its two bundles, as `open` does.
+- **A stranger's sound stuck while it bakes** is stopped by the watchdog (WEB-15), and `gameAudio` refuses, "The sound bank didn't open: A sound took too long and was stopped.", without naming the sound as ABI-7's words do.
+- **Sound effects are tested in headless Chrome only** (GAME-24, GAME-25): Firefox's listener (no `positionX`, so `setPosition`), Safari, an iPhone, three.js itself, and the delay a player hears on a phone are untried (tracks `web-browsers` and `game-docs`).
+- **A stinger track in a sound bank bakes silent takes** (GAME-13, GAME-22): no render plays a stinger track's clips by the transport, and nothing refuses one in a bank.
+- **Stingers, what's left** (GAME-13, GAME-14): notes only, no audio lane; a stinger's notes after its first are timed in frames from its clip's start, so each may be a frame off the song's grid; the app shows nothing to say a track is a stinger track, and can't audition one; one asked for before the first `play()` waits and plays from the first block.
+- **Beat and bar events, what's left** (GAME-15): the lines of a play's very first block are told once the worklet starts, a few ms late; an underrun after a line is told makes it sound a block late, and its time isn't corrected; the times are checked to the frame only at the song's own rate.
+- **Moving between parts, what's left** (GAME-12): crossfades and bridges; after a `to()` while stopped a page's feeds learn the new place only at their next look; a watchdog restart with a move waiting is untried.
 
 ### Export
 

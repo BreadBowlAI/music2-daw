@@ -1,0 +1,328 @@
+// In short: a game's whole audio, one object (GAME-20 to GAME-25; the games note, sections 1 and
+// 2). One AudioContext for everything; the music, a Song on it (index.mjs's `open`); and the sound
+// effects of a sound bank, a song whose tracks are sound effects and whose clips are their takes,
+// each baked as the game loads by a second engine Worker (worker.mjs, `bake`), kept in Cache
+// Storage, and played by the browser's own player at once, in 3D when asked. No three.js import:
+// a position, a mesh or a camera is read by the fields three.js keeps.
+//
+//   import { gameAudio } from "@music2/web";
+//   const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
+//   button.onclick = () => audio.start();       // from a click, a key or a tap's end
+//   audio.music.play();
+//   audio.play("coin", { pitch: 2, volume: 0.7 });
+//   audio.ears(camera);                          // hear from the camera
+//   audio.play("hit", { at: enemy });            // from where the enemy is
+//
+// index.mjs gives `gameAudio`, made by `game` here with its own `open` and the engine module's
+// URL, which index.mjs names (WEB-16).
+import { follow, session, wrongEvent } from "./life.mjs";
+import { player } from "./player.mjs";
+import { mulberry32, take } from "./random.mjs";
+
+/** What the suites reach a game's audio by (music2's own, not the API). */
+const TAP = Symbol.for("@music2/web tap");
+const fail = (words) => new Error(words);
+const OPTIONS = ["music", "sounds", "context", "hidden", "seed", "cache"];
+const PLAYS = ["pitch", "volume", "vary", "at", "max"];
+/** The most copies of one sound at once, unless play() is told another (GAME-24). */
+const MAX = 8;
+/** How long a copy stopped fades out, in seconds: the engine's own fade (5 ms). */
+const FADE = 0.005;
+
+/** "a, b and c" or "a, b or c". */
+const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`);
+/** A value as a refusal shows it. */
+const shown = (v) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? JSON.stringify(v) ?? String(v) : String(v));
+const number = (v) => typeof v === "number" && Number.isFinite(v);
+
+
+/** GAME-25: what three.js fills when asked where an object is: `getWorldPosition(target)` calls
+ * `target.setFromMatrixPosition(matrixWorld)`. */
+function vector() {
+  return {
+    x: 0,
+    y: 0,
+    z: 0,
+    set(x, y, z) {
+      [this.x, this.y, this.z] = [x, y, z];
+      return this;
+    },
+    setFromMatrixPosition(m) {
+      const e = m.elements;
+      return this.set(e[12], e[13], e[14]);
+    },
+    copy(v) {
+      return this.set(v.x, v.y, v.z);
+    },
+  };
+}
+
+/** Whether `at` is a position play() takes: { x, y, z }, or an object with getWorldPosition. */
+const placeable = (at) => at !== null && typeof at === "object" && (typeof at.getWorldPosition === "function" || (number(at.x) && number(at.y) && number(at.z)));
+/** Whether `o` has a matrixWorld ears() reads: 16 numbers. */
+const viewer = (o) => o !== null && typeof o === "object" && o.matrixWorld?.elements?.length >= 16;
+
+/** Three AudioParams, or the old setter where a browser has none of them (Firefox's listener). */
+function write(params, set, x, y, z) {
+  if (![x, y, z].every(number)) return;
+  if (params[0]) [params[0].value, params[1].value, params[2].value] = [x, y, z];
+  else set(x, y, z);
+}
+
+/** The sound bank at `url`, each take baked (or read from the cache) by a Worker of its own
+ * (GAME-22, GAME-23): its takes by sound, the tracks without one, and what it cost. */
+async function bank(url, { engine, cache, context }) {
+  const t0 = performance.now();
+  const p = await player({ engine });
+  try {
+    await p.open(url, { cache, live: false });
+    const sounds = new Map();
+    let [baked, kept] = [0, 0];
+    for (const t of await p.takes()) {
+      const { left, right, rate, baked: made } = await p.bake(t, { cache });
+      made ? baked++ : kept++;
+      const buffer = context.createBuffer(2, left.length, rate);
+      buffer.copyToChannel(left, 0);
+      buffer.copyToChannel(right, 1);
+      if (!sounds.has(t.track)) sounds.set(t.track, []);
+      sounds.get(t.track).push({ ...t, buffer });
+    }
+    const none = p.manifest.tracks.map((t) => t.key).filter((k) => !sounds.has(k));
+    return { sounds, none, baked, kept, ms: performance.now() - t0 };
+  } finally {
+    p.close();
+  }
+}
+
+/** GAME-20: the game's audio. `open` is index.mjs's, `engine` the engine module's URL. */
+export async function game(options, { open, engine }) {
+  if (options === null || typeof options !== "object") throw fail(`gameAudio takes its options as { music, sounds }, each the address of a web bundle (m2 export --web): not ${shown(options)}.`);
+  for (const k of Object.keys(options)) if (!OPTIONS.includes(k)) throw fail(`gameAudio takes ${listed(OPTIONS, "and")}, not ${k}.`);
+  const { music = null, sounds = null, context: given = null, hidden = "pause", seed, cache = true } = options;
+  if (music === null && sounds === null) throw fail("gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).");
+  if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
+  if (hidden !== "pause" && hidden !== "play") throw fail(`hidden takes "pause" or "play": not ${shown(hidden)}.`);
+  if (given !== null && !(typeof AudioContext === "function" && given instanceof (globalThis.BaseAudioContext ?? AudioContext))) {
+    throw fail(`context takes the page's own AudioContext: not ${shown(given)}.`);
+  }
+  for (const [what, lacks] of [
+    ["WebAssembly", typeof WebAssembly !== "object"],
+    ["Worker", typeof Worker !== "function"],
+    ["AudioContext", typeof AudioContext !== "function"],
+  ]) {
+    if (lacks) throw fail(`This browser can't play music2 songs: it has no ${what}.`);
+  }
+  // WEB-17: the device's own rate; "interactive": a sound effect wants the shortest delay.
+  const context = given ?? new AudioContext({ latencyHint: "interactive" });
+  const made = given === null;
+  // Both bundles at once, each in its own Worker; one that fails closes the other.
+  const [song, baked] = await Promise.allSettled([
+    music === null ? null : open(music, { context, hidden, cache, seed }).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
+    sounds === null ? null : bank(sounds, { engine, cache, context }).catch((e) => Promise.reject(fail(`The sound bank didn't open: ${e?.message ?? e}`))),
+  ]);
+  if (song.status === "rejected" || baked.status === "rejected") {
+    await (song.value?.close() ?? Promise.resolve()).catch(() => {});
+    if (made) await context.close().catch(() => {});
+    throw (song.status === "rejected" ? song : baked).reason;
+  }
+  return audio({ context, made, hidden, seed, music: song.value, bank: baked.value });
+}
+
+/** GAME-20 to GAME-25: the object, once both bundles are open. */
+function audio({ context, made, hidden, seed, music, bank }) {
+  const names = bank ? [...bank.sounds.keys()].sort() : [];
+  let closed = false;
+  let started = false;
+  /** The context through the page's life, from start() (WEB-19). */
+  let life = null;
+  /** GAME-24: one generator for the whole object. */
+  const random = mulberry32(seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
+  /** Each sound's copies playing, oldest first; and the take each played last. */
+  const playing = new Map();
+  const last = new Map();
+  /** GAME-25: the copies that follow a position, the object the listener follows, the frame asked. */
+  const moving = new Set();
+  let ears = null;
+  let frame = null;
+  const target = vector();
+  const live = () => {
+    if (closed) throw fail("This game's audio is closed.");
+  };
+  const where = (at) => (typeof at.getWorldPosition === "function" ? (at.getWorldPosition(target) ?? target) : at);
+  const place = (panner, at) => {
+    const p = where(at);
+    write([panner.positionX, panner.positionY, panner.positionZ], (x, y, z) => panner.setPosition(x, y, z), p.x, p.y, p.z);
+  };
+  /** The listener where `o` is and as it faces: its translation, its -Z axis and its Y axis. */
+  const hear = (o) => {
+    const e = o.matrixWorld.elements;
+    const l = context.listener;
+    const unit = (x, y, z) => {
+      const n = Math.hypot(x, y, z) || 1;
+      return [x / n, y / n, z / n];
+    };
+    const [fx, fy, fz] = unit(-e[8], -e[9], -e[10]);
+    const [ux, uy, uz] = unit(e[4], e[5], e[6]);
+    write([l.positionX, l.positionY, l.positionZ], (x, y, z) => l.setPosition(x, y, z), e[12], e[13], e[14]);
+    if (l.forwardX) {
+      write([l.forwardX, l.forwardY, l.forwardZ], null, fx, fy, fz);
+      write([l.upX, l.upY, l.upZ], null, ux, uy, uz);
+    } else if ([fx, fy, fz, ux, uy, uz].every(number)) l.setOrientation(fx, fy, fz, ux, uy, uz);
+  };
+  /** Each animation frame while something follows an object (GAME-25). */
+  const tick = () => {
+    frame = null;
+    if (closed) return;
+    if (ears) hear(ears);
+    for (const v of moving) place(v.panner, v.at);
+    follow3d();
+  };
+  const follow3d = () => {
+    if (frame === null && (ears || moving.size) && typeof requestAnimationFrame === "function") frame = requestAnimationFrame(tick);
+  };
+  /** A copy gone: off the lists, its nodes let go. */
+  const gone = (v) => {
+    const list = playing.get(v.name);
+    const i = list?.indexOf(v) ?? -1;
+    if (i >= 0) list.splice(i, 1);
+    moving.delete(v);
+  };
+  /** A copy stopped: faded out over 5 ms, then let go (GAME-24). */
+  const stop = (v) => {
+    if (v.stopped) return;
+    v.stopped = true;
+    gone(v);
+    const t = context.currentTime;
+    v.amp.gain.setValueAtTime(v.amp.gain.value, t);
+    v.amp.gain.linearRampToValueAtTime(0, t + FADE);
+    try {
+      v.source.stop(t + FADE);
+    } catch {
+      // It ended already.
+    }
+  };
+  const nothing = { stop() {} };
+
+  const a = {
+    context,
+    music,
+    sounds: names,
+    async start() {
+      live();
+      // WEB-18: the autoplay rule, decided now, while the event that called this is still on; a
+      // context paused for a hidden page waits for the show (WEB-19), and needs no gesture.
+      const running = context.state === "running";
+      const waiting = life?.waiting() ?? false;
+      if (!running && !waiting) {
+        const touch = wrongEvent("audio.start()");
+        if (touch) throw fail(touch);
+        if (globalThis.navigator?.userActivation && !navigator.userActivation.isActive) {
+          throw fail("The browser starts sound only after a click, a key press or a tap's end on the page: call audio.start() from one.");
+        }
+      }
+      session();
+      started = true;
+      life ??= follow(context, { hidden, playing: () => !closed });
+      if (!running && !waiting) await context.resume();
+    },
+    play(name, options = {}) {
+      live();
+      if (options === null || typeof options !== "object") throw fail(`play takes its options as { pitch, volume, vary, at, max }: not ${shown(options)}.`);
+      for (const k of Object.keys(options)) if (!PLAYS.includes(k)) throw fail(`play takes ${listed(PLAYS, "and")}, not ${k}.`);
+      if (!bank) throw fail(`gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play ${shown(name)}.`);
+      const takes = bank.sounds.get(name);
+      if (!takes) {
+        if (bank.none.includes(name)) throw fail(`Put a clip on the track ${name} of the sound bank: it has no clip, so there is nothing to play.`);
+        if (names.length === 0) throw fail("Put a clip on a track of the sound bank: it has none, so there is nothing to play.");
+        throw fail(`Play a sound the bank has: ${listed(names, "or")}. It has no sound named "${shown(name)}".`);
+      }
+      const { pitch = 0, volume = 1, vary = 0, at = null, max = MAX } = options;
+      if (!number(pitch)) throw fail(`pitch takes semitones, a number such as 2 or -12: not ${shown(pitch)}.`);
+      if (!(number(volume) && volume >= 0 && volume <= 1)) throw fail(`volume takes a number from 0 to 1: not ${shown(volume)}.`);
+      if (!(number(vary) && vary >= 0 && vary <= 1)) throw fail(`vary takes a number from 0 to 1, such as 0.05: not ${shown(vary)}.`);
+      if (!(Number.isSafeInteger(max) && max >= 1)) throw fail(`max takes a whole number, 1 or more: not ${shown(max)}.`);
+      if (at !== null && !placeable(at)) throw fail(`at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not ${shown(at)}.`);
+      if (!started) throw fail("Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then.");
+      // WEB-19: a hidden page's sound is paused; a sound effect is now or never.
+      if (life?.waiting()) return nothing;
+      // The take: never the one played last (GAME-24).
+      const k = take(random, takes.length, last.get(name));
+      last.set(name, k);
+      let [rate, gain] = [2 ** (pitch / 12), volume];
+      if (vary > 0) {
+        rate *= 1 + vary * (2 * random() - 1);
+        gain *= 1 + vary * (2 * random() - 1);
+      }
+      const source = new AudioBufferSourceNode(context, { buffer: takes[k].buffer, playbackRate: rate });
+      const amp = new GainNode(context, { gain });
+      source.connect(amp);
+      let panner = null;
+      if (at !== null) {
+        panner = new PannerNode(context, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 1 });
+        place(panner, at);
+        amp.connect(panner).connect(context.destination);
+      } else amp.connect(context.destination);
+      const list = playing.get(name) ?? [];
+      playing.set(name, list);
+      while (list.length >= max) stop(list[0]);
+      const v = { name, take: k, source, amp, panner, at, rate, gain, stopped: false };
+      list.push(v);
+      source.onended = () => {
+        gone(v);
+        source.disconnect();
+        amp.disconnect();
+        panner?.disconnect();
+      };
+      if (panner) {
+        moving.add(v);
+        follow3d();
+      }
+      // At once: the browser plays it from its next block (GAME-24).
+      source.start();
+      return { stop: () => stop(v) };
+    },
+    ears(object) {
+      live();
+      if (object === null || object === undefined) {
+        ears = null;
+        return;
+      }
+      if (!viewer(object)) throw fail(`ears takes an object with a matrixWorld, such as a three.js camera, or null: not ${shown(object)}.`);
+      ears = object;
+      hear(object);
+      follow3d();
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+      for (const list of playing.values()) {
+        for (const v of [...list]) {
+          try {
+            v.source.stop();
+          } catch {
+            // It ended already.
+          }
+          gone(v);
+        }
+      }
+      life?.close();
+      await music?.close();
+      if (made) await context.close();
+    },
+  };
+  Object.defineProperty(a, TAP, {
+    value: {
+      /** GAME-22, GAME-23: how many takes were baked and read from the cache, and the ms it took. */
+      bake: bank ? { baked: bank.baked, kept: bank.kept, ms: bank.ms } : null,
+      /** Each sound's takes: [{ track, lane, clip, buffer }]. */
+      takes: (name) => bank?.sounds.get(name) ?? [],
+      /** A sound's copies playing now, oldest first: [{ take, source, amp, panner, rate, gain }]. */
+      playing: (name) => [...(playing.get(name) ?? [])],
+      get ears() {
+        return ears;
+      },
+    },
+  });
+  return a;
+}

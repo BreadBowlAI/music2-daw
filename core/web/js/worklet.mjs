@@ -2,7 +2,8 @@
 // and the ring's reading side. It runs no engine: on its thread, which flushes subnormals, it only
 // copies each block of frames the engine's Worker wrote into the ring to its output, with
 // `TypedArray.prototype.set`. A block the ring doesn't hold, once it has first filled, is an
-// underrun: silence, counted in the ring. A page that isn't cross-origin isolated gives it a
+// underrun: silence, counted in the ring. It notes the context's frame (its `currentFrame`) at
+// which it read the ring's first frame, so the Worker knows when each frame sounds (GAME-15). A page that isn't cross-origin isolated gives it a
 // MessagePort for its ring instead (WEB-10), through the node's own port, before it plays.
 //
 // All of it is one function, `worklet`, which imports nothing and uses only what a worklet's scope
@@ -34,11 +35,17 @@ export function worklet() {
   const READ = 1;
   const UNDERRUNS = 2;
   const STATE = 3;
+  /** The context's frame at which the ring's first frame was read, in two halves, and whether it
+   * is (GAME-15). */
+  const START_LO = 4;
+  const START_HI = 5;
+  const STARTED = 6;
   const FILLING = 0;
   const PLAYING = 1;
   const STOPPED = 2;
   /** The counts' bytes, before the frames. */
-  const HEAD = 16;
+  const HEAD = 32;
+  const HALF = 2 ** 32;
 
   /** `from` into the ring `to` at count `at`: one or two copies, as it wraps. */
   function put(to, from, at, frames) {
@@ -58,7 +65,7 @@ export function worklet() {
 
   class Ring {
     constructor(sab) {
-      this.counts32 = new Int32Array(sab, 0, 4);
+      this.counts32 = new Int32Array(sab, 0, 8);
       this.frames = (sab.byteLength - HEAD) / 8;
       this.left = new Float32Array(sab, HEAD, this.frames);
       this.right = new Float32Array(sab, HEAD + 4 * this.frames, this.frames);
@@ -83,7 +90,8 @@ export function worklet() {
       if (Atomics.load(c, STATE) === FILLING && this.room() === 0) Atomics.compareExchange(c, STATE, FILLING, PLAYING);
     }
 
-    read(left, right) {
+    /** A block from the ring into `left` and `right`, at the context's frame `at`. */
+    read(left, right, at = 0) {
       const c = this.counts32;
       const state = Atomics.load(c, STATE);
       const n = left.length;
@@ -96,6 +104,11 @@ export function worklet() {
       const r = Atomics.load(c, READ);
       take(left, this.left, r >>> 0, this.frames);
       take(right, this.right, r >>> 0, this.frames);
+      if (Atomics.load(c, STARTED) === 0) {
+        Atomics.store(c, START_LO, at % HALF | 0);
+        Atomics.store(c, START_HI, Math.floor(at / HALF));
+        Atomics.store(c, STARTED, 1);
+      }
       Atomics.store(c, READ, (r + n) | 0);
       Atomics.notify(c, READ);
       return true;
@@ -115,6 +128,7 @@ export function worklet() {
         underruns: Atomics.load(c, UNDERRUNS),
         filled: state !== FILLING,
         stopped: state === STOPPED,
+        start: Atomics.load(c, STARTED) === 1 ? (Atomics.load(c, START_HI) >>> 0) * HALF + (Atomics.load(c, START_LO) >>> 0) : null,
       };
     }
   }
@@ -131,6 +145,8 @@ export function worklet() {
       this.state = FILLING;
       this.done = 0;
       this.underruns = 0;
+      /** The context's frame at which the first frame given was read (GAME-15). */
+      this.start = null;
       port.onmessage = ({ data }) => {
         if (data.stop) {
           this.state = STOPPED;
@@ -142,14 +158,14 @@ export function worklet() {
       };
     }
 
-    read(left, right) {
+    read(left, right, frame = 0) {
       const n = left.length;
       if (this.state !== PLAYING || this.held < n) {
         left.fill(0);
         right.fill(0);
         if (this.state === PLAYING) {
           this.underruns++;
-          this.port.postMessage({ read: this.done, underruns: this.underruns });
+          this.port.postMessage({ read: this.done, underruns: this.underruns, start: this.start });
         }
         return this.state !== STOPPED;
       }
@@ -167,8 +183,9 @@ export function worklet() {
         }
       }
       this.held -= n;
+      this.start ??= frame;
       this.done += n;
-      this.port.postMessage({ read: this.done, underruns: this.underruns });
+      this.port.postMessage({ read: this.done, underruns: this.underruns, start: this.start });
       return true;
     }
   }
@@ -191,7 +208,7 @@ export function worklet() {
           out[1].fill(0);
           return true;
         }
-        return this.ring.read(out[0], out[1]);
+        return this.ring.read(out[0], out[1], globalThis.currentFrame);
       }
     }
     registerProcessor("m2-ring", Copy);

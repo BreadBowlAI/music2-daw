@@ -90,6 +90,11 @@ pub struct Module {
     /// when set, so an IR without it keeps its JSON and hash (ID-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bus: bool,
+    /// A stinger track (GAME-13): no render plays its clips where they sit; a page plays its notes
+    /// only as a stinger (GAME-14). Only a track with no audio lane, never a bus. Written only when
+    /// set, so an IR without it keeps its JSON and hash (ID-11).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stinger: bool,
     #[serde(default)]
     pub lanes: Vec<LaneDecl>,
     pub nodes: Vec<Node>,

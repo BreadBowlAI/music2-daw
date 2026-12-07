@@ -30,16 +30,27 @@
 //                                            4 no loop
 //     live.set(origin, value, over)          a control's cells, by its IR origin (WEB-13); with
 //                                            `over` seconds, a game value glides there (GAME-6)
+//     live.to(start, end, at)                a move to the part from beat `start` to `end` at the
+//                                            next line of `at` ("now", "beat", "bar", "end"), and
+//                                            its loop (GAME-12): a transport command
+//     live.stinger(track, take, at)          take `take` of stinger track `track` from the next
+//                                            line of `at` (GAME-14): { heard }, false when
+//                                            nothing plays it
 //     live.step()                            the next block: { left, right } (128 frames each,
 //                                            over the engine's memory: copy them out), line and
-//                                            heard (transport frames), playing, ended, loop
+//                                            heard (transport frames), playing, ended, loop, and
+//                                            landed ({ off, frame }: where a move landed, GAME-12)
+//                                            and waiting (the beat of a waiting move's line), each
+//                                            or null
 //     live.output(rate)                      streams from here play at `rate` frames a second: the
 //                                            app's resampler when that isn't the song's (WEB-17)
 //     live.fill(frames)                      the stream's next frames at that rate: { left, right,
 //                                            blocks }, `blocks` the engine's blocks made for them,
-//                                            each as step() gives it; at the song's rate `frames`
-//                                            is 128 and one block is the frames (all over the
-//                                            engine's memory: copy them out)
+//                                            each as step() gives it, with the `lines` it played
+//                                            (GAME-15: [{ off, kind: "part" | "bar" | "beat",
+//                                            value }]); at the song's rate `frames` is 128 and one
+//                                            block is the frames (all over the engine's memory:
+//                                            copy them out)
 //     live.at(frame)                         { beat, bar, seconds } of a song frame
 //     live.latency()                         how late it plays, in frames (RENDER-19's L): a
 //                                            block's frames are the song L frames before its line
@@ -49,6 +60,12 @@
 //                                            half from the next block line: { heard, silent }
 //                                            (each box, a node, of `leftOut` left out: WEB-15)
 //   song.slow(node, doing)                   the words of a call the watchdog stopped (WEB-15)
+//   song.takes()                             its takes, as a sound bank (GAME-21): [{ track, lane,
+//                                            clip, start, length }], in beats
+//   const [left, right] = song.bake(take)    a take ({ track, lane, clip }) baked (GAME-22): its
+//                                            frames at the song's rate, copied out
+//   song.stingers()                          how many takes each stinger track has (GAME-14):
+//                                            { win: 1, … }
 //   song.forFeeds()                          what a page's feeds need of the song (WEB-14)
 //   const feeds = engine.feeds(info)         the song's feeds, in an instance on the page's
 //                                            thread (WEB-14; feeds.mjs): feeds.ask(req, at),
@@ -70,6 +87,11 @@ export const MARK = { CALLS: 0, BOX: 1, LIMIT: 2, DOING: 3, PLAYING: 4, TAKEN: 5
 export const DOING = { IDLE: 0, OPEN: 1, RENDER: 2, PLAY: 3 };
 
 const PAGE = 65536;
+/** The numbers that say what a block did (page.rs's `STEPPED`). */
+const STEPPED = 9;
+/** A line's kind, by the engine's number (page.rs's `m2_lines`), and `at`'s number (`at_of`). */
+const LINE = ["part", "bar", "beat"];
+const AT = { now: 0, beat: 1, bar: 2, end: 3 };
 const utf8 = new TextEncoder();
 const text = new TextDecoder();
 
@@ -208,6 +230,17 @@ export async function load(bytes, { mark = null } = {}) {
 
   ({ instance: { exports: engine } } = await WebAssembly.instantiate(bytes, { m2host }));
 
+  /** What a block did, from the engine's `STEPPED` numbers (page.rs's `m2_stepped`). */
+  const stepped = ([line, heard, playing, ended, start, end, off, frame, waiting]) => ({
+    line,
+    heard,
+    playing: playing === 1,
+    ended: ended === 1,
+    loop: Number.isNaN(start) ? null : { start, end },
+    landed: off < 0 ? null : { off, frame },
+    waiting: Number.isNaN(waiting) ? null : waiting,
+  });
+
   /** A buffer of the engine's, holding `b`: its address. The engine takes it, or frees it. */
   const put = (b) => {
     const at = engine.m2_alloc(b.length);
@@ -258,6 +291,26 @@ export async function load(bytes, { mark = null } = {}) {
           check(engine.m2_feed_song());
           return JSON.parse(text.decode(given()));
         },
+        /** Its takes, as a sound bank (GAME-21): [{ track, lane, clip, start, length }]. */
+        takes() {
+          check(engine.m2_takes());
+          return JSON.parse(text.decode(given()));
+        },
+        /** Take `{ track, lane, clip }` baked (GAME-22): [left, right], copies of its frames at
+         * the song's rate. */
+        bake({ track, lane, clip }) {
+          const t = utf8.encode(JSON.stringify({ track, lane, clip }));
+          const n = engine.m2_bake(put(t), t.length);
+          if (n < 0) throw new Error(text.decode(given()));
+          const memory = engine.memory.buffer;
+          const at = engine.m2_played();
+          return [new Float32Array(memory, at, n).slice(), new Float32Array(memory, at + 4 * n, n).slice()];
+        },
+        /** How many takes each stinger track has (GAME-14). */
+        stingers() {
+          check(engine.m2_stingers());
+          return JSON.parse(text.decode(given()));
+        },
         /** The song as the app plays it, each box (a node) of `leftOut` left out (WEB-15). */
         live(leftOut = []) {
           const nodes = new Uint32Array(leftOut);
@@ -270,19 +323,22 @@ export async function load(bytes, { mark = null } = {}) {
               const o = utf8.encode(JSON.stringify(origin));
               check(engine.m2_set(put(o), o.length, value, over));
             },
+            to(start, end, at) {
+              check(engine.m2_to(start, end, AT[at]));
+            },
+            stinger(track, take, at) {
+              const t = utf8.encode(track);
+              check(engine.m2_stinger(put(t), t.length, take, AT[at]));
+              return JSON.parse(text.decode(given()));
+            },
             step() {
               check(engine.m2_step());
               const memory = engine.memory.buffer;
               const at = engine.m2_played();
-              const [line, heard, playing, ended, start, end] = new Float64Array(memory, engine.m2_stepped(), 6);
               return {
                 left: new Float32Array(memory, at, 128),
                 right: new Float32Array(memory, at + 4 * 128, 128),
-                line,
-                heard,
-                playing: playing === 1,
-                ended: ended === 1,
-                loop: Number.isNaN(start) ? null : { start, end },
+                ...stepped(new Float64Array(memory, engine.m2_stepped(), STEPPED)),
               };
             },
             output(rate) {
@@ -294,19 +350,20 @@ export async function load(bytes, { mark = null } = {}) {
               const memory = engine.memory.buffer;
               const at = engine.m2_played();
               const made = engine.m2_blocks();
-              const steps = new Float64Array(memory, engine.m2_steps(), 6 * n);
+              const steps = new Float64Array(memory, engine.m2_steps(), STEPPED * n);
               const blocks = [];
               for (let i = 0; i < n; i++) {
-                const [line, heard, playing, ended, start, end] = steps.subarray(6 * i, 6 * i + 6);
                 blocks.push({
                   left: new Float32Array(memory, made + 4 * 128 * i, 128),
                   right: new Float32Array(memory, made + 4 * 128 * (n + i), 128),
-                  line,
-                  heard,
-                  playing: playing === 1,
-                  ended: ended === 1,
-                  loop: Number.isNaN(start) ? null : { start, end },
+                  ...stepped(steps.subarray(STEPPED * i, STEPPED * i + STEPPED)),
+                  lines: [],
                 });
+              }
+              const lines = new Float64Array(memory, engine.m2_lines(), engine.m2_lines_len());
+              for (let i = 0; i < lines.length; i += 4) {
+                const [block, off, kind, value] = lines.subarray(i, i + 4);
+                blocks[block].lines.push({ off, kind: LINE[kind], value });
               }
               return { left: new Float32Array(memory, at, frames), right: new Float32Array(memory, at + 4 * frames, frames), blocks };
             },

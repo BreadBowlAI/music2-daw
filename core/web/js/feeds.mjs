@@ -17,7 +17,7 @@
 //   f.relay                          the Song's `feeds`: { handle(act, body), on(f) }
 //   await f.feed(track, { lowBars, writer })  the Song's `feed`: a Feed
 //   f.moved(cmd, { beat, loop, count })  a transport command the page sends (`play`, `stop`,
-//                                    `seek`, `loop`; `count` of the Worker's commands it is),
+//                                    `seek`, `loop`, `to`; `count` of the Worker's commands it is),
 //                                    or the song's end (`ended`)
 //   f.heard(heard)                   the Worker's { beat, playing, loop, cmds }
 //   f.restarted(count)               a new Worker took the song on (WEB-15), `count` commands sent

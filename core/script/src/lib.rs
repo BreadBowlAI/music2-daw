@@ -1506,6 +1506,8 @@ mod pictures_tests;
 #[cfg(test)]
 mod poly_tests;
 #[cfg(test)]
+mod stinger_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod value_tests;

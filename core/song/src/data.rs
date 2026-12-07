@@ -212,6 +212,31 @@ impl DataSet {
         if k == kind && same { self.lanes.get(addr) } else { None }
     }
 
+    /// This set with one clip alone (GAME-22: a take, baked alone): clip `index` of lane `addr`,
+    /// and no other clip on any notes or audio lane; control lanes, states and assets as they are.
+    /// What it was read from goes, as the lanes are no file's any more.
+    pub fn alone(&self, addr: &LaneAddr, index: usize) -> DataSet {
+        let only = |a: &LaneAddr, n: usize| a == addr && n == index;
+        let lanes: BTreeMap<LaneAddr, Arc<LaneData>> = self
+            .lanes
+            .iter()
+            .map(|(a, d)| {
+                let kept = match &**d {
+                    LaneData::Notes(clips) => {
+                        LaneData::Notes(clips.iter().enumerate().filter(|(n, _)| only(a, *n)).map(|(_, c)| c.clone()).collect())
+                    }
+                    LaneData::Audio(clips) => {
+                        LaneData::Audio(clips.iter().enumerate().filter(|(n, _)| only(a, *n)).map(|(_, c)| c.clone()).collect())
+                    }
+                    _ => return (a.clone(), d.clone()),
+                };
+                (a.clone(), Arc::new(kept))
+            })
+            .collect();
+        let end = lanes.values().map(|d| d.end()).fold(0.0, f64::max);
+        DataSet { lanes, end, read: BTreeMap::new(), ..self.clone() }
+    }
+
     /// This set as the `previous` of a read in which lane `addr`'s file is `text`, which reads as
     /// `kind` to exactly `data`: a Tx's own lane, made by its plan, is then not parsed again. The
     /// caller vouches that `data` is what [`LaneData::read`] gives for `text`.

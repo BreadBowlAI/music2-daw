@@ -104,6 +104,7 @@ impl Code {
             sidechain: vec![],
             overlays: vec![],
             muted: vec![],
+            stingers: vec![],
             routes: vec![],
         };
         Code {

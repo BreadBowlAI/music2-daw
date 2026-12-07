@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use m2_ir::{Flat, Ir};
 use m2_runtime::export::{Export, Length};
 use m2_runtime::files::Files;
+use m2_runtime::take::Take;
 use m2_runtime::{PackageSet, View};
 use m2_song::{DataSet, Project, Severity, Snapshot};
 
@@ -32,6 +33,18 @@ pub struct Song {
     /// name, with ABI-7's name of it ("Spin on Spinner, from @test/spin,"): what the watchdog's
     /// words say (WEB-15).
     pub(crate) sounds: Vec<(String, String)>,
+    /// Its IR: a sound bank's takes are its tracks' clips (GAME-21).
+    pub(crate) ir: Ir,
+    /// The song's parts, by its markers (GAME-10): the manifest's `parts`.
+    pub(crate) parts: Vec<Part>,
+}
+
+/// A part of the song (GAME-10): its name, and its beats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    pub start: f64,
+    pub end: f64,
 }
 
 /// What the Worker was doing when the watchdog stopped it (WEB-15), as the page's mark says it.
@@ -104,7 +117,8 @@ impl Song {
         }
         let modules = ir.modules.iter().map(|m| (m.key.clone(), m.track)).collect();
         let sounds = files.get(&root.join("controls.json")).map(sounds_of).unwrap_or_default();
-        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds })
+        let parts = parts_of(&manifest);
+        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds, ir, parts })
     }
 
     /// The words the watchdog says of the call into node `node`'s box it stopped (WEB-15), in
@@ -126,6 +140,31 @@ impl Song {
         }
     }
 
+    /// The takes of stinger track `module` (GAME-14): its takes as a sound bank's are counted
+    /// ([`Song::takes`], GAME-21), each as its lane and the clip's place in it. None for a track
+    /// that isn't a stinger track.
+    pub fn stinger_takes(&self, module: &str) -> Vec<(String, usize)> {
+        if !self.flat.stingers.iter().any(|s| s == module) {
+            return vec![];
+        }
+        self.takes().into_iter().filter(|t| t.track == module).map(|t| (t.lane, t.index)).collect()
+    }
+
+    /// How many takes each stinger track has (GAME-14), by its key: what a page draws among.
+    pub fn stingers(&self) -> serde_json::Value {
+        self.flat
+            .stingers
+            .iter()
+            .map(|k| (k.clone(), serde_json::json!(self.stinger_takes(k).len())))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+
+    /// Its parts (GAME-10), in order.
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
     /// Its sample rate, in Hz.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
@@ -137,6 +176,22 @@ impl Song {
     pub fn for_feeds(&self) -> serde_json::Value {
         let parts: Vec<&str> = self.modules.iter().filter(|(_, track)| !track).map(|(k, _)| k.as_str()).collect();
         serde_json::json!({"arrangement": &*self.data.arrangement, "sample_rate": self.sample_rate, "parts": parts})
+    }
+
+    /// Its takes, as a sound bank (GAME-21): each clip of each track's notes and audio lanes.
+    pub fn takes(&self) -> Vec<Take> {
+        m2_runtime::take::takes(&self.ir, &self.data)
+    }
+
+    /// Take `clip` of lane `lane` of track `track` baked (GAME-22): the whole song with that clip
+    /// alone, its frames at the song's rate, the bits the app's engine gives
+    /// ([`m2_runtime::take::bake`]). Refused in words when the song has no such take.
+    pub fn bake(&self, track: &str, lane: &str, clip: &str) -> Result<Vec<[f32; 2]>> {
+        let takes = self.takes();
+        let Some(take) = takes.iter().find(|t| t.track == track && t.lane == lane && t.clip == clip) else {
+            bail!("The sound bank has no take {track}/{lane}:{clip}.");
+        };
+        m2_runtime::take::bake(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, take)
     }
 
     /// Render it from `from` seconds, for `length`, as `m2 render` does: a 24-bit stereo WAV, the
@@ -179,6 +234,17 @@ fn shipped(files: &Files, dir: &Path, version: &str) -> Result<()> {
         true => Ok(()),
         false => Err(refused()),
     }
+}
+
+/// The manifest's `parts` (GAME-10, WEB-2): each `{ name, start, end }`; none when it has none.
+fn parts_of(manifest: &serde_json::Value) -> Vec<Part> {
+    let each = manifest.get("parts").and_then(serde_json::Value::as_array).into_iter().flatten();
+    each.filter_map(|p| {
+        let n = |k: &str| p.get(k).and_then(serde_json::Value::as_f64).filter(|x| x.is_finite());
+        Some(Part { name: p.get("name")?.as_str()?.to_string(), start: n("start")?, end: n("end")? })
+    })
+    .filter(|p| p.end > p.start)
+    .collect()
 }
 
 /// `controls.json`'s `sounds` (WEB-3), each `{node, words}`: none when it has none, or doesn't read.

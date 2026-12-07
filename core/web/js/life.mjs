@@ -5,8 +5,8 @@
 // page is shown again or at its next click, key or tap's end. Only the page's own DOM and the
 // context are touched; a page with no `document` (a Worker) gets none of it.
 //
-//   wrongEvent()                     the words why sound can't start from the event the page is
-//                                    handling now (a touch's start), or null
+//   wrongEvent(call)                 the words why `call` ("play()" unless given) can't start sound
+//                                    from the event the page is handling now (a touch's start), or null
 //   session()                        navigator.audioSession's type set to "playback", where the
 //                                    browser has one and the page chose no type itself
 //   const l = follow(context, { hidden, playing })
@@ -18,15 +18,16 @@
 //                                    waits for the show, and asks for no gesture
 //   l.close()                        every listener taken away
 
-const TOUCHSTART = "Sound starts at the end of a tap, a click or a key: call play() from touchend, click or keydown, not touchstart.";
+/** WEB-18's words, for the call that starts sound: `play()`, or a game's `audio.start()`. */
+const touchstart = (call) => `Sound starts at the end of a tap, a click or a key: call ${call} from touchend, click or keydown, not touchstart.`;
 /** The events that may start sound on every browser, which a song listens for to resume. */
 const GESTURES = ["click", "keydown", "touchend"];
 
-/** WEB-18: the words why play() can't start sound from the event the page handles now. */
-export function wrongEvent() {
+/** WEB-18: the words why `call` can't start sound from the event the page handles now. */
+export function wrongEvent(call = "play()") {
   const e = globalThis.event;
   if (!e) return null;
-  if (e.type === "touchstart" || (e.type === "pointerdown" && e.pointerType && e.pointerType !== "mouse")) return TOUCHSTART;
+  if (e.type === "touchstart" || (e.type === "pointerdown" && e.pointerType && e.pointerType !== "mouse")) return touchstart(call);
   return null;
 }
 
