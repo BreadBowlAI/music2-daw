@@ -293,6 +293,13 @@ Each line is one small gap, without a number.
 - **Tune's "On the note" is written inside its picture**, so its lines cross it while a voice sings, most at 48 px. A name kept clear of the lines needs room of its own, as axis labels have (taste.md DV-17).
 - **The EQ's cuts are 12 dB per octave**, with no steeper slope to pick; the multiband compressor has three bands, and no way to hear one band alone; the de-esser has no way to hear only what it takes out.
 
+### The web and games
+
+- **Bundlers other than Vite 8 are untried** (WEB-16): Vite 5 to 7's dev server needs `optimizeDeps.exclude: ["@music2/web"]`, and webpack 5 and Parcel are untested (adding them to the suites is a dependency change, its own pull request: track `web-bundlers`). esbuild carries no Worker at all, so the guide says which files to copy.
+- **Vite's dev server misses a `public/` file whose name holds `+ , ; = & $ :`** (WEB-8): it looks files up with `decodeURI`, which leaves what `encodeURIComponent` encoded; `@` is now sent as it is. Worth reporting to Vite.
+- **A strict Content-Security-Policy must allow `blob:` scripts** for the worklet (WEB-16); no suite tries one.
+- **What only WebKit or an iPhone shows** (WEB-18, WEB-19): Safari's "interrupted" state, the silent switch, a call, a locked screen, and a `touchstart` that starts nothing (track `web-browsers`, and the owner's iPhone). Headless Chrome starts a context the page makes already running, so the autoplay rule is tested only on the context `play()` makes.
+
 ### Export
 
 - **An export whose sound had NaN or infinite samples** silences them, and the app doesn't say so (`m2 render` warns).
