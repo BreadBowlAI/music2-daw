@@ -109,6 +109,9 @@ pub struct NotesData {
     /// Indexes of `notes` by key, then end, velocity and index: a total order.
     by_key: Vec<u32>,
     needs: Caps,
+    /// Its clips in their file's order, each by its key, with the frames where it starts and ends:
+    /// a stinger's takes (GAME-14).
+    clips: Vec<(ClipKey, u64, u64)>,
 }
 
 impl NotesData {
@@ -129,7 +132,8 @@ impl NotesData {
             })
             .filter(|n| n.end > n.start)
             .collect();
-        NotesData::from_notes(notes)
+        let takes = clips.iter().map(|c| (ClipKey::of(c), at(c.start), at(c.start + c.length))).collect();
+        NotesData { clips: takes, ..NotesData::from_notes(notes) }
     }
 
     fn from_notes(mut notes: Vec<SchedNote>) -> NotesData {
@@ -160,7 +164,7 @@ impl NotesData {
             }
             ons = ons.max(i + 1 - j);
         }
-        NotesData { notes, by_key, needs: Caps { sounding: sounding as usize, ons } }
+        NotesData { notes, by_key, needs: Caps { sounding: sounding as usize, ons }, clips: vec![] }
     }
 
     pub fn empty() -> NotesData {
@@ -400,6 +404,26 @@ pub struct NoteScheduler {
     feed_cursor: usize,
     /// A new feed arrived: match the sounding feed notes to it in the next block.
     feed_swapped: bool,
+    /// A stinger track's lane (GAME-13): the transport plays none of its notes.
+    stinger: bool,
+    /// Its stinger, playing or waiting (GAME-14), and its notes sounding, each by its id with the
+    /// frames from the next block line to its Off: by the engine's clock, not the transport's.
+    phrase: Option<Phrase>,
+    over: Vec<(u32, u64)>,
+    /// A Stop came: what the stinger sounds ends at the next block's first frame.
+    over_ends: bool,
+}
+
+/// A stinger (GAME-14): the frames of it played before the next block (below 0 while it waits for
+/// its line), the next of its lane's notes to look at, and its take: the clip whose notes it plays,
+/// by its key, and the frames where the clip starts (the stinger's first frame) and ends.
+#[derive(Clone, Copy, Debug)]
+struct Phrase {
+    done: i64,
+    cursor: usize,
+    clip: ClipKey,
+    from: u64,
+    until: u64,
 }
 
 impl NoteScheduler {
@@ -418,7 +442,42 @@ impl NoteScheduler {
             feed: no_feed(),
             feed_cursor: 0,
             feed_swapped: false,
+            stinger: false,
+            phrase: None,
+            over: Vec::with_capacity(caps.sounding),
+            over_ends: false,
         }
+    }
+
+    /// Whether the lane is a stinger track's (GAME-13): the transport plays none of its notes, and
+    /// a stinger plays them all. Set by each plan.
+    pub fn set_stinger(&mut self, on: bool) {
+        self.stinger = on;
+    }
+
+    pub fn is_stinger(&self) -> bool {
+        self.stinger
+    }
+
+    /// Play take `clip`, the lane's clip at that place in its file, as a stinger (GAME-14), from
+    /// `wait` frames after the next block line: its notes alone, timed from its start, by the
+    /// engine's clock; what plays or waits of another ends where this one starts. Only on a stinger
+    /// track's lane, and a clip it has. Never allocates.
+    pub fn stinger(&mut self, wait: u64, clip: usize) {
+        let Some(&(key, from, until)) = self.data.clips.get(clip).filter(|_| self.stinger) else { return };
+        self.phrase = Some(Phrase { done: -(wait as i64), cursor: self.data.seek(from), clip: key, from, until });
+    }
+
+    /// A Stop (GAME-14): a stinger waiting is gone, and what one sounds ends at the next block's
+    /// first frame.
+    pub fn stop_stinger(&mut self) {
+        self.phrase = None;
+        self.over_ends = !self.over.is_empty();
+    }
+
+    /// Whether a stinger waits or sounds: the engine doesn't idle then.
+    pub fn stinger_held(&self) -> bool {
+        self.phrase.is_some() || !self.over.is_empty()
     }
 
     pub fn caps(&self) -> Caps {
@@ -537,6 +596,12 @@ impl NoteScheduler {
         // thread with its own.
         self.feed = small.feed.clone();
         self.feed_swapped = true;
+        (self.phrase, self.over_ends) = (small.phrase, small.over_ends);
+        for &o in &small.over {
+            if self.over.len() < self.caps.sounding {
+                self.over.push(o);
+            }
+        }
         for s in &small.sounding {
             if self.sounding.len() == self.sounding.capacity() {
                 debug_assert!(false, "a grown scheduler has less room than the one it replaces");
@@ -571,6 +636,9 @@ impl NoteScheduler {
     /// Live notes end too (a panic, A10). Ids are the engine's, so none is reused. A wheel away
     /// from rest goes back, and says so at the next block: a plugin may keep it through a reset.
     pub fn reset(&mut self) {
+        self.phrase = None;
+        self.over.clear();
+        self.over_ends = false;
         self.cursor = 0;
         self.feed_cursor = 0;
         self.sounding.clear();
@@ -586,6 +654,7 @@ impl NoteScheduler {
     /// notes come first, at frame 0, whether the transport moves or not; a jump never ends them
     /// (MON-7). Never allocates.
     pub fn run(&mut self, runs: &Runs, next: &mut u32) {
+        let swapped = self.swapped;
         self.events.clear();
         self.send_live();
         for (i, run) in runs.as_slice().iter().enumerate() {
@@ -618,7 +687,64 @@ impl NoteScheduler {
                 self.play(run, next);
             }
         }
+        if self.stinger {
+            // New notes: the stinger that played the old ones stops starting any.
+            if swapped {
+                self.phrase = None;
+            }
+            self.play_stinger(next);
+        }
         self.events.sort();
+    }
+
+    /// This block's stinger notes (GAME-14), by the engine's clock: what sounds ends at its Off,
+    /// where a new stinger starts, or at the block's first frame after a Stop; then the notes that
+    /// start in the block, each timed from the lane's first clip. Never allocates.
+    fn play_stinger(&mut self, next: &mut u32) {
+        let block = crate::BLOCK as i64;
+        let Self { data, phrase, over, over_ends, events, caps, .. } = self;
+        let starts = phrase.filter(|p| p.done <= 0 && p.done > -block).map(|p| (-p.done) as u64);
+        let stop = std::mem::take(over_ends);
+        over.retain_mut(|(id, left)| {
+            let end = if stop { 0 } else { starts.map_or(*left, |s| (*left).min(s)) };
+            if end < crate::BLOCK as u64 {
+                events.push(Event::Off { frame: end as u32, id: *id, velocity: 0.0 });
+                return false;
+            }
+            *left -= crate::BLOCK as u64;
+            true
+        });
+        let Some(p) = phrase else { return };
+        let (lo, hi) = (p.done, p.done + block);
+        while p.cursor < data.notes.len() && data.notes[p.cursor].start < p.until {
+            let n = data.notes[p.cursor];
+            let rel = n.start as i64 - p.from as i64;
+            if rel >= hi {
+                break;
+            }
+            p.cursor += 1;
+            // Another clip's note is no part of this take.
+            if n.key.clip != p.clip || rel < lo {
+                continue;
+            }
+            if !events.room(2) || over.len() >= caps.sounding {
+                debug_assert!(false, "a stinger is out of room");
+                events.drop_on();
+                continue;
+            }
+            let id = crate::event::take_id(next);
+            events.push(Event::On { frame: (rel - lo) as u32, id, pitch: n.pitch, velocity: n.velocity, from_pitch: None });
+            let end = n.end as i64 - p.from as i64;
+            if end < hi {
+                events.push(Event::Off { frame: (end - lo) as u32, id, velocity: 0.0 });
+            } else {
+                over.push((id, (end - hi) as u64));
+            }
+        }
+        p.done = hi;
+        if p.cursor >= data.notes.len() || data.notes[p.cursor].start >= p.until {
+            *phrase = None;
+        }
     }
 
     /// RENDER-26a: a sounding note the new data no longer has, or whose new end is at or before
@@ -650,7 +776,7 @@ impl NoteScheduler {
 
     fn play(&mut self, run: &Run, next_id: &mut u32) {
         let end = run.at + run.n as u64;
-        let Self { data, cursor, sounding, events, feed, feed_cursor, .. } = self;
+        let Self { data, cursor, sounding, events, feed, feed_cursor, stinger, .. } = self;
         sounding.retain(|s| {
             if s.end >= end {
                 return true;
@@ -659,8 +785,11 @@ impl NoteScheduler {
             events.push(Event::Off { frame: run.off + s.end.saturating_sub(run.at) as u32, id: s.id, velocity: 0.0 });
             false
         });
-        // The clips' notes, then the feed's (FEED-2).
-        start_notes(data, cursor, run, sounding, events, next_id);
+        // The clips' notes, then the feed's (FEED-2). A stinger track's clips play only as a stinger
+        // (GAME-13).
+        if !*stinger {
+            start_notes(data, cursor, run, sounding, events, next_id);
+        }
         start_notes(feed, feed_cursor, run, sounding, events, next_id);
     }
 }
@@ -762,6 +891,137 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Each On and Off of `blocks` blocks, by its engine frame (blocks from 0): (frame, on, pitch).
+    fn by_clock(
+        s: &mut Sched,
+        t: &mut Transport,
+        blocks: usize,
+        before: &mut dyn FnMut(usize, &mut Sched, &mut Transport),
+    ) -> Vec<(u64, bool, f32)> {
+        let pitch = |id: u32, ev: &[(u64, bool, f32, u32)]| ev.iter().rev().find(|e| e.3 == id).map_or(0.0, |e| e.2);
+        let mut seen: Vec<(u64, bool, f32, u32)> = vec![];
+        for k in 0..blocks {
+            before(k, s, t);
+            let runs = t.advance();
+            s.run(&runs);
+            for e in s.events().as_slice() {
+                let at = (k * crate::BLOCK) as u64 + e.frame() as u64;
+                match *e {
+                    Event::On { id, pitch, .. } => seen.push((at, true, pitch, id)),
+                    Event::Off { id, .. } => {
+                        let p = pitch(id, &seen);
+                        seen.push((at, false, p, id));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        seen.iter().map(|e| (e.0, e.1, e.2)).collect()
+    }
+
+    // GAME-13, GAME-14: a stinger lane plays no note by the transport; told to, it plays its notes
+    // from the frames it is told, timed from its first clip's start, by the engine's clock: a wrap
+    // or a seek neither moves nor ends them, a Stop ends them, and a second ends the first where it
+    // starts.
+    #[test]
+    fn a_stinger_lane_plays_its_notes_only_when_told() {
+        // 120 bpm: a beat is 24,000 frames. The clip starts at beat 2; its notes at 0 and 0.5.
+        let d = || {
+            data(json!({"clips": [{"start": 2, "length": 2, "notes": [
+            {"pitch": 60, "start": 0, "length": 0.25}, {"pitch": 64, "start": 0.5, "length": 1}]}]}))
+        };
+        let mut s = Sched::new(d());
+        s.set_stinger(true);
+        let mut t = Transport::new(0, true);
+        assert!(by_clock(&mut s, &mut t, 1000, &mut |_, _, _| {}).is_empty(), "the transport plays none of it");
+        // Told at block 10 to start 1,000 frames after its line; a loop wraps meanwhile, and a seek.
+        let tempo = TempoMap::constant(120.0);
+        let mut s = Sched::new(d());
+        s.set_stinger(true);
+        let mut t = Transport::new(0, true);
+        t.apply(Cmd::Loop(Some((0.0, 0.5))), &tempo, RATE);
+        let ev = by_clock(&mut s, &mut t, 600, &mut |k, s, t| {
+            if k == 10 {
+                s.stinger(1_000, 0);
+            }
+            if k == 200 {
+                t.apply(Cmd::Seek(9.0), &tempo, RATE);
+            }
+        });
+        let start = 10 * 128 + 1_000;
+        assert_eq!(ev, [(start, true, 60.0), (start + 6_000, false, 60.0), (start + 12_000, true, 64.0), (start + 36_000, false, 64.0)]);
+        assert!(!s.stinger_held(), "done");
+        // A Stop ends it, sounding or waiting; a second ends the first where it starts.
+        let mut s = Sched::new(d());
+        s.set_stinger(true);
+        let mut t = Transport::new(0, true);
+        let ev = by_clock(&mut s, &mut t, 400, &mut |k, s, t| match k {
+            0 => s.stinger(0, 0),
+            100 => {
+                t.apply(Cmd::Stop, &tempo, RATE);
+                s.stop_stinger();
+            }
+            101 => s.stinger(5_000, 0),
+            102 => {
+                s.stop_stinger();
+                s.stinger(500, 0)
+            }
+            110 => s.stinger(100, 0),
+            _ => {}
+        });
+        assert_eq!(
+            ev,
+            [
+                (0, true, 60.0),
+                (6_000, false, 60.0),
+                (12_000, true, 64.0),
+                (100 * 128, false, 64.0),
+                (102 * 128 + 500, true, 60.0),
+                (110 * 128 + 100, false, 60.0),
+                (110 * 128 + 100, true, 60.0),
+                (110 * 128 + 6_100, false, 60.0),
+                (110 * 128 + 12_100, true, 64.0),
+                (110 * 128 + 36_100, false, 64.0),
+            ],
+            "the Stop ends the first, the third replaces the second before it starts, and the fourth ends the third where it starts"
+        );
+    }
+
+    // GAME-14: a stinger plays one take, the clip it is given, alone: its notes timed from its own
+    // start; a clip the lane hasn't plays nothing.
+    #[test]
+    fn a_stinger_plays_the_take_it_is_given() {
+        // 120 BPM. Three clips, which a lane holds by their starts, as its file is read: at 0 (two
+        // notes, one where the last clip sits), at 4 and at 8.
+        let d = data(json!({"clips": [
+            {"id": "c", "start": 8, "length": 1, "notes": [{"pitch": 67, "start": 0.5, "length": 0.25}]},
+            {"id": "a", "start": 0, "length": 12, "notes": [{"pitch": 60, "start": 0, "length": 1}, {"pitch": 61, "start": 8.5, "length": 0.25}]},
+            {"id": "b", "start": 4, "length": 1, "notes": [{"pitch": 64, "start": 0, "length": 0.5}]}]}));
+        let heard = |clip: usize| {
+            let mut s = Sched::new(d.clone());
+            s.set_stinger(true);
+            let mut t = Transport::new(0, true);
+            by_clock(&mut s, &mut t, 2000, &mut |k, s, _| {
+                if k == 2 {
+                    s.stinger(100, clip);
+                }
+            })
+        };
+        let at = 2 * 128 + 100;
+        assert_eq!(
+            heard(0),
+            [
+                (at as u64, true, 60.0),
+                (at as u64 + 24_000, false, 60.0),
+                (at as u64 + 204_000, true, 61.0),
+                (at as u64 + 210_000, false, 61.0)
+            ]
+        );
+        assert_eq!(heard(1), [(at as u64, true, 64.0), (at as u64 + 12_000, false, 64.0)]);
+        assert_eq!(heard(2), [(at as u64 + 12_000, true, 67.0), (at as u64 + 18_000, false, 67.0)], "its own note alone");
+        assert!(heard(3).is_empty(), "no such clip: nothing");
     }
 
     // RENDER-12: the scheduler plays today's notes, in today's order, at today's samples.

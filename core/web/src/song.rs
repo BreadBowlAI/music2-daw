@@ -35,6 +35,16 @@ pub struct Song {
     pub(crate) sounds: Vec<(String, String)>,
     /// Its IR: a sound bank's takes are its tracks' clips (GAME-21).
     pub(crate) ir: Ir,
+    /// The song's parts, by its markers (GAME-10): the manifest's `parts`.
+    pub(crate) parts: Vec<Part>,
+}
+
+/// A part of the song (GAME-10): its name, and its beats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub name: String,
+    pub start: f64,
+    pub end: f64,
 }
 
 /// What the Worker was doing when the watchdog stopped it (WEB-15), as the page's mark says it.
@@ -107,7 +117,8 @@ impl Song {
         }
         let modules = ir.modules.iter().map(|m| (m.key.clone(), m.track)).collect();
         let sounds = files.get(&root.join("controls.json")).map(sounds_of).unwrap_or_default();
-        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds, ir })
+        let parts = parts_of(&manifest);
+        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds, ir, parts })
     }
 
     /// The words the watchdog says of the call into node `node`'s box it stopped (WEB-15), in
@@ -127,6 +138,31 @@ impl Song {
             Doing::Render => format!("{sound} took too long and was stopped, so the file wasn't made."),
             Doing::Open => format!("{sound} took too long to get ready and was stopped, so the song didn't open."),
         }
+    }
+
+    /// The takes of stinger track `module` (GAME-14): its takes as a sound bank's are counted
+    /// ([`Song::takes`], GAME-21), each as its lane and the clip's place in it. None for a track
+    /// that isn't a stinger track.
+    pub fn stinger_takes(&self, module: &str) -> Vec<(String, usize)> {
+        if !self.flat.stingers.iter().any(|s| s == module) {
+            return vec![];
+        }
+        self.takes().into_iter().filter(|t| t.track == module).map(|t| (t.lane, t.index)).collect()
+    }
+
+    /// How many takes each stinger track has (GAME-14), by its key: what a page draws among.
+    pub fn stingers(&self) -> serde_json::Value {
+        self.flat
+            .stingers
+            .iter()
+            .map(|k| (k.clone(), serde_json::json!(self.stinger_takes(k).len())))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+
+    /// Its parts (GAME-10), in order.
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
     }
 
     /// Its sample rate, in Hz.
@@ -198,6 +234,17 @@ fn shipped(files: &Files, dir: &Path, version: &str) -> Result<()> {
         true => Ok(()),
         false => Err(refused()),
     }
+}
+
+/// The manifest's `parts` (GAME-10, WEB-2): each `{ name, start, end }`; none when it has none.
+fn parts_of(manifest: &serde_json::Value) -> Vec<Part> {
+    let each = manifest.get("parts").and_then(serde_json::Value::as_array).into_iter().flatten();
+    each.filter_map(|p| {
+        let n = |k: &str| p.get(k).and_then(serde_json::Value::as_f64).filter(|x| x.is_finite());
+        Some(Part { name: p.get("name")?.as_str()?.to_string(), start: n("start")?, end: n("end")? })
+    })
+    .filter(|p| p.end > p.start)
+    .collect()
 }
 
 /// `controls.json`'s `sounds` (WEB-3), each `{node, words}`: none when it has none, or doesn't read.

@@ -1,0 +1,14 @@
+{"clips": [
+  {"id": "lose0001", "start": 0, "length": 1, "notes": [
+    {"pitch": "G4", "start": 0, "length": 0.5, "velocity": 0.8},
+    {"pitch": "D4", "start": 0.5, "length": 0.5, "velocity": 0.8}
+  ]},
+  {"id": "lose0002", "start": 2, "length": 1, "notes": [
+    {"pitch": "E4", "start": 0, "length": 0.5, "velocity": 0.8},
+    {"pitch": "B3", "start": 0.5, "length": 0.5, "velocity": 0.8}
+  ]},
+  {"id": "lose0003", "start": 4, "length": 1, "notes": [
+    {"pitch": "C4", "start": 0, "length": 0.5, "velocity": 0.8},
+    {"pitch": "G3", "start": 0.5, "length": 0.5, "velocity": 0.8}
+  ]}
+]}

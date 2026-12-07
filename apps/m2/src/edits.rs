@@ -199,12 +199,8 @@ fn bars(s: &m2_session::Session, text: &str) -> Result<(f64, f64)> {
     let start = marks[i].beat;
     let end = match marks.get(i + 1) {
         Some(next) => next.beat,
-        None => {
-            // The end of the last bar that plays.
-            let last = m2_editor::timeline::timeline(s).end;
-            let (n, into) = arr.bar_at(last);
-            m2_editor::clips::bar_start(arr, if into > 0.0 { n + 1 } else { n })
-        }
+        // The end of the last bar that plays.
+        None => m2_editor::markers::last_bar_end(arr, m2_editor::timeline::timeline(s).end),
     };
     if end <= start {
         bail!("nothing plays after the {} marker, so it marks no bars", marks[i].name);

@@ -9,7 +9,6 @@
 
 use std::f64::consts::TAU;
 
-use crate::transport::frame_of;
 use crate::{BLOCK, Renderer, Runs};
 
 /// How long a blip lasts, in seconds.
@@ -22,8 +21,6 @@ const ACCENT: (f64, f64) = (1500.0, 0.251_188_643_150_958);
 const BEAT: (f64, f64) = (1000.0, 0.158_489_319_246_111);
 /// Blips one block can start: far more than the fastest grid makes (999 bpm in 4/32).
 const STARTS: usize = 8;
-/// How far a grid point may sit outside a run's beats and still be looked at: its frame decides.
-const SLACK: f64 = 1e-6;
 
 /// The metronome's state on the audio thread.
 #[derive(Clone, Copy, Debug, Default)]
@@ -115,7 +112,7 @@ impl Click {
         }
         if self.on {
             for run in runs.as_slice().iter().filter(|run| run.moving && run.n > 0) {
-                grid(r, rate, run.at, run.at + run.n as u64, &mut |frame, accent| {
+                crate::lines::grid(r.tempo(), r.arrangement(), rate, run.at, run.at + run.n as u64, &mut |frame, _, accent| {
                     if n < STARTS {
                         starts[n] = (run.off + (frame - run.at) as u32, accent);
                         n += 1;
@@ -138,26 +135,6 @@ impl Click {
             *out = [out[0] + s, out[1] + s];
             self.ringing = (i + 1 < len).then_some(i + 1);
         }
-    }
-}
-
-/// Each grid point of `r`'s meter whose frame is in `[a, b)`, in order: its frame, and whether it
-/// starts a bar. A meter's grid is every `4 / unit` quarter notes from its start, and a meter
-/// change falls on a bar line of the meter before it, which is one of its grid points, so walking
-/// from point to point by the step of the meter at each meets every meter's grid.
-fn grid(r: &Renderer, rate: f64, a: u64, b: u64, hit: &mut dyn FnMut(u64, bool)) {
-    let (tempo, arr) = (r.tempo(), r.arrangement());
-    let lo = tempo.beat_at(a as f64 / rate) - SLACK;
-    let hi = tempo.beat_at(b as f64 / rate) + SLACK;
-    let m = arr.meter_at(lo.max(0.0));
-    let step = 4.0 / m.unit as f64;
-    let mut g = m.beat + ((lo - m.beat) / step).ceil() * step;
-    while g <= hi {
-        let frame = frame_of(tempo, g, rate);
-        if (a..b).contains(&frame) {
-            hit(frame, arr.bar_at(g).1.abs() < 1e-9);
-        }
-        g += 4.0 / arr.meter_at(g).unit as f64;
     }
 }
 

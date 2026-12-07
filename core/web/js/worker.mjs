@@ -14,7 +14,8 @@
 //                                        to the engine and opened, ready to play (built with each
 //                                        box of `leftOut` left out; not built when `live` is
 //                                        false): answers { song, manifest, controls, latency,
-//                                        strangers }, `latency` how late it plays, in frames
+//                                        strangers, stingers }, `stingers` how many takes each
+//                                        stinger track has (GAME-14), `latency` how late it plays, in frames
 //                                        (RENDER-19; 0 when not built), `strangers` whether the
 //                                        watchdog must watch. Meanwhile { id, progress: [done,
 //                                        total] }, in bytes, as they come
@@ -39,10 +40,17 @@
 //                                        has first filled, then, at the end, { stopped, written,
 //                                        busy } (busy: ms spent in the engine)
 //   { op: "end" }                        ends the play: the ring stopped
-//   { op: "cmd", cmd, beat, start, end } a transport command ("play", "stop", "seek", "loop"; a
-//                                        loop without `start` is none), at the next block line;
-//                                        with no play running, applied at once, by a block
-//                                        rendered while stopped. Answers {}
+//   { op: "cmd", cmd, beat, start, end, at, part }
+//                                        a transport command ("play", "stop", "seek", "loop"; a
+//                                        loop without `start` is none; "to", a move to the part
+//                                        named `part`, from beat `start` to `end`, at the next
+//                                        line of `at`, GAME-12), at the next block line; with no
+//                                        play running, applied at once, by a block rendered while
+//                                        stopped. Answers {}
+//   { op: "stinger", track, take, at }   take `take` of stinger track `track` from the next line
+//                                        of `at` (GAME-14), at the next block line (with no play
+//                                        running, the play's first). Answers { heard }: false
+//                                        when its lane plays nowhere
 //   { op: "set", origin, value, over }   a control's cells: answers { at }, the frame of the play
 //                                        (the engine's, at the song's rate) whose block line it is
 //                                        heard from; with `over` seconds, a game value glides there,
@@ -69,7 +77,12 @@
 //                                        (for tests)
 //
 // And, unasked: { event: "state", state } for each command applied (`why`: play, stop, seek,
-// loop), the song's end (ended) and, while it plays, once every 100 ms of song heard (time);
+// loop, to), a move that landed (moved, GAME-12), the song's end (ended) and, while it plays, once
+// every 100 ms of song heard (time), each saying the part it is in and the move that waits;
+// { event: "lines", lines } for the lines each block of a play played (GAME-15): [{ kind, value,
+// frame, time }], `kind` "beat", "bar" or "part", `value` the beat, the bar (from 1) or the part's
+// name, `frame` the play's frame it sounds at (the engine's, at the song's rate), `time` the
+// context's time it sounds at: told once the worklet has started, about a ring ahead;
 // { event: "fault", fault } for each sound that stopped (WEB-12); and, while the stream runs, once
 // every 50 ms of song the worklet reads, { event: "heard", heard: { beat, playing, loop, cmds } }:
 // where it is heard, and how many transport commands were applied by then (WEB-14).
@@ -107,6 +120,15 @@ let applied = 0;
 let underruns = 0;
 let capture = null;
 let captureOut = null;
+/** The song's parts (the manifest's, GAME-10); the last move asked for, which the states say while
+ * it waits (GAME-12); the beat of a waiting move's line, after the last block; and how late the
+ * song plays, in frames (RENDER-19). */
+let parts = [];
+let asked = null;
+let waiting = null;
+let late = 0;
+/** The lines a play's blocks played, waiting for the worklet's start to place them (GAME-15). */
+let lines = [];
 /** The watchdog's mark (WEB-15), when the page shares one; and the page's transport commands
  * applied so far. */
 let marks = null;
@@ -136,7 +158,26 @@ const doing = (what) => marks && Atomics.store(marks, MARK.DOING, what);
 /** A state, as WEB-12 says it, at transport frame `frame`. */
 function state(why, frame, s) {
   const { beat, bar, seconds } = live.at(frame);
-  return { why, playing: s.playing, beat, bar, seconds, loop: s.loop, underruns };
+  const at = waiting === null || !asked ? null : { part: asked.part, at: asked.at, beat: waiting };
+  return { why, playing: s.playing, beat, bar, seconds, loop: s.loop, part: partAt(beat), waiting: at, underruns };
+}
+
+/** The name of the part `beat` is in (GAME-10), or null. */
+function partAt(beat) {
+  return parts.find((p) => p.start <= beat && beat < p.end)?.name ?? null;
+}
+
+/** The lines told so far placed in the context's time and sent (GAME-15): frame `n` of the ring
+ * sounds at the context's frame `start + n + 128 × underruns`, the ring's frames at the context's
+ * rate. Nothing until the worklet has read its first frame. */
+function placeLines({ start, underruns: u }) {
+  if (start === null || start === undefined || lines.length === 0) return;
+  const told = lines.map(({ kind, value, frame }) => {
+    const n = (frame * outRate) / rate;
+    return { kind, value, frame, time: (start + n + BLOCK * u) / outRate };
+  });
+  lines = [];
+  postMessage({ event: "lines", lines: told });
 }
 
 /** The next block of the ring: as many of the song's blocks as it takes, at the context's rate
@@ -149,6 +190,12 @@ function block(writer) {
   if (captureOut) captureOut = into(captureOut, f.left, f.right);
   out += BLOCK;
   const was = made;
+  // The lines each block played, at the play's frame they sound at: L frames after their own.
+  f.blocks.forEach((b, i) => {
+    for (const { off, kind, value } of b.lines) {
+      lines.push({ kind, value: kind === "part" ? (parts[value]?.name ?? null) : value, frame: was + BLOCK * i + off + late });
+    }
+  });
   for (const s of f.blocks) stepped(s, true);
   // The sounds that stopped, looked at once every 16 of the song's blocks.
   const every = 16 * BLOCK;
@@ -170,7 +217,15 @@ function into(c, left, right) {
 function stepped(s, playing) {
   // Its frames first, while they are where the engine left them.
   if (playing && capture) capture = into(capture, s.left, s.right);
+  waiting = s.waiting;
   for (const why of given) postMessage({ event: "state", state: state(why, s.line, s) });
+  if (s.landed) {
+    // Where it landed: the part's start, as its marker says it (GAME-12).
+    const moved = state("moved", s.landed.frame, s);
+    const p = parts.find((x) => x.name === asked?.part);
+    if (p) [moved.beat, moved.part] = [p.start, p.name];
+    postMessage({ event: "state", state: moved });
+  }
   applied += given.length;
   taken += given.length;
   given = [];
@@ -216,8 +271,11 @@ function look(count) {
 }
 
 /** A transport command for the next block line, told once applied. */
-function command({ cmd, beat, start, end }) {
-  if (cmd === "loop" && start === undefined) live.cmd(4);
+function command({ cmd, beat, start, end, at, part }) {
+  if (cmd === "to") {
+    live.to(start, end, at);
+    asked = { part, at };
+  } else if (cmd === "loop" && start === undefined) live.cmd(4);
   else live.cmd(CMDS[cmd], cmd === "seek" ? beat : start, end);
   given.push(cmd);
 }
@@ -252,6 +310,8 @@ const ops = {
       song = engine.open(ROOT);
       live = build ? song.live(leftOut) : null;
       rate = manifest.song.sample_rate;
+      [parts, asked, waiting, lines] = [manifest.parts ?? [], null, null, []];
+      late = live ? live.latency() : 0;
       [made, out, given, told, toldFeeds, applied, underruns, capture, captureOut, taken] = [0, 0, [], 0, 0, 0, 0, null, null, 0];
       history.length = 0;
       const controls = files.find(([p]) => p === "controls.json")?.[1];
@@ -261,6 +321,7 @@ const ops = {
         controls: controls ? JSON.parse(new TextDecoder().decode(controls)) : { controls: [] },
         latency: live ? live.latency() : 0,
         strangers: engine.strangers(),
+        stingers: song.stingers(),
       };
     } finally {
       opening.delete(id);
@@ -303,7 +364,7 @@ const ops = {
     outRate = at;
     const writer = ring ? new Shared(ring) : new PortWriter(port, frames);
     playing = writer;
-    [made, out, told, toldFeeds] = [0, 0, 0, 0];
+    [made, out, told, toldFeeds, lines] = [0, 0, 0, 0, []];
     history.length = 0;
     if (capture?.at === 0) capture.from = 0;
     if (captureOut?.at === 0) captureOut.from = 0;
@@ -317,6 +378,7 @@ const ops = {
         const now = writer.counts();
         if (now.stopped) break;
         underruns = now.underruns;
+        placeLines(now);
         look(now.read);
         if (now.filled && !filled) {
           filled = true;
@@ -350,6 +412,11 @@ const ops = {
     // No play running: the engine runs a block while stopped, so the command is applied now.
     if (!playing) block(null);
     return {};
+  },
+  stinger({ track, take, at }) {
+    opened();
+    // Before the first play, it waits in the engine's inbox for the stream's first block.
+    return { heard: live.stinger(track, take, at).heard };
   },
   feeds() {
     return { song: opened().forFeeds() };

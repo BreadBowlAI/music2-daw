@@ -72,6 +72,15 @@ pub enum Msg {
         beats: u32,
         frames_per_beat: f64,
     },
+    /// Play take `clip` of notes lane `slot` of the renderer with this generation as a stinger from
+    /// the next line of `at` (GAME-14), found at the block line it applies at. In order behind
+    /// activations, as `Live` is.
+    Stinger {
+        generation: u64,
+        slot: u32,
+        clip: u32,
+        at: crate::At,
+    },
     /// Hear a live input on audio lane `slot` of the renderer with this generation (MON-8), or with
     /// None stop that lane hearing. In order behind activations, as `Live` is.
     Hear {
@@ -511,7 +520,7 @@ impl Engine {
             Msg::Activate { .. } => !self.in_window() && self.stash_free() >= 3 && !self.hold,
             Msg::Hold(true) => !self.in_window(),
             // Retires nothing, so it needs no room (M4).
-            Msg::Hold(false) | Msg::Live { .. } => true,
+            Msg::Hold(false) | Msg::Live { .. } | Msg::Stinger { .. } => true,
             _ => self.stash_room(),
         };
         if !ready {
@@ -567,6 +576,13 @@ impl Engine {
                 let late = self.hold && matches!(ev, LiveEv::On { .. });
                 let took = match &mut self.current {
                     Some(r) if r.generation() == generation && !late => r.live(slot as usize, ev),
+                    _ => false,
+                };
+                self.refused_live += u64::from(!took);
+            }
+            Msg::Stinger { generation, slot, clip, at } => {
+                let took = match &mut self.current {
+                    Some(r) if r.generation() == generation => r.stinger(slot as usize, clip as usize, at),
                     _ => false,
                 };
                 self.refused_live += u64::from(!took);

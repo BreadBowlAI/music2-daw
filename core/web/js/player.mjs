@@ -21,8 +21,13 @@
 //                                             block seeking to beat `seek` (or `from` seconds) and
 //                                             playing, as asked; once the ring has first filled
 //   await p.play({ context, from, frames })   p.start, from `from` seconds, playing
-//   p.cmd(cmd, { beat, start, end })          a transport command: "play", "stop", "seek" (beat),
-//                                             "loop" (start and end beats; neither for none)
+//   p.cmd(cmd, { beat, start, end, at, part })  a transport command: "play", "stop", "seek"
+//                                             (beat), "loop" (start and end beats; neither for
+//                                             none), "to" (the part `part`, from beat `start` to
+//                                             `end`, at the next line of `at`: GAME-12)
+//   await p.stinger(track, take, at)          take `take` of stinger track `track` from the next
+//                                             line of `at` (GAME-14): { heard }; p.stingers is
+//                                             how many takes each stinger track has
 //   await p.set(origin, value, over)          a control's cells: { at }, the play's frame its
 //                                             block line is; a game value glides over `over` s
 //   const [left, right, from] = await p.capture(frames, { out })  the next frames the play makes:
@@ -39,7 +44,8 @@
 //                                             Worker tells; returns the off
 //   p.state()                                 { written, read, underruns, filled, stopped } of a
 //                                             SharedArrayBuffer ring (null with a MessagePort)
-//   p.isolated, p.context, p.streaming        the play's kind, its context, and whether it runs
+//   p.isolated, p.context, p.streaming        the play's kind, its context, and whether it runs;
+//   p.node                                    the play's AudioWorkletNode (for the suites)
 //   await p.stop()                            the stream ended: { written, busy }, the frames the
 //                                             Worker wrote and the ms it spent in the engine
 //   p.close()                                 the Worker ended
@@ -213,6 +219,7 @@ export async function player({ engine }) {
     manifest: null,
     controls: null,
     latency: null,
+    stingers: null,
     get isolated() {
       return playing ? playing.ring !== null : globalThis.crossOriginIsolated === true;
     },
@@ -221,6 +228,9 @@ export async function player({ engine }) {
     },
     get streaming() {
       return playing !== null;
+    },
+    get node() {
+      return playing?.node ?? null;
     },
     async open(url, { integrity, maxBytes, cache, signal, progress, live = true } = {}) {
       if (playing) await this.stop();
@@ -234,7 +244,7 @@ export async function player({ engine }) {
         sent = [];
         watch();
         const got = await ask({ op: "open", bundle, integrity, maxBytes, cache, live }, [], progress);
-        [song, this.manifest, this.controls, this.latency] = [got.song, got.manifest, got.controls, got.latency];
+        [song, this.manifest, this.controls, this.latency, this.stingers] = [got.song, got.manifest, got.controls, got.latency, got.stingers ?? {}];
         asked = { bundle, integrity, maxBytes, cache, live };
         opened(got);
       } catch (e) {
@@ -291,10 +301,13 @@ export async function player({ engine }) {
       if (playing) await this.stop();
       return this.start({ context, frames, play: true, from });
     },
-    cmd(cmd, { beat, start, end } = {}) {
-      const asking = ask({ op: "cmd", cmd, beat, start, end });
-      if (!broke) sent.push({ cmd, beat, start, end });
+    cmd(cmd, { beat, start, end, at, part } = {}) {
+      const asking = ask({ op: "cmd", cmd, beat, start, end, at, part });
+      if (!broke) sent.push({ cmd, beat, start, end, at, part });
       return asking;
+    },
+    stinger(track, take, at) {
+      return ask({ op: "stinger", track, take, at });
     },
     set(origin, value, over = 0) {
       return ask({ op: "set", origin, value, over });

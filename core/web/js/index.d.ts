@@ -29,6 +29,9 @@ export interface OpenOptions {
   /** While the page is hidden (another tab, a locked phone): "pause" (unless given) suspends the
    * song's context, so it goes on from there when the page is shown; "play" plays on. */
   hidden?: "pause" | "play";
+  /** A whole number: the stingers' takes are drawn in the same order each time (GAME-14). Without
+   * it, the browser's random numbers. */
+  seed?: number;
 }
 
 export interface Song {
@@ -40,6 +43,9 @@ export interface Song {
   readonly tracks: Track[];
   /** What `set` takes. A control's `value` is the one set last. */
   readonly controls: Control[];
+  /** The song's parts, in order: each marker in the song names one, which runs to the next marker
+   * (or the end of the last bar that plays). Empty when the song has no markers (GAME-10). */
+  readonly parts: Part[];
   /** Start playing, from where the song is (from beat 0 after it ended). Call it from a click, a
    * key press or a tap's end (`touchend`, never `touchstart`): the browser starts sound only then,
    * and play() refuses in words otherwise. On an iPhone it sets the audio session to "playback", so
@@ -57,6 +63,21 @@ export interface Song {
    * setting, an id the song hasn't, a value that isn't a number, `over` that isn't seconds, or
    * `over` on a control that isn't a game value. */
   set(control: string, value: number, options?: { over?: number }): void;
+  /** Move to `part` (its name, as its marker says it) and loop it (GAME-12). `at`: "now" (the next
+   * block, 2.7 ms), "beat" or "bar" (the next beat or bar line), or "end" (the end of the part that
+   * plays); "bar" unless given. Playing, it lands exactly on that line; stopped, the song is at the
+   * part's start at once, and play() plays from there. Another `to` replaces one that waits; a
+   * seek, a stop or a loop takes it away. The "state" events say `to` (with `waiting`) and
+   * `moved`. Throws in words for a part the song hasn't (naming its parts) or an `at` that isn't
+   * one. */
+  to(part: string, options?: { at?: "now" | "beat" | "bar" | "end" }): void;
+  /** Play the stinger track `track` (declared with `stinger("win", …)` in the song's code) over the
+   * music, from the next beat or bar line (`at`, "beat" unless given): one of its takes (each clip
+   * is one), at random, never the one it played last (`open`'s `seed` makes the order the same
+   * each time), its notes timed from the clip's start, by the engine's own clock, so a move or a
+   * loop doesn't cut it; a stop does (GAME-14). Throws in words for a track that isn't one of the
+   * song's stinger tracks (naming them) or an `at` that isn't one. */
+  stinger(track: string, options?: { at?: "beat" | "bar" }): void;
   /** The file `m2 render` writes: the whole song, or `seconds` from `from` seconds. A set doesn't
    * reach it: it is the song as the bundle has it. Rejects in ABI-7's words when a stranger's sound
    * takes too long (5 s), and the song plays on (WEB-15). */
@@ -66,6 +87,14 @@ export interface Song {
    * stopped as it took too long (WEB-15: the song goes on from where it was, without that sound,
    * in a new engine Worker), once, "sound.too-slow". */
   on(event: "fault", f: (f: Fault) => void): () => void;
+  /** Each beat line (each beat of the meter's unit), bar line, or part the song plays, while it
+   * plays: `beat` the song's beat, `bar` counted from 1, `part` the part's name; and `time`, the
+   * AudioContext's time it sounds at (`context.currentTime`'s clock), told about 85 ms ahead, so
+   * a game can schedule a sound or a frame exactly on it (GAME-15). A part is told where playing
+   * starts in one, where a move lands, and where the song plays on into the next. */
+  on(event: "beat", f: (beat: number, time: number) => void): () => void;
+  on(event: "bar", f: (bar: number, time: number) => void): () => void;
+  on(event: "part", f: (part: string, time: number) => void): () => void;
   /** Open a feed on `track`'s notes lane (WEB-14): notes written ahead of the playhead, played as
    * the app plays a feed. `lowBars` is its low mark (4 unless given); `writer` the name its state
    * gives, sent as `as` with each put. Rejects in feed/1's words. */
@@ -82,6 +111,15 @@ export interface Track {
   lanes: { key: string; kind: string }[];
   /** The notes lane a feed opens on, when it isn't told one; null for none. */
   feed: string | null;
+  /** A stinger track (`stinger("win", …)` in the song's code): its clips play only as a stinger. */
+  stinger?: true;
+}
+
+/** A part of the song (GAME-10): a marker's name, and its beats. */
+export interface Part {
+  name: string;
+  start: number;
+  end: number;
 }
 
 export interface Control {
@@ -99,13 +137,17 @@ export interface Control {
 export interface State {
   /** What it tells: a command the engine applied, the song's end, or where it is heard (every
    * 100 ms of song while it plays). */
-  why: "play" | "stop" | "seek" | "loop" | "ended" | "time";
+  why: "play" | "stop" | "seek" | "loop" | "to" | "moved" | "ended" | "time";
   playing: boolean;
   /** The song's beat (quarter notes from the start), its bar (1 the first) and its seconds. */
   beat: number;
   bar: number;
   seconds: number;
   loop: { start: number; end: number } | null;
+  /** The part `beat` is in, by its name; null in none (GAME-10). */
+  part: string | null;
+  /** A move that waits for its line: its part, its `at`, and the beat it lands on (GAME-12). */
+  waiting: { part: string; at: string; beat: number } | null;
   /** Blocks the speakers wanted and the engine hadn't made yet, since the first play(). */
   underruns: number;
   /** Cross-origin isolated (a SharedArrayBuffer ring), or a MessagePort. */
@@ -215,7 +257,7 @@ export interface GameAudioOptions {
   context?: AudioContext;
   /** While the page is hidden: "pause" (unless given) suspends the context; "play" plays on. */
   hidden?: "pause" | "play";
-  /** A whole number: the same random takes and spreads each run (mulberry32). */
+  /** A whole number: the same random takes and spreads each run (mulberry32), the music's stingers too. */
   seed?: number;
   /** Keep the bundles' files and the baked takes in Cache Storage: true unless given. */
   cache?: boolean;

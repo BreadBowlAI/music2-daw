@@ -35,6 +35,7 @@
     "js/feeds.mjs",
     "js/life.mjs",
     "js/game.mjs",
+    "js/random.mjs",
     "js/engine.wasm",
     "bin/m2.mjs",
     "bin/launch.mjs",

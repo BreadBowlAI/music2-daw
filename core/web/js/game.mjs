@@ -17,6 +17,7 @@
 // URL, which index.mjs names (WEB-16).
 import { follow, session, wrongEvent } from "./life.mjs";
 import { player } from "./player.mjs";
+import { mulberry32, take } from "./random.mjs";
 
 /** What the suites reach a game's audio by (music2's own, not the API). */
 const TAP = Symbol.for("@music2/web tap");
@@ -34,17 +35,6 @@ const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.sl
 const shown = (v) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? JSON.stringify(v) ?? String(v) : String(v));
 const number = (v) => typeof v === "number" && Number.isFinite(v);
 
-/** mulberry32 (GAME-24): a number in [0, 1) each call, from a 32-bit seed. */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** GAME-25: what three.js fills when asked where an object is: `getWorldPosition(target)` calls
  * `target.setFromMatrixPosition(matrixWorld)`. */
@@ -127,7 +117,7 @@ export async function game(options, { open, engine }) {
   const made = given === null;
   // Both bundles at once, each in its own Worker; one that fails closes the other.
   const [song, baked] = await Promise.allSettled([
-    music === null ? null : open(music, { context, hidden, cache }).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
+    music === null ? null : open(music, { context, hidden, cache, seed }).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
     sounds === null ? null : bank(sounds, { engine, cache, context }).catch((e) => Promise.reject(fail(`The sound bank didn't open: ${e?.message ?? e}`))),
   ]);
   if (song.status === "rejected" || baked.status === "rejected") {
@@ -256,16 +246,7 @@ function audio({ context, made, hidden, seed, music, bank }) {
       // WEB-19: a hidden page's sound is paused; a sound effect is now or never.
       if (life?.waiting()) return nothing;
       // The take: never the one played last (GAME-24).
-      const n = takes.length;
-      let k = 0;
-      if (n > 1) {
-        const before = last.get(name);
-        if (before === undefined) k = Math.floor(random() * n);
-        else {
-          k = Math.floor(random() * (n - 1));
-          if (k >= before) k++;
-        }
-      }
+      const k = take(random, takes.length, last.get(name));
       last.set(name, k);
       let [rate, gain] = [2 ** (pitch / 12), volume];
       if (vary > 0) {

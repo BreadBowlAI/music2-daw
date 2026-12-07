@@ -557,6 +557,7 @@ fn a_graph_with_no_output_is_refused_in_words() {
         sidechain: vec![],
         overlays: vec![],
         muted: vec![],
+        stingers: vec![],
         routes: vec![],
     };
     let pk = std_packages();

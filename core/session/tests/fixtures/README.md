@@ -49,3 +49,12 @@ its note a quarter beat into its clip; the mixer turns the coin down 6 dB, which
 its clip alone) read its tracks, clip ids and notes, and `web-sfx-bake` builds a bank of 12
 from its three tracks' files, replacing `track("jump", { name: "Jump" }` and the like: keep
 them as written, or update the tests with them.
+
+`parts` is a song for music that follows a game (GAME-10 to GAME-15): three parts by its markers
+(`layout.json`: explore at 0, fight at 8, boss at 16, at 70 BPM so every beat and bar line falls
+inside a block), a blip on every beat, chords through the fight and the boss, and two stinger
+tracks (`stinger("win", …)`), whose clips play only as stingers: `win`, one take at beat 0, and
+`lose`, three takes, one clip each. `core/play/tests/parts.rs`
+edits `track("beat", { name: "Beat" }`, `track("pad", { name: "Pad" }` and `stinger("win"` by exact
+text, and its scenarios' bits are `e2e/parts.sha256`'s, which the browser suite `web-parts` holds a
+page to: keep the tracks, their notes, the markers and the tempo as written, or record them again.

@@ -234,6 +234,8 @@ class ModuleBuild {
     readonly src: string | undefined,
     /** A bus (RENDER-34): a track the song feeds. */
     readonly bus = false,
+    /** A stinger track (GAME-13): its clips play only as a stinger. */
+    readonly stinger = false,
   ) {
     this.root = new Scope(this, null);
   }
@@ -3432,6 +3434,13 @@ function busLane(m: ModuleBuild, word: string, key: unknown): void {
   }
 }
 
+/** A stinger plays notes (GAME-13): it has no audio lane. */
+function stingerLane(m: ModuleBuild, key: unknown): void {
+  if (m.stinger) {
+    throw new Error(`Put the stinger "${m.key}"'s sound in a notes lane: a stinger plays notes, so it can't have an audio lane ("${String(key)}").`);
+  }
+}
+
 function ctxFor(m: ModuleBuild): Ctx {
   const laneNode = (id: string, unit?: Unit, site?: number) => new Signal<any>(push(m.root, { op: "lane", lane: id }, at(site)), m.root, unit);
   return {
@@ -3473,6 +3482,7 @@ function ctxFor(m: ModuleBuild): Ctx {
       audio(key, channels = 2, opts) {
         const site = takeSite(arguments);
         busLane(m, "audio", key);
+        stingerLane(m, key);
         declareLane(m, key, `audio<${channels}>`, undefined, opts, site);
         return produced(site, laneNode(key, undefined, site));
       },
@@ -3505,7 +3515,7 @@ const importsOf = new WeakMap<Signal, { module: string; export: string }>();
 const exported = new Map<string, Signal>();
 
 /** Registered tracks (buses too) by key. Private: it holds labels, which song code must never see. */
-const tracks = new Map<string, { fn: TrackFn<any>; label?: string; muted: boolean; src?: string; at: Place; bus: boolean; handle: object }>();
+const tracks = new Map<string, { fn: TrackFn<any>; label?: string; muted: boolean; src?: string; at: Place; bus: boolean; stinger: boolean; handle: object }>();
 const TRACK = Symbol("m2.track");
 
 /** Where each bus was fed (`feed`), by its key. */
@@ -3537,7 +3547,19 @@ export function bus<E extends Exports>(key: string, a: TrackOptions | ((ctx: Bus
   return declareTrack("bus", key, a as TrackOptions, b as TrackFn<E> | undefined, takeSite(arguments));
 }
 
-function declareTrack<E extends Exports>(word: "track" | "bus", key: string, a: TrackOptions | TrackFn<E>, b: TrackFn<E> | undefined, site: number | undefined): Handle<E> {
+/**
+ * A stinger track (GAME-13): a track whose clips no render plays where they sit, in the app,
+ * `m2 render` or a web page. A game plays its notes over the music, from the next beat or bar,
+ * with `song.stinger("win")` (GAME-14): `stinger("win", { name: "Win" }, ({ lane }) => …)`. It is a
+ * track in every other way, but plays notes only: it has no audio lane.
+ */
+export function stinger<E extends Exports>(key: string, fn: TrackFn<E>): Handle<E>;
+export function stinger<E extends Exports>(key: string, opts: TrackOptions, fn: TrackFn<E>): Handle<E>;
+export function stinger<E extends Exports>(key: string, a: TrackOptions | TrackFn<E>, b?: TrackFn<E>): Handle<E> {
+  return declareTrack("stinger", key, a, b, takeSite(arguments));
+}
+
+function declareTrack<E extends Exports>(word: "track" | "bus" | "stinger", key: string, a: TrackOptions | TrackFn<E>, b: TrackFn<E> | undefined, site: number | undefined): Handle<E> {
   checkKey(`the ${word} key`, key);
   if (key === "song") throw new BuildError("key.invalid", `"song" is reserved for the root module; give the ${word} another key`);
   const [opts, fn]: [unknown, unknown] = typeof a === "function" ? [undefined, a] : [a, b];
@@ -3563,7 +3585,7 @@ function declareTrack<E extends Exports>(word: "track" | "bus", key: string, a: 
       return s;
     },
   });
-  tracks.set(key, { fn: fn as TrackFn<E>, label: o.name, muted: o.muted === true, src: callsite(), at: here, bus: word === "bus", handle });
+  tracks.set(key, { fn: fn as TrackFn<E>, label: o.name, muted: o.muted === true, src: callsite(), at: here, bus: word === "bus", stinger: word === "stinger", handle });
   return handle;
 }
 
@@ -3630,8 +3652,8 @@ function busCtx(m: ModuleBuild): BusCtx {
   }) as BusCtx;
 }
 
-function run(key: string, isTrack: boolean, fn: (ctx: any) => unknown, src?: string, isBus = false): ModuleBuild {
-  const m = new ModuleBuild(key, isTrack, src, isBus);
+function run(key: string, isTrack: boolean, fn: (ctx: any) => unknown, src?: string, isBus = false, isStinger = false): ModuleBuild {
+  const m = new ModuleBuild(key, isTrack, src, isBus, isStinger);
   const prev = current;
   current = m.root;
   try {
@@ -3654,7 +3676,7 @@ export function __build(root: unknown): string {
   if (!r || r[TRACK] !== "song") throw new Error("song.ts must `export default song(...)`");
   outputs = [];
   const modules = [run("song", false, r.fn, r.src)];
-  for (const [key, t] of tracks) modules.push(run(key, true, t.fn, t.src, t.bus));
+  for (const [key, t] of tracks) modules.push(run(key, true, t.fn, t.src, t.bus, t.stinger));
   if (firstError) throw firstError;
   checkGiven();
   if (firstError) throw firstError;
@@ -3696,10 +3718,11 @@ export function __build(root: unknown): string {
         return { key, kind: `control<choice<${l.options.join("|")}>>`, default: place, label: l.label };
       });
       const frames = infoOf(m).table;
-      // `muted` and `bus` only when true: every other IR keeps its bytes (ID-11).
+      // `muted`, `bus` and `stinger` only when true: every other IR keeps its bytes (ID-11).
       const muted = m.track && t?.muted ? true : undefined;
       const bus = m.track && t?.bus ? true : undefined;
-      return { key: m.key, label: m.track ? t?.label : undefined, track: m.track, muted, bus, lanes, nodes: m.root.nodes, exports: m.exports, src: m.src, frames: frames.length ? frames : undefined };
+      const stinger = m.track && t?.stinger ? true : undefined;
+      return { key: m.key, label: m.track ? t?.label : undefined, track: m.track, muted, bus, stinger, lanes, nodes: m.root.nodes, exports: m.exports, src: m.src, frames: frames.length ? frames : undefined };
     }),
   });
 }
