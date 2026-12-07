@@ -25,6 +25,9 @@ use crate::Song;
 /// Cell writes count from here, as the app's do (`m2_play`'s `CELL_SEQ`): never a message's seq.
 const CELL_SEQ: u64 = 1 << 48;
 
+/// One of the engine's blocks: its frames, and what it did.
+pub type Made = ([[f32; 2]; BLOCK], Step);
+
 /// What one block did: where the transport was at its line, after any jump, and where the song is
 /// heard after it (RENDER-19's `L` frames behind), in frames; whether it plays, and its loop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,7 +66,7 @@ pub struct Live {
     output: Option<Box<Output>>,
     /// What the last [`Live::fill`] made: the engine's blocks, each with what it did, and the
     /// frames at the stream's rate.
-    blocks: Vec<([[f32; 2]; BLOCK], Step)>,
+    blocks: Vec<Made>,
     out: Vec<[f32; 2]>,
 }
 
@@ -196,7 +199,7 @@ impl Live {
     /// The stream's next `frames` frames, at its rate ([`Live::output`]), rendering each engine
     /// block they need, and what each of those blocks did, in order. At the song's rate a fill
     /// is one block: `frames` must be [`BLOCK`] then, and its frames are the block's.
-    pub fn fill(&mut self, frames: usize) -> (&[[f32; 2]], &[([[f32; 2]; BLOCK], Step)]) {
+    pub fn fill(&mut self, frames: usize) -> (&[[f32; 2]], &[Made]) {
         self.blocks.clear();
         let Some(mut o) = self.output.take() else {
             assert_eq!(frames, BLOCK, "at the song's own rate a stream is filled a block at a time");
