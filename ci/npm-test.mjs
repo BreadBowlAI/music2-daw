@@ -27,10 +27,12 @@ const web = JSON.parse(fs.readFileSync(path.join(WEB, "package.json"), "utf8"));
 const FIX = "delete node_modules and package-lock.json, then run npm install";
 const mine = packageFor(here());
 
-// A stand-in for m2: its arguments, NUL-separated, into $OUT/args; then what the first asks. `wait`
+// A stand-in for m2: its arguments, NUL-separated, into $OUT/args, and its M2_LAUNCHER into
+// $OUT/launcher ("unset" without one); then what the first asks. `wait`
 // waits (30 s at most) for SIGTERM or SIGINT, writes which into $OUT/got, and ends by it.
 const STAND_IN = `#!/bin/sh
 printf '%s\\0' "$@" > "$OUT/args"
+printf '%s' "\${M2_LAUNCHER-unset}" > "$OUT/launcher"
 case $1 in
   exit) exit "$2" ;;
   wait)
@@ -70,10 +72,10 @@ function project({ cli } = {}) {
 const launcher = (dir, execve) => [execve ? path.join(dir, "node_modules/@music2/web/bin/m2.mjs") : path.join(dir, "child.mjs")];
 
 /** The launcher run to its end: { status, signal, stdout, stderr }. */
-function launch(dir, args, { execve = true } = {}) {
+function launch(dir, args, { execve = true, env = {} } = {}) {
   const r = spawnSync(process.execPath, [...launcher(dir, execve), ...args], {
     cwd: dir,
-    env: { ...process.env, OUT: path.join(dir, "out") },
+    env: { ...process.env, OUT: path.join(dir, "out"), ...env },
     encoding: "utf8",
     timeout: 30_000,
   });
@@ -207,6 +209,17 @@ test("the arguments and the exit status pass through", () => {
     const r = launch(dir, args, { execve });
     assert.equal(r.status, 7, `${execve ? "execve" : "child"}: ${r.stderr}`);
     assert.deepEqual(fs.readFileSync(path.join(dir, "out/args"), "utf8").split("\0").slice(0, -1), args);
+  }
+});
+
+test("m2 runs with M2_LAUNCHER=npm, so a song it makes names npx m2 (FMT-23)", () => {
+  for (const execve of [true, false]) {
+    for (const env of [{}, { M2_LAUNCHER: "yarn" }]) {
+      const dir = project({ cli: { m2: STAND_IN } });
+      const r = launch(dir, ["exit", "0"], { execve, env });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(fs.readFileSync(path.join(dir, "out/launcher"), "utf8"), "npm", `${execve ? "execve" : "child"}, ${JSON.stringify(env)}`);
+    }
   }
 });
 

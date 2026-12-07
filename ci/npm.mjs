@@ -316,10 +316,11 @@ async function check(out) {
   if (made.status !== 0) fail(`npx m2 new music/theme failed:\n${made.stdout}${made.stderr}`);
   const song = path.join(game, "music/theme");
   for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx m2 new made no ${f}`);
-  // FMT-23: the song's AGENTS.md names the m2 it was made by, the platform package's.
-  const m2 = fs.realpathSync(path.join(game, "node_modules", p.pkg, "bin/m2"));
-  if (!fs.readFileSync(path.join(song, "AGENTS.md"), "utf8").includes(`m2 for this song: \`${m2}\``)) fail(`the new song's AGENTS.md doesn't name ${m2}`);
-  say("npx m2 new music/theme: a song, its .gitignore and its AGENTS.md");
+  // FMT-23: the song's AGENTS.md names the m2 it was made by as it was started, npx m2 (WEB-31),
+  // not by its path in node_modules, which a reinstall moves.
+  const agents = fs.readFileSync(path.join(song, "AGENTS.md"), "utf8");
+  if (!agents.includes("m2 for this song: `npx m2`") || agents.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx m2:\n${agents}`);
+  say("npx m2 new music/theme: a song, its .gitignore and its AGENTS.md, which names npx m2");
   const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
   if (exported.status !== 0) fail(`npx m2 export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
   const integrity = /sha256-[A-Za-z0-9+/]{43}=/.exec(exported.stdout)?.[0];
