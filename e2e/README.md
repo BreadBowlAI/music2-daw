@@ -7,7 +7,7 @@ prints one `PASS`/`FAIL` line per check. Nothing reads or writes the real `~/.mu
 ## Running
 
 ```sh
-(cd e2e && npm ci)                   # puppeteer-core 25.16.0 (no browser download)
+(cd e2e && npm ci)                   # puppeteer-core 25.16.0 (no browser download), and three 0.187.0 for the example game
 (cd e2e && node_modules/.bin/browsers install chrome-headless-shell@133.0.6943.141 --path ~/.cache/puppeteer)
                                      # the browser, once (as ci/check.sh gets it)
 (cd e2e && node_modules/.bin/browsers install firefox@stable_158.0.1 --path ~/.cache/puppeteer)
