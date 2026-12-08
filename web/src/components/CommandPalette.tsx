@@ -2,6 +2,8 @@ import clsx from "clsx";
 import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toggleFrameMeter, useFrameMeter } from "../lib/frames";
+import { toggleGame, useGame } from "../lib/game";
+import { useStore } from "../lib/store";
 import { chord } from "../lib/native";
 import { openProbe } from "../lib/probe";
 import { useShell } from "../lib/shell";
@@ -26,7 +28,13 @@ export default function CommandPalette() {
 
 function Palette() {
   const meter = useFrameMeter((s) => s.on);
+  const song = useStore((s) => s.graph?.session ?? null);
+  const game = useGame((s) => s.open !== null && s.open === song);
   const commands: Command[] = [
+    // GAME-60: the song played as a game plays it, with a song open.
+    ...(song !== null
+      ? [{ id: "game", words: game ? "Hide game preview" : "Game preview", detail: "Play the song as a game would: parts, stingers, sound effects, game values", run: toggleGame }]
+      : []),
     { id: "frames", words: meter ? "Hide frame rate" : "Show frame rate", detail: "Frames a second and each view's redraws", run: toggleFrameMeter },
     { id: "probe", words: "Swipe probe", detail: "Measure what your trackpad sends", run: openProbe },
   ];

@@ -49,6 +49,7 @@ mod faults;
 pub mod feeds;
 pub mod focus;
 mod fx;
+pub(crate) mod game;
 mod import;
 mod instrument;
 mod keys;
@@ -144,6 +145,9 @@ struct Timing {
     /// The loop's beats, kept while it is off, and whether it is on.
     range: Option<(f64, f64)>,
     on: bool,
+    /// A game preview's move the engine took and that waits for its line (GAME-61): once it lands,
+    /// the loop is the one it set.
+    moving: Option<game::Moving>,
 }
 
 /// The player, and which one it is.
@@ -215,6 +219,8 @@ pub struct Activity {
     pub live: u32,
     /// Lanes whose pitch wheel, mod wheel or sustain pedal a MIDI keyboard left away from rest.
     pub wheels: u32,
+    /// The game preview's takes playing over the output (GAME-63).
+    pub takes: u32,
     /// The DSP load: the longest audio callback of the last second, as a share of the device's
     /// period, while the meters read it (8b.8).
     pub load: f32,
@@ -346,6 +352,8 @@ struct Published {
     /// The page's view settings (`view_file::KEYS`), as read at the open and set since: the
     /// state's `local`.
     local: serde_json::Map<String, Value>,
+    /// The game preview's draws, values set listening only and part lines (GAME-60 to GAME-64).
+    game: game::Game,
     /// The code editor's drafts found when the song opened, not yet restored or discarded
     /// (WRITE-27): what the code editor offers back.
     drafts: Vec<drafts::Left>,
@@ -520,6 +528,8 @@ struct Inner {
     picture_wake: pictures::Wake,
     /// The measured layers kept by what each was made from (CARD-84).
     measures: pictures::Measures,
+    /// The game preview's takes baked, for the revision that played them (GAME-63).
+    bakes: Mutex<game::Bakes>,
 }
 
 /// A delete that waits: whether it is blocked, and the code that reads the track.
@@ -693,6 +703,7 @@ impl Inner {
             pictures: std::sync::OnceLock::new(),
             picture_wake: pictures::Wake::default(),
             measures: pictures::Measures::default(),
+            bakes: Mutex::default(),
         }
     }
 
@@ -790,9 +801,13 @@ impl Inner {
 
     fn status(&self) -> Status {
         let Some(d) = self.current_device() else { return Status::default() };
-        let timing = self.timing.lock();
-        let Some(t) = timing.as_ref() else { return Status::default() };
+        let mut timing = self.timing.lock();
+        let Some(t) = timing.as_mut() else { return Status::default() };
         let s = d.player.status();
+        // A game preview's move that waited has landed: the loop is the one it set (GAME-61).
+        if t.moving.is_some() && s.waiting.is_none() {
+            t.landed(s.looping);
+        }
         let (beat, seconds) = match s.pending {
             Some(beat) => (beat, t.tempo.seconds_at(beat)),
             None => (s.beats, s.seconds),
@@ -818,6 +833,7 @@ impl Inner {
             device_errors: e.changes + e.gone + e.other,
             live: device.as_ref().map_or(0, |d| d.player.live_notes()),
             wheels: device.as_ref().map_or(0, |d| d.player.live_wheels()),
+            takes: device.as_ref().map_or(0, |d| d.player.takes()),
             load,
             late,
             output: device.as_ref().filter(|d| !self.output.standing_in(d.epoch)).map(|d| d.player.device.clone()),
@@ -1240,8 +1256,10 @@ impl Graph {
         self.record_jump();
         self.feeds_jump(Some(beat.max(0.0)));
         self.midi_pedals_up();
-        if self.inner.timing.lock().is_none() {
-            bail!("no project is open");
+        match self.inner.timing.lock().as_mut() {
+            // A seek takes a game preview's waiting move away, as in a page (GAME-61).
+            Some(t) => t.moving = None,
+            None => bail!("no project is open"),
         }
         let player = self.inner.device()?.player;
         let seq = player.seek(beat.max(0.0))?;
@@ -1330,7 +1348,8 @@ impl Graph {
         // Not while holding the timing, which status reads: a send may wait for room.
         player.transport(Cmd::Loop(range.filter(|_| on)))?;
         if let Some(t) = self.inner.timing.lock().as_mut() {
-            (t.range, t.on) = (range, on);
+            // A loop takes a game preview's waiting move away (GAME-61).
+            (t.range, t.on, t.moving) = (range, on, None);
         }
         // B's line: a take's first pass ends at the loop's end, as it is now (the review's R2).
         self.record_loop(range.filter(|_| on));
@@ -2231,6 +2250,12 @@ impl Graph {
         if cmd == Cmd::Stop && st.playing {
             self.feeds_jump(None);
         }
+        // A stop takes a game preview's waiting move away (GAME-61).
+        if cmd == Cmd::Stop
+            && let Some(t) = self.inner.timing.lock().as_mut()
+        {
+            t.moving = None;
+        }
         player.transport(cmd)?;
         if cmd == Cmd::Play {
             self.feeds_play();
@@ -2421,6 +2446,8 @@ impl Graph {
 
 #[cfg(test)]
 mod forget_tests;
+#[cfg(test)]
+mod game_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]

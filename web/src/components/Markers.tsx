@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { barAt, type TimelineView } from "../lib/graph";
 import { skipsSnap, snapSong } from "../lib/grid";
 import { barOf, type Marker, markerAt, markersOf, NAME_MAX, nextName, PICKS, sameMarkers, useMarkerEdit, usePendingMarkers, writeMarkers } from "../lib/markers";
+import { moveHere } from "../lib/game";
 import { isMac, mod, opt } from "../lib/native";
 import { onBarLine, selectBars } from "../lib/sections";
 import { useStore } from "../lib/store";
@@ -166,6 +167,13 @@ export function RulerMarkers({
             "line",
             { id: "loop", label: "Loop to next marker", run: () => loopFrom(menu.marker) },
             { id: "select", label: "Select to next marker", run: () => selectFrom(menu.marker) },
+            "line",
+            // GAME-60: as a game's to() moves, from the next bar line, then loops the part.
+            {
+              id: "move",
+              label: "Move here on the next bar",
+              run: () => void moveHere(menu.marker.name).then((why) => why && useStore.getState().toast(why)),
+            },
           ]}
         />
       )}

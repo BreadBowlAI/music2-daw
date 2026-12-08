@@ -42,6 +42,10 @@ pub struct TimelineTrack {
     /// feeds it. Written only when true.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub bus: bool,
+    /// It is a stinger track (GAME-13): its clips play only as stingers, and the app marks it so
+    /// wherever it lists tracks (GAME-60). Written only when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stinger: bool,
     /// Its colour by palette name (taste.md §2.7), from `layout.json` or by its place; `graphite`
     /// for a module that isn't a track (the song's own lanes).
     pub colour: String,
@@ -139,6 +143,7 @@ pub fn timeline(s: &Session) -> TimelineView {
             label: m.label().to_string(),
             track: m.track,
             bus: m.bus,
+            stinger: m.stinger,
             colour: colour_of(&layout, &m.key, m.track),
             lanes: m.lanes.iter().map(|l| lane(rev, data, &m.key, l)).collect(),
         })
@@ -213,7 +218,15 @@ fn last_known(rev: &Revision) -> TimelineView {
         .into_iter()
         .map(|(module, lanes)| {
             let track = module != m2_song::ROOT;
-            TimelineTrack { label: sentence(&module), track, bus: false, colour: colour_of(&layout, &module, track), module, lanes }
+            TimelineTrack {
+                label: sentence(&module),
+                track,
+                bus: false,
+                stinger: false,
+                colour: colour_of(&layout, &module, track),
+                module,
+                lanes,
+            }
         })
         .collect();
     in_order(&mut tracks, &layout);

@@ -957,7 +957,7 @@ impl Open {
         ] {
             head.insert(k.into(), v);
         }
-        let tracks = tracks.into_iter().map(|TimelineTrack { module, label, track, bus, colour, lanes }| {
+        let tracks = tracks.into_iter().map(|TimelineTrack { module, label, track, bus, stinger, colour, lanes }| {
             let lanes = lanes.into_iter().map(|mut lane| {
                 let key = lane.key().to_string();
                 let shown = data.lane(&module, &key).cloned();
@@ -993,7 +993,7 @@ impl Open {
                 super::TimelineLaneJson { key, data: shown, head: rest, json }
             });
             let lanes = lanes.collect();
-            let mut head = match value(&TimelineTrack { module: module.clone(), label, track, bus, colour, lanes: vec![] }) {
+            let mut head = match value(&TimelineTrack { module: module.clone(), label, track, bus, stinger, colour, lanes: vec![] }) {
                 Value::Object(m) => m,
                 _ => unreachable!("a track is an object"),
             };
@@ -1181,6 +1181,8 @@ impl Actor {
         if landing.is_some() {
             super::plugin_window::hear_now(o, &self.events, &mut self.unheard);
         }
+        // The song's part lines as the markers say now, read off the lock (GAME-61).
+        let lines = super::game::lines(o.session.accepted());
         let mut cp = inner.control.lock();
         let closing: Vec<u64> = install.iter().filter_map(|i| i.lease).collect();
         // Each live lease is carried to the accepted code, or ends (WRITE-22): it stays only while
@@ -1254,6 +1256,8 @@ impl Actor {
             // Its overlays where the plan before had them: no glide at entry (MON-1, A7).
             if let Some(p) = cp.open.as_ref().filter(|p| p.engine.token == token) {
                 r.set_overlays(&super::overlay::plan_values(&r.info(), &p.overlays.set, &target));
+                // The part lines, and the game values set listening only (GAME-61, GAME-64).
+                p.game.ready(r, &lines, &o.controls);
             }
             // Its taps as asked (TAP-9): watched as the meters are, the loudness's ring and each
             // scope's pointed, each scope's call followed into the accepted revision first.
@@ -1378,6 +1382,12 @@ impl Actor {
             meters: p.meters.clone(),
         });
         let dev = device.as_ref().ok().filter(|d| plays.as_ref().is_some_and(|p| p.epoch == d.epoch));
+        // New part lines for the plan that plays on, and its game values again after a reach wrote
+        // the code's over them (GAME-61, GAME-64).
+        if let Some(p) = cp.open.as_mut().filter(|p| p.engine.token == token) {
+            let reached = matches!(sent, Ok(Sent::Reached(_)));
+            p.game.sent(lines, renderer, reached, plays.as_ref(), dev.map(|d| &d.player), &o.controls);
+        }
         for (id, kept) in decisions {
             let Ok(i) = cp.leases.index(id) else { continue };
             match kept {
@@ -1541,11 +1551,14 @@ impl Actor {
         // The overlays saved for it, which its first renderer plays from its first block (A6).
         let accepted = o.session.accepted();
         let monitor = super::overlay::Monitor::open(&accepted.project.dir, o.session.access().refusal().is_none(), accepted);
+        // The song's part lines, which its first plan holds (GAME-61).
+        let lines = super::game::lines(accepted);
         let built = match o.session.accepted().has_code() {
             true => {
                 let accepted = o.session.accepted_arc();
                 let (mut r, meters) = build(&accepted, &o.session.packages, &mut o.audio, &self.inner.owner, Basis::Fresh, None)?;
                 r.set_overlays(&super::overlay::plan_values(&r.info(), &monitor.set, &accepted));
+                r.set_part_lines(lines.clone());
                 let plays = o.describe(&r, &device, accepted, meters);
                 Some((r, plays))
             }
@@ -1593,7 +1606,10 @@ impl Actor {
             }
         };
         let rev = o.session.accepted();
-        *self.inner.timing.lock() = Some(Timing { tempo: rev.tempo(), rate: rev.project.sample_rate(), range: None, on: false });
+        *self.inner.timing.lock() =
+            Some(Timing { tempo: rev.tempo(), rate: rev.project.sample_rate(), range: None, on: false, moving: None });
+        // The takes the song before baked go with it (GAME-63).
+        *self.inner.bakes.lock() = Default::default();
         let shown = Arc::new(o.shown());
         // Unsaved code the song closed with, moved aside and offered back; read before the control
         // plane's lock is taken. A read-only window keeps none (WRITE-27).
@@ -1610,7 +1626,8 @@ impl Actor {
             let local = super::view_file::local(&shown.dir);
             // The metronome as this song had it here: off for one that never had it on.
             device.player.set_click(super::view_file::metronome(&local));
-            let was = cp.open.replace(Published { engine, shown, revs, aliases, overlays: monitor, local, drafts });
+            let game = super::game::Game::opened(lines);
+            let was = cp.open.replace(Published { engine, shown, revs, aliases, overlays: monitor, local, drafts, game });
             cp.closing(was).and_then(|p| p.owed())
         };
         self.inner.save_owed(owed);
