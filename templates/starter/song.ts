@@ -1,5 +1,10 @@
 // The root module: whatever this returns is what you hear.
 // Each track is a file in tracks/; its notes are in data/. Here they're mixed.
+//
+// The Starter beat: A minor (its key, set in data/arrangement.json), 116 BPM, 8 bars of 4/4. The
+// chords are Am, F, C, G, a bar each, twice; the bass follows them, and the hook is the tune on
+// top. The kick, the clap and the hats are the beat: the hats are a quiet detail, about 27 dB
+// under the whole mix, heard by someone listening for them.
 
 import { db, song } from "@m2/core";
 import { compress, duck } from "std/fx";

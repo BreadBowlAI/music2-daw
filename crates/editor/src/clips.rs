@@ -313,8 +313,16 @@ pub struct LaneEdit {
 pub struct ClipsEdited {
     pub edited: Edited,
     pub made: Vec<(LaneAddr, String)>,
+    /// Where each clip in `made` starts, in beats, by its id (AGENT-30).
+    pub starts: BTreeMap<String, f64>,
     /// Every file it wrote, in the order written (AGENT-27); `edited.file` names the first.
     pub files: Vec<String>,
+}
+
+/// Where each clip the edits made starts, in beats, by its id: [`ClipsEdited::starts`].
+pub(crate) fn made_starts(edits: &[LaneEdit]) -> BTreeMap<String, f64> {
+    let start = |e: &LaneEdit, id: &str| e.data.clip_value(id).and_then(|c| c.get("start").and_then(Value::as_f64));
+    edits.iter().flat_map(|e| e.made.iter().filter_map(move |id| Some((id.clone(), start(e, id)?)))).collect()
 }
 
 /// Who changed a clip a gesture names, as its refusal says it when no step says who.
@@ -1973,7 +1981,7 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     if ops.is_empty() {
         let same = "no change".to_string();
         let edited = Edited { revision: rev.number, file: shown, before: same.clone(), after: same };
-        return Ok(ClipsEdited { edited, made: vec![], files: vec![] });
+        return Ok(ClipsEdited { edited, made: vec![], starts: BTreeMap::new(), files: vec![] });
     }
     let label = describe(rev, &edits);
     let files: Vec<String> = wrote.iter().map(|w| DataPath::lane(&w.lane).to_string()).collect();
@@ -1988,7 +1996,8 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     let mut tx = plan::planned(s, label.clone(), ops, Expect::Confined(Confined { lanes, ranges, ..Confined::default() }));
     tx.id = tx_id.clone();
     let done = plan::run(s, tx, |_, checked| read_as_written(checked, &wrote))?;
-    Ok(ClipsEdited { edited: Edited { revision: done.number, file: shown, before: label.0, after: label.1 }, made, files })
+    let starts = made_starts(&edits);
+    Ok(ClipsEdited { edited: Edited { revision: done.number, file: shown, before: label.0, after: label.1 }, made, starts, files })
 }
 
 /// What a Tx writes in one lane: each clip put, by id, with its line, and the ids gone.

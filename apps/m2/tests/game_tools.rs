@@ -451,3 +451,150 @@ fn an_edits_line_names_every_file_and_counts_the_clips() {
     let words = m2(&["clips", bank.to_str().unwrap(), "json", file.to_str().unwrap()]);
     assert!(words.starts_with("data/coin/notes.json: 2 clips → 4 clips, 2 added (revision"), "{words}");
 }
+
+// From the third dogfood test (track `dogfood-4`).
+
+// GAME-70: a track whose channel left the mixer isn't built (its import, read by nothing, is
+// stripped), so its data is unclaimed: the warning names its file and says it isn't in the mix, in
+// words for a stinger and for a track; `m2 check` still exits 0.
+#[test]
+fn a_track_out_of_the_mix_is_named_by_its_file() {
+    let t = Temp::new("game-out-of-mix");
+    let song = t.0.join("music");
+    let dir = song.to_str().unwrap();
+    m2(&["new", dir]);
+    m2(&["add-track", dir, "@m2/synths:synth-pluck", "--key", "win", "--name", "Win", "--stinger"]);
+    let gesture = json!({"op": "set", "module": "win", "lane": "notes", "put": [
+        {"start": 0, "length": 4, "notes": [{"pitch": "C5", "start": 0, "length": 1}]}
+    ], "delete": []});
+    let file = t.0.join("gesture.json");
+    std::fs::write(&file, gesture.to_string()).unwrap();
+    m2(&["clips", dir, "json", file.to_str().unwrap()]);
+    let code = std::fs::read_to_string(song.join("song.ts")).unwrap();
+    let (win, hook) = ("win: win.out,", "hook: { in: hook.out, db: db(4) },");
+    assert!(code.contains(win) && code.contains(hook), "{code}");
+    std::fs::write(song.join("song.ts"), code.replace(win, "").replace(hook, "")).unwrap();
+    assert!(song.join("tracks/win.ts").exists() && song.join("tracks/hook.ts").exists());
+
+    let check = m2(&["check", dir]);
+    assert!(!check.contains("There's no track called"), "{check}");
+    assert!(
+        check.contains(
+            "tracks/win.ts isn't in song.ts's mix, so the stinger win isn't in the song: a game's stinger(\"win\") is refused. \
+             Nothing reads win.out, so the song leaves it out. Give it a channel in song.ts's mixer, win: win.out."
+        ),
+        "{check}"
+    );
+    assert!(
+        check.contains(
+            "tracks/hook.ts isn't in song.ts's mix, so its notes don't play: nothing reads hook.out, so the song leaves the track \
+             out. Give it a channel in song.ts's mixer, hook: hook.out, or delete them."
+        ),
+        "{check}"
+    );
+}
+
+// AGENT-30: each clip an edit made is named with where it starts: `(bar 7)` on a bar line, `(bar 4
+// beat 2)` off one.
+#[test]
+fn each_clip_an_edit_made_says_where_it_starts() {
+    let t = Temp::new("game-made-places");
+    let song = fixture(&t, "parts");
+    let words = m2(&["sections", song.to_str().unwrap(), "duplicate", "1-2", "--to", "7"]);
+    let made: Vec<&str> = words.lines().filter(|l| l.trim_start().starts_with("made ")).collect();
+    // The beat's clip at bar 7, and the copies of lose's three takes, one off a bar line.
+    let at = |lane: &str, place: &str| made.iter().any(|l| l.trim_start().starts_with(&format!("made {lane}:")) && l.ends_with(place));
+    assert_eq!(made.len(), 5, "{words}");
+    assert!(at("beat/hits", " (bar 7)") && at("lose/notes", " (bar 7 beat 3)") && at("lose/notes", " (bar 8)"), "{words}");
+    let bank = fixture(&t, "bank");
+    let gesture = json!({"op": "set", "module": "coin", "lane": "notes", "put": [
+        {"start": 12, "length": 1, "notes": [{"pitch": "A5", "start": 0, "length": 0.1}]},
+        {"start": 17, "length": 1, "notes": [{"pitch": "C6", "start": 0, "length": 0.1}]}
+    ], "delete": []});
+    let file = t.0.join("gesture.json");
+    std::fs::write(&file, gesture.to_string()).unwrap();
+    let words = m2(&["clips", bank.to_str().unwrap(), "json", file.to_str().unwrap()]);
+    let made: Vec<&str> = words.lines().filter(|l| l.trim_start().starts_with("made coin/notes:")).collect();
+    assert_eq!(made.len(), 2, "{words}");
+    assert!(made.iter().any(|l| l.ends_with(" (bar 4)")) && made.iter().any(|l| l.ends_with(" (bar 5 beat 2)")), "{words}");
+}
+
+// AGENT-31: `delete-track` takes several tracks, each its own change; a name that isn't a track, or
+// one named twice, deletes nothing. The samples nothing reads once they are gone are named, and
+// music2.toml stays as it is.
+#[test]
+fn delete_track_takes_several_tracks() {
+    let t = Temp::new("game-delete-several");
+    let song = t.0.join("sounds");
+    let dir = song.to_str().unwrap();
+    m2(&["new", dir, "--template", "game-sounds"]);
+    let before = tree(&song);
+    let said = refused(&["delete-track", dir, "click", "clik"]);
+    assert!(said.contains("clik isn't a track of the song: its tracks are "), "{said}");
+    let said = refused(&["delete-track", dir, "click", "hover", "click"]);
+    assert!(said.contains("click is named twice: name each track once."), "{said}");
+    assert_eq!(tree(&song), before, "a refusal deletes nothing");
+
+    let said = m2(&["delete-track", dir, "click", "hover", "door", "footstep"]);
+    for name in ["Click", "Hover", "Door", "Footstep"] {
+        assert!(said.contains(&format!("deleted {name} (revision")), "{said}");
+    }
+    for asset in ["door.wav", "footstep-1.wav"] {
+        assert!(
+            said.contains(&format!("assets/{asset}: nothing reads it now. Delete it with m2 delete-data {dir} assets/{asset}")),
+            "{said}"
+        );
+    }
+    for key in ["click", "hover", "door", "footstep"] {
+        assert!(!song.join(format!("tracks/{key}.ts")).exists(), "{key} is gone");
+    }
+    assert_eq!(std::fs::read(song.join("music2.toml")).unwrap(), before[Path::new("music2.toml")], "music2.toml stays as it is");
+    let check = m2(&["check", dir]);
+    assert!(check.contains("track coin (") && !check.contains("track click ("), "{check}");
+    m2(&["undo", dir]);
+    assert!(song.join("tracks/footstep.ts").exists() && !song.join("tracks/door.ts").exists(), "each is its own undo step");
+}
+
+// AGENT-32: an approximate listen says where it started, and why.
+#[test]
+fn listen_says_why_it_is_approximate() {
+    let t = Temp::new("game-listen-preroll");
+    let song = t.0.join("music");
+    let dir = song.to_str().unwrap();
+    m2(&["new", dir]);
+    let out = listen(&[dir, "--bars", "4"]);
+    assert_eq!(
+        out["approximate"],
+        json!(
+            "it played from bar 2, 2 bars before bar 4, so what rings on into bar 4 is heard; nothing before bar 2 played, so a note \
+             held from before then, and the tails of what played earlier, are missing"
+        )
+    );
+    assert_eq!(listen(&[dir, "--bars", "3"]).get("approximate"), None, "from bar 3 it starts at the song's start: exact");
+}
+
+// GAME-71: the starter sets its key, A minor, plays only that key's notes, and its song.ts says its
+// key, tempo, chords and length.
+#[test]
+fn the_starter_says_what_it_is() {
+    let starter = repo().join("templates/starter");
+    let arrangement: Value = serde_json::from_str(&std::fs::read_to_string(starter.join("data/arrangement.json")).unwrap()).unwrap();
+    assert_eq!(arrangement["key"], json!({"root": "A", "scale": "minor"}), "{arrangement}");
+    assert_eq!(arrangement["tempo"], json!([{"beat": 0, "bpm": 116}]));
+    for lane in ["bass", "chords", "hook"] {
+        let data: Value = serde_json::from_str(&std::fs::read_to_string(starter.join(format!("data/{lane}/notes.json"))).unwrap()).unwrap();
+        for c in data["clips"].as_array().unwrap() {
+            for n in c["notes"].as_array().unwrap() {
+                let pitch = n["pitch"].as_str().unwrap();
+                assert!(
+                    "ABCDEFG".contains(&pitch[..1]) && !pitch.contains('#') && !pitch[1..].contains('b'),
+                    "{lane}: {pitch} isn't in A minor"
+                );
+            }
+        }
+    }
+    let code = std::fs::read_to_string(starter.join("song.ts")).unwrap();
+    for words in ["A minor", "116 BPM", "Am, F, C, G", "8 bars"] {
+        assert!(code.contains(words), "song.ts doesn't say {words}:\n{code}");
+    }
+}

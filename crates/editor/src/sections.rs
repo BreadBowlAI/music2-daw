@@ -649,6 +649,7 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
         return Ok(ClipsEdited {
             edited: Edited { revision: rev.number, file, before: same.clone(), after: same },
             made: vec![],
+            starts: BTreeMap::new(),
             files: vec![],
         });
     }
@@ -671,7 +672,8 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
             _ => Ok(()),
         }
     })?;
-    Ok(ClipsEdited { edited: Edited { revision: done.number, file, before: label.0, after: label.1 }, made, files: shown })
+    let starts = clips::made_starts(&planned.lanes);
+    Ok(ClipsEdited { edited: Edited { revision: done.number, file, before: label.0, after: label.1 }, made, starts, files: shown })
 }
 
 #[cfg(test)]

@@ -8,8 +8,13 @@
 //   another instrument setting.
 // - A take is its clip played alone, from the clip's start until it falls silent, through this
 //   mixer and the master. Start a take's notes at its clip's start, or the take starts with silence.
-// - Every sound sits in a bar of its own on the timeline, so playing the song plays the whole bank,
-//   one sound after another.
+// - Every sound has a stretch of the timeline of its own, after the sound before (the click and the
+//   hover share bar 1; the lose tune ends bar 13), so playing the song plays the whole bank, one
+//   sound after another. A new take goes anywhere on its sound's track, as the game plays each take
+//   alone: put it where nothing else plays, so the bank still plays one sound at a time and
+//   `m2 listen . --bars 14 --tracks coin` measures it alone. Just after the sound's last take is
+//   one place, when there is room before the next sound; after the last sound, from bar 14 on, is
+//   always free.
 //
 // Most sounds are made from music2's own instruments and effects: read a track's file to see how.
 // The footsteps and the door are short recordings (CC0), since a modelled step or door sounds fake:

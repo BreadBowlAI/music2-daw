@@ -48,7 +48,11 @@ fn section_gestures_from_the_terminal() {
     // Bars 1 to 8 are beats 0 to 32 in 4/4: the copy lands on bar 9, on every track.
     let out = ok(dir, &["duplicate", "1-8"]);
     assert!(out.contains("bars 9–16 → a copy of bars 1–8"), "{out}");
-    let made = out.lines().find_map(|l| l.trim().strip_prefix("made kick/hits:")).unwrap_or_else(|| panic!("{out}")).to_string();
+    let made = out.lines().find_map(|l| l.trim().strip_prefix("made kick/hits:")).unwrap_or_else(|| panic!("{out}"));
+    // AGENT-30: each clip made is said with its place.
+    let (made, place) = made.split_once(' ').unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(place, "(bar 9)", "{out}");
+    let made = made.to_string();
     assert!(read().contains(&format!("{{\"id\": \"{made}\", \"start\": 32, \"length\": 32")), "{}", read());
     assert!(out.contains("made hats/hits:") && out.contains("made bass/notes:"), "{out}");
     // A marker names the bars from it to the next: the Intro's bars go, and the rest moves up.

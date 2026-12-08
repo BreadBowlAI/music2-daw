@@ -2,5 +2,6 @@
   "tempo": [
     {"beat": 0, "bpm": 116}
   ],
-  "meter": []
+  "meter": [],
+  "key": {"root": "A", "scale": "minor"}
 }

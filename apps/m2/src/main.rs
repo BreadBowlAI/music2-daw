@@ -1054,51 +1054,66 @@ fn run(args: Vec<String>) -> Result<()> {
             );
         }
         Some("delete-track") => {
-            let mut s = session(Path::new(&arg(1)?))?;
-            let track = arg(2)?;
+            // AGENT-31: one track or several, each its own change, every name checked first.
+            let dir = arg(1)?;
+            let names: Vec<String> = words::places(&args).into_iter().skip(1).collect();
+            let mut s = session(Path::new(&dir))?;
             let cascade = on(&args, "--cascade");
+            let tracks: Vec<String> = s.accepted().compiled.ir.modules.iter().filter(|m| m.track).map(|m| m.key.clone()).collect();
+            for (i, name) in names.iter().enumerate() {
+                if names[..i].contains(name) {
+                    bail!("{name} is named twice: name each track once.");
+                }
+                if !tracks.contains(name) {
+                    bail!("{name} isn't a track of the song: its tracks are {}.", all_of(&tracks));
+                }
+            }
             let shown = |d: &m2_editor::Dependent| format!("  {} in {} ({}, line {})", d.component, d.label, d.file, d.line);
-            // AGENT-21: the samples it reads, which may be left with nothing reading them.
-            let read = assets_read_by(&s, &track);
-            match s.delete_track(&track, cascade).map_err(|e| anyhow!("{e}"))? {
-                m2_editor::Deleted::Done { edited, excised } => {
-                    println!("deleted {} (revision {})", edited.before, edited.revision);
-                    for d in &excised {
-                        println!("  and took {track} out of {}'s {} ({}, line {})", d.label, d.component, d.file, d.line);
-                    }
-                    let dir = quote(&arg(1)?);
-                    for a in read {
-                        let there = s.accepted().snapshot.binaries.contains_key(Path::new(&format!("assets/{a}")));
-                        if there && m2_editor::data::asset_reader(&s, &a).is_none() {
-                            println!(
-                                "  assets/{a}: nothing reads it now. Delete it with m2 delete-data {dir} {}",
-                                quote(&format!("assets/{a}"))
-                            );
+            // AGENT-21: the samples they read, which may be left with nothing reading them.
+            let mut read: Vec<String> = vec![];
+            for name in &names {
+                read.extend(assets_read_by(&s, name).into_iter().filter(|a| !read.contains(a)).collect::<Vec<_>>());
+            }
+            let mut deleted: Vec<String> = vec![];
+            // Said when one stops it: which of those named were deleted before it.
+            let before = |deleted: &[String]| match deleted {
+                [] => String::new(),
+                d => format!("\n({} deleted before it, each its own undo step)", all_of(d)),
+            };
+            for track in &names {
+                match s.delete_track(track, cascade).map_err(|e| anyhow!("{e}{}", before(&deleted)))? {
+                    m2_editor::Deleted::Done { edited, excised } => {
+                        println!("deleted {} (revision {})", edited.before, edited.revision);
+                        for d in &excised {
+                            println!("  and took {track} out of {}'s {} ({}, line {})", d.label, d.component, d.file, d.line);
                         }
+                        deleted.push(track.clone());
+                    }
+                    m2_editor::Deleted::Asks(deps) => {
+                        let list: Vec<String> = deps.iter().map(shown).collect();
+                        bail!(
+                            "other tracks read {track}:\n{}\nrun again with --cascade to take {track} out of them too{}",
+                            list.join("\n"),
+                            before(&deleted)
+                        );
+                    }
+                    m2_editor::Deleted::Blocked(deps) => {
+                        let list: Vec<String> = deps.iter().map(shown).collect();
+                        bail!(
+                            "{track} can't be deleted from here, since other code reads it:\n{}\nchange that code first{}",
+                            list.join("\n"),
+                            before(&deleted)
+                        );
                     }
                 }
-                m2_editor::Deleted::Asks(deps) => {
-                    let list: Vec<String> = deps.iter().map(shown).collect();
-                    bail!(
-                        "other tracks read {track}:
-{}
-run again with --cascade to take {track} out of them too",
-                        list.join(
-                            "
-"
-                        )
-                    );
-                }
-                m2_editor::Deleted::Blocked(deps) => {
-                    let list: Vec<String> = deps.iter().map(shown).collect();
-                    bail!(
-                        "{track} can't be deleted from here, since other code reads it:
-{}
-change that code first",
-                        list.join(
-                            "
-"
-                        )
+            }
+            let quoted = quote(&dir);
+            for a in read {
+                let there = s.accepted().snapshot.binaries.contains_key(Path::new(&format!("assets/{a}")));
+                if there && m2_editor::data::asset_reader(&s, &a).is_none() {
+                    println!(
+                        "  assets/{a}: nothing reads it now. Delete it with m2 delete-data {quoted} {}",
+                        quote(&format!("assets/{a}"))
                     );
                 }
             }
@@ -1907,6 +1922,15 @@ fn assets_read_by(s: &Session, module: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     out.retain(|a| !a.contains(':') && seen.insert(a.clone()));
     out
+}
+
+/// "a", "a and b", "a, b and c".
+fn all_of(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 fn tracks(ir: &Ir) -> String {
