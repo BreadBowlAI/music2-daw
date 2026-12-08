@@ -195,6 +195,12 @@ An agent copies what it sees. So a template, `m2 new --template game-sounds`, gi
 7. **Agent docs:** the docs inside the package, a managed `AGENTS.md` block written by `m2 agents`, an example game, and the dogfood test before publishing.
 8. **First publish** waits for Firefox and Safari to pass, the example game, and a clean dogfood test. It goes out by trusted publishing from GitHub Actions, and publishing stays the owner's call.
 
+## As built: departures
+
+| Date | The note said | Built | Why |
+|---|---|---|---|
+| 2026-12-08 | `start()` owns iOS unlock: sound starts at a `click`, `keydown` or `touchend`, and `play()` and `start()` refused a call outside one, and a touch's start, in words (WEB-10, WEB-18) | neither refuses for the autoplay rule: called outside a gesture the browser counts, each **waits** and starts at the page's next `click`, `keydown` or `touchend`, the context made or resumed inside that event, and the console says so once (track `iphone-start`; WEB-10, WEB-18, GAME-20). A sound effect played while `start()` waits is dropped | the owner's iPhone check (iOS 18.7) showed an iPhone counts a tap's end only for a quick tap, not a touch held a moment: refused there, with nothing trying again, the owner tapped many times before sound came, and a game played with a held stick would never have had any. Howler.js, Phaser and PixiJS's sound wait for the next gesture in the same way |
+
 ## Risks
 
 | Risk | What would show it | Measured? |

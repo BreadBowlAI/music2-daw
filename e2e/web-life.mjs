@@ -13,11 +13,14 @@
 //   webkit   WebKitGTK's MiniBrowser with WebKit's own rule (`allow-without-sound`: Web Audio only
 //            from a gesture, as Safari); scripts through its driver; clicks and keys by XTest;
 //            hidden by its window unmapped, as a minimised one. It has no touch input on Linux:
-//            a touchstart is dispatched by the page (refused all the same, which proves the
+//            a touchstart is dispatched by the page (waited on all the same, which proves the
 //            browser tells the event the page handles), and the song starts from a click instead
 //            of a tap's end; the owner's iPhone check takes the real tap (core/web/tools/iphone/).
 // The checks:
-//   - play() from a touchstart is refused in words, and from the touchend of the same tap it plays;
+//   - play() from a touchend the browser doesn't count (the page's own, from a script with no user
+//     activation: an iPhone's held touch) waits, saying so once in the console, and a click
+//     elsewhere on the page starts it (track `iphone-start`, WEB-10);
+//   - play() from a touchstart waits, and the touchend of the same tap starts it;
 //   - where navigator.audioSession is (a stand-in here: none of the three has it on Linux), play()
 //     sets its type to "playback", and keeps a type the page chose;
 //   - a hidden page suspends the song's context, the worklet reads nothing, and the song goes on
@@ -40,12 +43,13 @@ if (!fs.existsSync(ENGINE ?? "")) {
   process.exit(1);
 }
 const dir = bundles(CLI, path.join(ROOT, "web-life"), ["templates/starter"]);
-const TOUCHSTART = "Sound starts at the end of a tap, a click or a key: call play() from touchend, click or keydown, not touchstart.";
+/** What the console says, once a page, when a play() waits for the player's gesture (WEB-10). */
+const WAITS = "music2: to start sound at once, call play() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then.";
 const TYPES = { ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
 // Cross-origin isolated, so the suite reads the worklet's count in the ring (web-rate plays the
 // MessagePort path too).
 const isolated = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
-const PAGE = () => `<!doctype html>${head()}<title>m2 web-life</title><div id=pad style="width:300px;height:200px;background:#ccc">pad</div><p id=away>away</p>`;
+const PAGE = () => `<!doctype html>${head()}<title>m2 web-life</title><div id=pad style="width:300px;height:200px;background:#ccc">pad</div><p id=away>away</p><p id=stick>stick</p>`;
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -130,6 +134,13 @@ try {
     globalThis.tap = (song) => song[Symbol.for("@music2/web tap")];
     // The audio session Safari has, stood in for: none of the three has it here.
     Object.defineProperty(navigator, "audioSession", { value: { type: "auto" }, configurable: true });
+    // What the page says with console.warn, as it says it (WEB-10's words once a page).
+    globalThis.warned = [];
+    const warn = console.warn;
+    console.warn = (...args) => {
+      globalThis.warned.push(args.map(String).join(" "));
+      return warn.apply(console, args);
+    };
   });
   const opened = await ev(async (touch) => {
     try {
@@ -143,11 +154,18 @@ try {
       const pad = document.querySelector("#pad");
       for (const type of touch ? ["touchstart", "touchend"] : ["touchstart", "click"]) {
         pad.addEventListener(type, () => {
-          const said = globalThis.song.play().then(
-            () => "",
+          // When the event came, and when its play() settled: a touch's start waits for its end.
+          const t = { type, at: performance.now(), done: null };
+          t.said = globalThis.song.play().then(
+            () => {
+              t.done = performance.now();
+              return "";
+            },
             (e) => String(e?.message ?? e),
           );
-          globalThis.taps.push({ type, said });
+          // The song's context as play() left it: none made where it waits.
+          t.context = globalThis.tap(globalThis.song).context?.state ?? "none";
+          globalThis.taps.push(t);
         });
       }
       return { session: navigator.audioSession.type, activation: navigator.userActivation.isActive };
@@ -157,7 +175,50 @@ try {
   }, !!hand.tap);
   check(!opened.error && opened.session === "auto" && opened.activation === false, `the starter opens, with no user activation yet, the audio session "auto" (${JSON.stringify(opened)})`);
 
-  // WEB-18: a tap's start refuses, its end plays.
+  // WEB-10, WEB-18: a touch the browser doesn't count, as an iPhone doesn't count a held touch's
+  // end: a touchend the page dispatches itself, from a script with no user activation. play()
+  // waits, its context not made, and says so; a click elsewhere on the page starts it.
+  const held = await ev(async () => {
+    const { open } = await import("/js/index.mjs");
+    const s = await open("/bundles/templates-starter/");
+    globalThis.held = { song: s, states: [], said: null, done: null };
+    s.on("state", (x) => globalThis.held.states.push(x));
+    const stick = document.querySelector("#stick");
+    stick.addEventListener("touchend", () => {
+      globalThis.held.said = s.play().then(
+        () => {
+          globalThis.held.done = performance.now();
+          return "";
+        },
+        (e) => String(e?.message ?? e),
+      );
+    });
+    stick.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true }));
+    const said = await Promise.race([globalThis.held.said, new Promise((r) => setTimeout(() => r("still waiting"), 500))]);
+    const t = globalThis.tap(s);
+    return { said, context: t.context?.state ?? "none", node: !!t.node, states: globalThis.held.states.length, warned: [...globalThis.warned] };
+  });
+  check(
+    held.said === "still waiting" && held.context !== "running" && !held.node && held.states === 0,
+    `play() from a touchend the browser doesn't count (the page's own, as an iPhone's held touch) waits: "${held.said}" after 0.5 s, its context ${held.context}, no worklet, no state (${held.states})`,
+  );
+  check(held.warned.length === 1 && held.warned[0] === WAITS, `and the console says so, in words: ${JSON.stringify(held.warned)}`);
+  await p.click("#away");
+  const heldPlays = await ev(async () => {
+    const h = globalThis.held;
+    const said = await Promise.race([h.said, new Promise((r) => setTimeout(() => r("still waiting"), 5000))]);
+    await globalThis.until(() => h.states.filter((x) => x.why === "time").length >= 3, 5000);
+    const times = h.states.filter((x) => x.why === "time").map((x) => x.seconds);
+    const context = globalThis.tap(h.song).context?.state;
+    await h.song.close();
+    return { said, context, times };
+  });
+  check(
+    heldPlays.said === "" && heldPlays.context === "running" && heldPlays.times.length >= 3 && heldPlays.times.every((x, i, a) => i === 0 || x > a[i - 1]),
+    `a click elsewhere on the page then starts it: play() resolves, its context ${heldPlays.context}, its time states move on (${heldPlays.times.map((x) => x.toFixed(2)).join(", ")} s)`,
+  );
+
+  // WEB-18: a tap's start waits, its end plays.
   if (hand.tap) await hand.tap(150, 100);
   else {
     await ev(() => {
@@ -168,18 +229,22 @@ try {
   }
   const tapped = await ev(async () => {
     await globalThis.until(() => globalThis.taps.length === 2);
-    const said = await Promise.all(globalThis.taps.map(async (t) => ({ type: t.type, said: await t.said })));
+    const said = await Promise.all(globalThis.taps.map(async (t) => ({ type: t.type, said: await t.said, at: t.at, done: t.done, context: t.context })));
     const play = await globalThis.until(() => globalThis.states.find((s) => s.why === "play"));
     const time = await globalThis.until(() => globalThis.states.find((s) => s.why === "time"));
-    return { said, play: !!play, time: !!time, context: globalThis.tap(globalThis.song).context?.state, session: navigator.audioSession.type };
+    return { said, play: !!play, time: !!time, context: globalThis.tap(globalThis.song).context?.state, session: navigator.audioSession.type, warned: globalThis.warned.length };
   });
   const start = tapped.said.find((t) => t.type === "touchstart");
   const end = tapped.said.find((t) => t.type !== "touchstart");
-  check(start?.said === TOUCHSTART, `play() from ${hand.tap ? "" : "a page's own "}touchstart is refused in words: "${start?.said}"`);
+  check(
+    start?.said === "" && start.context === "none" && start.done >= end?.at,
+    `play() from ${hand.tap ? "" : "a page's own "}touchstart waits, its context not made there (${start?.context}), and resolves only once the ${end?.type} has come (${start?.done === null ? "never" : `${Math.round(start?.done - end?.at)} ms after it`}): "${start?.said}"`,
+  );
   check(
     end?.said === "" && tapped.play && tapped.time && tapped.context === "running",
     `play() from ${hand.tap ? "the touchend of the same tap" : "a click (no touch input here)"} plays: ${JSON.stringify(tapped)}`,
   );
+  check(tapped.warned === 1, `the console said it once a page: the touch's start that waited said nothing more (${tapped.warned} in all)`);
   check(tapped.session === "playback", `play() set the audio session's type to "playback": "${tapped.session}"`);
 
   // WEB-19: hidden, the context is suspended and the worklet reads nothing; shown, it goes on.

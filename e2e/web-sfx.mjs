@@ -7,8 +7,11 @@
 //     stereo AudioBuffers at the song's rate; each take's frames are, bit for bit, what
 //     `m2 bounce <song> <name> --from <the clip's start> --seconds <its length>` renders of a copy
 //     of the song with that clip alone: the whole song, through its mixer (GAME-22);
-//   - start() outside a click, and from a touchstart, is refused in words; from a click it starts
-//     the context, which the music shares;
+//   - start() outside a click doesn't refuse: it waits, saying so once in the console, and a sound
+//     effect played meanwhile starts no source; from a touchend the page dispatches itself (an
+//     iPhone's held touch) it waits on; a click elsewhere on the page starts the context, and a
+//     sound effect then plays; from a touchstart it waits for the same tap's end, the context
+//     resumed in that event (track `iphone-start`); the music shares the context;
 //   - play() starts an AudioBufferSourceNode during the call, with no time given: no queue of
 //     music2's (GAME-24); pitch, volume and vary by a seeded mulberry32, exactly; the takes never
 //     repeat; max holds, the oldest stopped;
@@ -45,7 +48,9 @@ const RATE = 48000;
 const SECONDS_PER_BEAT = 0.5;
 const TYPES = { ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
 const isolated = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
-const PAGE = '<!doctype html><title>m2 web-sfx</title><button id=go>go</button><div id=pad style="width:300px;height:200px;background:#ccc">pad</div>';
+const PAGE = '<!doctype html><title>m2 web-sfx</title><button id=go>go</button><div id=pad style="width:300px;height:200px;background:#ccc">pad</div><p id=away>away</p><p id=stick>stick</p>';
+/** What the console says, once a page, when start() waits for the player's gesture (GAME-20). */
+const WAITS = "music2: to start sound at once, call audio.start() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then.";
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -159,6 +164,15 @@ try {
         () => "no refusal",
         (e) => String(e?.message ?? e),
       );
+    // A promise's answer within `ms`, else "still waiting".
+    globalThis.within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r("still waiting"), ms))]);
+    // What the page says with console.warn, as it says it (GAME-20's words once a page).
+    globalThis.warned = [];
+    const warn = console.warn;
+    console.warn = (...args) => {
+      globalThis.warned.push(args.map(String).join(" "));
+      return warn.apply(console, args);
+    };
     globalThis.frames = (n = 2) => new Promise((r) => {
       const step = (k) => (k === 0 ? r() : requestAnimationFrame(() => step(k - 1)));
       step(n);
@@ -174,7 +188,13 @@ try {
       return btoa(s);
     };
     // What the page's sources, params and panners are asked: GAME-24's start, GAME-25's values.
-    globalThis.calls = { start: [], stop: [], ramps: [], connect: [] };
+    globalThis.calls = { start: [], stop: [], ramps: [], connect: [], resume: [] };
+    // WEB-10: the event each resume() of a context is called in (null outside one).
+    const resume = AudioContext.prototype.resume;
+    AudioContext.prototype.resume = function (...args) {
+      globalThis.calls.resume.push(globalThis.event?.type ?? null);
+      return resume.apply(this, args);
+    };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       globalThis.calls.start.push({ source: this, args, now: this.context.currentTime, during: globalThis.playing === true });
@@ -243,36 +263,83 @@ try {
     check(same, `${t.track}'s take ${t.clip} (${t.frames} frames) is, bit for bit, m2 bounce --from ${t.start * SECONDS_PER_BEAT} of the whole song with that clip alone, through its mixer (${sha(page)}, m2 bounce's ${sha(data)}, ${data.length / 8} frames)`);
   });
 
-  // GAME-20: start() outside a gesture, and from a touchstart, is refused; from a click it starts.
-  // Suspended, as a browser that applies its autoplay rule makes a context before a click
-  // (headless Chrome starts it running).
+  // GAME-20: start() outside a gesture doesn't refuse: it waits for the player's next one, and a
+  // sound effect meanwhile is dropped. Suspended, as a browser that applies its autoplay rule makes
+  // a context before a click (headless Chrome starts it running, and resumes one from a script).
   const before = await ev(async () => {
     await globalThis.audio.context.suspend();
     return { play: globalThis.said(() => globalThis.audio.play("jump")), state: globalThis.audio.context.state };
   });
-  const outside = await ev(() => globalThis.rejected(globalThis.audio.start()));
+  const outside = await ev(async () => {
+    const a = globalThis.audio;
+    globalThis.calls.resume.length = 0;
+    globalThis.waits = [globalThis.rejected(a.start())];
+    const said = await globalThis.within(globalThis.waits[0], 500);
+    // A sound effect while start() waits: now or never.
+    const n = globalThis.calls.start.length;
+    let played = null;
+    const refusal = globalThis.said(() => (played = a.play("jump")));
+    const sources = globalThis.calls.start.length - n;
+    // An iPhone's held touch, whose end it doesn't count: a touchend the page dispatches itself.
+    const stick = document.querySelector("#stick");
+    stick.addEventListener("touchend", () => globalThis.waits.push(globalThis.rejected(a.start())), { once: true });
+    stick.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true }));
+    const held = await globalThis.within(globalThis.waits[1] ?? Promise.resolve("not called"), 500);
+    return { said, held, state: a.context.state, sources, refusal, played: typeof played?.stop, resumes: [...globalThis.calls.resume], warned: [...globalThis.warned] };
+  });
   check(
-    before.play === "Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then." &&
-      outside === "The browser starts sound only after a click, a key press or a tap's end on the page: call audio.start() from one.",
-    `before start(), play() is refused; start() with no gesture is refused, in words: "${before.play}", "${outside}"`,
+    before.play === "Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then." && outside.said === "still waiting" && outside.state === "suspended",
+    `before start(), play() is refused in words ("${before.play}"); start() with no gesture doesn't refuse: it waits ("${outside.said}" after 0.5 s), the context ${outside.state}`,
   );
-  await ev(() => {
+  check(outside.refusal === "no refusal" && outside.sources === 0 && outside.played === "function", `a sound effect played while start() waits starts no source (${outside.sources}; ${outside.refusal}): now or never`);
+  check(outside.warned.length === 1 && outside.warned[0] === WAITS, `the console says so, in words: ${JSON.stringify(outside.warned)}`);
+  check(
+    outside.held === "still waiting" && outside.resumes.length === 0,
+    `start() from a touchend the browser doesn't count (the page's own, as an iPhone's held touch) waits on: "${outside.held}", no resume() asked (${JSON.stringify(outside.resumes)})`,
+  );
+  await p.click("#away");
+  const woke = await ev(async () => {
+    const a = globalThis.audio;
+    const said = await Promise.all(globalThis.waits.map((x) => globalThis.within(x, 5000)));
+    const n = globalThis.calls.start.length;
+    const refusal = globalThis.said(() => a.play("jump"));
+    return { said, state: a.context.state, sources: globalThis.calls.start.length - n, refusal, resumes: [...globalThis.calls.resume] };
+  });
+  check(
+    woke.said.length === 2 && woke.said.every((x) => x === "no refusal") && woke.state === "running" && woke.resumes.includes("click") && woke.refusal === "no refusal" && woke.sources === 1,
+    `a click elsewhere on the page starts it, the context resumed in the click (${JSON.stringify(woke.resumes)}): both start() calls resolve (${JSON.stringify(woke.said)}), the context ${woke.state}, and a sound effect then plays (${woke.sources} source; ${woke.refusal})`,
+  );
+
+  // A touch's start waits too, and the same tap's end starts it; from a click start() resolves.
+  // The context suspended again, as an interruption would leave it.
+  await ev(async () => {
+    await globalThis.audio.context.suspend();
+    globalThis.calls.resume.length = 0;
     globalThis.started = [];
-    document.querySelector("#pad").addEventListener("touchstart", () => globalThis.started.push(globalThis.rejected(globalThis.audio.start())));
-    document.querySelector("#go").onclick = () => globalThis.started.push(globalThis.rejected(globalThis.audio.start()));
+    const pad = document.querySelector("#pad");
+    pad.addEventListener("touchstart", () => {
+      const t = { done: null };
+      t.said = globalThis.rejected(globalThis.audio.start()).then((x) => {
+        t.done = performance.now();
+        return x;
+      });
+      globalThis.started.push(t);
+    });
+    pad.addEventListener("touchend", () => (globalThis.tapEnded = performance.now()));
+    document.querySelector("#go").onclick = () => globalThis.started.push({ said: globalThis.rejected(globalThis.audio.start()) });
   });
   await p.touchscreen.tap(150, 120);
   await p.click("#go");
   const started = await ev(async () => {
     await globalThis.until(() => globalThis.started.length === 2);
-    return { said: await Promise.all(globalThis.started), state: globalThis.audio.context.state };
+    const said = await Promise.all(globalThis.started.map((t) => globalThis.within(t.said, 5000)));
+    return { said, done: globalThis.started[0].done, ended: globalThis.tapEnded, resumes: [...globalThis.calls.resume], state: globalThis.audio.context.state, warned: globalThis.warned.length };
   });
   check(
-    started.said[0] === "Sound starts at the end of a tap, a click or a key: call audio.start() from touchend, click or keydown, not touchstart." &&
-      started.said[1] === "no refusal" &&
-      started.state === "running",
-    `start() from a touchstart is refused in words, and from a click it starts the context: ${JSON.stringify(started)}`,
+    started.said[0] === "no refusal" && started.done >= started.ended && started.resumes[0] === "touchend" && started.said[1] === "no refusal" && started.state === "running",
+    `start() from a touchstart waits, and resolves once the same tap's end has come (${started.done === null ? "never" : `${Math.round(started.done - started.ended)} ms after it`}), the context resumed in it (${JSON.stringify(started.resumes)}); from a click it resolves, the context ${started.state}: ${JSON.stringify(started.said)}`,
   );
+  check(started.warned === 1, `the console said it once a page: the touch's start that waited said nothing more (${started.warned} in all)`);
 
   // GAME-24: play() starts its source during the call, with no time given; pitch and volume.
   const now = await ev(() => {

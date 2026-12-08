@@ -247,8 +247,8 @@ export const SUITES = [
   ["web-renders", "web", { expect: 44, s: 40 }],
   // Track web-net: how a page fetches a bundle: its paths, limits, hashes and cache, each refusal in words; no cookie, no referrer (NET-7, WEB-8).
   ["web-net", "web", { expect: 36, s: 20 }],
-  // Track web-player: @music2/web's API in a page with the browser's own autoplay rule: open, play from a click, set, stop, seek, loop, the end, render, the MessagePort path, CORS; each refusal in words (WEB-9 to WEB-13).
-  ["web-player", "web", { expect: 47, s: 45 }],
+  // Track web-player: @music2/web's API in a page with the browser's own autoplay rule: open, play from a click (outside one it waits for the next: track iphone-start), set, stop, seek, loop, the end, render, the MessagePort path, CORS; each refusal in words (WEB-9 to WEB-13).
+  ["web-player", "web", { expect: 52, s: 45 }],
   // Track web-feeds: feeds in a page: the feed/1 fixture through song.feeds, the relay; low, empty and jump once each; a put while playing lands on its beats, bit for bit (FEED-8, WEB-14).
   ["web-feeds", "web", { expect: 47, s: 40 }],
   // Track web-bits: the 13 songs' bundles through @music2/web: render() is the record's 26; play() from beat 0 is the render's f32 bits for 10 s, shifted by the song's latency, isolated and through a MessagePort (RENDER-33).
@@ -257,8 +257,8 @@ export const SUITES = [
   ["web-watchdog", "web", { expect: 18, s: 50 }],
   // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; the ring about 85 ms at 44.1, 48 and 96 kHz; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
   ["web-rate", "web", { expect: 14, s: 35 }],
-  // Track web-ground: sound starts from a touchend, not a touchstart; the audio session plays; a hidden page pauses the song and it goes on, or plays on with { hidden: "play" }; a context suspended from outside is resumed by a click, a key, a touchend or a show, while the song plays (WEB-18, WEB-19).
-  ["web-life", "web", { expect: 17, s: 40 }],
+  // Track web-ground: sound starts from a touchend, not a touchstart (since track iphone-start a touchstart, or a touchend the browser doesn't count, waits for the next tap or click); the audio session plays; a hidden page pauses the song and it goes on, or plays on with { hidden: "play" }; a context suspended from outside is resumed by a click, a key, a touchend or a show, while the song plays (WEB-18, WEB-19).
+  ["web-life", "web", { expect: 21, s: 40 }],
   // Track web-ground: a game that installs @music2/web, built by Vite (vite build and the dev server): the Worker and the engine module carried, the worklet in the script; it plays from a click, isolated and not, the render's bits (WEB-16).
   ["web-vite", "web", { expect: 12, s: 60 }],
   ["web-vite-play", "web", { expect: 6, s: 45, tier: "nightly", why: "speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
@@ -269,7 +269,7 @@ export const SUITES = [
   // Track game-music: music that follows a game: the markers are the parts; to() and stinger() refused in words; each move and a stinger the app's player's record's bits, landing on its line's frame, isolated and through a MessagePort; the states say a move waits and where it landed; a stinger's takes drawn as a sound effect's, never twice in a row, exact from a seed; each beat, bar and part told at its line's frame, its time when the worklet plays it (GAME-10 to GAME-15).
   ["web-parts", "web", { expect: 39, s: 60 }],
   // Track game-sfx: a game's sound effects: a sound bank's takes baked by a second Worker, each m2 bounce's bits of the whole song with its clip alone; start() from a click; play() at once, its takes never repeating, pitch, volume, vary and max; 3D following a mesh and a camera, never ramped; the cache; every refusal in words (GAME-20 to GAME-25).
-  ["web-sfx", "web", { expect: 30, s: 45 }],
+  ["web-sfx", "web", { expect: 35, s: 45 }],
   // Track game-docs: the example game (core/web/examples/three-game), built by Vite with its own config and played in Chrome's software WebGL: the music, a game value and a move to a part, its sound effects, in 3D, and the stinger; and the games guide's examples, each run as written, with its table of std's blocks (WEB-38, WEB-39, WEB-40).
   ["web-game", "web", { expect: 22, s: 20 }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
@@ -278,12 +278,12 @@ export const SUITES = [
   ["web-renders", "firefox", { expect: 44, s: 35 }],
   ["web-bits", "firefox", { expect: 69, s: 120 }],
   ["web-rate", "firefox", { expect: 14, s: 30 }],
-  ["web-life", "firefox", { expect: 17, s: 15 }],
+  ["web-life", "firefox", { expect: 21, s: 15 }],
   ["web-renders", "webkit", { expect: 44, s: 30, os: "linux" }],
   ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
   // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
-  ["web-life", "webkit", { expect: 16, s: 10, os: "linux" }],
+  ["web-life", "webkit", { expect: 20, s: 10, os: "linux" }],
 ];
 const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web", "firefox", "webkit"];
 // The web kinds, each with the browser its suites drive (weblib.mjs's E2E_BROWSER): the same suite

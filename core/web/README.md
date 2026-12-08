@@ -30,7 +30,7 @@ import sounds from "../audio/sounds?music2"; // the sound bank: one track per so
 const audio = await gameAudio({ music, sounds });
 
 startButton.addEventListener("click", async () => {
-  await audio.start(); // browsers start sound only from a click, a key or a tap's end
+  await audio.start(); // browsers start sound only at a click, a key or a tap's end (elsewhere it waits for one)
   await audio.music?.play();
 });
 

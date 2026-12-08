@@ -21,7 +21,7 @@ import sounds from "../audio/sounds?music2";
 // Draw frames first; await gameAudio in a try, so an old browser (no AudioWorklet) plays silent
 const audio = await gameAudio({ music, sounds, refDistance: 14 }); // 3D: full level to 14 units
 button.addEventListener("click", async () => {
-  await audio.start(); // only from a click, a key press or a tap's end
+  await audio.start(); // a click, a key or a tap's end starts sound at once
   await audio.music?.play(); // start() plays no music; it loops its first part (loop: false: once)
 });
 audio.setVolume({ music: 0.5, muted: false }); // options menu: master, music, sounds (0 to 1), muted
@@ -38,9 +38,10 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
 
 ### Rules that trip agents
 
-1. Sound starts only from a `click`, a `keydown` or a `touchend` (never `touchstart`, never at
-   load): call `audio.start()` in one, or it throws. `start()` plays no music: `audio.music.play()`
-   does, after it.
+1. Sound starts only at a `click`, a `keydown` or a quick tap's `touchend`: call `audio.start()` in
+   one, such as a Start button's click. Called anywhere else (at load, `touchstart`), it waits for
+   the player's next one, and sound effects played meanwhile play nothing. `start()` plays no
+   music: `audio.music.play()` does, after it.
 2. A sound effect is a track of the sound bank, named by its key (`jump`). Each clip on that track is
    one take: `play()` picks one, never the one it played last, so two takes alternate: give a sound
    heard often three or more, or `vary`. A sound's level is its channel in the bank's mixer

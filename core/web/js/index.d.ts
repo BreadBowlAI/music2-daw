@@ -52,10 +52,13 @@ export interface Song {
    * (or the end of the last bar that plays). Empty when the song has no markers (GAME-10). */
   readonly parts: Part[];
   /** Start playing, from where the song is (from beat 0 after it ended). Call it from a click, a
-   * key press or a tap's end (`touchend`, never `touchstart`): the browser starts sound only then,
-   * and play() refuses in words otherwise. On an iPhone it sets the audio session to "playback", so
-   * the silent switch doesn't mute the song. While the song plays, a context the system interrupts
-   * (a call) is resumed at the next click, key or tap, or when the page is shown again. */
+   * key press or a tap's end (`touchend`): the browser starts sound only then, and it starts at
+   * once. Called anywhere else (at load, `touchstart`, the end of a touch an iPhone doesn't count
+   * as a tap), it waits for the player's next tap, click or key press, and the console says so once;
+   * it never refuses for this. Resolves once the sound runs; a stop() or close() meanwhile ends the
+   * wait, and nothing plays. On an iPhone it sets the audio session to "playback", so the silent
+   * switch doesn't mute the song. While the song plays, a context the system interrupts (a call) is
+   * resumed at the next click, key or tap, or when the page is shown again. */
   play(): Promise<void>;
   stop(): void;
   /** Go to `beat` (quarter notes from the start), playing or not. */
@@ -294,16 +297,17 @@ export interface GameAudio {
   readonly music: Song | null;
   /** The sound bank's sound effects, by name, sorted. */
   readonly sounds: string[];
-  /** Start sound. Call it from a click, a key press or a tap's end (`touchend`, never
-   * `touchstart`): the browser starts sound only then, and start() refuses in words otherwise. On
-   * an iPhone it sets the audio session to "playback". From then, a hidden page pauses the sound,
-   * and an interrupted one comes back at the next click, key or tap. It plays no music:
-   * `music.play()` does. */
+  /** Start sound. Call it from a click, a key press or a tap's end (`touchend`): the browser starts
+   * sound only then, and it starts at once. Called anywhere else (at load, `touchstart`), it waits
+   * for the player's next tap, click or key press, and the console says so once; it never refuses
+   * for this. Resolves once the sound runs. On an iPhone it sets the audio session to "playback".
+   * From then, a hidden page pauses the sound, and an interrupted one comes back at the next click,
+   * key or tap. It plays no music: `music.play()` does. */
   start(): Promise<void>;
   /** Play one take of sound effect `name` now: the browser plays it from its next block. A sound
    * with several takes plays another than the last each time. Throws in words: before start(), a
-   * name the bank hasn't, and options that aren't these. While the page is hidden it plays
-   * nothing. */
+   * name the bank hasn't, and options that aren't these. While the page is hidden, and while
+   * start() waits for the player's gesture, it plays nothing: a sound effect is now or never. */
   play(name: string, options?: PlayOptions): Played;
   /** Hear from `object` (a three.js camera, or anything with a `matrixWorld`), followed each
    * animation frame; null stops. */

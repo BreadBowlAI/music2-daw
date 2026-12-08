@@ -8,7 +8,10 @@
 //     Worker, to the whole bundle's bytes; `signal` stops the downloads (a file the server never
 //     sends is let go);
 //   - the song's name, rate, length, tracks and controls are the manifest's and controls.json's;
-//   - play() outside a click is refused in words, and from a click it plays through the worklet;
+//   - play() outside a click doesn't refuse: it waits, its context not running, no worklet and no
+//     state, saying so once in the console; a click plays it through the worklet, and a song with
+//     no context of its own yet waits too, and starts at a click elsewhere on the page (track
+//     `iphone-start`, WEB-10);
 //   - a setting, an id the song hasn't, a value that isn't a number, a seek to no beat and a loop
 //     that isn't one are each refused in words;
 //   - a `set` before play() is the app's song with that value: the live stream's f32 frames are
@@ -69,7 +72,9 @@ const want = record();
 
 const isolated = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 const TYPES = { ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
-const PAGE = "<!doctype html><title>m2 web-player</title><button id=go>Play</button>";
+const PAGE = "<!doctype html><title>m2 web-player</title><button id=go>Play</button><p id=away>away</p>";
+/** What the console says, once a page, when a play() waits for the player's gesture (WEB-10). */
+const WAITS = "music2: to start sound at once, call play() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then.";
 /** Requests held for good, by path: what `signal` must let go of. */
 const held = [];
 /** A static server: the page at / (cross-origin isolated) and /plain/ (not), the glue and the engine
@@ -158,6 +163,15 @@ async function page(at) {
     };
     // What the tap of a song (its engine's Worker, for music2's own suites) gives.
     globalThis.tap = (song) => song[Symbol.for("@music2/web tap")];
+    // What the page says with console.warn, as it says it (WEB-10's words once a page).
+    globalThis.warned = [];
+    const warn = console.warn;
+    console.warn = (...args) => {
+      globalThis.warned.push(args.map(String).join(" "));
+      return warn.apply(console, args);
+    };
+    // A promise's answer within `ms`, else "still waiting".
+    globalThis.within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r("still waiting"), ms))]);
   });
   return p;
 }
@@ -238,7 +252,7 @@ try {
     try {
       // The song's own rate (see the top): the page's context, which play() resumes from a click.
       // Suspended, as a browser that applies its autoplay rule to it makes it before a click
-      // (headless Chrome starts it running), so play() outside a click is refused as before.
+      // (headless Chrome starts it running), so play() outside a click waits as it would there.
       const context = new AudioContext({ sampleRate: 48000 });
       await context.suspend();
       globalThis.song = await open("/bundles/templates-starter/", { cache: false, context, progress: (done, total) => progress.push([done, total]) });
@@ -263,15 +277,21 @@ try {
   const controlsSame = JSON.stringify(opened.controls) === JSON.stringify(CONTROLS.controls.map(fields));
   check(controlsSame && opened.controls.length > 0, `its controls are controls.json's ${CONTROLS.controls.length}, each id, label, unit, value, range, log and default`);
 
-  // WEB-10, WEB-11, WEB-13: what is refused in words.
+  // WEB-10, WEB-11, WEB-13: what is refused in words; play() outside a click isn't: it waits.
   const refused = await ev(p, async () => {
     const s = globalThis.song;
-    const play = await s.play().then(
-      () => "it played",
+    globalThis.waited = s.play().then(
+      () => "",
       (e) => String(e?.message ?? e),
     );
+    const play = await globalThis.within(globalThis.waited, 500);
+    const t = globalThis.tap(s);
     return {
       play,
+      context: t.context?.state,
+      node: !!t.node,
+      ring: t.state(),
+      warned: [...globalThis.warned],
       setting: globalThis.said(() => s.set("tracks/bass.ts#1/@voices", 8)),
       unknown: globalThis.said(() => s.set("tracks/bass.ts#9/@cutoff", 600)),
       word: globalThis.said(() => s.set("tracks/bass.ts#3/0", "abc")),
@@ -281,7 +301,11 @@ try {
       states: globalThis.states.length,
     };
   });
-  check(refused.play === "The browser starts sound only after a click or a key press on the page: call play() from one.", `play() outside a click is refused in words: "${refused.play}"`);
+  check(
+    refused.play === "still waiting" && refused.context === "suspended" && !refused.node && refused.ring === null,
+    `play() outside a click doesn't refuse: it waits ("${refused.play}" after 0.5 s), its context ${refused.context}, no worklet and no ring read (${JSON.stringify(refused.ring)})`,
+  );
+  check(refused.warned.length === 1 && refused.warned[0] === WAITS, `and the console says so, in words: ${JSON.stringify(refused.warned)}`);
   check(refused.setting === "`voices` decides what is built, so changing it needs the song's code, which a web bundle doesn't carry.", `a setting is refused in words: "${refused.setting}"`);
   check(refused.unknown === "This song has no control tracks/bass.ts#9/@cutoff.", `an id the song hasn't is refused in words: "${refused.unknown}"`);
   check(
@@ -290,7 +314,7 @@ try {
   );
   check(refused.seek === "seek takes a beat: a number, 0 or more, not -1.", `a seek to no beat is refused in words: "${refused.seek}"`);
   check(refused.loop === "A loop is { start, end } in beats, 0 or more, with start before end; or null for none.", `a loop that isn't one is refused in words: "${refused.loop}"`);
-  check(refused.states === 0, `nothing refused moved the transport: ${refused.states} states`);
+  check(refused.states === 0, `nothing refused, and no play() that waits, moved the transport: ${refused.states} states`);
 
   // WEB-13: the same song with the value written in its code, rendered by its own engine: the frames
   // the set must give, and the starter's own.
@@ -340,6 +364,8 @@ try {
   check(start.play?.playing === true && start.play.beat === 0 && start.play.bar === 1, `the state says play, at beat 0 of bar 1: ${JSON.stringify(start.play)}`);
   check(start.time?.playing === true && start.time.beat > 0 && start.time.isolated === true, `then where it is heard, isolated: ${JSON.stringify(start.time)}`);
   check(start.context === "running", `its AudioContext runs: ${start.context}`);
+  const waited = await ev(p, () => globalThis.within(globalThis.waited, 1000));
+  check(waited === "", `and the play() that waited resolved too, once the context ran: "${waited}"`);
   check(start.from === 0 && start.sounds && start.quiet === -1, `with ${DB} set to -6 before play(), the live stream's first ${CAPTURE} frames are the f32 frames of the song with -6 written by m2 set${start.quiet === -1 ? "" : `: frame ${start.quiet} differs`}`);
   check(start.plain >= 0 && start.value === -6, `and not the starter's own (frame ${start.plain} differs); the control's value is the one set: ${start.value}`);
 
@@ -516,6 +542,46 @@ try {
   check(portPlayed === "", `two play() calls from one click, before the stream has started, both play${portPlayed ? `: ${portPlayed}` : ""}`);
   check(portGot.last?.isolated === false && portGot.last.seconds > 1, `it plays through a MessagePort, the state saying isolated: false: ${JSON.stringify(portGot.last)}`);
   check(portGot.same === -1, `the same frames: its stream's first 2 s are the offline render's${portGot.same === -1 ? "" : `: frame ${portGot.same} differs`}`);
+
+  // WEB-10: a page with no user activation yet (a new one), a song with no context of its own:
+  // play() from a script waits, its context not made, and a second waits with it; a click
+  // elsewhere on the page (on nothing of the song's) makes the context there and starts it.
+  const later = await page(`${main.url}/plain/`);
+  const fresh = await ev(later, async () => {
+    const { open } = await import("/js/index.mjs");
+    const s = await open("/bundles/templates-starter/");
+    globalThis.fresh = { song: s, states: [] };
+    s.on("state", (x) => globalThis.fresh.states.push(x));
+    const asked = () =>
+      s.play().then(
+        () => "",
+        (e) => String(e?.message ?? e),
+      );
+    globalThis.fresh.said = [asked(), asked()];
+    const said = await Promise.all(globalThis.fresh.said.map((x) => globalThis.within(x, 500)));
+    const t = globalThis.tap(s);
+    return { said, context: t.context?.state ?? "none", node: !!t.node, states: globalThis.fresh.states.length, warned: [...globalThis.warned], activation: navigator.userActivation.isActive };
+  });
+  check(
+    fresh.said.every((x) => x === "still waiting") && fresh.activation === false && fresh.context === "none" && !fresh.node && fresh.states === 0,
+    `a song with no context yet: two play() calls from a script wait (${JSON.stringify(fresh.said)} after 0.5 s), its context ${fresh.context} (made only in the gesture that starts it), no worklet, no state`,
+  );
+  check(fresh.warned.length === 1 && fresh.warned[0] === WAITS, `the console said it once on that page, though two waited: ${JSON.stringify(fresh.warned)}`);
+  await later.click("#away");
+  const freshPlays = await ev(later, async () => {
+    const f = globalThis.fresh;
+    const said = await Promise.all(f.said.map((x) => globalThis.within(x, 5000)));
+    await globalThis.until(() => f.states.filter((x) => x.why === "time").length >= 3, 5000);
+    const times = f.states.filter((x) => x.why === "time");
+    const t = globalThis.tap(f.song);
+    const out = { said, context: t.context?.state, rate: t.context?.sampleRate, seconds: times.map((x) => x.seconds), isolated: times.at(-1)?.isolated };
+    await f.song.close();
+    return out;
+  });
+  check(
+    freshPlays.said.every((x) => x === "") && freshPlays.context === "running" && freshPlays.seconds.length >= 3 && freshPlays.seconds.every((x, i, a) => i === 0 || x > a[i - 1]) && freshPlays.isolated === false,
+    `a click elsewhere on the page starts it: both resolve, its context made there at ${freshPlays.rate} Hz runs, and its time states move on through the MessagePort (${freshPlays.seconds.map((x) => x.toFixed(2)).join(", ")} s)`,
+  );
 
   // A bundle on another origin: opened with CORS headers, refused in words without.
   const cross = await ev(p, async (base) => {
