@@ -20,7 +20,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PLATFORMS, here, packageFor, unsupported } from "../core/web/bin/launch.mjs";
-import { DOCS, blockPaths, docs, manifest, shipped } from "./npm.mjs";
+import { privateAddress } from "../core/web/tools/iphone/serve.mjs";
+import { DOCS, blockPaths, docs, iphoneCheck, manifest, shipped } from "./npm.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(ROOT, "core/web");
@@ -296,4 +297,36 @@ test("every path music2's block names under node_modules/@music2/web/ is in the 
 test("the example game asks for @music2/web at its own version, so a copy installs the one it was written for", () => {
   const example = JSON.parse(fs.readFileSync(path.join(WEB, "examples/three-game/package.json"), "utf8"));
   assert.equal(example.dependencies["@music2/web"], `^${web.version}`, "core/web/examples/three-game/package.json follows core/web/package.json's version");
+});
+
+test("@music2/web carries the iPhone check: its page, its logic and its server (WEB-45)", async () => {
+  for (const f of ["tools/iphone/index.html", "tools/iphone/check.mjs", "tools/iphone/serve.mjs"]) assert.ok(web.files.includes(f), `files names ${f}`);
+  const dir = packageOf();
+  assert.deepEqual(shipped(dir), []);
+  // Laid out as npm installs it, with an engine and a web bundle standing in: each file the page
+  // asks the server for is found, every module of js/ it loads among them.
+  fs.writeFileSync(path.join(dir, "js/engine.wasm"), "");
+  const bundle = path.join(dir, "..", `${path.basename(dir)}-bundle`);
+  fs.mkdirSync(path.join(bundle, "data"), { recursive: true });
+  fs.writeFileSync(path.join(bundle, "m2web.json"), JSON.stringify({ files: [{ path: "ir.json" }, { path: "data/arrangement.json" }] }));
+  for (const f of ["ir.json", "data/arrangement.json"]) fs.writeFileSync(path.join(bundle, f), "{}");
+  const { found, missing } = await iphoneCheck(dir, bundle);
+  assert.deepEqual(missing, []);
+  for (const url of ["/", "/check.mjs", "/js/index.mjs", "/js/worker.mjs", "/js/worklet.mjs", "/js/engine.wasm", "/bundle/m2web.json", "/bundle/data/arrangement.json"]) {
+    assert.ok(found.includes(url), `the page asks for ${url}: ${found}`);
+  }
+  // A file it asks for that isn't there is said.
+  fs.rmSync(path.join(dir, "js/worklet.mjs"));
+  assert.deepEqual((await iphoneCheck(dir, bundle)).missing, ["/js/worklet.mjs"]);
+  fs.rmSync(path.join(dir, "tools/iphone/check.mjs"));
+  assert.ok(shipped(dir).includes("there's no tools/iphone/check.mjs"), shipped(dir).join("\n"));
+});
+
+test("the iPhone check listens only on this computer's private address, never a public one (WEB-45)", () => {
+  const nic = (address, internal = false) => ({ address, family: "IPv4", internal });
+  assert.equal(privateAddress({ lo: [nic("127.0.0.1", true)], eth0: [nic("203.0.113.7")] }), null, "a server on the internet");
+  assert.equal(privateAddress({ eth0: [nic("8.8.8.8"), nic("172.32.0.1"), nic("192.169.1.1"), nic("11.0.0.1")] }), null, "public, however near");
+  assert.equal(privateAddress({ eth0: [nic("203.0.113.7")], wlan0: [nic("192.168.1.20")] }), "192.168.1.20", "the Wi-Fi's, not the public one");
+  for (const a of ["10.0.0.5", "172.16.3.4", "172.31.255.1", "192.168.0.2"]) assert.equal(privateAddress({ en0: [nic(a)] }), a);
+  assert.equal(privateAddress({ en0: [{ address: "fd00::1", family: "IPv6", internal: false }] }), null, "IPv4 only");
 });

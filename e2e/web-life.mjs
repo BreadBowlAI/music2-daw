@@ -15,7 +15,7 @@
 //            hidden by its window unmapped, as a minimised one. It has no touch input on Linux:
 //            a touchstart is dispatched by the page (refused all the same, which proves the
 //            browser tells the event the page handles), and the song starts from a click instead
-//            of a tap's end; the owner's iPhone check takes the real tap (e2e/webkit/iphone/).
+//            of a tap's end; the owner's iPhone check takes the real tap (core/web/tools/iphone/).
 // The checks:
 //   - play() from a touchstart is refused in words, and from the touchend of the same tap it plays;
 //   - where navigator.audioSession is (a stand-in here: none of the three has it on Linux), play()
