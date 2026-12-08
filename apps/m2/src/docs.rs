@@ -25,7 +25,8 @@ pub const SITE: &str = "https://breadbowlai.github.io/music2-daw/";
 /// `m2 docs [<page> | all]`, `args[0]` being `docs`.
 pub fn docs(args: &[String]) -> ExitCode {
     let out = match args.get(1..).unwrap_or_default() {
-        [] => list(),
+        // The list is m2's own words (AGENT-26); a page is the guide as written.
+        [] => crate::npx::said(&list()).into_owned(),
         [all] if all == "all" => PAGES.iter().map(text).collect::<Vec<_>>().join("\n"),
         [topic] => match PAGES.iter().find(|p| p.topic == topic.trim_end_matches(".md")) {
             Some(p) => text(p),

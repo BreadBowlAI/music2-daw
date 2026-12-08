@@ -49,6 +49,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking |
 | `npx @music2/web listen . --bars 1-8 --value danger=1` | measure it with a game value set as the game sets it; nothing is written |
 | `npx @music2/web listen . --bars 3-4 --stinger win` | measure a stinger's take played over those bars, as the game plays it |
+| `npx @music2/web listen . --bars 3-10 --to boss@bar` | measure a move to a part, as the game's `to()` makes it, asked just after bar 3 starts |
 | `npx @music2/web render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `npx @music2/web undo .` | take back your newest change |
 
@@ -67,7 +68,8 @@ open: here they say "music2 doesn't have this song open". You don't need them.
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
 4. You can't hear. `listen` measures: say its numbers as numbers, then ask the person you work for to
    listen in the game. Measure what the game plays: a game value with `--value`, a stinger with
-   `--stinger`. Neither writes anything into the song.
+   `--stinger`, a move with `--to`. None writes anything into the song. Compare a track's "as heard"
+   with the line "before the master", not with the mix: the master comes after both.
 5. The game decides when things play, in its own code (`start()`, `play()`, `to()`, `set()`,
    `stinger()`: the games guide). The song decides how they sound.
 6. Explain each change in plain words: the person may be new to music.

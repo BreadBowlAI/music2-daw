@@ -11,6 +11,25 @@ use m2_runtime::PackageSet;
 use m2_session::{Compiled, Session};
 use m2_song::{AudioClip, DataPath, Key, LaneAddr, LaneData, LaneKind, Project, TxOp};
 
+// AGENT-26: every line `m2` prints passes through `npx::said`, so in a game each `m2 <command>` it
+// names is `npx @music2/web <command>`. Defined before the modules, so it is theirs too.
+macro_rules! print {
+    ($($t:tt)*) => { ::std::print!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+}
+macro_rules! println {
+    () => { ::std::println!() };
+    ($($t:tt)*) => { ::std::println!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+}
+// None prints a part of a line to standard error yet: when one does, it is said the same.
+#[allow(unused_macros)]
+macro_rules! eprint {
+    ($($t:tt)*) => { ::std::eprint!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+}
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => { ::std::eprintln!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+}
+
 mod agents;
 mod app;
 mod call;
@@ -21,6 +40,7 @@ mod feed;
 mod get;
 mod listen;
 mod markers;
+mod npx;
 mod search;
 mod see;
 mod text;

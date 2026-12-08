@@ -369,6 +369,53 @@ pub fn fader(rev: &Revision, m: &Mixer, key: &str) -> Option<usize> {
     kernel_in(frame)
 }
 
+/// Where std's mixer `m` gives its sum (AGENT-25): the flat node whose first output leaves the
+/// mixer, read by a node of the song outside it (a compressor on the whole mix, std's master) or as
+/// the song's output. It is every channel that goes to the master, summed: what the tracks as heard
+/// add up to, before whatever follows the mixer. A bus's feed, which the bus's module reads, isn't
+/// it. None when no one node is.
+pub fn sum_out(rev: &Revision, m: &Mixer) -> Option<usize> {
+    let flat = &rev.compiled.flat;
+    let song = rev.compiled.ir.modules.iter().find(|x| x.key == ROOT)?;
+    let ir: HashMap<&str, &m2_ir::Node> = song.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    // Whether node `i` was made inside the mixer's call: its frame, or one opened inside it.
+    let inside = |i: usize| {
+        let n = &flat.nodes[i];
+        let id = n.name.strip_prefix(ROOT).and_then(|x| x.strip_prefix('/'));
+        let mut frame = (n.module == ROOT).then(|| id.and_then(|id| ir.get(id)).and_then(|n| n.frame)).flatten();
+        while let Some(f) = frame {
+            if f == m.frame {
+                return true;
+            }
+            frame = song.frames.get(f as usize).and_then(|fr| fr.parent);
+        }
+        false
+    };
+    let mut leaving = BTreeSet::new();
+    if flat.out.port == 0 && inside(flat.out.node) {
+        leaving.insert(flat.out.node);
+    }
+    for (j, n) in flat.nodes.iter().enumerate() {
+        let FOp::Kernel { inputs, .. } = &n.op else { continue };
+        if n.module != ROOT || inside(j) {
+            continue;
+        }
+        for i in inputs {
+            if let Input::Port { src, .. } = i
+                && src.port == 0
+                && inside(src.node)
+            {
+                leaving.insert(src.node);
+            }
+        }
+    }
+    let mut one = leaving.into_iter();
+    match (one.next(), one.next()) {
+        (Some(n), None) => Some(n),
+        _ => None,
+    }
+}
+
 /// What enters channel `key`'s strip in the song's mixer `m`: the flat node whose sound its pan
 /// reads, else its fader (its first output). What an agent's listen reads as a bus's own sound,
 /// before its channel, when no overlay site carries it (a group bus that passes its input on).

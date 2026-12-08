@@ -313,6 +313,8 @@ pub struct LaneEdit {
 pub struct ClipsEdited {
     pub edited: Edited,
     pub made: Vec<(LaneAddr, String)>,
+    /// Every file it wrote, in the order written (AGENT-27); `edited.file` names the first.
+    pub files: Vec<String>,
 }
 
 /// Who changed a clip a gesture names, as its refusal says it when no step says who.
@@ -1971,9 +1973,10 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     if ops.is_empty() {
         let same = "no change".to_string();
         let edited = Edited { revision: rev.number, file: shown, before: same.clone(), after: same };
-        return Ok(ClipsEdited { edited, made: vec![] });
+        return Ok(ClipsEdited { edited, made: vec![], files: vec![] });
     }
     let label = describe(rev, &edits);
+    let files: Vec<String> = wrote.iter().map(|w| DataPath::lane(&w.lane).to_string()).collect();
     let lanes = wrote.iter().map(|w| w.lane.clone()).collect();
     // Find notes writes the song's dependency on the measure's pack when it lacks it (PACK-10).
     let (mut ops, mut ranges) = (ops, BTreeMap::new());
@@ -1985,7 +1988,7 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     let mut tx = plan::planned(s, label.clone(), ops, Expect::Confined(Confined { lanes, ranges, ..Confined::default() }));
     tx.id = tx_id.clone();
     let done = plan::run(s, tx, |_, checked| read_as_written(checked, &wrote))?;
-    Ok(ClipsEdited { edited: Edited { revision: done.number, file: shown, before: label.0, after: label.1 }, made })
+    Ok(ClipsEdited { edited: Edited { revision: done.number, file: shown, before: label.0, after: label.1 }, made, files })
 }
 
 /// What a Tx writes in one lane: each clip put, by id, with its line, and the ids gone.
@@ -2085,8 +2088,8 @@ fn describe(rev: &Revision, edits: &[LaneEdit]) -> (String, String) {
     }
 }
 
-/// [`crate::notes::describe`] for automation and audio clips: the clips only one side has; with
-/// the same clips, the one that changed.
+/// [`crate::notes::describe`] for automation and audio clips: the clips only one side has (said as
+/// [`crate::notes::clips_said`] says them); with the same clips, the one that changed.
 fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangement) -> (String, String) {
     let (a, b) = (clips_of(before), clips_of(after));
     let span = |c: &Clip| (c.start(), c.length());
@@ -2096,14 +2099,11 @@ fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangeme
         let n = m2_song::lane::number(bars);
         format!("clip at bar {} ({n} {})", arr.bar_at(c.start()).0 + 1, if bars == 1.0 { "bar" } else { "bars" })
     };
-    let listed = |cs: &[Clip]| match cs {
-        [] => "no clip".to_string(),
-        [c] => words(c),
-        cs => format!("{} clips", cs.len()),
-    };
     let (gone, new) = (only(&a, &b), only(&b, &a));
     if !gone.is_empty() || !new.is_empty() {
-        return (listed(&gone), listed(&new));
+        // AGENT-27: how many the lane had and has, where only one side has clips of its own.
+        let spans = |cs: &[Clip]| cs.iter().map(span).collect::<Vec<_>>();
+        return crate::notes::clips_said(a.len(), b.len(), &spans(&gone), &spans(&new), arr);
     }
     // The same spans: the clips that changed inside.
     let inside = |c: &Clip| match c {

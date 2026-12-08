@@ -14,12 +14,15 @@
 //                                             p.latency how late it plays, in frames (RENDER-19)
 //   const wav = await p.render({ from, seconds })  a WAV's bytes, as `m2 render` writes it
 //   const [left, right] = await p.stream({ from, frames, block })  the offline render's frames
-//   await p.start({ context, frames, play, seek, from })  the song's live stream through `context`
+//   await p.start({ context, frames, play, seek, from, out })  the song's live stream through `context`
 //                                             (an AudioContext at any rate: the Worker converts
 //                                             to it, WEB-17), the ring `frames` long, in the
 //                                             context's frames (4096: 85 ms at 48 kHz), its first
 //                                             block seeking to beat `seek` (or `from` seconds) and
-//                                             playing, as asked; once the ring has first filled
+//                                             playing, as asked, into `out` (an AudioNode of the
+//                                             context: a game's music gain, GAME-50; the
+//                                             context's output unless given); once the ring has
+//                                             first filled
 //   await p.play({ context, from, frames })   p.start, from `from` seconds, playing
 //   p.cmd(cmd, { beat, start, end, at, part })  a transport command: "play", "stop", "seek"
 //                                             (beat), "loop" (start and end beats; neither for
@@ -264,7 +267,7 @@ export async function player({ engine }) {
       const { left, right } = await ask({ op: "stream", from, frames, block });
       return [left, right];
     },
-    async start({ context, frames = 4096, play = false, seek, from }) {
+    async start({ context, frames = 4096, play = false, seek, from, out = null }) {
       if (!song) throw new Error("No song is open");
       if (playing) throw new Error("The song is playing already");
       // WEB-7's ring where the page may share memory, else a MessagePort (WEB-10).
@@ -280,7 +283,7 @@ export async function player({ engine }) {
         node.port.postMessage({ port: channel.port2 }, [channel.port2]);
         port = channel.port1;
       }
-      node.connect(context.destination);
+      node.connect(out ?? context.destination);
       const id = next + 1;
       const filled = ask({ op: "play", ring: sab, port, frames, play, seek, from, rate: context.sampleRate }, port ? [port] : []);
       if (Number.isFinite(from) && from > 0) sent.push({ cmd: "seek" });

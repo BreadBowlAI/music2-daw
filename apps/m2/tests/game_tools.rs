@@ -1,8 +1,9 @@
 //! What `m2` gives a game's agent, from the first dogfood test of the games guide (track
 //! `dogfood-api`): game values set for one render and never written (GAME-43), a stinger heard
 //! over the music (GAME-44), stinger tracks made and named (GAME-45), markers with the app closed
-//! and open (AGENT-20), and an asset nothing reads deleted (AGENT-21). Each in a scratch folder,
-//! with a HOME of its own (PLAT-7).
+//! and open (AGENT-20), and an asset nothing reads deleted (AGENT-21). From the second (track
+//! `dogfood-3`): a move heard (GAME-51), `m2`'s words in a game (AGENT-26), and an edit's line
+//! (AGENT-27). Each in a scratch folder, with a HOME of its own (PLAT-7).
 
 mod app;
 
@@ -339,4 +340,114 @@ fn an_asset_nothing_reads_is_deleted_with_its_note() {
     m2(&["undo", dir]);
     assert_eq!(std::fs::read(song.join("assets/door.wav")).unwrap(), wav, "undo puts the recording back");
     assert_eq!(std::fs::read(song.join("assets/door.wav.json")).unwrap(), note, "and its note");
+}
+
+// GAME-51: `--to` plays the song with a move to a part, by the engine's own move, asked just after
+// the bars start, and measures what plays for as long as those bars last; never written. On
+// `parts` (70 BPM): explore is bars 1-2, the beat alone; fight bars 3-4 and boss bars 5-6, with the
+// pad's chords too.
+#[test]
+fn listen_hears_a_move_to_a_part() {
+    let t = Temp::new("game-to");
+    let song = fixture(&t, "parts");
+    let dir = song.to_str().unwrap();
+    let before = tree(&song);
+    let beat = 60.0 / 70.0;
+    let plain = listen(&[dir, "--bars", "1-2", "--tracks", "pad"]);
+    assert_eq!(heard(&plain, "pad")["silent"], json!(true), "explore has no pad: {plain}");
+    // @bar: asked just after bar 1 starts, it lands on bar 2's line, a bar in, and fight's pad plays.
+    let bar = listen(&[dir, "--bars", "1-2", "--tracks", "pad", "--to", "fight@bar"]);
+    assert_eq!(heard(&bar, "pad")["silent"], json!(false), "the move to fight plays its pad: {bar}");
+    let landed =
+        |v: &Value| (v["to"]["landed"]["bar"].as_u64(), v["to"]["landed"]["beat"].as_f64(), v["to"]["landed"]["seconds"].as_f64().unwrap());
+    assert_eq!((&bar["to"]["part"], &bar["to"]["at"], &bar["to"]["in_range"]), (&json!("fight"), &json!("bar"), &json!(true)), "{bar}");
+    let (b, k, s) = landed(&bar);
+    assert!(b == Some(2) && k == Some(1.0) && (s - 4.0 * beat).abs() < 1e-3, "on bar 2's first beat, 4 beats in: {bar}");
+    // @beat: the next beat line, bar 1's second beat. @now: the next block line, 128 frames in.
+    let (b, k, s) = landed(&listen(&[dir, "--bars", "1-2", "--tracks", "pad", "--to", "fight@beat"]));
+    assert!(b == Some(1) && k == Some(2.0) && (s - beat).abs() < 1e-3, "on beat 2: {b:?} {k:?} {s}");
+    let (_, _, s) = landed(&listen(&[dir, "--bars", "1-2", "--tracks", "pad", "--to", "fight@now"]));
+    assert_eq!(s, 0.003, "at the next block line, 128 frames (2.7 ms) in, to the millisecond");
+    // @end, into the part the song plays on to: it lands on fight's own start with no jump, and
+    // the bars sound as they do with no move at all.
+    let on = listen(&[dir, "--bars", "1-4", "--to", "fight@end"]);
+    let without = listen(&[dir, "--bars", "1-4"]);
+    assert_eq!((landed(&on).0, landed(&on).1), (Some(3), Some(1.0)), "{on}");
+    assert_eq!((&on["mix"], &on["tracks"]), (&without["mix"], &without["tracks"]), "a move onto the part's own start is no jump");
+    // To boss at the same line: the jump, and the pad plays boss's chords, not fight's.
+    let boss = listen(&[dir, "--bars", "1-4", "--to", "boss@end"]);
+    assert_eq!((landed(&boss).0, landed(&boss).1), (Some(3), Some(1.0)), "{boss}");
+    assert_ne!(heard(&boss, "pad")["bands"], heard(&without, "pad")["bands"], "boss's chords: {boss}");
+    // A move that lands after the bars: said, and nothing of the part plays in them.
+    let late = listen(&[dir, "--bars", "1", "--tracks", "pad", "--to", "fight@end"]);
+    assert_eq!((&late["to"]["in_range"], &heard(&late, "pad")["silent"]), (&json!(false), &json!(true)), "{late}");
+    let words = m2(&["listen", dir, "--bars", "1-2", "--to", "fight"]);
+    assert!(words.contains("to fight (--to fight@bar): asked just after bar 1 starts, it lands on bar 2 beat 1"), "{words}");
+    assert_eq!(tree(&song), before, "a move heard writes nothing into the song");
+
+    for (args, words) in [
+        (vec!["--to", "figth"], "--to names a part of the song: explore, fight or boss. It has none named figth."),
+        (vec!["--to", "fight@bars"], "--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not bars."),
+    ] {
+        let said = refused(&[&["listen", dir, "--bars", "1-2"], &args[..]].concat());
+        assert!(said.contains(words), "{args:?}: {said}");
+    }
+    let starter = t.0.join("starter");
+    m2(&["new", starter.to_str().unwrap()]);
+    let said = refused(&["listen", starter.to_str().unwrap(), "--bars", "1", "--to", "fight"]);
+    assert!(
+        said.contains("Mark the song's parts first: each marker names a part, to the next marker (m2 markers <song> add <name> <bar>). This song has none."),
+        "{said}"
+    );
+}
+
+// AGENT-26: started by @music2/web's launcher, every command m2 names is one a game types:
+// `npx @music2/web <command>`, on standard output and standard error, in a hint, an error and a
+// command's usage; `m2 docs` prints the guide as it is written, and a word that is no command stays.
+#[test]
+fn in_a_game_m2_names_its_commands_as_npx_music2_web() {
+    let t = Temp::new("game-words");
+    let song = t.0.join("sounds");
+    let dir = song.to_str().unwrap();
+    let npm = |args: &[&str]| app::m2_in(&m2_song::pack::test_home(), args, &[("M2_LAUNCHER", "npm")]);
+    let o = npm(&["new", dir, "--template", "game-sounds"]);
+    assert!(o.status.success(), "{}", said(&o));
+    let o = npm(&["delete-track", dir, "door"]);
+    let text = said(&o);
+    assert!(o.status.success() && text.contains(&format!("Delete it with npx @music2/web delete-data {dir} assets/door.wav")), "{text}");
+    let o = npm(&["listen", dir, "--bars", "1", "--stinger", "win"]);
+    assert!(said(&o).contains("or add one with npx @music2/web add-track --stinger."), "an error: {}", said(&o));
+    let o = npm(&["listen", "--help"]);
+    assert!(said(&o).contains("npx @music2/web listen <project>") && !said(&o).contains("m2 listen"), "the usage: {}", said(&o));
+    let o = npm(&["frob"]);
+    assert!(said(&o).contains("npx @music2/web alone lists them, and npx @music2/web docs commands says"), "{}", said(&o));
+    let o = npm(&["--version"]);
+    assert!(said(&o).starts_with("m2 "), "the program's name and version: {}", said(&o));
+    let o = npm(&["docs", "commands"]);
+    assert!(said(&o).contains("m2 listen <project>"), "the guide as written");
+    // Without the launcher, m2 is m2.
+    let text = m2(&["delete-track", dir, "hover"]);
+    assert!(!text.contains("npx @music2/web"), "{text}");
+}
+
+// AGENT-27: an edit's line names every file it wrote, and a lane given clips beside its own says
+// how many it had and has.
+#[test]
+fn an_edits_line_names_every_file_and_counts_the_clips() {
+    let t = Temp::new("game-edit-line");
+    let song = fixture(&t, "parts");
+    let dir = song.to_str().unwrap();
+    let words = m2(&["sections", dir, "duplicate", "1-2", "--to", "7"]);
+    let line = words.lines().next().unwrap();
+    // The beat's clip, and the stingers' in those bars (the pad plays none there).
+    assert!(line.starts_with("3 files (data/beat/hits.json, data/lose/notes.json, data/win/notes.json): "), "{words}");
+    let bank = fixture(&t, "bank");
+    let gesture = json!({"op": "set", "module": "coin", "lane": "notes", "put": [
+        {"start": 12, "length": 1, "notes": [{"pitch": "A5", "start": 0, "length": 0.1}]},
+        {"start": 16, "length": 1, "notes": [{"pitch": "C6", "start": 0, "length": 0.1}]}
+    ], "delete": []});
+    let file = t.0.join("gesture.json");
+    std::fs::write(&file, gesture.to_string()).unwrap();
+    let words = m2(&["clips", bank.to_str().unwrap(), "json", file.to_str().unwrap()]);
+    assert!(words.starts_with("data/coin/notes.json: 2 clips → 4 clips, 2 added (revision"), "{words}");
 }

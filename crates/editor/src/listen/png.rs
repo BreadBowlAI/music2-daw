@@ -20,8 +20,10 @@ const MOST: usize = 2400;
 /// About how wide a short picture is drawn: each column a few pixels wide, up to 8.
 const WIDE: usize = 600;
 /// The levels the colours span, in dBFS.
-const FLOOR: f32 = -80.0;
-const TOP: f32 = -10.0;
+pub const FLOOR: f32 = -80.0;
+pub const TOP: f32 = -10.0;
+/// The colours, from [`FLOOR`] to [`TOP`], as `m2 listen` names them (AGENT-25).
+pub const COLOURS: [&str; 5] = ["black", "violet", "magenta", "orange", "pale yellow"];
 
 /// How a picture was drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

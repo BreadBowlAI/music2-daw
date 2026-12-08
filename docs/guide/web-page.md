@@ -174,6 +174,7 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 | `audio.start()` | starts sound; from a click, a key press or a tap's end only. It plays no music: `audio.music.play()` does |
 | `audio.play(name, { pitch, volume, vary, at, max })` | plays one take of a sound effect, now; never the same take twice in a row. `pitch` in semitones (2 is a little higher), `volume` 0 to 1, `vary` a random spread of pitch and volume for each play (0.05 is a little), `at` where it comes from in 3D (`{ x, y, z }`, or a three.js mesh, followed while it plays), `max` the most copies at once (8 unless given; one more stops the oldest). Gives `{ stop() }` |
 | `audio.ears(camera)` | hears from the camera (or anything with a `matrixWorld`), followed each frame; `ears(null)` stops |
+| `audio.setVolume({ master, music, sounds, muted })` | the player's volume, for an options menu: any of `master` (everything), `music` and `sounds` (the sound effects), each 0 to 1, and `muted`; each moves smoothly, in about 60 ms. `audio.volume` says what they are ([Volume](games.md#volume-the-options-menu)) |
 | `audio.close()` | stops everything and lets it go |
 
 A take is what the sound bank plays when only that clip sounds, from its clip's start until it falls silent (10 s at most). It goes through the bank's mixer and master, so set each sound's level there: a quiet coin, a loud hit. Start a take's notes at its clip's start, or the take starts with that silence.

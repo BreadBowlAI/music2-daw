@@ -387,6 +387,9 @@ async function check(out) {
   if (agents !== gameAgents) fail(`the new song's AGENTS.md isn't the game's own (templates/game-song-agents.md):\n${agents}`);
   // It points at the docs in node_modules/@music2/web; m2 itself is never named by a path there.
   if (!agents.includes("`npx @music2/web") || /node_modules\/@music2\/cli-/.test(agents)) fail(`the new song's AGENTS.md doesn't name m2 as npx @music2/web:\n${agents}`);
+  // Its one m2 line (FMT-23) names npx @music2/web, never a path in node_modules.
+  const named = agents.split("\n").find((l) => l.startsWith("m2 for this song: ")) ?? "";
+  if (!named.startsWith("m2 for this song: `npx @music2/web`") || named.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx @music2/web in its m2 line:\n${agents}`);
   say("npx @music2/web new music/theme: a song, its .gitignore and the game's own AGENTS.md, which names npx @music2/web");
   const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
   if (exported.status !== 0) fail(`npx @music2/web export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);

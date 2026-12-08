@@ -17,6 +17,7 @@
 //     the drums' layer makes the music louder; the move to the fight part lands, and back to
 //     explore when the enemy is far; Space plays the jump, a coin picked up the coin, the last coin
 //     the stinger win and the explosion, through a 3D panner;
+//   - in a page with no AudioWorklet (an old browser's), the game still plays, silent (WEB-41);
 //   - no error on the page or in its Workers.
 //
 //   node e2e/web-game.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
@@ -333,6 +334,36 @@ try {
   check(
     sfx.near?.ref >= sfx.near?.camera && sfx.near?.camera > 10,
     `a sound in 3D as far from the camera as the player is plays at its own level: refDistance ${sfx.near?.ref}, the camera ${sfx.near?.camera?.toFixed(1)} away`,
+  );
+
+  // WEB-41: a browser that can't play music2 (here one with no AudioWorklet, as an old iPhone's)
+  // still plays the game, silent: Play is enabled once gameAudio refuses, and a click starts the
+  // game.
+  const old = await browser.newPage();
+  const oldErrors = [];
+  old.on("pageerror", (e) => oldErrors.push(String(e)));
+  old.on("console", (m) => m.type() === "error" && oldErrors.push(m.text()));
+  await old.evaluateOnNewDocument(() => {
+    delete globalThis.AudioWorkletNode;
+  });
+  await old.setViewport({ width: 800, height: 600 });
+  await old.goto(`${host.url}/`);
+  const playable = await old.waitForFunction(() => globalThis.game && document.querySelector("#start")?.disabled === false, { timeout: 60_000 }).then(
+    () => "",
+    (e) => `Play wasn't enabled in 60 s (${e.message})`,
+  );
+  let silent = { playable };
+  if (!playable) {
+    await old.click("#start");
+    await old.keyboard.down("KeyD");
+    await new Promise((r) => setTimeout(r, 400));
+    await old.keyboard.up("KeyD");
+    silent = await old.evaluate(() => ({ audio: globalThis.game.audio, x: globalThis.game.player.position.x, button: Boolean(document.querySelector("#start")) }));
+  }
+  await old.close();
+  check(
+    !playable && silent.audio === null && silent.x > 0.5 && !silent.button && oldErrors.length === 0,
+    `in a browser with no AudioWorklet the game still plays, silent: Play enabled, a click starts it, the player moves (${JSON.stringify(silent)}${oldErrors.length ? `; ${oldErrors.join(" | ")}` : ""})`,
   );
 
   await host.stop();
