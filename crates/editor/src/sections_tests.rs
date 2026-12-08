@@ -339,10 +339,13 @@ fn a_paste_replaces_what_was_there() {
     assert_eq!(done.made.iter().filter(|(l, _)| *l == addr("bass/notes")).count(), 2, "{:?}", done.made);
     assert_eq!(f.read("data/arrangement.json"), ARRANGEMENT);
     s.undo().unwrap();
-    go(&mut s, Gesture::Duplicate { start: 32.0, end: 64.0, to: Some(0.0) });
+    let done = go(&mut s, Gesture::Duplicate { start: 32.0, end: 64.0, to: Some(0.0) });
     for (l, want) in &pasted {
         assert_eq!(lane(&s, l), *want, "duplicate: {l}");
     }
+    // AGENT-27: the edit names every file it wrote, not only the first.
+    let wrote = ["data/bass/cutoff.json", "data/bass/notes.json", "data/kick/hits.json", "data/vox/clips.json"];
+    assert_eq!(done.files, wrote, "{:?}", done.files);
 }
 
 // ARR-4, FMT-12: a move puts the bars at the bar line asked, keeps the id of a clip that was inside

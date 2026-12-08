@@ -171,7 +171,7 @@ try {
       return btoa(s);
     };
     // What the page's sources, params and panners are asked: GAME-24's start, GAME-25's values.
-    globalThis.calls = { start: [], stop: [], ramps: [] };
+    globalThis.calls = { start: [], stop: [], ramps: [], connect: [] };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       globalThis.calls.start.push({ source: this, args, now: this.context.currentTime, during: globalThis.playing === true });
@@ -185,10 +185,17 @@ try {
     for (const name of ["setValueAtTime", "linearRampToValueAtTime", "exponentialRampToValueAtTime", "setTargetAtTime", "setValueCurveAtTime"]) {
       const f = AudioParam.prototype[name];
       AudioParam.prototype[name] = function (...args) {
-        globalThis.calls.ramps.push({ param: this, name });
+        // Every context of the suite is the first gameAudio's.
+        globalThis.calls.ramps.push({ param: this, name, args, now: globalThis.audio?.context.currentTime });
         return f.apply(this, args);
       };
     }
+    // GAME-50: where each node's sound goes.
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...more) {
+      globalThis.calls.connect.push({ from: this, to });
+      return connect.call(this, to, ...more);
+    };
   });
 
   // GAME-20, GAME-21, GAME-22: the bank, opened with no gesture, its takes baked.
@@ -453,6 +460,119 @@ try {
     return out;
   }, SONG);
   check(shared.name === "bank" && shared.same && shared.given, `music is the Song open gives, playing on the game's one context: ${JSON.stringify(shared)}`);
+
+  // GAME-50: the game's volume. Every sound goes through the game's own gains: the music's node
+  // through the music's, each sound effect through the sound effects', both through the master's,
+  // to the output (each connection watched); a change moves a gain by setTargetAtTime, from the
+  // context's time then, 20 ms, never in a step; muted is the master at 0.
+  const volume = await ev(async (song) => {
+    const { gameAudio } = await import("/js/index.mjs");
+    const ctx = globalThis.audio.context;
+    const from = globalThis.calls.connect.length;
+    const a = await gameAudio({ music: `/bundles/${song}/`, sounds: `/bundles/${song}/`, context: ctx });
+    const first = a.volume;
+    a.setVolume({ music: 0.5 }); // before start() too
+    await a.start();
+    await a.music.play();
+    a.play("jump");
+    const g = globalThis.tap(a).gains;
+    const node = globalThis.tap(a.music).node;
+    const amp = globalThis.tap(a).playing("jump").at(-1).amp;
+    const edges = globalThis.calls.connect.slice(from);
+    const name = (n) => (n === g.master ? "master" : n === g.music ? "music" : n === g.sounds ? "sounds" : n === ctx.destination ? "output" : "another");
+    const to = (x) => edges.filter((e) => e.from === x).map((e) => name(e.to));
+    const wiring = { music: to(node), sound: to(amp), gains: { music: to(g.music), sounds: to(g.sounds), master: to(g.master) } };
+    const gains = [g.master.gain, g.music.gain, g.sounds.gain];
+    globalThis.calls.ramps.length = 0;
+    const before = g.master.gain.value;
+    a.setVolume({ master: 0.25, sounds: 0.8 });
+    const after = g.master.gain.value;
+    const asked = globalThis.calls.ramps.filter((c) => gains.includes(c.param)).map((c) => ({ gain: ["master", "music", "sounds"][gains.indexOf(c.param)], name: c.name, value: c.args[0], from: c.args[1] - c.now, constant: c.args[2] }));
+    await new Promise((r) => setTimeout(r, 400));
+    const settled = gains.map((p) => p.value);
+    const frozen = Object.isFrozen(a.volume);
+    a.setVolume({ muted: true });
+    await new Promise((r) => setTimeout(r, 400));
+    const muted = { volume: a.volume, master: g.master.gain.value };
+    a.setVolume({ muted: false });
+    await new Promise((r) => setTimeout(r, 400));
+    const back = g.master.gain.value;
+    await a.close();
+    return { first, wiring, before, after, asked, settled, frozen, muted, back };
+  }, SONG);
+  check(
+    JSON.stringify(volume.first) === '{"master":1,"music":1,"sounds":1,"muted":false}' &&
+      JSON.stringify(volume.wiring) === '{"music":["music"],"sound":["sounds"],"gains":{"music":["master"],"sounds":["master"],"master":["output"]}}',
+    `the music goes through the music's gain, a sound effect through the sound effects', both through the master's to the output: ${JSON.stringify(volume.wiring)}; at first ${JSON.stringify(volume.first)}`,
+  );
+  const glide = (c, gain, value) => c?.gain === gain && c.name === "setTargetAtTime" && Math.abs(c.value - value) < 1e-6 && Math.abs(c.from) <= 128 / RATE && c.constant === 0.02;
+  check(
+    volume.asked.length === 2 && glide(volume.asked[0], "master", 0.25) && glide(volume.asked[1], "sounds", 0.8) && volume.after === volume.before &&
+      [0.25, 0.5, 0.8].every((v, i) => Math.abs(volume.settled[i] - v) < 1e-3) && volume.frozen,
+    `setVolume moves each gain it names by setTargetAtTime, from now, 20 ms, never in a step, and there it settles (${JSON.stringify(volume.asked)}; ${volume.before} then ${volume.after} in the same task; settled ${JSON.stringify(volume.settled)})`,
+  );
+  check(
+    volume.muted.volume.muted === true && volume.muted.volume.master === 0.25 && volume.muted.master < 1e-4 && Math.abs(volume.back - 0.25) < 1e-3,
+    `muted is the master at 0, its own volume kept; unmuted it goes back (${JSON.stringify(volume.muted)}, then ${volume.back})`,
+  );
+  // What reaches the output: a sound effect with the sound effects at 0, or muted, isn't heard
+  // there, though it plays; at 1 it is.
+  const reach = await ev(async (song) => {
+    const { gameAudio } = await import("/js/index.mjs");
+    const ctx = globalThis.audio.context;
+    const a = await gameAudio({ sounds: `/bundles/${song}/`, context: ctx });
+    await a.start();
+    const out = new AnalyserNode(ctx, { fftSize: 32768 });
+    globalThis.tap(a).gains.master.connect(out);
+    const peak = (an) => {
+      const x = new Float32Array(an.fftSize);
+      an.getFloatTimeDomainData(x);
+      let m = 0;
+      for (const v of x) m = Math.max(m, Math.abs(v));
+      return m;
+    };
+    const once = async (v) => {
+      a.setVolume(v);
+      await new Promise((r) => setTimeout(r, 400));
+      a.play("jump");
+      const own = new AnalyserNode(ctx, { fftSize: 32768 });
+      globalThis.tap(a).playing("jump").at(-1).amp.connect(own);
+      await new Promise((r) => setTimeout(r, 500));
+      return { own: peak(own), out: peak(out) };
+    };
+    const quiet = await once({ sounds: 0 });
+    const loud = await once({ sounds: 1 });
+    const muted = await once({ muted: true });
+    await a.close();
+    return { quiet, loud, muted };
+  }, SONG);
+  check(
+    reach.quiet.own > 0.01 && reach.quiet.out < 1e-4 && reach.loud.out > 0.01 && reach.muted.own > 0.01 && reach.muted.out < 1e-4,
+    `a jump plays, and reaches the output only with the sound effects up and not muted (peaks ${JSON.stringify(reach)})`,
+  );
+  const volumeRefused = await ev(async (song) => {
+    const { gameAudio } = await import("/js/index.mjs");
+    const a = await gameAudio({ sounds: `/bundles/${song}/`, context: globalThis.audio.context });
+    const out = {
+      object: globalThis.said(() => a.setVolume(0.5)),
+      key: globalThis.said(() => a.setVolume({ musik: 1 })),
+      range: globalThis.said(() => a.setVolume({ master: 0.5, music: 2 })),
+      muted: globalThis.said(() => a.setVolume({ muted: 1 })),
+      kept: a.volume,
+    };
+    await a.close();
+    out.closed = globalThis.said(() => a.setVolume({ music: 1 }));
+    return out;
+  }, SONG);
+  check(
+    volumeRefused.object === "setVolume takes { master, music, sounds, muted }: not 0.5." &&
+      volumeRefused.key === "setVolume takes master, music, sounds and muted, not musik." &&
+      volumeRefused.range === "music takes a number from 0 to 1: not 2." &&
+      volumeRefused.muted === "muted takes true or false: not 1." &&
+      volumeRefused.closed === "This game's audio is closed." &&
+      JSON.stringify(volumeRefused.kept) === '{"master":1,"music":1,"sounds":1,"muted":false}',
+    `setVolume refuses in words, the fix first, and a refused call changes nothing: ${JSON.stringify(volumeRefused)}`,
+  );
 
   // Every refusal in words, the fix first.
   const refused = await ev(async (song) => {

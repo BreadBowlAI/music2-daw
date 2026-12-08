@@ -3604,7 +3604,7 @@ impl Renderer {
         let failed = run_graph(&mut self.plan.graph, &mut self.plan.schedule, &self.lanes.slots, &b, runner, &self.plan.report);
         self.post(&b, failed)?;
         if let Some(c) = copies {
-            c.copy(b.runs.first().at, &self.plan.graph.bufs, &self.frames);
+            c.copy(clock, &self.plan.graph.bufs, &self.frames);
         }
         self.faulted()?;
         Ok(&self.frames)

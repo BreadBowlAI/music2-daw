@@ -153,6 +153,12 @@ pub fn m2_program() -> Option<M2> {
     find_m2(&[exe.as_deref(), real.as_deref()], std::env::var_os("APPDIR").as_deref().map(Path::new), &source_tree())
 }
 
+/// Whether this program is `m2` started by `@music2/web`'s launcher (WEB-31): its words then name
+/// each command as a game types it, `npx @music2/web <command>` (AGENT-26).
+pub fn by_npm() -> bool {
+    npx(std::env::current_exe().ok().as_deref(), std::env::var_os("M2_LAUNCHER").as_deref())
+}
+
 /// Whether the running program `exe` is `m2` started by `@music2/web`'s launcher: `launcher`, the
 /// value of `M2_LAUNCHER`, is `npm` (WEB-31). Not the app, should the word reach its environment.
 fn npx(exe: Option<&Path>, launcher: Option<&std::ffi::OsStr>) -> bool {

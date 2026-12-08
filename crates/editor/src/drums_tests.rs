@@ -195,6 +195,7 @@ fn every_kit_plays_its_beat_under_its_peak_and_as_loud_as_the_drum_machine() {
             picture: false,
             threads: crate::render::Threads::Exactly(1),
             stinger: None,
+            move_to: None,
         };
         let heard = crate::listen::hear(s.accepted_arc(), &s.packages, &ask).unwrap();
         let bus = heard.tracks[0].heard.as_ref().expect("the bus as heard");

@@ -121,15 +121,20 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "listen",
         also: &[],
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--png out.png] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
         words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
-                stereo and masking, for the mix and each track, its own sound and as it reaches the mix. The bars \
-                count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; `--tracks` \
-                measures those alone; `--as-heard` with the musician's listening mute and solo; `--with` a Tx (from a file, or \
-                standard input) checked and never written, before and after; `--value danger=1` with a game value set, never \
-                written (once for each value); `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) \
-                from the bars' first beat, over the music; `--png` draws the bands over time. Its own process, at \
-                background priority, one at a time; it writes nothing into the song",
+                stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
+                and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
+                The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; \
+                `--tracks` measures those alone, the others silent, the mix too; `--as-heard` with the musician's \
+                listening mute and solo; `--with` a Tx (from a file, or standard input) checked and never written, \
+                before and after; `--value danger=1` with a game value set, never written (once for each value); \
+                `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) from the bars' first \
+                beat, over the music; `--to boss@bar` moves to a part as a game's `to()` does, asked just after the \
+                bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: \
+                a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, \
+                20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. Its own \
+                process, at background priority, one at a time; it writes nothing into the song",
         more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
     },
     Command {

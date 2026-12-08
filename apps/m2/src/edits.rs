@@ -107,14 +107,7 @@ fn clips(args: &[String]) -> Result<()> {
     let t = Instant::now();
     let done = edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    let e = &done.edited;
-    match e.before == e.after {
-        true => println!("{}: nothing to write", e.after),
-        false => println!("{}: {} → {} (revision {}, verified in {ms:.0} ms)", e.file, e.before, e.after, e.revision),
-    }
-    for (lane, id) in &done.made {
-        println!("  made {lane}:{id}");
-    }
+    said_edit(&done, ms);
     Ok(())
 }
 
@@ -162,15 +155,25 @@ fn sections(args: &[String]) -> Result<()> {
     let t = Instant::now();
     let done = edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
+    said_edit(&done, ms);
+    Ok(())
+}
+
+/// What a clips or sections edit did, a line (AGENT-27): every file it wrote, the one or how many
+/// and each, what it was and is; then each clip it made.
+fn said_edit(done: &m2_editor::clips::ClipsEdited, ms: f64) {
     let e = &done.edited;
+    let files = match &done.files[..] {
+        [_, _, ..] => format!("{} files ({})", done.files.len(), done.files.join(", ")),
+        _ => e.file.clone(),
+    };
     match e.before == e.after {
         true => println!("{}: nothing to write", e.after),
-        false => println!("{}: {} → {} (revision {}, verified in {ms:.0} ms)", e.file, e.before, e.after, e.revision),
+        false => println!("{files}: {} → {} (revision {}, verified in {ms:.0} ms)", e.before, e.after, e.revision),
     }
     for (lane, id) in &done.made {
         println!("  made {lane}:{id}");
     }
-    Ok(())
 }
 
 /// The bars `text` names, as beats `[start, end)`: `9-16` (bars 9 to 16), `9` (bar 9), or a

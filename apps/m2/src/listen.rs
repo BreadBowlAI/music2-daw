@@ -49,6 +49,8 @@ struct Args {
     /// GAME-44: a stinger track, and its take from 1 when given.
     stinger: Option<String>,
     take: Option<String>,
+    /// GAME-51: a move to a part, `<part>[@<at>]`, as written.
+    to: Option<String>,
     png: Option<PathBuf>,
     json: bool,
 }
@@ -74,6 +76,7 @@ fn args(all: &[String]) -> Result<Args> {
         values: vec![],
         stinger: None,
         take: None,
+        to: None,
         png: None,
         json: false,
     };
@@ -116,6 +119,7 @@ fn args(all: &[String]) -> Result<Args> {
             "--value" => a.values.push(game_value(&value()?)?),
             "--stinger" => a.stinger = Some(value()?),
             "--take" => a.take = Some(value()?),
+            "--to" => a.to = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
             "--as-heard" => a.as_heard = true,
             "--json" => a.json = true,
@@ -163,6 +167,45 @@ fn stinger(rev: &Revision, track: &str, take: Option<&str>) -> Result<(listen::S
     Ok((listen::Stinger { track: track.to_string(), take: k - 1 }, n))
 }
 
+/// The move `--to` names, as `rev` has its parts (GAME-51): `<part>[@<at>]`, the part by its name
+/// as written, else in any case (GAME-10), and `at` one of GAME-12's, `bar` unless given; or why not,
+/// the fix first.
+fn move_to(rev: &Revision, word: &str) -> Result<listen::Move> {
+    use m2_runtime::At;
+    let (name, line) = word.split_once('@').unwrap_or((word, "bar"));
+    let at = match line {
+        "now" => At::Now,
+        "beat" => At::Beat,
+        "bar" => At::Bar,
+        "end" => At::End,
+        other => bail!("--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not {other}."),
+    };
+    let marks = m2_editor::markers::on_disk(&rev.project.dir);
+    let parts = m2_editor::markers::parts(&marks, &rev.project.arrangement, rev.compiled.data.end());
+    if parts.is_empty() {
+        bail!(
+            "Mark the song's parts first: each marker names a part, to the next marker (m2 markers <song> add <name> <bar>). This song has none."
+        );
+    }
+    let Some(part) = parts.iter().find(|p| p.name == name).or_else(|| parts.iter().find(|p| p.name.eq_ignore_ascii_case(name))) else {
+        let names: Vec<String> = parts.iter().map(|p| p.name.clone()).collect();
+        bail!("--to names a part of the song: {}. It has none named {name}.", either(&names));
+    };
+    let mut lines: Vec<f64> = parts.iter().map(|p| p.start).collect();
+    lines.extend(parts.last().map(|p| p.end));
+    Ok(listen::Move { part: part.name.clone(), start: part.start, end: part.end, at, lines })
+}
+
+/// `at` as `--to` writes it.
+fn at_word(at: m2_runtime::At) -> &'static str {
+    match at {
+        m2_runtime::At::Now => "now",
+        m2_runtime::At::Beat => "beat",
+        m2_runtime::At::Bar => "bar",
+        m2_runtime::At::End => "end",
+    }
+}
+
 /// "a", "a or b", "a, b or c".
 fn either(words: &[String]) -> String {
     match words {
@@ -202,11 +245,26 @@ pub fn listen(all: &[String]) -> Result<()> {
     let sting = a.stinger.as_deref().map(|track| stinger(&rev, track, a.take.as_deref())).transpose()?;
     let range = range(&rev, a.bars.as_deref(), app.state(), &a.dir)?;
     let heard_as = a.as_heard.then(|| listening(app.state(), &a.dir));
-    let overlays: Option<Overlaid> = heard_as.as_ref().map(|h| {
-        let set = h.set.clone();
-        Arc::new(move |rev: &Revision| values(rev, &set)) as Overlaid
-    });
-    let ask = |rev: &Revision| {
+    // AGENT-25: `--tracks` hears those tracks alone, as their listening solo does; with
+    // `--as-heard`, the musician's mute holds, and a solo of theirs keeps only the tracks both name.
+    let set = match (&heard_as, &a.tracks) {
+        (h, None) => h.as_ref().map(|h| h.set.clone()),
+        (h, Some(keys)) => {
+            let mut mute = h.as_ref().map(|h| h.set.mute.clone()).unwrap_or_default();
+            let mut solo: std::collections::BTreeSet<String> = keys.iter().cloned().collect();
+            if let Some(theirs) = h.as_ref().map(|h| &h.set.solo).filter(|s| !s.is_empty()) {
+                solo.retain(|k| theirs.contains(k));
+                if solo.is_empty() {
+                    // None both name: every one of them silent.
+                    solo = keys.iter().cloned().collect();
+                    mute.extend(keys.iter().cloned());
+                }
+            }
+            Some(Overlays { mute, solo })
+        }
+    };
+    let overlays: Option<Overlaid> = set.map(|set| Arc::new(move |rev: &Revision| values(rev, &set)) as Overlaid);
+    let ask = |rev: &Revision| -> Result<(Span, Ask)> {
         let span = span(rev, &range);
         let ask = Ask {
             from: span.from,
@@ -217,10 +275,14 @@ pub fn listen(all: &[String]) -> Result<()> {
             picture: png.is_some(),
             threads: Threads::Beside,
             stinger: sting.as_ref().map(|(st, _)| st.clone()),
+            // GAME-51: the move, named as this revision has its parts.
+            move_to: a.to.as_deref().map(|w| move_to(rev, w)).transpose()?,
         };
-        (span, ask)
+        Ok((span, ask))
     };
-    let (span, first) = ask(&rev);
+    let (span, first) = ask(&rev)?;
+    // Where a move lands is said in the song as it is (GAME-51).
+    let arrangement = rev.project.arrangement.clone();
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
     let (heard, preroll_bar) = match &a.with {
         None => {
@@ -231,7 +293,7 @@ pub fn listen(all: &[String]) -> Result<()> {
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
             let candidate = checked(&mut s, file)?;
-            let (after_span, second) = ask(&candidate);
+            let (after_span, second) = ask(&candidate)?;
             let before = listen::hear(rev, &s.packages, &first)?;
             let after = listen::hear(candidate, &s.packages, &second)?;
             merge(&mut out, json!({"before": before.json(), "after": after.json(), "difference": listen::difference(&before, &after)}));
@@ -258,6 +320,19 @@ pub fn listen(all: &[String]) -> Result<()> {
     if let Some((st, n)) = &sting {
         out["stinger"] = json!({"track": st.track, "take": st.take + 1, "takes": n});
     }
+    // GAME-51: where the move landed, in the song as it played before it.
+    if let Some(mv) = &first.move_to {
+        let arr = &arrangement;
+        let bars = |p: f64, q: f64| [arr.bar_at(p).0 + 1, arr.bar_at((q - 1e-9).max(p)).0 + 1];
+        let thousandth = |x: f64| (x * 1000.0).round() / 1000.0;
+        let landed = heard.landed.map(|l| {
+            // A line is at its beat's frame, rounded (RENDER-9a): its beat to a thousandth.
+            let (bar, beat) = arr.bar_at(thousandth(l.beat));
+            json!({"bar": bar + 1, "beat": thousandth(beat + 1.0), "seconds": thousandth(l.seconds)})
+        });
+        let inside = heard.landed.is_some_and(|l| l.seconds < heard.to - heard.from);
+        out["to"] = json!({"part": mv.part, "at": at_word(mv.at), "bars": bars(mv.start, mv.end), "landed": landed, "in_range": inside});
+    }
     out["as_heard"] = json!(heard_as.is_some());
     if let Some(h) = &heard_as {
         out["muted"] = json!(h.set.mute);
@@ -280,6 +355,9 @@ pub fn listen(all: &[String]) -> Result<()> {
             "row_px": listen::png::ROW_PX,
             "gap_px": listen::png::GAP_PX,
             "rows_hz": listen::THIRDS,
+            // AGENT-25: what a colour is: the levels the colours span, and the colours, quiet first.
+            "levels_dbfs": [listen::png::FLOOR as i64, listen::png::TOP as i64],
+            "colours": listen::png::COLOURS,
         });
     }
     out["priority"] = priority();
@@ -287,7 +365,8 @@ pub fn listen(all: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
-    words(&out, &heard, heard_as.as_ref(), a.with.is_some());
+    // AGENT-26: the musician can play the bars only while the app has the song open.
+    words(&out, &heard, heard_as.as_ref(), a.with.is_some(), app::holder(&a.dir).is_some());
     Ok(())
 }
 
@@ -561,7 +640,7 @@ fn merge(out: &mut Value, more: Value) {
 }
 
 /// In words: the range, how it was heard, the measures, and that they are numbers, not listening.
-fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool) {
+fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, app_open: bool) {
     let (a, b) = (out["bars"][0].as_u64().unwrap_or(1), out["bars"][1].as_u64().unwrap_or(1));
     let bars = if a == b { format!("bar {a}") } else { format!("bars {a}-{b}") };
     let from = match out["range"].as_str() {
@@ -607,6 +686,19 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool) {
             st["takes"],
         );
     }
+    if let Some(to) = out["to"].as_object() {
+        let part = to["part"].as_str().unwrap_or("");
+        let at = to["at"].as_str().unwrap_or("bar");
+        let bars = (to["bars"][0].as_u64().unwrap_or(1), to["bars"][1].as_u64().unwrap_or(1));
+        let bars = if bars.0 == bars.1 { format!("bar {}", bars.0) } else { format!("bars {}-{}", bars.0, bars.1) };
+        let landed = &to["landed"];
+        let place = format!("bar {} beat {}", landed["bar"], crate::number(landed["beat"].as_f64().unwrap_or(1.0)));
+        let when = match to["in_range"].as_bool() {
+            Some(true) => format!("{:.2} s in; from there {part} ({bars}) loops", landed["seconds"].as_f64().unwrap_or(0.0)),
+            _ => "after these bars: listen to more bars to hear it".to_string(),
+        };
+        println!("to {part} (--to {part}@{at}): asked just after bar {a} starts, it lands on {place}, {when}");
+    }
     if with {
         println!("with the change (--with), checked and never written: as it would be after it");
         if let Some(moved) = out["moved"].as_str() {
@@ -618,12 +710,27 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool) {
         println!("{}", listen::difference_words(&out["difference"]));
     }
     if let Some(p) = out["png"]["path"].as_str() {
-        println!("picture   {p}: {}", out["png"]["blocks"]);
+        // AGENT-25: what the picture shows, so it can be read.
+        let png = &out["png"];
+        let blocks: Vec<&str> = png["blocks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        println!(
+            "picture   {p}: blocks top to bottom: {}; in each, 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the \
+             top; a column for each {} ms, left to right; a colour is a level: black at {} dBFS or quieter, through violet, magenta \
+             and orange, to pale yellow at {} dBFS or louder",
+            blocks.join(", "),
+            png["column_ms"],
+            listen::png::FLOOR,
+            listen::png::TOP
+        );
     }
-    println!(
-        "These are measures, not listening. To hear them, point at the bars (m2 point <song> bars:{a}-{b} \"…\") and ask the musician \
-         to play them; after a change, they press V to hear before and after."
-    );
+    // AGENT-26: only the open app has a musician to play the bars, and a V to press.
+    match app_open {
+        true => println!(
+            "These are measures, not listening. To hear them, point at the bars (m2 point <song> bars:{a}-{b} \"…\") and ask the musician \
+             to play them; after a change, they press V to hear before and after."
+        ),
+        false => println!("These are measures, not listening."),
+    }
 }
 
 #[cfg(test)]
