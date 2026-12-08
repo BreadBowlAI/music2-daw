@@ -40,8 +40,9 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
    load): call `audio.start()` in one, or it throws. `start()` plays no music: `audio.music.play()`
    does, after it.
 2. A sound effect is a track of the sound bank, named by its key (`jump`). Each clip on that track is
-   one take: `play()` picks one, never the one it played last. A sound's level is its channel in the
-   bank's mixer (`song.ts`). A take starts at its clip's start, so start its notes there.
+   one take: `play()` picks one, never the one it played last, so two takes alternate: give a sound
+   heard often three or more, or `vary`. A sound's level is its channel in the bank's mixer
+   (`song.ts`). A take starts at its clip's start, so start its notes there.
 3. A part of the music is a marker: `npx @music2/web markers audio/music add fight 9` puts one on
    bar 9. It runs to the next marker, and `to()` loops it. The music starts in its first part,
    looping it. A beat is a quarter note; bar 9 of a 4/4 song is beat 32.
@@ -55,6 +56,11 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
 8. You can't hear. `npx @music2/web render` and `npx @music2/web listen` measure; then ask the person to listen.
    A sound in 3D is at its own level up to `refDistance` (10 unless given) from the camera: set it
    to the camera's distance from the action.
+9. A sound is std's blocks (`vca`, `adsr`, `xrange`, the filters …) in a track's code: games.md's
+   "Building blocks: std" says what each takes, with an example. Read it before you guess.
+10. `vite build` runs `m2`. On GitHub Pages set `base: "./"` in `vite.config.ts`; games.md's
+    "Hosting" has the CI workflow (Linux needs ALSA's `libasound2`). To type-check the game,
+    `npm install --save-dev typescript` first: else `npx tsc` runs npm's unrelated `tsc`.
 
 ### m2 commands
 
@@ -83,7 +89,7 @@ folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated pa
 
 | Path | What |
 |---|---|
-| `node_modules/@music2/web/docs/games.md` | start here: a game's sound, every call with an example, every refusal with its fix |
+| `node_modules/@music2/web/docs/games.md` | start here: a game's sound, every call with an example, std's blocks, hosting, every refusal with its fix |
 | `node_modules/@music2/web/docs/web-page.md` | every call of `@music2/web` |
 | `node_modules/@music2/web/docs/code.md` | how a song is written: tracks, the mix, notes, units |
 | `node_modules/@music2/web/docs/sounds.md` | the instruments and effects music2 has |
