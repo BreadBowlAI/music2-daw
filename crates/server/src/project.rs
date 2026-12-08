@@ -21,6 +21,9 @@ pub const DEFAULT_NAME: &str = "My song";
 /// A new song's `AGENTS.md`, for agents working on it (FMT-23); also the guide's agents page,
 /// which includes it.
 pub const SONG_AGENTS: &str = include_str!("../../../templates/song-agents.md");
+/// AGENT-22: a song made in a game (by the `m2` `@music2/web`'s launcher started) gets this page
+/// instead, as it is: its one m2 line names `npx @music2/web` already.
+pub const GAME_SONG_AGENTS: &str = include_str!("../../../templates/game-song-agents.md");
 /// The start of the one line of [`SONG_AGENTS`] that names the `m2` to use.
 pub const M2_LINE: &str = "m2 for this song: ";
 /// A new song's `CLAUDE.md`: Claude Code reads it, and imports the file named after `@`.
@@ -517,13 +520,12 @@ fn for_agents(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// [`SONG_AGENTS`] with its m2 line naming `m2`; as it is when there's none to name (FMT-23).
+/// [`SONG_AGENTS`] with its m2 line naming `m2`; as it is when there's none to name (FMT-23). A
+/// game's `m2`, started as `npx @music2/web`, gives [`GAME_SONG_AGENTS`] as it is (AGENT-22).
 pub fn agents_text(m2: Option<&resources::M2>) -> String {
     let named = match m2 {
         None => return SONG_AGENTS.to_string(),
-        Some(resources::M2::Npx) => format!(
-            "{M2_LINE}`npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it"
-        ),
+        Some(resources::M2::Npx) => return GAME_SONG_AGENTS.to_string(),
         Some(resources::M2::At(at)) => format!("{M2_LINE}`{}`", at.display()),
         Some(resources::M2::Unbuilt { at, tree }) => {
             format!(
@@ -977,8 +979,10 @@ mod tests {
                 "m2 for this song: `/src/music2/target/release/m2`, once it is built: `cargo build --locked --release -p m2 --target-dir target` in `/src/music2`"
             ]
         );
-        // A game's m2, started as `npx @music2/web` (WEB-31): named so, not by its path in node_modules.
+        // A game's m2, started as `npx @music2/web` (WEB-31): its song gets the game's page as it is
+        // (AGENT-22), whose one m2 line names it so, not by its path in node_modules.
         let npx = agents_text(Some(&resources::M2::Npx));
+        assert_eq!(npx, GAME_SONG_AGENTS);
         assert_eq!(
             lines(&npx),
             [
@@ -988,7 +992,6 @@ mod tests {
         // Only that line changes.
         let other = |t: &str| t.lines().filter(|l| !l.starts_with(M2_LINE)).map(String::from).collect::<Vec<_>>();
         assert_eq!(other(&at), other(SONG_AGENTS));
-        assert_eq!(other(&npx), other(SONG_AGENTS));
         assert!(at.ends_with('\n'));
     }
 
