@@ -189,6 +189,8 @@ try {
     const rms = left ? Math.sqrt(left.reduce((a, x) => a + x * x, 0) / left.length) : 0;
     return { times, rms, part: g.states.at(-1)?.part, loop: g.states.at(-1)?.loop };
   });
+  // GAME-40: the game only calls play(); gameAudio's music loops its first part by itself.
+  check(JSON.stringify(music.loop) === '{"start":0,"end":16}', `the music loops its first part, explore, by itself: ${JSON.stringify(music.loop)}`);
   const moved = music.times.length >= 5 && music.times.every((b, i) => i === 0 || b > music.times[i - 1]);
   check(moved && music.rms > 0.005 && music.part === "explore", `from a click on Play the music plays, in its explore part (time states to beat ${music.times.at(-1)?.toFixed(2)}, ${music.times.length} of them; RMS ${music.rms.toFixed(4)} over a second)`);
 
@@ -248,12 +250,18 @@ try {
     const boom = tap.playing("explosion")[0];
     const music = g.audio.music[Symbol.for("@music2/web tap")];
     await until(() => music.takes.some(([track]) => track === "win"), 5000);
-    return { jump, takes, won, panned: Boolean(boom?.panner), win: music.takes.filter(([track]) => track === "win").length };
+    // GAME-42: a sound in 3D at the player, where the camera looks, plays at its own level.
+    const near = { ref: boom?.panner?.refDistance, camera: g.camera.position.distanceTo(g.player.position) };
+    return { jump, takes, won, near, panned: Boolean(boom?.panner), win: music.takes.filter(([track]) => track === "win").length };
   });
   check(sfx.jump === 1, `Space plays the jump (${sfx.jump} playing)`);
   const alternate = sfx.takes.length === 5 && sfx.takes.every((t, i) => t !== undefined && (i === 0 || t !== sfx.takes[i - 1]));
   check(alternate, `each coin picked up plays the coin, its two takes in turn, never one twice running (${sfx.takes.map((t) => (typeof t === "object" ? t?.clip : t)).join(", ")})`);
   check(sfx.won && sfx.panned && sfx.win === 1, `the last coin plays the stinger win over the music, and the explosion through a 3D panner (${sfx.win} stinger, panner ${sfx.panned})`);
+  check(
+    sfx.near?.ref >= sfx.near?.camera && sfx.near?.camera > 10,
+    `a sound in 3D as far from the camera as the player is plays at its own level: refDistance ${sfx.near?.ref}, the camera ${sfx.near?.camera?.toFixed(1)} away`,
+  );
 
   await host.stop();
   check(errors.length === 0, `no error on the page or in its Workers${errors.length ? `: ${errors.join(" | ")}` : ""}`);

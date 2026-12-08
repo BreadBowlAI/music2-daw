@@ -390,6 +390,30 @@ fn samples_are_credited_and_said() {
     assert_eq!((&credits[1]["from"]["pack"], &credits[1]["from"]["license"]), (&"std".into(), &"MIT OR Apache-2.0".into()), "{m:#}");
 }
 
+// GAME-41: the manifest says the song's length in music: `beats`, to the end of its last bar that
+// plays, and `bars`, counted by its meter: the parts' 24 beats are 6 bars of 4/4, 8 of 3/4, and in
+// 5/4 the fifth bar holds their end, so 25 beats; the starter is 8 bars.
+#[test]
+fn the_manifest_says_the_songs_length_in_beats_and_bars() {
+    let t = Temp::new("export-length");
+    let length = |song: &Path, name: &str| {
+        export(song, &t.0.join(name));
+        let manifest: Value = serde_json::from_slice(&std::fs::read(t.0.join(name).join("m2web.json")).unwrap()).unwrap();
+        (manifest["song"]["beats"].clone(), manifest["song"]["bars"].clone())
+    };
+    let song = t.0.join("parts");
+    copy(&repo().join("core/session/tests/fixtures/parts"), &song);
+    assert_eq!(length(&song, "web-44"), (serde_json::json!(24.0), serde_json::json!(6)));
+    let arrangement = std::fs::read_to_string(song.join("data/arrangement.json")).unwrap();
+    for (beats, bars, name) in [(3, (24.0, 8), "web-34"), (5, (25.0, 5), "web-54")] {
+        std::fs::write(song.join("data/arrangement.json"), arrangement.replace("\"beats\": 4", &format!("\"beats\": {beats}"))).unwrap();
+        assert_eq!(length(&song, name), (serde_json::json!(bars.0), serde_json::json!(bars.1)), "{beats}/4");
+    }
+    let plain = t.0.join("starter");
+    starter(&plain);
+    assert_eq!(length(&plain, "plain-web"), (serde_json::json!(32.0), serde_json::json!(8)));
+}
+
 // GAME-10, WEB-2: the song's markers are its parts, in the manifest: each from its marker to the
 // next, the last to the end of the last bar that plays, as `m2 sections` counts a marker's bars;
 // a marker past that end is no part. A stinger track says so (GAME-13). The starter, with no

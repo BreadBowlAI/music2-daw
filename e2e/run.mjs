@@ -266,11 +266,11 @@ export const SUITES = [
   // Track game-values: a game value in a page: set by its name, in words when refused; without over the song m2 set writes; with over a glide, a step a block, the app's player's record's bits, isolated and through a MessagePort (GAME-5, GAME-6, WEB-13).
   ["web-values", "web", { expect: 15, s: 30 }],
   // Track game-music: music that follows a game: the markers are the parts; to() and stinger() refused in words; each move and a stinger the app's player's record's bits, landing on its line's frame, isolated and through a MessagePort; the states say a move waits and where it landed; a stinger's takes drawn as a sound effect's, never twice in a row, exact from a seed; each beat, bar and part told at its line's frame, its time when the worklet plays it (GAME-10 to GAME-15).
-  ["web-parts", "web", { expect: 34, s: 60 }],
+  ["web-parts", "web", { expect: 39, s: 60 }],
   // Track game-sfx: a game's sound effects: a sound bank's takes baked by a second Worker, each m2 bounce's bits of the whole song with its clip alone; start() from a click; play() at once, its takes never repeating, pitch, volume, vary and max; 3D following a mesh and a camera, never ramped; the cache; every refusal in words (GAME-20 to GAME-25).
-  ["web-sfx", "web", { expect: 22, s: 45 }],
+  ["web-sfx", "web", { expect: 25, s: 45 }],
   // Track game-docs: the example game (core/web/examples/three-game), built by Vite with its own config and played in Chrome's software WebGL: the music, a game value and a move to a part, its sound effects, in 3D, and the stinger; and the games guide's examples, each run as written (WEB-38, WEB-39).
-  ["web-game", "web", { expect: 15, s: 20 }],
+  ["web-game", "web", { expect: 17, s: 20 }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).

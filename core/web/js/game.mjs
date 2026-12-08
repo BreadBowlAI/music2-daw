@@ -12,6 +12,7 @@
 //   audio.play("coin", { pitch: 2, volume: 0.7 });
 //   audio.ears(camera);                          // hear from the camera
 //   audio.play("hit", { at: enemy });            // from where the enemy is
+//   gameAudio({ …, refDistance: 14 })            // a sound 14 units away, or nearer, at its own level
 //
 // index.mjs gives `gameAudio`, made by `game` here with its own `open` and the engine module's
 // URL, which index.mjs names (WEB-16).
@@ -22,8 +23,14 @@ import { mulberry32, take } from "./random.mjs";
 /** What the suites reach a game's audio by (music2's own, not the API). */
 const TAP = Symbol.for("@music2/web tap");
 const fail = (words) => new Error(words);
-const OPTIONS = ["music", "sounds", "context", "hidden", "seed", "cache"];
-const PLAYS = ["pitch", "volume", "vary", "at", "max"];
+/** How a sound in 3D gets quieter with distance: its panner's values, in Web Audio's words (GAME-42). */
+const DISTANCES = ["distanceModel", "refDistance", "rolloffFactor", "maxDistance"];
+const OPTIONS = ["music", "sounds", "context", "hidden", "seed", "cache", "loop", ...DISTANCES];
+const PLAYS = ["pitch", "volume", "vary", "at", "max", ...DISTANCES];
+/** GAME-42: unless gameAudio or play says another. Web Audio's, and three.js's, but refDistance:
+ * 10, not 1, as a game's camera sits 10 to 20 units from the action. */
+const DISTANCE = { distanceModel: "inverse", refDistance: 10, rolloffFactor: 1, maxDistance: 10000 };
+const MODELS = ["inverse", "linear", "exponential"];
 /** The most copies of one sound at once, unless play() is told another (GAME-24). */
 const MAX = 8;
 /** How long a copy stopped fades out, in seconds: the engine's own fade (5 ms). */
@@ -59,6 +66,18 @@ function vector() {
 
 /** Whether `at` is a position play() takes: { x, y, z }, or an object with getWorldPosition. */
 const placeable = (at) => at !== null && typeof at === "object" && (typeof at.getWorldPosition === "function" || (number(at.x) && number(at.y) && number(at.z)));
+/** GAME-42: the distance values `given` (gameAudio's or play's), over `base`; or a refusal's words. */
+function distance(given, base) {
+  const d = { ...base };
+  for (const k of DISTANCES) if (given[k] !== undefined) d[k] = given[k];
+  if (!MODELS.includes(d.distanceModel)) return `distanceModel takes "inverse", "linear" or "exponential": not ${JSON.stringify(d.distanceModel) ?? String(d.distanceModel)}.`;
+  if (!(number(d.refDistance) && d.refDistance > 0)) return `refDistance takes a distance above 0, in the scene's units, such as 10: not ${shown(d.refDistance)}.`;
+  if (!(number(d.rolloffFactor) && d.rolloffFactor >= 0)) return `rolloffFactor takes a number, 0 or more, such as 1: not ${shown(d.rolloffFactor)}.`;
+  if (d.distanceModel === "linear" && d.rolloffFactor > 1) return `rolloffFactor takes a number from 0 to 1 with "linear": not ${shown(d.rolloffFactor)}.`;
+  if (!(number(d.maxDistance) && d.maxDistance > d.refDistance)) return `maxDistance takes a distance beyond refDistance (${shown(d.refDistance)}): not ${shown(d.maxDistance)}.`;
+  return d;
+}
+
 /** Whether `o` has a matrixWorld ears() reads: 16 numbers. */
 const viewer = (o) => o !== null && typeof o === "object" && o.matrixWorld?.elements?.length >= 16;
 
@@ -98,10 +117,14 @@ async function bank(url, { engine, cache, context }) {
 export async function game(options, { open, engine }) {
   if (options === null || typeof options !== "object") throw fail(`gameAudio takes its options as { music, sounds }, each the address of a web bundle (m2 export --web): not ${shown(options)}.`);
   for (const k of Object.keys(options)) if (!OPTIONS.includes(k)) throw fail(`gameAudio takes ${listed(OPTIONS, "and")}, not ${k}.`);
-  const { music = null, sounds = null, context: given = null, hidden = "pause", seed, cache = true } = options;
+  const { music = null, sounds = null, context: given = null, hidden = "pause", seed, cache = true, loop = true } = options;
   if (music === null && sounds === null) throw fail("gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).");
   if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (hidden !== "pause" && hidden !== "play") throw fail(`hidden takes "pause" or "play": not ${shown(hidden)}.`);
+  if (loop !== true && loop !== false) throw fail(`loop takes true or false: not ${shown(loop)}.`);
+  // GAME-42: every sound in 3D's distance, unless play says another.
+  const far = distance(options, DISTANCE);
+  if (typeof far === "string") throw fail(far);
   if (given !== null && !(typeof AudioContext === "function" && given instanceof (globalThis.BaseAudioContext ?? AudioContext))) {
     throw fail(`context takes the page's own AudioContext: not ${shown(given)}.`);
   }
@@ -125,11 +148,17 @@ export async function game(options, { open, engine }) {
     if (made) await context.close().catch(() => {});
     throw (song.status === "rejected" ? song : baked).reason;
   }
-  return audio({ context, made, hidden, seed, music: song.value, bank: baked.value });
+  // GAME-40: a game's music loops, waiting at its start: its first part, else the whole song.
+  if (loop && song.value) {
+    const m = song.value;
+    if (m.parts.length) m.to(m.parts[0].name, { at: "now" });
+    else m.loop({ start: 0, end: m.beats });
+  }
+  return audio({ context, made, hidden, seed, far, music: song.value, bank: baked.value });
 }
 
 /** GAME-20 to GAME-25: the object, once both bundles are open. */
-function audio({ context, made, hidden, seed, music, bank }) {
+function audio({ context, made, hidden, seed, far, music, bank }) {
   const names = bank ? [...bank.sounds.keys()].sort() : [];
   let closed = false;
   let started = false;
@@ -242,6 +271,11 @@ function audio({ context, made, hidden, seed, music, bank }) {
       if (!(number(vary) && vary >= 0 && vary <= 1)) throw fail(`vary takes a number from 0 to 1, such as 0.05: not ${shown(vary)}.`);
       if (!(Number.isSafeInteger(max) && max >= 1)) throw fail(`max takes a whole number, 1 or more: not ${shown(max)}.`);
       if (at !== null && !placeable(at)) throw fail(`at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not ${shown(at)}.`);
+      // GAME-42: the distance, for a sound at a position only.
+      const flat = at === null && DISTANCES.find((k) => options[k] !== undefined);
+      if (flat) throw fail(`${flat} is for a sound played at a position: give at too, or leave ${flat} out.`);
+      const d = at === null ? null : distance(options, far);
+      if (typeof d === "string") throw fail(d);
       if (!started) throw fail("Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then.");
       // WEB-19: a hidden page's sound is paused; a sound effect is now or never.
       if (life?.waiting()) return nothing;
@@ -258,7 +292,7 @@ function audio({ context, made, hidden, seed, music, bank }) {
       source.connect(amp);
       let panner = null;
       if (at !== null) {
-        panner = new PannerNode(context, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 1 });
+        panner = new PannerNode(context, { panningModel: "HRTF", ...d });
         place(panner, at);
         amp.connect(panner).connect(context.destination);
       } else amp.connect(context.destination);

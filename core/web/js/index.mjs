@@ -229,6 +229,9 @@ function song(p, given, hidden, seed) {
     name: m.song.name,
     sampleRate,
     seconds: m.song.seconds,
+    // GAME-41: its length in music, to the end of its last bar.
+    beats: m.song.beats,
+    bars: m.song.bars,
     tracks,
     controls,
     parts,
@@ -302,7 +305,7 @@ function song(p, given, hidden, seed) {
     to(part, options) {
       open();
       if (parts.length === 0) {
-        throw fail("Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none.");
+        throw fail("Mark the song's parts first: each marker names a part, to the next marker (m2 markers <song> add <name> <bar>, or the app's ruler). This song has none.");
       }
       const p = typeof part === "string" ? (parts.find((x) => x.name === part) ?? parts.find((x) => x.name.toLowerCase() === part.toLowerCase())) : null;
       if (!p) throw fail(`Name one of the song's parts: ${either(parts.map((x) => x.name))}. It has no part ${String(part)}.`);
