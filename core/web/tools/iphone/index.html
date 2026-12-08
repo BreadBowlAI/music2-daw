@@ -17,7 +17,7 @@
   .step h2 { font-size: 16px; margin: 0 0 6px; }
   .step p { margin: 6px 0; }
   .said { font-weight: 600; }
-  .yes { color: var(--ok); } .no { color: var(--no); }
+  button.chosen { border: 2px solid var(--ok); font-weight: 600; }
   button { font: inherit; padding: 10px 14px; margin: 4px 8px 4px 0; border-radius: 10px; border: 1px solid var(--dim); background: var(--bg); color: var(--fg); }
   #pad { height: 120px; border-radius: 12px; background: var(--pad); display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; touch-action: none; }
   #log { font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 40vh; overflow: auto; background: var(--card); border-radius: 12px; padding: 8px; }
@@ -29,13 +29,13 @@
 <div class="now" id="now">Loading the song…</div>
 
 <div class="step" id="s1">
-  <h2>1. A touch that starts nothing</h2>
-  <p>Put a finger on the blue pad and hold it there for a second. Then lift it.</p>
-  <div id="pad">Touch, hold, lift</div>
-  <p>When the finger went down: <span class="said" data-said="touchstart">not yet</span></p>
-  <p>When it lifted: <span class="said" data-said="touchend">not yet</span></p>
-  <p>Did the music start only when you lifted your finger?</p>
-  <button data-answer="1 music only after lifting" data-value="yes">Yes</button><button data-answer="1 music only after lifting" data-value="no">No</button>
+  <h2>1. A held touch, then a quick tap</h2>
+  <p>Put a finger on the blue pad and hold it there for 2 seconds. Then lift it.</p>
+  <div id="pad">Touch here</div>
+  <p>Now: <span class="said" id="said">loading the song</span></p>
+  <p>If it says "waiting for your next tap", tap the pad once, quickly.</p>
+  <p>Did the music start when you tapped quickly?</p>
+  <button data-answer="1 music started at the quick tap" data-value="yes">Yes</button><button data-answer="1 music started at the quick tap" data-value="before, at the held touch">No, before it</button><button data-answer="1 music started at the quick tap" data-value="no music">No music at all</button>
 </div>
 
 <div class="step" id="s2">
@@ -49,9 +49,9 @@
 <div class="step" id="s3">
   <h2>3. Siri or a call</h2>
   <p>While the music plays, ask Siri something (hold the side button), or have someone call you and hang up. Come back to this page.</p>
-  <p>The context went: <span class="said" id="states">running</span></p>
-  <p>Did the music stop during Siri or the call?</p>
-  <button data-answer="3 silent during the interruption" data-value="yes">Yes</button><button data-answer="3 silent during the interruption" data-value="no">No</button>
+  <p>The context went: <span class="said" id="states">nothing yet</span></p>
+  <p>While Siri talked, or the phone rang, did you hear the music too?</p>
+  <button data-answer="3 music heard during Siri or the call" data-value="no, only Siri or the ringing">No, only Siri or the ringing</button><button data-answer="3 music heard during Siri or the call" data-value="yes, the music too">Yes, the music too</button>
   <p>Back on this page, tap anywhere once. Did the music come back?</p>
   <button data-answer="3 back after a tap" data-value="yes">Yes</button><button data-answer="3 back after a tap" data-value="no">No</button>
 </div>
@@ -77,9 +77,10 @@
 
 <div class="step">
   <h2>Done</h2>
-  <p>Copy the report and send it back. It holds what the page saw and your answers, nothing else.</p>
+  <p>Copy the report and keep it: paste it into a note or a message. It holds what the page saw and your answers, nothing else.</p>
   <button id="copy">Copy report</button><button id="stop">Stop the music</button>
   <textarea id="report" readonly></textarea>
+  <p id="again">Then run the check a second time on the page with shared memory: <a id="isolated" href="isolated/">this address with /isolated/ at the end</a>. Do every step again, copy that report too, and send both reports back.</p>
 </div>
 
 <h2>What the page saw</h2>

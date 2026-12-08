@@ -216,7 +216,7 @@ A warning, not a refusal: "3 samples go into the bundle, and anyone who opens th
 | No `WebAssembly`, `Worker` or `AudioWorklet` | "This browser can't play music2 songs: it has no AudioWorklet." |
 | `set` on a setting | "`shape` decides what is built, so changing it needs the song's code, which a web bundle doesn't carry." |
 | `set` on an id the bundle doesn't list | "This song has no control tracks/bass.ts#9/@cutoff." |
-| `play()` outside a click or key press | "The browser starts sound only after a click or a key press on the page: call play() from one." |
+| `play()` outside a click or key press | "The browser starts sound only after a click or a key press on the page: call play() from one." Since track `iphone-start` (2026-12-08) it isn't refused: it waits for the player's next click, key or tap ([WEB-10](../../architecture.md#the-web), the [games note](../games/design.md)'s departures) |
 
 A page that isn't cross-origin isolated isn't refused: it plays through a `MessagePort` instead of a shared ring ([web-engine.md](web-engine.md), decision 1), and `state` says `isolated: false`.
 

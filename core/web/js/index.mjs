@@ -22,13 +22,13 @@
 //   audio.play("jump");
 //
 // It plays through a context at the device's own rate, the Worker converting the song's to it
-// (WEB-17); starts sound from a click, a key or a tap's end, and plays through an iPhone's silent
-// switch (WEB-18); and pauses while the page is hidden, and comes back after an interruption
-// (WEB-19, life.mjs).
+// (WEB-17); starts sound from a click, a key or a tap's end, and called outside one waits for the
+// player's next (WEB-10); plays through an iPhone's silent switch (WEB-18); and pauses while the
+// page is hidden, and comes back after an interruption (WEB-19, life.mjs).
 import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
 import { game } from "./game.mjs";
-import { follow, session, wrongEvent } from "./life.mjs";
+import { follow, gesture, session, waits } from "./life.mjs";
 import { player } from "./player.mjs";
 import { mulberry32, take } from "./random.mjs";
 
@@ -121,6 +121,12 @@ function song(p, given, hidden, seed, output) {
   const drawn = [];
   let context = given;
   let made = false;
+  /** WEB-17: the device's own rate. Made only inside the event that starts sound (WEB-10). */
+  const fresh = () => {
+    context = new AudioContext({ latencyHint: "playback" });
+    made = true;
+    return context;
+  };
   let closed = false;
   /** The context through the page's life, from the first play() (WEB-19); and whether the song
    * plays, as the page last moved it. */
@@ -251,26 +257,23 @@ function song(p, given, hidden, seed, output) {
 
     async play() {
       open();
-      // WEB-10, WEB-18: the autoplay rule, decided now, while the event that called this is still
-      // on; a context paused for a hidden page waits for the show (WEB-19), and needs no gesture.
+      // WEB-10, WEB-18: the autoplay rule. A context that runs, or one paused for a hidden page
+      // (WEB-19), needs no gesture. Else the event that called this starts it, made or resumed now,
+      // when the browser counts it as the player's; otherwise the player's next gesture does
+      // (life.mjs's listeners), and the console says so once.
       const running = context?.state === "running";
-      const waiting = life?.waiting() ?? false;
-      if (!running && !waiting) {
-        const touch = wrongEvent();
-        if (touch) throw fail(touch);
-        if (navigator.userActivation && !navigator.userActivation.isActive) {
-          throw fail("The browser starts sound only after a click or a key press on the page: call play() from one.");
-        }
-      }
+      const away = life?.waiting() ?? false;
+      const now = running || away || gesture();
+      if (!now) waits("play()");
       session();
-      if (!context) {
-        // WEB-17: the device's own rate; the Worker converts the song's to it.
-        context = new AudioContext({ latencyHint: "playback" });
-        made = true;
-      }
-      life ??= follow(context, { hidden, playing: () => sounding && !closed });
+      if (now && !context) fresh();
+      life ??= follow(() => context, { hidden, playing: () => sounding && !closed, make: fresh });
       sounding = true;
-      const resumed = running || waiting ? null : context.resume();
+      if (now && !running && !away) context.resume().catch(() => {});
+      // Waiting for the gesture, nothing moves the transport until the context runs; a stop() or
+      // close() meanwhile ends the wait, and nothing plays.
+      if (!now && !(await life.runs())) return;
+      if (closed || !sounding) return;
       await recovering?.catch(() => {});
       const fromStart = ended;
       ended = false;
@@ -293,11 +296,15 @@ function song(p, given, hidden, seed, output) {
           starting = null;
         }
       }
-      await resumed;
+      // Resolved once the context runs: its statechange, never a resume() a browser may leave
+      // pending. A hidden page's song resolves now, and sounds at the show.
+      if (!away) await life.runs();
     },
     stop() {
       open();
       sounding = false;
+      // A play() that waits for the player's gesture is taken back (WEB-10).
+      life?.cancel();
       move("stop");
     },
     seek(beat) {

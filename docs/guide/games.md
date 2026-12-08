@@ -6,7 +6,7 @@
 - The music loops by itself, and follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
 - Sound effects play at once. A sound bank is a song: each track is one sound effect, and each clip on it is one take.
 - In a three.js game, sounds play in 3D: hear from the camera with `ears(camera)`, play from a mesh with `{ at: mesh }`.
-- A browser starts sound only from a click, a key press or a tap's end: call `audio.start()` from one.
+- A browser starts sound only at a click, a key press or a quick tap's end: call `audio.start()` from one, such as a Start button's click. Called anywhere else, it waits for the player's next tap, click or key press.
 - The player's volume, for an options menu: `audio.setVolume({ master, music, sounds, muted })`.
 - A sound is built from std's blocks, in a track's code: [a table](#building-blocks-std) says what each does, with an example.
 - `vite build` makes the whole game, its songs too. For GitHub Pages set `base: "./"`, and build on a computer `m2` runs on ([Hosting](#hosting)).
@@ -188,6 +188,7 @@ button.addEventListener("click", async () => {
 
 - **Draw first.** `await gameAudio(…)` waits for both songs to open and every sound effect to bake: the engine (about 1.1 MB as a host sends it) and each song's files on a first visit, then the baking (half a second or so for the twelve sounds of the game sounds template, on music2's test server; a second visit bakes nothing). Start the game's frames before it, so the scene shows while it loads.
 - **Start stays disabled** until `gameAudio` settles: `start()` and `play()` need it.
+- **Sound starts at the click.** A browser starts sound only at a click, a key press or a quick tap's end, so a Start button (or the first click or key) is the place for `start()`: the sound starts at once. Called anywhere else, as the game loads or from `touchstart`, `start()` doesn't fail: it waits for the player's next tap, click or key press, and says so once in the browser's console. An iPhone doesn't count the end of a touch held a moment (a virtual joystick's) as a tap: `start()` called there waits for the next quick tap.
 - **Silent where it can't.** A browser that can't play music2 (an old one, with no AudioWorklet) makes `gameAudio` throw, saying what it lacks. The `catch` leaves `audio` null, and the game plays on without sound: every call is then `audio?.…`. Without the `try`, such a browser stops the game before its Start button works.
 - The rest of this page writes `const audio = await gameAudio(…)`, to keep each example short.
 
@@ -206,7 +207,7 @@ The music loops by itself: `play()` plays its first part over and over, or, when
 
 | What it gives | What it is |
 |---|---|
-| `audio.start()` | starts sound. Call it from a `click`, `keydown` or `touchend` handler, before anything plays. Calling it again does no harm |
+| `audio.start()` | starts sound. Call it from a `click`, `keydown` or `touchend` handler, before anything plays, and the sound starts at once. Called anywhere else, it waits for the player's next tap, click or key press, and a sound effect played meanwhile plays nothing. Calling it again does no harm |
 | `audio.play(name, options)` | plays a sound effect now ([below](#play-and-its-options)) |
 | `audio.ears(camera)` | hears from the camera, in 3D ([below](#3d-with-threejs)) |
 | `audio.setVolume({ master, music, sounds, muted })` | the player's volume, for an options menu ([below](#volume-the-options-menu)) |
@@ -795,7 +796,7 @@ In the examples, `sound` and `kick` are sounds (a track's `out`, or what a block
 
 | What happens | What music2 does, or you do |
 |---|---|
-| a tap | sound starts at a tap's end. Call `audio.start()` from `click` (a tap gives one too) or `touchend`, never `touchstart` or `pointerdown`: an iPhone starts no sound there, and `start()` refuses in words |
+| a tap | sound starts at a quick tap's end. Call `audio.start()` from `click` (a tap gives one too) or `touchend`. An iPhone starts no sound at `touchstart` or `pointerdown`, nor at the end of a touch held a moment: `start()` called there waits for the player's next quick tap, click or key |
 | the iPhone's silent switch is on | the game still plays: `start()` sets the page's audio session to `"playback"`, as music plays |
 | the page is hidden: another tab, a locked phone, another app | the sound pauses, and goes on when the page shows again. `gameAudio({ hidden: "play" })` plays on |
 | a call, Siri or another app takes the sound | it comes back when the page shows again, or at the next click, key or tap |
@@ -806,7 +807,7 @@ In the examples, `sound` and `kick` are sounds (a track's `out`, or what a block
 
 ### The iPhone check
 
-`@music2/web` carries a page that plays a song on a phone and asks you, step by step, about what only a phone does: a tap's start and end, the silent switch, a call or Siri, a locked screen, Bluetooth headphones. Beside your answers it notes what the page saw, and **Copy report** puts both on the phone's clipboard. Nothing is sent anywhere. On a Mac or a Linux computer on the same Wi-Fi as the phone, in the game's folder:
+`@music2/web` carries a page that plays a song on a phone and asks you, step by step, about what only a phone does: a held touch and a quick tap, the silent switch, a call or Siri, a locked screen, Bluetooth headphones. Beside your answers it notes what the page saw (what `play()` did at each touch, when the sound started, how fast the phone's engine is, each moment the sound ran dry, an underrun, and each moment the page was too busy), and **Copy report** puts both on the phone's clipboard. Its last step asks for a second run at `/isolated/`, the page with shared memory, and both reports. Nothing is sent anywhere. On a Mac or a Linux computer on the same Wi-Fi as the phone, in the game's folder:
 
 ```bash
 node node_modules/@music2/web/tools/iphone/serve.mjs audio/music
@@ -814,7 +815,7 @@ node node_modules/@music2/web/tools/iphone/serve.mjs audio/music
 
 - It makes the song's web bundle with the package's `m2`, serves it over https on the computer's address on the Wi-Fi (10.x, 172.16-31.x or 192.168.x), and prints the address to open on the phone. It never listens on a public address: on a computer with none on a home network, such as a server on the internet, it refuses.
 - Its certificate is made for that address by `openssl`, which a Mac has, and kept a week. Safari warns that it isn't trusted: tap Show Details, then visit this website.
-- The same address with `/isolated/` is the page with the two headers for shared memory: worth a second run.
+- The same address with `/isolated/` is the page with the two headers for shared memory: run every step there a second time, and send both reports.
 - Ctrl-C stops it.
 
 ## Hosting
@@ -928,10 +929,10 @@ jobs:
 
 Every refusal is an `Error` whose words say the fix first.
 
+`audio.start()` and `play()` never refuse for the browser's rule on sound. Called outside a click, a key press or a tap's end, each waits for the player's next one, and the browser's console says so once, as a warning: "music2: to start sound at once, call audio.start() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then." To start it at once, call it inside a `click`, `keydown` or `touchend` handler.
+
 | You see | The fix |
 |---|---|
-| The browser starts sound only after a click, a key press or a tap's end on the page: call audio.start() from one. | call `audio.start()` inside a `click`, `keydown` or `touchend` handler, not as the game loads |
-| Sound starts at the end of a tap, a click or a key: call audio.start() from touchend, click or keydown, not touchstart. | listen for `click` or `touchend` |
 | Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then. | a sound played before `start()`: start first |
 | Play a sound the bank has: coin, hit or jump. It has no sound named "jmp". | name a track of the sound bank by its key |
 | Put a clip on the track laser of the sound bank: it has no clip, so there is nothing to play. | write the track's clip: a clip is a take |

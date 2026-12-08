@@ -7,7 +7,8 @@
 //
 //   import { gameAudio } from "@music2/web";
 //   const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
-//   button.onclick = () => audio.start();       // from a click, a key or a tap's end
+//   button.onclick = () => audio.start();       // from a click, a key or a tap's end (else it
+//                                                // waits for the player's next one)
 //   audio.music.play();
 //   audio.play("coin", { pitch: 2, volume: 0.7 });
 //   audio.ears(camera);                          // hear from the camera
@@ -17,7 +18,7 @@
 //
 // index.mjs gives `gameAudio`, made by `game` here with its own `open` and the engine module's
 // URL, which index.mjs names (WEB-16).
-import { follow, session, wrongEvent } from "./life.mjs";
+import { follow, gesture, session, waits } from "./life.mjs";
 import { player } from "./player.mjs";
 import { mulberry32, take } from "./random.mjs";
 
@@ -175,6 +176,8 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
   let started = false;
   /** The context through the page's life, from start() (WEB-19). */
   let life = null;
+  /** Whether a start() waits for the player's gesture (GAME-20): a sound effect then is dropped. */
+  let asleep = false;
   /** GAME-24: one generator for the whole object. */
   const random = mulberry32(seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
   /** Each sound's copies playing, oldest first; and the take each played last. */
@@ -251,21 +254,24 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
     sounds: names,
     async start() {
       live();
-      // WEB-18: the autoplay rule, decided now, while the event that called this is still on; a
-      // context paused for a hidden page waits for the show (WEB-19), and needs no gesture.
+      // WEB-10, GAME-20: the autoplay rule. A context that runs, or one paused for a hidden page
+      // (WEB-19), needs no gesture. Else the event that called this resumes it now, when the
+      // browser counts it as the player's; otherwise the player's next gesture does (life.mjs's
+      // listeners), and the console says so once.
       const running = context.state === "running";
-      const waiting = life?.waiting() ?? false;
-      if (!running && !waiting) {
-        const touch = wrongEvent("audio.start()");
-        if (touch) throw fail(touch);
-        if (globalThis.navigator?.userActivation && !navigator.userActivation.isActive) {
-          throw fail("The browser starts sound only after a click, a key press or a tap's end on the page: call audio.start() from one.");
-        }
-      }
+      const away = life?.waiting() ?? false;
+      const now = running || away || gesture();
+      if (!now) waits("audio.start()");
       session();
       started = true;
-      life ??= follow(context, { hidden, playing: () => !closed });
-      if (!running && !waiting) await context.resume();
+      life ??= follow(() => context, { hidden, playing: () => !closed });
+      if (running || away) return;
+      if (now) context.resume().catch(() => {});
+      else asleep = true;
+      // Resolved once the context runs: its statechange, never a resume() a browser may leave
+      // pending; or at close().
+      await life.runs();
+      asleep = false;
     },
     play(name, options = {}) {
       live();
@@ -290,8 +296,10 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
       const d = at === null ? null : distance(options, far);
       if (typeof d === "string") throw fail(d);
       if (!started) throw fail("Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then.");
-      // WEB-19: a hidden page's sound is paused; a sound effect is now or never.
-      if (life?.waiting()) return nothing;
+      // WEB-19: a hidden page's sound is paused, and GAME-20: a start() waiting for the player's
+      // gesture hasn't started it; a sound effect is now or never, unless called from the gesture
+      // that starts it.
+      if (life?.waiting() || (asleep && !gesture())) return nothing;
       // The take: never the one played last (GAME-24).
       const k = take(random, takes.length, last.get(name));
       last.set(name, k);

@@ -6,7 +6,7 @@
 - It sounds like the app: the same engine, the same sounds, the same bits as `m2 render`.
 - Install it with `npm install @music2/web`, or copy its files from music2's code into your site (below).
 - For a game, [Sound and music for a web game](games.md) shows it all: music that follows the game, sound effects, 3D, and a whole small game to copy.
-- A browser starts sound only after a click, a key press or the end of a tap. Call `play()` from one: `click`, `keydown` or `touchend`, never `touchstart`.
+- A browser starts sound only at a click, a key press or the end of a quick tap. Call `play()` from one (`click`, `keydown` or `touchend`) and the sound starts at once. Called anywhere else (as the page loads, or from `touchstart`), it waits for the player's next tap, click or key press.
 - It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
 - A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)), and with music2's plugin it imports a song's folder and gets the song's bundle ([With Vite](#with-vite-import-the-song)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
@@ -143,7 +143,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 | `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null); and `stinger: true` for a stinger track |
 | `song.parts` | the song's parts: each marker in the song names one, from it to the next marker (the last to the end of its last bar): `{ name, start, end }`, in beats. None without markers |
 | `song.controls` | each knob: `id`, `label`, `unit`, `value`, `range`, `log`, `default` |
-| `song.play()` | plays from where the song is; from a click, a key press or a tap's end only. After the song ended, from the start |
+| `song.play()` | plays from where the song is. From a click, a key press or a tap's end it starts at once; from anywhere else, at the player's next one, as browsers start sound only then. It resolves once the sound runs. After the song ended, from the start |
 | `song.stop()` | stops; sounds ring out, as in the app |
 | `song.seek(beat)` | goes to a beat, playing or not; at once, wherever it is |
 | `song.loop({ start, end })` | loops between two beats; `loop(null)` stops looping |
@@ -171,7 +171,7 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 | `audio.context` | the one `AudioContext` everything plays through. With three.js's own audio too, call `THREE.AudioContext.setContext(audio.context)` first |
 | `audio.music` | the music: a song, as `open` gives it (the table above), or null |
 | `audio.sounds` | the sound effects' names |
-| `audio.start()` | starts sound; from a click, a key press or a tap's end only. It plays no music: `audio.music.play()` does |
+| `audio.start()` | starts sound: at once from a click, a key press or a tap's end; from anywhere else, at the player's next one. Until then `audio.play(name)` plays nothing. It plays no music: `audio.music.play()` does |
 | `audio.play(name, { pitch, volume, vary, at, max })` | plays one take of a sound effect, now; never the same take twice in a row. `pitch` in semitones (2 is a little higher), `volume` 0 to 1, `vary` a random spread of pitch and volume for each play (0.05 is a little), `at` where it comes from in 3D (`{ x, y, z }`, or a three.js mesh, followed while it plays), `max` the most copies at once (8 unless given; one more stops the oldest). Gives `{ stop() }` |
 | `audio.ears(camera)` | hears from the camera (or anything with a `matrixWorld`), followed each frame; `ears(null)` stops |
 | `audio.setVolume({ master, music, sounds, muted })` | the player's volume, for an options menu: any of `master` (everything), `music` and `sounds` (the sound effects), each 0 to 1, and `muted`; each moves smoothly, in about 60 ms. `audio.volume` says what they are ([Volume](games.md#volume-the-options-menu)) |
@@ -186,7 +186,7 @@ A take is what the sound bank plays when only that clip sounds, from its clip's 
 | What happens | What music2 does |
 |---|---|
 | the speakers run at another rate than the song (44.1 kHz speakers, a 48 kHz song) | the engine makes the song at its own rate and converts it to the speakers', with the app's own converter: the same sound the app plays there |
-| a tap | sound starts at the tap's end (`touchend`). An iPhone starts none at `touchstart`, so `play()` refuses there, in words |
+| a tap | sound starts at the tap's end (`touchend`). An iPhone starts none at `touchstart`, nor at the end of a touch held a moment: a `play()` called there waits for the next quick tap |
 | an iPhone's silent switch is on | the song still plays, as music does: `play()` sets the page's audio session to `"playback"` (unless you set another type) |
 | your page is hidden: another tab, a locked phone, another app | the song pauses where it is, and goes on from there when the page is shown. `open(url, { hidden: "play" })` plays on |
 | a phone call, Siri or another app takes the sound | when your page is shown again, or at the next click, key or tap, the sound comes back, while the song plays. To keep it quiet, call `stop()` |
@@ -261,11 +261,11 @@ A stranger's pack is someone else's code. If its sound hangs (it never finishes 
 
 Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `stinger` throw at once, the others reject.
 
+`play()` never refuses for the browser's rule on sound. Called outside a click, a key press or a tap's end, it waits for the player's next one, and the console says so once (a warning, not an error): "music2: to start sound at once, call play() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then."
+
 | When | Words |
 |---|---|
 | the browser lacks what it needs | "This browser can't play music2 songs: it has no AudioWorklet." (or WebAssembly, or Worker) |
-| `play()` outside a click or a key press | "The browser starts sound only after a click or a key press on the page: call play() from one." |
-| `play()` from `touchstart` | "Sound starts at the end of a tap, a click or a key: call play() from touchend, click or keydown, not touchstart." |
 | `set` on a setting | "\`voices\` decides what is built, so changing it needs the song's code, which a web bundle doesn't carry." |
 | `set` on an id the song hasn't | "This song has no control tracks/bass.ts#9/@cutoff." |
 | `set` with a value that isn't a number | "tracks/bass.ts#3/0 takes a number, not abc." |
