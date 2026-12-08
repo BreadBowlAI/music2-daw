@@ -1037,9 +1037,10 @@ mod tests {
         let t = Temp::new();
         let dir = create(&t.0, "Fast", &template("starter")).unwrap();
         set_tempo(&dir, 140.0).unwrap();
+        // The rest as the template has it: the starter's key too (GAME-71).
         assert_eq!(
             std::fs::read_to_string(dir.join("data/arrangement.json")).unwrap(),
-            "{\n  \"tempo\": [\n    {\"beat\": 0, \"bpm\": 140}\n  ],\n  \"meter\": []\n}\n"
+            "{\n  \"tempo\": [\n    {\"beat\": 0, \"bpm\": 140}\n  ],\n  \"meter\": [],\n  \"key\": {\"root\": \"A\", \"scale\": \"minor\"}\n}\n"
         );
         let tempos: Vec<(String, f64)> = templates().into_iter().map(|s| (s.id, s.tempo)).collect();
         assert_eq!(tempos, vec![("starter".into(), 116.0), ("empty".into(), 120.0), ("game-sounds".into(), 120.0)]);

@@ -332,6 +332,13 @@ Each line is one small gap, without a number.
 - **Nothing measures a sound's 3D placement offline** (GAME-42).
 - **The oldest iPhone is worked out, not tried** (WEB-41): iOS 15.1 from MDN's data (module Workers, the engine's WebAssembly features); the silent switch needs `navigator.audioSession`, 16.4 by MDN and 17 by a WebKit engineer; the owner's iPhone check (`core/web/tools/iphone/`) hasn't run. A game for iPhones older than 16.4 sets Vite's `build.target`, untried.
 - **The starter template is loud for a game**: -12.2 LUFS against the game sounds template's main effects near -20, and its tracks sum to +4.2 dBTP before the master's limiter. The games guide says to turn the music down (`setVolume`, or the master's `db`); the template stays as the app's starting song.
+- **A track the song builds whose export nothing reads is silent, and nothing says so** (GAME-70): kept by a side-effect import (`import "./tracks/win"`), its lanes are declared, so its data is read and no warning comes; a stinger so kept is listed in a bundle and plays nothing. `m2 listen --stinger win` then says "win's lane notes doesn't play", which doesn't name the cause. A track out of the mix whose import is stripped, the usual case, is warned about by its file.
+- **`delete-track` of several tracks is one undo step each** (AGENT-31): `undo` takes back the last, so three tracks deleted at once take three `undo`s. One step for all needs a plan that takes several modules out together.
+- **The games guide's lock file advice is tried with npm 11 only** (WEB-46): npm 7 to 10, pnpm, Yarn and Bun, and a real Mac, untried; the guide says to check with `npm ls @music2/cli-linux-x64-gnu --package-lock-only`, which works whichever wrote the lock.
+- **TypeScript 6 isn't tried** (WEB-46): `web-game` checks the guide's words on `types` with TypeScript 7 (`web/node_modules`); that 6 also loads no `@types` package without `types` is the 6.0 release's word.
+- **The iPhone check's server isn't run on a Mac** (WEB-45): its certificate comes from `openssl req -addext`, which macOS's LibreSSL is said to take; and a computer whose first private address isn't the Wi-Fi's (a VPN's, a Docker bridge's) serves there, where the phone can't reach it: a `--host` to pick the address would help.
+- **A boss version of a part is written note by note** (the third dogfood test, request 4): after `sections duplicate`, nothing transposes a copy or changes its chords in one gesture; `stamp` needs a key set (the starter has one since track `dogfood-4`).
+- **Comparing a layer's bands with the mix's takes two `listen` runs** (the third dogfood test, request 3): `--tracks` measures the layer alone, and the mix's bands come from a run without it.
 
 ### Export
 
