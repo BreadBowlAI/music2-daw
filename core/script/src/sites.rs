@@ -333,10 +333,9 @@ pub fn declared_tracks(source: &str) -> Vec<(String, String)> {
         fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
             if let (Expression::Identifier(callee), Some(Argument::StringLiteral(key))) = (&it.callee, it.arguments.first())
                 && ["track", "stinger", "bus"].contains(&callee.name.as_str())
+                && let Some(key) = key.value.as_str()
             {
-                if let Some(key) = key.value.as_str() {
-                    self.0.push((callee.name.to_string(), key.to_string()));
-                }
+                self.0.push((callee.name.to_string(), key.to_string()));
             }
             walk::walk_call_expression(self, it);
         }
