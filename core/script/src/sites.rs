@@ -323,6 +323,33 @@ fn place(source: &str, at: usize) -> (usize, usize) {
     (before.matches('\n').count() + 1, before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1)
 }
 
+/// The tracks `source` declares by a key written as a string (GAME-70): each call of `track`,
+/// `stinger` or `bus` whose first argument is a string (`stinger("win", …)`), as `(callee, key)`, in
+/// source order. Nothing when it doesn't parse. What a warning names when the build leaves a track
+/// out: a file whose import nothing reads isn't run, so the build never sees its call.
+pub fn declared_tracks(source: &str) -> Vec<(String, String)> {
+    struct Declared(Vec<(String, String)>);
+    impl<'a> Visit<'a> for Declared {
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            if let (Expression::Identifier(callee), Some(Argument::StringLiteral(key))) = (&it.callee, it.arguments.first())
+                && ["track", "stinger", "bus"].contains(&callee.name.as_str())
+                && let Some(key) = key.value.as_str()
+            {
+                self.0.push((callee.name.to_string(), key.to_string()));
+            }
+            walk::walk_call_expression(self, it);
+        }
+    }
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, source, SourceType::ts()).parse();
+    if !ret.diagnostics.is_empty() {
+        return vec![];
+    }
+    let mut found = Declared(vec![]);
+    found.visit_program(&ret.program);
+    found.0
+}
+
 /// Instrument `source` (TypeScript). Site ids start at `first_id`. Song code can't have an `enum`.
 pub fn instrument(file: &str, source: &str, first_id: u32) -> Result<Instrumented, String> {
     let allocator = Allocator::default();
@@ -557,5 +584,18 @@ mod tests {
         assert_eq!(i.original_offset(13), 3);
         assert_eq!(i.original_offset(14), 4);
         assert_eq!(i.original_offset(0), 0);
+    }
+
+    // GAME-70: the tracks a file declares by a key written as a string, whatever wraps the call.
+    #[test]
+    fn finds_the_tracks_a_file_declares() {
+        let src = "import { stinger, track } from \"@m2/core\";\n\
+                   export default stinger(\"win\", { name: \"Win\" }, ({ lane }) => synth.pluck(lane.notes(\"notes\")));\n\
+                   const pad = track(\"pad\", (c) => c.lane.notes(\"n\"));\nbus(\"verb\", ({ input }) => input);\n\
+                   track(key, fn); other(\"x\");\n";
+        let got = declared_tracks(src);
+        let want = [("stinger", "win"), ("track", "pad"), ("bus", "verb")].map(|(a, b)| (a.to_string(), b.to_string()));
+        assert_eq!(got, want);
+        assert_eq!(declared_tracks("track(\"x\""), vec![], "a file that doesn't parse declares nothing");
     }
 }

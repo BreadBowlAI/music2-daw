@@ -39,7 +39,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web set . <id> <value>` | turn one knob, or set a game value's default: what the music starts with |
 | `npx @music2/web search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
 | `npx @music2/web add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…); `--stinger` makes it a stinger track |
-| `npx @music2/web delete-track . <track>` | take a track out; it names the samples nothing reads then |
+| `npx @music2/web delete-track . <track>…` | take a track out, or several; it names the samples nothing reads then |
 | `npx @music2/web delete-data . assets/<file>` | delete a sample nothing reads, with its note |
 | `npx @music2/web clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`)… Each, with an example: `npx @music2/web docs api`, "Clip gestures as JSON" |
 | `npx @music2/web sections . duplicate 1-8 --to 9` | copy, move, empty, insert or delete whole bars on every track: a new part made from an old one |

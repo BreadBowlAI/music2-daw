@@ -1,4 +1,4 @@
-// In short: the iPhone check's page logic (index.html; e2e/README.md, "The iPhone check"). It opens
+// In short: the iPhone check's page logic (index.html; WEB-45, the games guide's "The iPhone check"). It opens
 // the song serve.mjs gives (`bundle/`) through @music2/web, plays it from the end of a touch, and
 // writes down everything a person can't see: what play() said at a touch's start and end, the
 // audio session's type, each state the AudioContext goes through ("interrupted" in Safari), the

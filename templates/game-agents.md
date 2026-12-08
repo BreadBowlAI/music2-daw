@@ -87,7 +87,7 @@ folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated pa
 | `npx @music2/web listen audio/music --bars 3-10 --to boss@bar` | measure a move to a part, as `to()` makes it |
 | `npx @music2/web markers audio/music` | the markers (parts); `add <name> <bar>`, `remove <name>` |
 | `npx @music2/web add-track audio/music @m2/synths:synth-pluck --key win --stinger` | a stinger track |
-| `npx @music2/web delete-track audio/sounds door` | take a sound out; then `delete-data audio/sounds assets/door.wav` for a sample it leaves |
+| `npx @music2/web delete-track audio/sounds door laser` | take sounds out, each its own undo step; then `delete-data audio/sounds assets/door.wav` for a sample one leaves |
 | `npx @music2/web docs <page>` | any page of music2's guide (`npx @music2/web docs` lists them) |
 
 ### The docs

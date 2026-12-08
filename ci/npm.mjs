@@ -170,12 +170,41 @@ export function docs(into, version) {
 export function shipped(root) {
   const out = [];
   const docsDir = path.join(root, "docs");
-  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "README.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml"]) {
+  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "README.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml", ...IPHONE]) {
     if (!fs.existsSync(path.join(root, f))) out.push(`there's no ${f}`);
   }
   if (fs.existsSync(docsDir)) out.push(...problems(docsDir).map((p) => `docs/${p}`));
   for (const f of ["node_modules", "dist"]) if (fs.existsSync(path.join(root, "examples/three-game", f))) out.push(`examples/three-game/${f} is in it`);
   return out;
+}
+
+/** The iPhone check's files in @music2/web (WEB-45). */
+const IPHONE = ["tools/iphone/index.html", "tools/iphone/check.mjs", "tools/iphone/serve.mjs"];
+
+/** The iPhone check of the package at `root`, served with the web bundle `bundle` (WEB-45): its
+ * server's own `router` and `PAGE`, loaded from the package, asked for each path the page loads
+ * (the page, its logic, each module of js/ that js/index.mjs reaches by an import or a
+ * `new URL("./…", import.meta.url)`, the engine, and each file the bundle's manifest lists).
+ * `{ found, missing }`, the paths it finds a file for and those it doesn't. */
+export async function iphoneCheck(root, bundle) {
+  const tools = path.join(root, "tools/iphone");
+  const { PAGE, router } = await import(pathToFileURL(path.join(tools, "serve.mjs")).href);
+  const route = router({ page: path.join(tools, "index.html"), check: path.join(tools, "check.mjs"), js: path.join(root, "js"), engine: path.join(root, "js/engine.wasm"), bundle });
+  const urls = new Set(PAGE);
+  const queue = ["index.mjs"];
+  for (const seen = new Set(queue); queue.length; ) {
+    const file = path.join(root, "js", queue.shift());
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    for (const [, name] of text.matchAll(/(?:from |new URL\()"\.\/([\w.-]+)"/g)) {
+      urls.add(`/js/${name}`);
+      if (name.endsWith(".mjs") && !seen.has(name)) seen.add(name) && queue.push(name);
+    }
+  }
+  const listed = fs.existsSync(path.join(bundle, "m2web.json")) ? json(path.join(bundle, "m2web.json")).files ?? [] : [];
+  for (const f of listed) urls.add(`/bundle/${f.path}`);
+  const all = [...urls].sort();
+  return { found: all.filter((u) => route(u)), missing: all.filter((u) => !route(u)) };
 }
 
 /** The paths music2's block names under node_modules/@music2/web/ (AGENT-16), as written. */
@@ -254,7 +283,7 @@ function fields(out, version) {
         fail(`${name}: its optionalDependencies are ${JSON.stringify(m.optionalDependencies)}, not ${JSON.stringify(want)}`);
       }
       if (m.dependencies) fail(`${name} has dependencies, and @music2/web has none but its platform packages (WEB-9)`);
-      for (const f of [...LICENCES, "README.md", "docs/", "examples/three-game/"]) if (!m.files.includes(f)) fail(`${name}: its files don't name ${f}`);
+      for (const f of [...LICENCES, "README.md", "docs/", "examples/three-game/", ...IPHONE]) if (!m.files.includes(f)) fail(`${name}: its files don't name ${f}`);
       // A folder of `files` (written with its last /) stands for every file under it, at least one.
       const listed = m.files.flatMap((f) => {
         if (!f.endsWith("/")) return [f];
@@ -397,6 +426,22 @@ async function check(out) {
   if (!integrity) fail(`npx @music2/web export printed no integrity:\n${exported.stdout}`);
   const heard = await played(game, path.join(game, "public/music/theme"), integrity);
   say(`npx @music2/web export --web: ${heard.files} files, format ${heard.manifest.format}, IR ${heard.manifest.ir}, ABI ${heard.manifest.abi}, accepted by the installed @music2/web's loader with its integrity; its engine rendered a second (${size(heard.bytes)})`);
+
+  // WEB-45: the iPhone check, as installed: its server makes the song's bundle with the installed
+  // m2 (the launcher's find), and finds every file its page asks for.
+  const installedWeb = path.join(game, "node_modules/@music2/web");
+  const { find } = await import(pathToFileURL(path.join(installedWeb, "bin/launch.mjs")).href);
+  const { bundleOf } = await import(pathToFileURL(path.join(installedWeb, "tools/iphone/serve.mjs")).href);
+  let served;
+  try {
+    served = bundleOf(song, find().bin, e);
+  } catch (err) {
+    fail(`the iPhone check's server couldn't make the song's bundle with the installed m2: ${err.message}`);
+  }
+  const page = await iphoneCheck(installedWeb, served);
+  if (page.missing.length) fail(`the iPhone check's server, installed, finds no file for ${page.missing.join(", ")}`);
+  fs.rmSync(path.dirname(served), { recursive: true, force: true });
+  say(`the iPhone check, installed: its server made the song's bundle with the installed m2, and finds each of the ${page.found.length} files its page asks for`);
 
   // AGENT-15, AGENT-16, WEB-37: music2's block, written by the installed m2, names only what the
   // installed package holds.

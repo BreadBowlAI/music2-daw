@@ -51,7 +51,11 @@ fn clip_gestures_from_the_terminal() {
     assert!(read().contains("{\"id\": \"my53vvkc\", \"start\": 32, \"length\": 32"));
     // By place: the clip that starts at bar 9; a copy made by duplicate lands at bar 17.
     let out = ok(dir, &["duplicate", "kick/hits@9"]);
-    let made = out.lines().find_map(|l| l.trim().strip_prefix("made kick/hits:")).unwrap_or_else(|| panic!("{out}")).to_string();
+    let made = out.lines().find_map(|l| l.trim().strip_prefix("made kick/hits:")).unwrap_or_else(|| panic!("{out}"));
+    // AGENT-30: each clip made is said with its place.
+    let (made, place) = made.split_once(' ').unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(place, "(bar 17)", "{out}");
+    let made = made.to_string();
     assert!(read().contains(&format!("{{\"id\": \"{made}\", \"start\": 64, \"length\": 32")), "{}", read());
     ok(dir, &["delete", &format!("kick/hits:{made}")]);
     ok(dir, &["move", "kick/hits:my53vvkc", "--by", "-32"]);
@@ -106,7 +110,10 @@ fn split_join_and_quantize_from_the_terminal() {
     let read = || std::fs::read_to_string(&notes).unwrap();
     let before = read();
     let out = ok(dir, &["split", "bass/notes:db9f9t5s", "--at", "5"]);
-    let second = out.lines().find_map(|l| l.trim().strip_prefix("made bass/notes:")).unwrap_or_else(|| panic!("{out}")).to_string();
+    let second = out.lines().find_map(|l| l.trim().strip_prefix("made bass/notes:")).unwrap_or_else(|| panic!("{out}"));
+    let (second, place) = second.split_once(' ').unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(place, "(bar 5)", "{out}");
+    let second = second.to_string();
     assert!(
         read().contains("{\"id\": \"db9f9t5s\", \"start\": 0, \"length\": 16")
             && read().contains(&format!("{{\"id\": \"{second}\", \"start\": 16"))

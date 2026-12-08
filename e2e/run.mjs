@@ -271,7 +271,7 @@ export const SUITES = [
   // Track game-sfx: a game's sound effects: a sound bank's takes baked by a second Worker, each m2 bounce's bits of the whole song with its clip alone; start() from a click; play() at once, its takes never repeating, pitch, volume, vary and max; 3D following a mesh and a camera, never ramped; the cache; every refusal in words (GAME-20 to GAME-25).
   ["web-sfx", "web", { expect: 30, s: 45 }],
   // Track game-docs: the example game (core/web/examples/three-game), built by Vite with its own config and played in Chrome's software WebGL: the music, a game value and a move to a part, its sound effects, in 3D, and the stinger; and the games guide's examples, each run as written, with its table of std's blocks (WEB-38, WEB-39, WEB-40).
-  ["web-game", "web", { expect: 20, s: 20 }],
+  ["web-game", "web", { expect: 22, s: 20 }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
@@ -281,7 +281,7 @@ export const SUITES = [
   ["web-life", "firefox", { expect: 17, s: 15 }],
   ["web-renders", "webkit", { expect: 44, s: 30, os: "linux" }],
   ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
-  ["web-rate", "webkit", { expect: 14, s: 30, os: "linux" }],
+  ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
   // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
   ["web-life", "webkit", { expect: 16, s: 10, os: "linux" }],
 ];

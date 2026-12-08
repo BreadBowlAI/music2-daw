@@ -7,6 +7,9 @@
 //     @music2/web's types (tsc from web/node_modules, strict, with @music2/web/client; three taken
 //     as it is, its types being a package of their own); each block of a song is the example's
 //     file it names, byte for byte; and the example's own src/main.ts type-checks too;
+//   - what the guide says of TypeScript and the volume slider (WEB-46, track `dogfood-4`): with no
+//     `types`, a song's import type-checks with the reference line and not without it, and an
+//     installed @types package's global isn't loaded; the volume example squares and roots;
 //   - the guide's table of std's blocks (WEB-40, track `dogfood-docs`): a row for every block the
 //     starter and game sounds templates and the example's songs import from std, and each row's
 //     example type-checks against std's and @m2/core's types, as the code editor checks a song;
@@ -179,6 +182,35 @@ try {
   check(own.length >= 8 && typed.status === 0, `the guide's ${own.length} blocks of a game's TypeScript type-check against @music2/web's types${typed.out ? `:\n${typed.out}` : ""}`);
   const main = tsc(["src/main.ts"]);
   check(main.status === 0, `the example's src/main.ts type-checks${main.out ? `:\n${main.out}` : ""}`);
+
+  // WEB-46: what the guide says of a tsconfig.json with no `types`. TypeScript 6 and later then load
+  // no package's types for the whole game: a song's import is known with the guide's reference line
+  // and isn't without it, and a global of an installed @types package isn't loaded either (it is
+  // when `types` names it, so the package is a good one).
+  fs.writeFileSync(path.join(game, "guide/song.ts"), 'import music from "../audio/music?music2";\nexport const url: string = music;\n');
+  fs.writeFileSync(path.join(game, "guide/music2.d.ts"), '/// <reference types="@music2/web/client" />\n');
+  fs.writeFileSync(path.join(game, "guide/global.ts"), "export const n: number = m2GlobalProbe;\n");
+  const probe = path.join(modules, "@types/m2-global-probe");
+  fs.mkdirSync(probe, { recursive: true });
+  fs.writeFileSync(path.join(probe, "package.json"), JSON.stringify({ name: "@types/m2-global-probe", version: "1.0.0", types: "index.d.ts" }));
+  fs.writeFileSync(path.join(probe, "index.d.ts"), "declare const m2GlobalProbe: number;\n");
+  const none = { types: undefined };
+  const lined = tsc(["guide/song.ts", "guide/music2.d.ts"], none);
+  const unlined = tsc(["guide/song.ts"], none);
+  const global = tsc(["guide/global.ts"], none);
+  const probed = tsc(["guide/global.ts"], { types: ["m2-global-probe"] });
+  check(
+    lined.status === 0 && unlined.status !== 0 && /TS2307/.test(unlined.out) && /TS2304/.test(global.out) && probed.status === 0,
+    `with no types in tsconfig.json, a song's import type-checks with the guide's reference line (${lined.status}${lined.out ? `: ${lined.out}` : ""}) and not without it (${unlined.out.split("\n")[0] || unlined.status}), and an installed @types package's global isn't loaded (${global.out.split("\n")[0] || global.status}; named in types: ${probed.status})`,
+  );
+  fs.rmSync(path.join(modules, "@types"), { recursive: true });
+
+  // WEB-46: the volume example squares the slider into setVolume and takes the square root back.
+  const volume = own.find((b) => b.text.includes("setVolume({ [name]:"));
+  check(
+    volume && volume.text.includes("setVolume({ [name]: Number(slider.value) ** 2 })") && volume.text.includes("slider.value = String(Math.sqrt(audio.volume[name]))"),
+    `the guide's volume example squares the slider's value into setVolume and puts a kept volume back with its square root${volume ? "" : ": no block calls setVolume({ [name]: … })"}`,
+  );
   fs.rmSync(path.join(game, "guide"), { recursive: true });
   for (const f of ["three.d.ts", "tsconfig.check.json"]) fs.rmSync(path.join(game, f));
 

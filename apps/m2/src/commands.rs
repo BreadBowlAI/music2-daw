@@ -269,11 +269,13 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "delete-track",
         also: &[],
-        usage: "m2 delete-track <project> <track> [--cascade]",
-        words: "take a track out: its file, its imports, its channel, its data and its layout; `--cascade` also takes \
+        usage: "m2 delete-track <project> <track>… [--cascade]",
+        words: "take a track out, or several: its file, its imports, its channel, its data and its layout; `--cascade` also takes \
                 it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed. \
-                It says each sample in `assets/` that nothing reads once the track is gone, which `delete-data` deletes",
-        more: "",
+                It says each sample in `assets/` that nothing reads once the tracks are gone, which `delete-data` deletes",
+        more: "Each track named is its own change, and its own undo step, in the order given; a name that isn't a track \
+               of the song, or one named twice, deletes nothing. A pack the song no longer plays stays in `music2.toml`: \
+               it costs nothing, as a web bundle carries only what plays.",
     },
     Command {
         name: "markers",

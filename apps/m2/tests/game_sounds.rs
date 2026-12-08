@@ -108,3 +108,32 @@ fn the_template_is_small_and_credits_each_recording() {
         );
     }
 }
+
+// GAME-71: each sound has a stretch of the timeline of its own, after the sound before, and the
+// bank's song.ts says so and where a new take goes.
+#[test]
+fn each_sound_has_a_stretch_of_its_own() {
+    let mut spans: Vec<(f64, f64, String)> = vec![];
+    for e in std::fs::read_dir(template().join("data")).unwrap().flatten().filter(|e| e.path().is_dir()) {
+        let key = e.file_name().to_string_lossy().into_owned();
+        let (mut first, mut end) = (f64::MAX, 0.0f64);
+        for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+            let lane: Value = serde_json::from_str(&std::fs::read_to_string(f.path()).unwrap()).unwrap();
+            for c in lane["clips"].as_array().unwrap() {
+                let (start, length) = (c["start"].as_f64().unwrap(), c["length"].as_f64().unwrap());
+                (first, end) = (first.min(start), end.max(start + length));
+            }
+        }
+        spans.push((first, end, key));
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(spans.len(), 12);
+    for w in spans.windows(2) {
+        assert!(w[0].1 <= w[1].0, "{} ({}-{}) overlaps {} ({}-{})", w[0].2, w[0].0, w[0].1, w[1].2, w[1].0, w[1].1);
+    }
+    let code = std::fs::read_to_string(template().join("song.ts")).unwrap();
+    assert!(!code.contains("in a bar of its own"), "the click and the hover share bar 1:\n{code}");
+    for words in ["a stretch of the timeline of its own", "A new take goes", "after the last sound"] {
+        assert!(code.contains(words), "song.ts doesn't say {words}:\n{code}");
+    }
+}

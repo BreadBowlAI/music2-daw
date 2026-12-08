@@ -79,13 +79,67 @@ pub fn unclaimed(project: &Project, ir: &Ir, decls: &Decls, seen: &Seen) -> Vec<
         out.push(folder_warning(project, ir, decls, seen, (from, to), &unused, &offers, &states));
     }
     let elsewhere = |k: &Key| folder.is_none_or(|(f, _)| f != k);
+    // GAME-70: what each file of the song declares, read only when data is filed under a key no
+    // module has.
+    let undeclared = unused.iter().map(|u| &u.addr.module).chain(states.iter().map(|s| &s.module)).any(|k| !declared.contains(k.as_str()));
+    let files = if undeclared { declarations(project) } else { vec![] };
     for (n, u) in unused.iter().enumerate().filter(|(_, u)| elsewhere(&u.addr.module)) {
-        out.push(lane_warning(ir, seen, u, &offers, n));
+        out.push(lane_warning(ir, seen, u, &offers, n, &files));
     }
     for s in states.iter().filter(|s| elsewhere(&s.module)) {
-        out.push(state_warning(project, ir, decls, seen, s));
+        out.push(state_warning(project, ir, decls, seen, s, &files));
     }
     out
+}
+
+/// A track a file of the song declares: the file, as the song spells it (`tracks/win.ts`), the call
+/// (`track`, `stinger` or `bus`) and its key.
+pub struct Declared {
+    pub file: String,
+    pub word: String,
+    pub key: String,
+}
+
+/// Every track the song's TypeScript files declare by a key written as a string (GAME-70), built or
+/// not: a file whose import nothing reads is left out of the build, its call never made.
+pub fn declarations(project: &Project) -> Vec<Declared> {
+    let mut out = vec![];
+    for (file, text) in &project.code {
+        for (word, key) in m2_script::sites::declared_tracks(text) {
+            out.push(Declared { file: file.clone(), word, key });
+        }
+    }
+    out
+}
+
+/// GAME-70: the file that declares track `key`, which the build left out, and why, the fix first;
+/// `None` when no file of the song declares it. `data` is what the unread file holds, and `file`
+/// it, by its path.
+fn left_out(files: &[Declared], key: &str, data: Holds, file: &str) -> Option<(String, String)> {
+    let d = files.iter().find(|d| d.key == key)?;
+    let (at, read) = (&d.file, format!("{key}.out"));
+    let channel = format!("Give it a channel in song.ts's mixer, {key}: {read}");
+    if d.word == "stinger" {
+        let title = format!("{at} isn't in song.ts's mix, so the stinger {key} isn't in the song: a game's stinger(\"{key}\") is refused");
+        return Some((title, format!("Nothing reads {read}, so the song leaves it out. {channel}.")));
+    }
+    let (what, it) = match data {
+        Holds::Notes => ("its notes don't play", "them"),
+        Holds::Control => ("its automation isn't used", "it"),
+        Holds::Choice => ("its choice's names aren't used", "them"),
+        Holds::Switch => ("its switch's on and off isn't used", "it"),
+        Holds::Audio => ("its audio clips don't play", "them"),
+        Holds::Empty | Holds::Unknown => {
+            return Some((
+                format!("{file} isn't used"),
+                format!(
+                    "{at} isn't in song.ts's mix: nothing reads {read}, so the song leaves the track out. {channel}, or delete {file}."
+                ),
+            ));
+        }
+    };
+    let title = format!("{at} isn't in song.ts's mix, so {what}: nothing reads {read}, so the song leaves the track out");
+    Some((title, format!("{channel}, or delete {it}.")))
 }
 
 /// Every declared lane, with its module.
@@ -228,8 +282,8 @@ fn relink_lane(u: &Unused, to: &Free, likely: bool) -> Option<Fix> {
     relink([(slashed(u.path), sha(u.text), slashed(&to.file))], label, format!("Move to {}", to.place()), likely, vec![addr])
 }
 
-/// `data.unclaimed` on lane file `u`, the `n`th of the unused.
-fn lane_warning(ir: &Ir, seen: &Seen, u: &Unused, offers: &Offers, n: usize) -> Diagnostic {
+/// `data.unclaimed` on lane file `u`, the `n`th of the unused, given what the song's files declare.
+fn lane_warning(ir: &Ir, seen: &Seen, u: &Unused, offers: &Offers, n: usize, files: &[Declared]) -> Diagnostic {
     let file = slashed(u.path);
     let key = u.addr.module.as_str();
     let here = ir.modules.iter().any(|m| ours(u, m));
@@ -238,6 +292,10 @@ fn lane_warning(ir: &Ir, seen: &Seen, u: &Unused, offers: &Offers, n: usize) -> 
     let likely = mine.first().is_some_and(|&(_, l)| l);
     let mut fixes: Vec<Fix> = mine.iter().filter_map(|&(i, likely)| relink_lane(u, &offers.free[i], likely)).collect();
     fixes.extend(delete([(file.clone(), sha(u.text))], &format!("unused {}", noun(Holds::of(u.text))), "Delete it"));
+    // GAME-70: its track is declared in a file the build left out.
+    if let Some((title, message)) = (!here).then(|| left_out(files, key, Holds::of(u.text), &file)).flatten() {
+        return warning(title, message, &file, &u.addr.module, fixes);
+    }
 
     let lane = &u.addr.lane;
     let place = format!("{name} › {lane}");
@@ -425,8 +483,8 @@ fn state_targets<'d>(project: &Project, decls: &'d Decls, s: &State) -> Vec<&'d 
     to
 }
 
-/// `data.unclaimed` on a plugin state no stateful plugin reads.
-fn state_warning(project: &Project, ir: &Ir, decls: &Decls, seen: &Seen, s: &State) -> Diagnostic {
+/// `data.unclaimed` on a plugin state no stateful plugin reads, given what the song's files declare.
+fn state_warning(project: &Project, ir: &Ir, decls: &Decls, seen: &Seen, s: &State, files: &[Declared]) -> Diagnostic {
     let file = slashed(s.file());
     let name = name_of(ir, seen, s.module.as_str());
     let here = ir.modules.iter().any(|m| m.key == s.module.as_str());
@@ -441,9 +499,12 @@ fn state_warning(project: &Project, ir: &Ir, decls: &Decls, seen: &Seen, s: &Sta
         let title = format!("{file} isn't used");
         return warning(title, format!("There is no saved state beside it at {name} › {at}: delete it."), &file, &s.module, fixes);
     }
-    let why = match here {
-        true => format!("No plugin in {name} keeps its state at {at} any more."),
-        false => format!("There's no track called {name} any more."),
+    let key = s.module.as_str();
+    let why = match (here, files.iter().find(|d| d.key == key)) {
+        (true, _) => format!("No plugin in {name} keeps its state at {at} any more."),
+        // GAME-70: its track is declared in a file the build left out.
+        (false, Some(d)) => format!("{} isn't in song.ts's mix: nothing reads {key}.out, so the song leaves the track out.", d.file),
+        (false, None) => format!("There's no track called {name} any more."),
     };
     let place = |t: &m2_song::StateDecl| {
         format!("{} › {}", name_of(ir, seen, t.module.as_str()), t.path.iter().map(Key::as_str).collect::<Vec<_>>().join("/"))

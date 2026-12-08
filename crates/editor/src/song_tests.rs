@@ -38,7 +38,13 @@ fn a_tempo_edit_writes_only_the_arrangement() {
         let e = tempo(&mut s, 0.0, 128.0).unwrap_or_else(|e| panic!("{rel}: {e}"));
         assert_eq!((e.file.as_str(), e.before, e.after.as_str()), (FILE, bpm_words(was), "128 BPM"), "{rel}");
         assert_eq!(changed(&before, &tree(&f)), vec![FILE.to_string()], "{rel}");
-        assert_eq!(f.read(FILE), "{\n  \"tempo\": [\n    {\"beat\": 0, \"bpm\": 128}\n  ],\n  \"meter\": []\n}\n", "{rel}");
+        // The starter's key (GAME-71) stays as it is.
+        let key = if rel == "templates/starter" { ",\n  \"key\": {\"root\": \"A\", \"scale\": \"minor\"}" } else { "" };
+        assert_eq!(
+            f.read(FILE),
+            format!("{{\n  \"tempo\": [\n    {{\"beat\": 0, \"bpm\": 128}}\n  ],\n  \"meter\": []{key}\n}}\n"),
+            "{rel}"
+        );
         assert_eq!(s.accepted().project.arrangement.tempo, vec![Tempo { beat: 0.0, bpm: 128.0 }]);
         // The same tempo again writes nothing.
         let n = s.accepted().number;

@@ -21,8 +21,8 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
-/// Where a marker is, as a musician says it: `bar 9`, or `bar 9 beat 2.5` off a bar line.
-fn place(arrangement: &Arrangement, beat: f64) -> String {
+/// Where a marker or a clip is, as a musician says it: `bar 9`, or `bar 9 beat 2.5` off a bar line.
+pub(crate) fn place(arrangement: &Arrangement, beat: f64) -> String {
     match arrangement.bar_at(beat) {
         (bar, into) if into.abs() < 1e-6 => format!("bar {}", bar + 1),
         _ => m2_editor::notes::place(arrangement, beat),

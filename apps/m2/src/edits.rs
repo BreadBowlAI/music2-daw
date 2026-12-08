@@ -107,7 +107,7 @@ fn clips(args: &[String]) -> Result<()> {
     let t = Instant::now();
     let done = edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    said_edit(&done, ms);
+    said_edit(&done, &s.accepted().project.arrangement, ms);
     Ok(())
 }
 
@@ -155,13 +155,14 @@ fn sections(args: &[String]) -> Result<()> {
     let t = Instant::now();
     let done = edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
-    said_edit(&done, ms);
+    said_edit(&done, &s.accepted().project.arrangement, ms);
     Ok(())
 }
 
 /// What a clips or sections edit did, a line (AGENT-27): every file it wrote, the one or how many
-/// and each, what it was and is; then each clip it made.
-fn said_edit(done: &m2_editor::clips::ClipsEdited, ms: f64) {
+/// and each, what it was and is; then each clip it made, and where it starts in `arrangement`, the
+/// song's as the edit left it (AGENT-30).
+fn said_edit(done: &m2_editor::clips::ClipsEdited, arrangement: &m2_song::Arrangement, ms: f64) {
     let e = &done.edited;
     let files = match &done.files[..] {
         [_, _, ..] => format!("{} files ({})", done.files.len(), done.files.join(", ")),
@@ -172,7 +173,10 @@ fn said_edit(done: &m2_editor::clips::ClipsEdited, ms: f64) {
         false => println!("{files}: {} → {} (revision {}, verified in {ms:.0} ms)", e.before, e.after, e.revision),
     }
     for (lane, id) in &done.made {
-        println!("  made {lane}:{id}");
+        match done.starts.get(id) {
+            Some(&beat) => println!("  made {lane}:{id} ({})", crate::markers::place(arrangement, beat)),
+            None => println!("  made {lane}:{id}"),
+        }
     }
 }
 

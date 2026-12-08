@@ -284,11 +284,11 @@ pub fn listen(all: &[String]) -> Result<()> {
     // Where a move lands is said in the song as it is (GAME-51).
     let arrangement = rev.project.arrangement.clone();
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
-    let (heard, preroll_bar) = match &a.with {
+    let (heard, preroll) = match &a.with {
         None => {
             let heard = listen::hear(rev, &s.packages, &first)?;
             merge(&mut out, heard.json());
-            (heard, span.preroll_bar)
+            (heard, (span.preroll_bar, span.first_bar))
         }
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
@@ -306,12 +306,16 @@ pub fn listen(all: &[String]) -> Result<()> {
                     span.from, span.to, after_span.from, after_span.to
                 ));
             }
-            (after, after_span.preroll_bar)
+            (after, (after_span.preroll_bar, after_span.first_bar))
         }
     };
     if !heard.exact {
+        // AGENT-32: why, and where it started.
+        let (from, first) = preroll;
         out["approximate"] = json!(format!(
-            "it started at bar {preroll_bar} with nothing playing, so notes held from before then and the tails of what played earlier are missing"
+            "it played from bar {from}, {} bars before bar {first}, so what rings on into bar {first} is heard; nothing before bar {from} \
+             played, so a note held from before then, and the tails of what played earlier, are missing",
+            first - from
         ));
     }
     if !a.values.is_empty() {
@@ -541,6 +545,8 @@ struct Span {
     from: f64,
     to: f64,
     preroll_bar: u64,
+    /// The first bar of the range, counted from 1: the preroll ends where it starts.
+    first_bar: u64,
 }
 
 /// `r` in `rev`'s own tempo and meter: bars named are those bars of it, and a loop or the whole
@@ -559,6 +565,7 @@ fn span(rev: &Revision, r: &Range) -> Span {
         from: tempo.seconds_at(beats.0),
         to: tempo.seconds_at(beats.1),
         preroll_bar,
+        first_bar: first,
     }
 }
 
