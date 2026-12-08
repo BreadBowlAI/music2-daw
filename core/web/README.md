@@ -40,7 +40,7 @@ audio.music?.set("danger", 0.8, { over: 2 }); // a game value the song reads
 audio.music?.to("fight", { at: "bar" }); // the part marked "fight", from the next bar line
 ```
 
-With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, beside what is there: `"types": ["vite/client", "@music2/web/client"]`. To check types, `npm install --save-dev typescript` first: without it, `npx tsc` fetches npm's unrelated `tsc`.
+With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, beside what is there: `"types": ["vite/client", "@music2/web/client"]`. To check types, `npm install --save-dev typescript` first, and `@types/three` for a three.js game: without TypeScript, `npx tsc` fetches npm's unrelated `tsc`.
 
 On GitHub Pages a game lives at `/<repo>/`: set `base: "./"` in `vite.config.ts`. The games guide's Hosting has a whole workflow that builds and publishes it.
 

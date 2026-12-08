@@ -17,6 +17,7 @@
 //     the drums' layer makes the music louder; the move to the fight part lands, and back to
 //     explore when the enemy is far; Space plays the jump, a coin picked up the coin, the last coin
 //     the stinger win and the explosion, through a 3D panner;
+//   - in a page with no AudioWorklet (an old browser's), the game still plays, silent (WEB-41);
 //   - no error on the page or in its Workers.
 //
 //   node e2e/web-game.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)

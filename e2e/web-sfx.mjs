@@ -16,6 +16,9 @@
 //     animation frame, through an HRTF panner, their values set and never ramped (GAME-25);
 //   - a second gameAudio of the same bank bakes nothing: each take from Cache Storage, the same
 //     bits; with cache: false it bakes them all again (GAME-23);
+//   - the game's volume (GAME-50): the music and the sound effects each through a gain of the
+//     game's own, both through the master's; setVolume glides each by setTargetAtTime, never a
+//     step; muted is the master at 0; a sound with its gain at 0 reaches no output; refusals;
 //   - every refusal in words, the fix first; close() lets it all go.
 // Only frames, calls and values are judged, never the clock (web-sfx-bake times the bake, nightly).
 //

@@ -380,9 +380,11 @@ async function check(out) {
   const song = path.join(game, "music/theme");
   for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx @music2/web new made no ${f}`);
   // FMT-23: the song's AGENTS.md names the m2 it was made by as it was started, npx @music2/web (WEB-31),
-  // not by its path in node_modules, which a reinstall moves.
+  // not by its path in node_modules, which a reinstall moves. Its one m2 line: the page names the
+  // games guide's path in node_modules elsewhere, rightly (AGENT-22).
   const agents = fs.readFileSync(path.join(song, "AGENTS.md"), "utf8");
-  if (!agents.includes("m2 for this song: `npx @music2/web`") || agents.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx @music2/web:\n${agents}`);
+  const named = agents.split("\n").find((l) => l.startsWith("m2 for this song: ")) ?? "";
+  if (!named.startsWith("m2 for this song: `npx @music2/web`") || named.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx @music2/web:\n${agents}`);
   say("npx @music2/web new music/theme: a song, its .gitignore and its AGENTS.md, which names npx @music2/web");
   const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
   if (exported.status !== 0) fail(`npx @music2/web export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
