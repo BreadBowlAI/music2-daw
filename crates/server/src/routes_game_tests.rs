@@ -1,6 +1,6 @@
-//! The game preview's routes (GAME-65) through a running server: in the one table, open to agents
-//! (the tools key), writing nothing, each answering as its `Graph` call does, refusals in a page's
-//! words.
+//! The game preview's routes (GAME-65) through a running server: in the one table, writing
+//! nothing; what there is to play open to agents (the tools key), the acts the musician's (AGENT-11);
+//! each answering as its `Graph` call does, refusals in a page's words.
 
 use std::path::Path;
 
@@ -18,9 +18,10 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-// GAME-65: GET /api/game and the four acts, with the tools key, on a copy of the `parts` fixture.
+// GAME-65: GET /api/game with the tools key, and the four acts refused it and played with the
+// page's key, on a copy of the `parts` fixture.
 #[test]
-fn the_game_routes_are_open_to_agents_and_answer_in_words() {
+fn the_game_routes_answer_the_musician_and_agents_read_them() {
     let dir = std::env::temp_dir().join(format!("m2-routes-game-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/session/tests/fixtures/parts"), &dir);
@@ -31,18 +32,18 @@ fn the_game_routes_are_open_to_agents_and_answer_in_words() {
     .unwrap();
     let session = running.state.graph.open(&dir).unwrap()["session"].as_u64().unwrap();
     let url = &running.url;
-    let tools = Some("t00ls");
+    let (tools, page) = (Some("t00ls"), Some("t0k"));
 
-    // In the table: open to agents, no write.
-    for (method, path) in [
-        ("GET", "/api/game"),
-        ("POST", "/api/game/to"),
-        ("POST", "/api/game/stinger"),
-        ("POST", "/api/game/play"),
-        ("POST", "/api/game/value"),
+    // In the table, none a write: what there is to play for agents, the acts the musician's.
+    for (method, path, agents) in [
+        ("GET", "/api/game", true),
+        ("POST", "/api/game/to", false),
+        ("POST", "/api/game/stinger", false),
+        ("POST", "/api/game/play", false),
+        ("POST", "/api/game/value", false),
     ] {
         let r = crate::api::find(method, path).unwrap_or_else(|| panic!("{method} {path} is in the table"));
-        assert!(r.agents && !r.writes, "{method} {path}: open to agents, and no write");
+        assert_eq!((r.agents, r.writes), (agents, false), "{method} {path}");
     }
 
     let game = get(url, "/api/game", "t00ls");
@@ -56,19 +57,33 @@ fn the_game_routes_are_open_to_agents_and_answer_in_words() {
     assert_eq!(sounds, ["beat", "pad"], "the song's other tracks are sound effects to a game");
     assert_eq!((&game["values"], &game["waiting"]), (&json!([]), &Value::Null));
 
-    let (status, moved) = post(url, "/api/game/to", tools, &json!({"session": session, "part": "fight"}));
+    // The tools key: each act refused in AGENT-11's words, and nothing moves.
+    for (path, body) in [
+        ("/api/game/to", json!({"session": session, "part": "fight"})),
+        ("/api/game/stinger", json!({"session": session, "track": "win"})),
+        ("/api/game/play", json!({"session": session, "sound": "beat"})),
+        ("/api/game/value", json!({"session": session, "name": "danger", "value": 1})),
+    ] {
+        let (status, answer) = post(url, path, tools, &body);
+        let words = crate::api::find("POST", path).unwrap().refusal();
+        assert_eq!((status, answer["error"].as_str()), (403, Some(words.as_str())), "{path}");
+    }
+    assert_eq!(running.state.graph.status().looping, None, "no move was made");
+
+    // The page's key: the musician's acts.
+    let (status, moved) = post(url, "/api/game/to", page, &json!({"session": session, "part": "fight"}));
     assert_eq!(
         (status, &moved),
         (200, &json!({"part": "fight", "at": "bar", "start": 8.0, "end": 16.0, "waiting": null})),
         "stopped: at once"
     );
-    let (status, played) = post(url, "/api/game/stinger", tools, &json!({"session": session, "track": "lose", "at": "bar", "seed": 7}));
+    let (status, played) = post(url, "/api/game/stinger", page, &json!({"session": session, "track": "lose", "at": "bar", "seed": 7}));
     assert_eq!((status, played["track"].as_str(), played["takes"].as_u64()), (200, Some("lose"), Some(3)), "{played:#}");
-    let (status, played) = post(url, "/api/game/play", tools, &json!({"sound": "beat"}));
+    let (status, played) = post(url, "/api/game/play", page, &json!({"sound": "beat"}));
     assert_eq!((status, played["sound"].as_str(), played["take"].as_u64()), (200, Some("beat"), Some(1)), "{played:#}");
 
     let refused = |path: &str, body: Value| {
-        let (status, answer) = post(url, path, tools, &body);
+        let (status, answer) = post(url, path, page, &body);
         assert_eq!(status, 400, "{path} {body}: {answer:#}");
         answer["error"].as_str().unwrap().to_string()
     };

@@ -66,46 +66,6 @@ What the musician looks at, as m2 focus prints it: the view, the selected track,
 
 What the open song gives a game: its parts (from its markers), stinger tracks, sound effects with their takes, game values (as they play, and as the code says them), and the move waiting for its line.
 
-### `POST /api/game/play`
-
-Play one take of a sound effect now, as a game's play() does: the take alone through the song's mixer, never the one it played last; seed as for a stinger.
-
-An example body:
-
-```json
-{"session": 7, "sound": "coin"}
-```
-
-### `POST /api/game/stinger`
-
-Play one take of a stinger track over the song from the next beat (unless at says bar), drawn as a game draws it, never the one it played last; seed starts the draws again, as a game opened with it.
-
-An example body:
-
-```json
-{"session": 7, "track": "win", "at": "beat", "seed": 7}
-```
-
-### `POST /api/game/to`
-
-Move the song to a part on its next line, as a game's to() does: at is now, beat, bar (unless given) or end; playing, it lands there and loops the part; stopped, at once.
-
-An example body:
-
-```json
-{"session": 7, "part": "fight", "at": "bar"}
-```
-
-### `POST /api/game/value`
-
-Set a game value as a game does, listening only: it plays at once and in every change after, and the song's code keeps its own; value null puts that back.
-
-An example body:
-
-```json
-{"session": 7, "name": "danger", "value": 0.8}
-```
-
 ### `GET /api/graph`
 
 The open song as the app shows it: its session, the graph view with its revision and every knob's id, the timeline, the Mix view, problems, undo's names and where playback is.
@@ -825,6 +785,22 @@ The tools key gets 403 for these (AGENT-11): ask the musician, or show them wher
 ### `POST /api/focus`
 
 Say what the musician looks at (the page posts it).
+
+### `POST /api/game/play`
+
+Play one take of a sound effect now, as a game's play() does, alone through the song's mixer and never the one it played last; seed as for a stinger.
+
+### `POST /api/game/stinger`
+
+Play one take of a stinger track over the song from the next beat (or bar), drawn as a game draws it, never the one it played last; seed starts the draws again, as a game opened with it.
+
+### `POST /api/game/to`
+
+Move the song to a part on its next line and loop it, as a game's to() does, at now, beat, bar (unless given) or end; stopped, at once.
+
+### `POST /api/game/value`
+
+Set a game value as a game does, listening only, so it plays at once and through every change after while the song's code keeps its own; value null puts that back.
 
 ### `POST /api/graph/arm`
 
