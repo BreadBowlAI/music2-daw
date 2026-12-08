@@ -324,6 +324,10 @@ Each line is one small gap, without a number.
 - **The games guide's row for top-level await quotes esbuild's words** ("Top-level await is not available in the configured target environment"): Vite 8 builds with Rolldown, whose words for it no one has seen yet.
 - **`web-rate-webkit` passed only on a retry once** (track `vite-plugin`'s check): watch it with WebKitGTK's other stalls (WEB-21).
 - **The game sounds template, what's left** (GAME-30 to GAME-32): its sounds wait for the owner's ears against the real recordings; the explosion has no crackle or debris, as no std kernel makes sparse random clicks ("dust"); the door only opens; the explosion's take runs 5.8 s, its reverb tail to −100 dBFS (2.2 MB as floats). In New Song its card has a generic icon, alone on a second row. `m2 listen` can't read a take's loudest 400 ms, which GAME-31's balance uses.
+- **A stinger track's clips count toward the song's end** (GAME-41, `DataSet::end`): the render's length, the last part's end and `song.beats`. The guide says to keep a stinger's clips inside the song.
+- **No `m2` command says how loud a 3D sound lands** at a distance (GAME-42): `listen` measures the bank's own sound; the panner's loss is worked out by hand from `refDistance`.
+- **`m2 check` doesn't list samples nothing reads**: only `delete-track` names them as it leaves them (AGENT-21).
+- **`m2` panics on a closed pipe**: `m2 controls … | head` ends with "failed printing to stdout: Broken pipe" instead of quietly.
 
 ### Export
 
