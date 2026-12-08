@@ -20,6 +20,7 @@ mod edits;
 mod feed;
 mod get;
 mod listen;
+mod markers;
 mod search;
 mod see;
 mod text;
@@ -450,9 +451,32 @@ fn run(args: Vec<String>) -> Result<()> {
         Some("render") => {
             let mut pk = packages()?;
             let dir = PathBuf::from(arg(1)?);
-            let (project, c) = compile(&dir, &mut pk)?;
-            let c = std::sync::Arc::new(c);
             let out = PathBuf::from(arg(2)?);
+            // GAME-43: with game values set, the Tx `m2 set` would write for them, checked on a
+            // read-only session and never written; never into the song's assets/.
+            let values = words::values(&args, "--value").iter().map(|w| listen::game_value(w)).collect::<Result<Vec<_>>>()?;
+            if !values.is_empty() && render::in_assets(&dir, &out)? {
+                bail!(
+                    "{} is in the song's assets/, and a render with --value isn't the song as it is: nothing was rendered. Write it outside the song",
+                    out.display()
+                );
+            }
+            let mut held: Option<Session> = None;
+            let (project, c) = match values.is_empty() {
+                true => compile(&dir, &mut pk)?,
+                false => {
+                    let mut s = reader(&dir)?;
+                    let tx = m2_editor::value::game_values_tx(&s, &values).map_err(|e| anyhow!("{e}"))?;
+                    let rev = match tx {
+                        Some(tx) => s.check(&tx).map_err(|r| anyhow!("--value: nothing was rendered: {r}"))?.candidate().duplicate(),
+                        None => s.accepted().duplicate(),
+                    };
+                    held = Some(s);
+                    (rev.project, rev.compiled)
+                }
+            };
+            let pk = held.as_ref().map_or(&pk, |s| &s.packages);
+            let c = std::sync::Arc::new(c);
             let sr = render_rate(&args, &project)?;
             let from = match (flag(&args, "--from"), flag(&args, "--from-bar")) {
                 (Some(_), Some(_)) => unreachable!("its usage takes one of them at most"),
@@ -471,9 +495,9 @@ fn run(args: Vec<String>) -> Result<()> {
             let t = Instant::now();
             let r = match preroll {
                 // The range render agents listen with (RENDER-4).
-                Some(p) => render::Render::range(c.clone(), &pk, sr, from, p, length, threads)?,
+                Some(p) => render::Render::range(c.clone(), pk, sr, from, p, length, threads)?,
                 // The same render as the app's Export Audio, so both write the same file.
-                None => render::Render::new(c.clone(), &pk, sr, from, length, threads)?,
+                None => render::Render::new(c.clone(), pk, sr, from, length, threads)?,
             };
             // Into the project's assets/ only exactly, and only as a new file (RENDER-5, WRITE-1).
             let r = r.write_for(&dir, &out, |_| {})?;
@@ -495,6 +519,10 @@ fn run(args: Vec<String>) -> Result<()> {
             );
             if r.hosts_plugins {
                 println!("on 1 thread: songs with plugins render on one for now");
+            }
+            if !values.is_empty() {
+                let set: Vec<String> = values.iter().map(|(n, v)| format!("{n} = {}", number(*v))).collect();
+                println!("with {} (--value): as the game sets it, never written into the song", set.join(", "));
             }
             // RENDER-5: say when it isn't what the export holds, and when it won't be the same again.
             if !r.exact {
@@ -858,8 +886,13 @@ fn run(args: Vec<String>) -> Result<()> {
             }
         }
         Some("add-track") => {
-            let mut s = session(Path::new(&arg(1)?))?;
             let wanted = arg(2)?;
+            // GAME-45: a stinger track plays in a web page, which loads no plugin.
+            let stinger = on(&args, "--stinger");
+            if stinger && wanted.starts_with("clap:") {
+                bail!("{}", m2_editor::tracks::STINGER_PLUGIN);
+            }
+            let mut s = session(Path::new(&arg(1)?))?;
             // By ComponentId (`@m2/synths:synth-pluck`) or by its export (`synth.pluck`, `@m2/synths.synth.pluck`).
             let list = s.instruments();
             let inst = list
@@ -870,7 +903,11 @@ fn run(args: Vec<String>) -> Result<()> {
                     anyhow!("no instrument `{wanted}`: the instruments are {}", names.join(", "))
                 })?;
             let (name, key, after) = (flag(&args, "--name"), flag(&args, "--key"), flag(&args, "--after"));
-            let made = s.add_track(&inst.component, name.as_deref(), key.as_deref(), after.as_deref()).map_err(|e| anyhow!("{e}"))?;
+            let made = match stinger {
+                true => m2_editor::tracks::add_stinger(&mut s, &inst.component, name.as_deref(), key.as_deref(), after.as_deref()),
+                false => s.add_track(&inst.component, name.as_deref(), key.as_deref(), after.as_deref()),
+            }
+            .map_err(|e| anyhow!("{e}"))?;
             println!(
                 "added {} ({}), ID {}, in {} (revision {})",
                 made.label, inst.label, made.module, made.edited.file, made.edited.revision
@@ -1001,11 +1038,23 @@ fn run(args: Vec<String>) -> Result<()> {
             let track = arg(2)?;
             let cascade = on(&args, "--cascade");
             let shown = |d: &m2_editor::Dependent| format!("  {} in {} ({}, line {})", d.component, d.label, d.file, d.line);
+            // AGENT-21: the samples it reads, which may be left with nothing reading them.
+            let read = assets_read_by(&s, &track);
             match s.delete_track(&track, cascade).map_err(|e| anyhow!("{e}"))? {
                 m2_editor::Deleted::Done { edited, excised } => {
                     println!("deleted {} (revision {})", edited.before, edited.revision);
                     for d in &excised {
                         println!("  and took {track} out of {}'s {} ({}, line {})", d.label, d.component, d.file, d.line);
+                    }
+                    let dir = quote(&arg(1)?);
+                    for a in read {
+                        let there = s.accepted().snapshot.binaries.contains_key(Path::new(&format!("assets/{a}")));
+                        if there && m2_editor::data::asset_reader(&s, &a).is_none() {
+                            println!(
+                                "  assets/{a}: nothing reads it now. Delete it with m2 delete-data {dir} {}",
+                                quote(&format!("assets/{a}"))
+                            );
+                        }
                     }
                 }
                 m2_editor::Deleted::Asks(deps) => {
@@ -1338,6 +1387,7 @@ change that code first",
             println!("undid {} (revision {})", name.unwrap_or_default(), e.revision);
         }
         Some("listen") => listen::listen(&args)?,
+        Some("markers") => markers::run(&args)?,
         Some("focus") => see::focus(&args)?,
         Some("watch") => see::watch(&args)?,
         Some("point") => see::point(&args)?,
@@ -1823,6 +1873,22 @@ fn bounce_in_place(dir: &Path, args: &[String]) -> Result<()> {
 }
 
 /// The tracks, by key, with their labels where they differ: `kick, chops (Chops)`.
+/// The samples of the song's `assets/` track `module` reads, by their names there, in order: its
+/// audio clips', then its code's (AGENT-21).
+fn assets_read_by(s: &Session, module: &str) -> Vec<String> {
+    let rev = s.accepted();
+    let mut out: Vec<String> = vec![];
+    for (_, lane) in rev.compiled.data.lanes().filter(|(a, _)| a.module.as_str() == module) {
+        if let LaneData::Audio(clips) = &**lane {
+            out.extend(clips.iter().map(|c| c.asset.clone()));
+        }
+    }
+    out.extend(rev.compiled.decls.assets.iter().filter(|a| a.module.as_str() == module).map(|a| a.name.clone()));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|a| !a.contains(':') && seen.insert(a.clone()));
+    out
+}
+
 fn tracks(ir: &Ir) -> String {
     m2_editor::bounce::tracks(ir)
 }
@@ -1989,7 +2055,12 @@ fn text_bases(s: &Session, tx: &mut m2_song::Tx) {
 fn summary(project: &Project, ir: &Ir, flat: &Flat) {
     println!("{} ({})", project.manifest.project.name, project.dir.display());
     for m in &ir.modules {
-        let kind = if m.track { "track" } else { "module" };
+        // GAME-45: a stinger track says so.
+        let kind = match (m.track, m.stinger) {
+            (true, true) => "stinger track",
+            (true, false) => "track",
+            _ => "module",
+        };
         let lanes: Vec<String> = m.lanes.iter().map(|l| format!("{}: {}", l.key, l.kind)).collect();
         let exports: Vec<&str> = m.exports.keys().map(String::as_str).collect();
         let label = if m.label() == m.key { String::new() } else { format!(" ({})", m.label()) };

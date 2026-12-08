@@ -115,6 +115,28 @@ enum Unclaimed {
         plugin: Option<String>,
         sidecar: Option<PathBuf>,
     },
+    /// An asset of the song's `assets/` nothing reads (AGENT-21), and its note when it has one.
+    Asset {
+        note: Option<PathBuf>,
+    },
+}
+
+/// What reads asset `name` (its name in `assets/`, `door.wav`) in the accepted revision, in words: a
+/// lane's clip, a module's code, or data no lane reads, which a relink would bring back; None when
+/// nothing does (AGENT-21).
+pub fn asset_reader(s: &Session, name: &str) -> Option<String> {
+    let rev = s.accepted();
+    let ir = &rev.compiled.ir;
+    let names = |clips: &LaneData| matches!(clips, LaneData::Audio(cs) if cs.iter().any(|c| c.asset == name));
+    if let Some((addr, _)) = rev.compiled.data.lanes().find(|(_, d)| names(d)) {
+        return Some(format!("{} › {}", name_of(ir, s.seen(), addr.module.as_str()), addr.lane));
+    }
+    if let Some(d) = rev.compiled.decls.assets.iter().find(|a| a.name == name) {
+        return Some(format!("{}'s code", name_of(ir, s.seen(), d.module.as_str())));
+    }
+    let unused = rev.project.unused(&used(ir));
+    let left = unused.iter().find(|u| LaneData::read(u.text, &LaneKind::Audio).is_ok_and(|d| names(&d)))?;
+    Some(format!("{} (data no lane reads)", m2_song::path::slashed(left.path)))
 }
 
 /// The blob or sidecar of the plugin state `path` is part of.
@@ -157,6 +179,19 @@ fn unclaimed(s: &Session, at: u64, path: &Path) -> Result<Unclaimed, EditError> 
             return refused(format!("{} reads {name}", name_of(ir, s.seen(), module.as_str())));
         }
         DataPath::Module { .. } => Unclaimed::Folder,
+        // AGENT-21: an asset nothing reads, with its note; never a note alone.
+        DataPath::Asset(asset) => {
+            let note = |p: &Path| PathBuf::from(format!("{}.json", m2_song::path::slashed(p)));
+            if let Some(sample) = name.to_string().strip_suffix(".json").filter(|a| rev.snapshot.binaries.contains_key(Path::new(a))) {
+                return Err(EditError::Rejected(format!("Delete {sample}: its note goes with it.")));
+            }
+            if let Some(reader) = asset_reader(s, asset.as_str()) {
+                return Err(EditError::Rejected(format!("only data nothing reads is deleted this way, and {reader} reads {name}")));
+            }
+            Unclaimed::Asset {
+                note: Some(note(path)).filter(|n| rev.snapshot.files.contains_key(n) || rev.snapshot.binaries.contains_key(n)),
+            }
+        }
         DataPath::PluginState { module, path: keys, .. } => {
             let keys: Vec<&str> = keys.iter().map(Key::as_str).collect();
             if rev.compiled.data.state(module.as_str(), &keys).is_some() {
@@ -286,19 +321,35 @@ pub fn delete_data(s: &mut Session, at: u64, path: &Path) -> Result<Edited, Edit
             let blob = rev.snapshot.binaries.contains_key(&blob).then_some(blob);
             (blob.into_iter().chain(sidecar.clone()).collect::<Vec<_>>(), "unused plugin state".into())
         }
+        Unclaimed::Asset { note } => (std::iter::once(path.to_path_buf()).chain(note.clone()).collect(), "a sample nothing reads".into()),
     };
     let mut ops = vec![];
+    // An asset nothing names is listed, not hashed: hashed now, so its removal is guarded by its
+    // bytes as they are, and undo puts them back (AGENT-21).
+    let mut hashed = vec![];
     for f in &files {
         if let Some(why) = rev.snapshot.unread(f) {
             return Err(EditError::Rejected(why));
         }
+        let asset = matches!(what, Unclaimed::Asset { .. });
+        let listed = || m2_song::HashCache::global().hash(&rev.project.dir.join(f)).ok();
         // A binary whose hash isn't known can't be guarded, so it isn't removed.
-        if let Some(Content::Binary(Stored::Listed | Stored::Unreadable(_))) = rev.snapshot.under(f).first().map(|x| &x.1) {
-            return Err(EditError::Rejected(format!("{} can't be read; delete it by hand", f.display())));
+        match rev.snapshot.under(f).first().map(|x| &x.1) {
+            Some(Content::Binary(Stored::Listed)) if asset => match listed() {
+                Some(sha) => hashed.push((tx_path(f)?, sha)),
+                None => return Err(EditError::Rejected(format!("{} can't be read; delete it by hand", f.display()))),
+            },
+            Some(Content::Binary(Stored::Listed | Stored::Unreadable(_))) => {
+                return Err(EditError::Rejected(format!("{} can't be read; delete it by hand", f.display())));
+            }
+            _ => {}
         }
         ops.push(Op::Remove { file: tx_path(f)? });
     }
-    let tx = plan::planned(s, (before, "deleted".into()), ops, Expect::Identical);
+    let mut tx = plan::planned(s, (before, "deleted".into()), ops, Expect::Identical);
+    for (f, sha) in hashed {
+        tx.base.insert(f, Base::Sha(sha));
+    }
     commit(s, tx, path, |_, _| Ok(()))
 }
 

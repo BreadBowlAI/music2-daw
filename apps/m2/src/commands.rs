@@ -93,7 +93,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "render",
         also: &[],
-        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N]",
+        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…]",
         words: "render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls \
                 silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the \
                 project's `sample_rate`. `--from` starts S seconds in, or `--from-bar` at bar N (counted from 1), \
@@ -101,7 +101,8 @@ pub const COMMANDS: &[Command] = &[
                 seconds earlier instead of replaying: fast for listening late in a long song, but approximate (notes \
                 held from before then, and the tails of what played earlier, are missing), so it is never written \
                 into `assets/`. `--threads` renders on N threads (1 to 64, or `M2_THREADS`), the same file on any \
-                number",
+                number. `--value danger=1` renders with a game value set, as `m2 set` would write it, never writing it \
+                (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`",
         more: "It is the same file the app's Export (Song) writes, which falls silent when the sound has been silent \
                for half a second. 3 hours at most. If a part breaks while it renders, it fails and names it.",
     },
@@ -120,12 +121,14 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "listen",
         also: &[],
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--png out.png] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--png out.png] [--json]",
         words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix and each track, its own sound and as it reaches the mix. The bars \
                 count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; `--tracks` \
                 measures those alone; `--as-heard` with the musician's listening mute and solo; `--with` a Tx (from a file, or \
-                standard input) checked and never written, before and after; `--png` draws the bands over time. Its own process, at \
+                standard input) checked and never written, before and after; `--value danger=1` with a game value set, never \
+                written (once for each value); `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) \
+                from the bars' first beat, over the music; `--png` draws the bands over time. Its own process, at \
                 background priority, one at a time; it writes nothing into the song",
         more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
     },
@@ -197,12 +200,13 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "add-track",
         also: &[],
-        usage: "m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID]",
+        usage: "m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID] [--stinger]",
         words: "add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`): its file in `tracks/`, its \
                 import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in \
                 `layout.json`, verified",
         more: "It is what + Track does. `--name \"Lead Vox\"` names it, `--key` gives its key, `--after kick` puts it \
-               below that track.",
+               below that track. `--stinger` makes it a stinger track, declared with `stinger()`: its clips play only when \
+               a game calls `stinger()` ([Sound and music for a web game](games.md#stingers)).",
     },
     Command {
         name: "add-kit",
@@ -262,8 +266,19 @@ pub const COMMANDS: &[Command] = &[
         also: &[],
         usage: "m2 delete-track <project> <track> [--cascade]",
         words: "take a track out: its file, its imports, its channel, its data and its layout; `--cascade` also takes \
-                it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed",
+                it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed. \
+                It says each sample in `assets/` that nothing reads once the track is gone, which `delete-data` deletes",
         more: "",
+    },
+    Command {
+        name: "markers",
+        also: &[],
+        usage: "m2 markers <project> add <name> <bar>\nm2 markers <project> remove <name>\nm2 markers <project>",
+        words: "`add` puts a marker on the first beat of bar `<bar>` (counted from 1), `remove` takes the one so named away, \
+                and alone it lists the song's markers, each with its bar and the bars of its part. Each change is in `layout.json`, whose other \
+                keys stay, and no revision: nothing heard changes",
+        more: "A game's parts are its markers: each part runs from its marker to the next \
+               ([Sound and music for a web game](games.md#music-parts-and-to)). With the app open, the change is one undo step there.",
     },
     Command {
         name: "layout",
@@ -364,7 +379,8 @@ pub const COMMANDS: &[Command] = &[
         name: "delete-data",
         also: &[],
         usage: "m2 delete-data <project> <path>",
-        words: "delete data no lane or plugin reads: a lane file, a folder, a state",
+        words: "delete data nothing reads: a lane file, a folder, a plugin's state, or a sample in `assets/` (with its note), \
+                such as one a deleted track left behind",
         more: "",
     },
     Command {

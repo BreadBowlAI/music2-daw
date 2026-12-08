@@ -37,10 +37,10 @@ Run the TypeScript, check the graph and the data, and print a summary; `--json` 
 ## m2 render
 
 ```
-m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N]
+m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…]
 ```
 
-Render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the project's `sample_rate`. `--from` starts S seconds in, or `--from-bar` at bar N (counted from 1), replaying the song up to there; `--seconds` renders exactly N seconds. `--preroll` starts only P seconds earlier instead of replaying: fast for listening late in a long song, but approximate (notes held from before then, and the tails of what played earlier, are missing), so it is never written into `assets/`. `--threads` renders on N threads (1 to 64, or `M2_THREADS`), the same file on any number. It is the same file the app's Export (Song) writes, which falls silent when the sound has been silent for half a second. 3 hours at most. If a part breaks while it renders, it fails and names it.
+Render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the project's `sample_rate`. `--from` starts S seconds in, or `--from-bar` at bar N (counted from 1), replaying the song up to there; `--seconds` renders exactly N seconds. `--preroll` starts only P seconds earlier instead of replaying: fast for listening late in a long song, but approximate (notes held from before then, and the tails of what played earlier, are missing), so it is never written into `assets/`. `--threads` renders on N threads (1 to 64, or `M2_THREADS`), the same file on any number. `--value danger=1` renders with a game value set, as `m2 set` would write it, never writing it (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`. It is the same file the app's Export (Song) writes, which falls silent when the sound has been silent for half a second. 3 hours at most. If a part breaks while it renders, it fails and names it.
 
 ## m2 export
 
@@ -53,10 +53,10 @@ Write a web bundle into a new, empty `<folder>` outside the song: what a web pag
 ## m2 listen
 
 ```
-m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--png out.png] [--json]
+m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--png out.png] [--json]
 ```
 
-Measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, stereo and masking, for the mix and each track, its own sound and as it reaches the mix. The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; `--tracks` measures those alone; `--as-heard` with the musician's listening mute and solo; `--with` a Tx (from a file, or standard input) checked and never written, before and after; `--png` draws the bands over time. Its own process, at background priority, one at a time; it writes nothing into the song. It works with the app open or closed. [Listening](listening.md) says what each number means.
+Measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, stereo and masking, for the mix and each track, its own sound and as it reaches the mix. The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; `--tracks` measures those alone; `--as-heard` with the musician's listening mute and solo; `--with` a Tx (from a file, or standard input) checked and never written, before and after; `--value danger=1` with a game value set, never written (once for each value); `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) from the bars' first beat, over the music; `--png` draws the bands over time. Its own process, at background priority, one at a time; it writes nothing into the song. It works with the app open or closed. [Listening](listening.md) says what each number means.
 
 ## m2 kernels
 
@@ -117,10 +117,10 @@ Show a track, named by its key, as `<name>`: its `track()` call's name, verified
 ## m2 add-track
 
 ```
-m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID]
+m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID] [--stinger]
 ```
 
-Add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`): its file in `tracks/`, its import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in `layout.json`, verified. It is what + Track does. `--name "Lead Vox"` names it, `--key` gives its key, `--after kick` puts it below that track.
+Add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`): its file in `tracks/`, its import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in `layout.json`, verified. It is what + Track does. `--name "Lead Vox"` names it, `--key` gives its key, `--after kick` puts it below that track. `--stinger` makes it a stinger track, declared with `stinger()`: its clips play only when a game calls `stinger()` ([Sound and music for a web game](games.md#stingers)).
 
 ## m2 add-kit
 
@@ -168,7 +168,17 @@ Copy a track, named by its key: its code, its clips (with new ids), its plugin s
 m2 delete-track <project> <track> [--cascade]
 ```
 
-Take a track out: its file, its imports, its channel, its data and its layout; `--cascade` also takes it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed.
+Take a track out: its file, its imports, its channel, its data and its layout; `--cascade` also takes it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed. It says each sample in `assets/` that nothing reads once the track is gone, which `delete-data` deletes.
+
+## m2 markers
+
+```
+m2 markers <project> add <name> <bar>
+m2 markers <project> remove <name>
+m2 markers <project>
+```
+
+`add` puts a marker on the first beat of bar `<bar>` (counted from 1), `remove` takes the one so named away, and alone it lists the song's markers, each with its bar and the bars of its part. Each change is in `layout.json`, whose other keys stay, and no revision: nothing heard changes. A game's parts are its markers: each part runs from its marker to the next ([Sound and music for a web game](games.md#music-parts-and-to)). With the app open, the change is one undo step there.
 
 ## m2 layout
 
@@ -274,7 +284,7 @@ Move data no lane or plugin reads (left behind when a key was renamed in code) t
 m2 delete-data <project> <path>
 ```
 
-Delete data no lane or plugin reads: a lane file, a folder, a state.
+Delete data nothing reads: a lane file, a folder, a plugin's state, or a sample in `assets/` (with its note), such as one a deleted track left behind.
 
 ## m2 fix
 

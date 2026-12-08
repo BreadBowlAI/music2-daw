@@ -44,14 +44,39 @@ struct Args {
     tracks: Option<Vec<String>>,
     as_heard: bool,
     with: Option<String>,
+    /// GAME-43: game values set for this listen, never written, each a name and a number.
+    values: Vec<(String, f64)>,
+    /// GAME-44: a stinger track, and its take from 1 when given.
+    stinger: Option<String>,
+    take: Option<String>,
     png: Option<PathBuf>,
     json: bool,
+}
+
+/// `--value`'s word, `<name>=<number>`, read; or why not, the fix first (GAME-43).
+pub fn game_value(word: &str) -> Result<(String, f64)> {
+    let read = word.split_once('=').and_then(|(n, v)| Some((n.trim(), v.trim().parse::<f64>().ok().filter(|v| v.is_finite())?)));
+    match read {
+        Some((name, v)) if !name.is_empty() => Ok((name.to_string(), v)),
+        _ => bail!("--value takes <name>=<number>, such as danger=1: not {word}."),
+    }
 }
 
 /// The arguments after `listen`: the song, then the flags, each once. A flag it doesn't know, a
 /// second song, and a flag where a value should be are refused.
 fn args(all: &[String]) -> Result<Args> {
-    let mut a = Args { dir: PathBuf::new(), bars: None, tracks: None, as_heard: false, with: None, png: None, json: false };
+    let mut a = Args {
+        dir: PathBuf::new(),
+        bars: None,
+        tracks: None,
+        as_heard: false,
+        with: None,
+        values: vec![],
+        stinger: None,
+        take: None,
+        png: None,
+        json: false,
+    };
     let mut dir: Option<PathBuf> = None;
     let mut it = all.iter().skip(1);
     let mut seen: Vec<&str> = vec![];
@@ -63,7 +88,8 @@ fn args(all: &[String]) -> Result<Args> {
             dir = Some(PathBuf::from(arg));
             continue;
         }
-        if seen.contains(&arg.as_str()) {
+        // A game value is given once for each (GAME-43).
+        if seen.contains(&arg.as_str()) && arg != "--value" {
             bail!("{arg} is named twice: {}", usage());
         }
         seen.push(arg);
@@ -87,6 +113,9 @@ fn args(all: &[String]) -> Result<Args> {
                 a.tracks = Some(keys);
             }
             "--with" => a.with = Some(value()?),
+            "--value" => a.values.push(game_value(&value()?)?),
+            "--stinger" => a.stinger = Some(value()?),
+            "--take" => a.take = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
             "--as-heard" => a.as_heard = true,
             "--json" => a.json = true,
@@ -94,7 +123,53 @@ fn args(all: &[String]) -> Result<Args> {
         }
     }
     a.dir = dir.context(usage())?;
+    if !a.values.is_empty() && a.with.is_some() {
+        bail!("Give --value or --with, not both: write the values into the Tx.");
+    }
+    if a.take.is_some() && a.stinger.is_none() {
+        bail!("--take is a stinger's take: give --stinger too.");
+    }
     Ok(a)
+}
+
+/// The stinger `--stinger` and `--take` name, as `rev` has it (GAME-44): its track, its take from 0
+/// and how many it has; or why not, the fix first.
+fn stinger(rev: &Revision, track: &str, take: Option<&str>) -> Result<(listen::Stinger, usize)> {
+    let Some(takes) = listen::stinger_takes(rev, track) else {
+        let mut names: Vec<String> = rev.compiled.ir.modules.iter().filter(|m| m.stinger).map(|m| m.key.clone()).collect();
+        names.sort();
+        if names.is_empty() {
+            bail!(
+                "This song has no stinger track: declare one with stinger(\"win\", …) in its code, or add one with m2 add-track --stinger."
+            );
+        }
+        bail!("--stinger names a stinger track of the song: {}. It has none named {track}.", either(&names));
+    };
+    let n = takes.len();
+    if n == 0 {
+        bail!("{track} has no take: put a clip on its notes lane first.");
+    }
+    let k = match take {
+        None => 1,
+        Some(word) => match word.parse::<usize>() {
+            Ok(k) if (1..=n).contains(&k) => k,
+            _ => {
+                let all: Vec<String> = (1..=n).map(|k| k.to_string()).collect();
+                let s = if n == 1 { "" } else { "s" };
+                bail!("{track} has {n} take{s}: give --take {}, not {word}.", either(&all));
+            }
+        },
+    };
+    Ok((listen::Stinger { track: track.to_string(), take: k - 1 }, n))
+}
+
+/// "a", "a or b", "a, b or c".
+fn either(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
 }
 
 /// `m2 listen <project> …`.
@@ -113,7 +188,18 @@ pub fn listen(all: &[String]) -> Result<()> {
     let app = Asked::of(&a.dir, a.bars.is_none(), a.as_heard);
     let _one = one_at_a_time()?;
     let mut s = crate::reader(&a.dir)?;
-    let rev = Arc::new(s.accepted().duplicate());
+    let mut rev = Arc::new(s.accepted().duplicate());
+    // GAME-43: with game values set, the Tx `m2 set` would write for them, checked and never
+    // written, as --with's is.
+    if !a.values.is_empty() {
+        let tx = m2_editor::value::game_values_tx(&s, &a.values).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if let Some(tx) = tx {
+            let c = s.check(&tx).map_err(|r| anyhow::anyhow!("--value: nothing was rendered: {r}"))?;
+            rev = Arc::new(c.candidate().duplicate());
+        }
+    }
+    // GAME-44: the stinger, named as this revision has it.
+    let sting = a.stinger.as_deref().map(|track| stinger(&rev, track, a.take.as_deref())).transpose()?;
     let range = range(&rev, a.bars.as_deref(), app.state(), &a.dir)?;
     let heard_as = a.as_heard.then(|| listening(app.state(), &a.dir));
     let overlays: Option<Overlaid> = heard_as.as_ref().map(|h| {
@@ -130,6 +216,7 @@ pub fn listen(all: &[String]) -> Result<()> {
             overlays: overlays.clone(),
             picture: png.is_some(),
             threads: Threads::Beside,
+            stinger: sting.as_ref().map(|(st, _)| st.clone()),
         };
         (span, ask)
     };
@@ -164,6 +251,12 @@ pub fn listen(all: &[String]) -> Result<()> {
         out["approximate"] = json!(format!(
             "it started at bar {preroll_bar} with nothing playing, so notes held from before then and the tails of what played earlier are missing"
         ));
+    }
+    if !a.values.is_empty() {
+        out["values"] = Value::Object(a.values.iter().map(|(n, v)| (n.clone(), json!(v))).collect());
+    }
+    if let Some((st, n)) = &sting {
+        out["stinger"] = json!({"track": st.track, "take": st.take + 1, "takes": n});
     }
     out["as_heard"] = json!(heard_as.is_some());
     if let Some(h) = &heard_as {
@@ -500,6 +593,18 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool) {
         println!(
             "unsaved: {} changed in its window and not saved yet: this listen hears the saved state, not what plays in the app",
             unsaved.join(", ")
+        );
+    }
+    if let Some(values) = out["values"].as_object() {
+        let set: Vec<String> = values.iter().map(|(n, v)| format!("{n} = {}", crate::number(v.as_f64().unwrap_or(0.0)))).collect();
+        println!("with {} (--value): as the game sets it, never written", set.join(", "));
+    }
+    if let Some(st) = out["stinger"].as_object() {
+        println!(
+            "stinger {}, take {} of {}, from the first beat of bar {a}, over the music (--stinger)",
+            st["track"].as_str().unwrap_or(""),
+            st["take"],
+            st["takes"],
         );
     }
     if with {

@@ -127,6 +127,25 @@ pub struct Ask {
     /// The picture's columns: the mix's, and with `tracks`, each one's as heard (else its own).
     pub picture: bool,
     pub threads: Threads,
+    /// A stinger track's take (GAME-44): played as a stinger from `from`, the range's first frame,
+    /// by the engine's own stinger path. None: no stinger.
+    pub stinger: Option<Stinger>,
+}
+
+/// A stinger track's take, by the track's key and the take's place among its takes, from 0, in
+/// GAME-14's order (`m2_runtime::take::takes`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stinger {
+    pub track: String,
+    pub take: usize,
+}
+
+/// The takes of stinger track `track` in `rev` (GAME-14): each a lane's key and its clip's place
+/// in the lane. None when it is no stinger track.
+pub fn stinger_takes(rev: &Revision, track: &str) -> Option<Vec<(String, usize)>> {
+    let module = rev.compiled.ir.modules.iter().find(|m| m.key == track && m.stinger)?;
+    let takes = m2_runtime::take::takes(&rev.compiled.ir, &rev.compiled.data);
+    Some(takes.into_iter().filter(|t| t.track == module.key).map(|t| (t.lane, t.index)).collect())
 }
 
 /// One track, heard.
@@ -205,6 +224,17 @@ pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Hear
     };
     let mut r = made.map_err(|e| namer.faulted(e))?;
     r.set_strict(false);
+    // GAME-44: the stinger from the range's first frame, so many frames after where the render
+    // starts, by the engine's own stinger path.
+    if let Some(st) = &ask.stinger {
+        let takes = stinger_takes(&rev, &st.track).with_context(|| format!("{} is no stinger track", st.track))?;
+        let (lane, clip) = takes.get(st.take).with_context(|| format!("{} has no take {}", st.track, st.take + 1))?.clone();
+        let notes = |l: &&m2_runtime::LaneRef| l.module == st.track && l.lane == lane && matches!(l.kind, m2_ir::Kind::Events(_));
+        let slot = r.lane_slots().iter().position(|l| notes(&l)).with_context(|| format!("{}'s lane {lane} doesn't play", st.track))?;
+        if !r.stinger_in(slot, clip, first - t0) {
+            bail!("{}'s lane {lane} isn't a stinger's", st.track);
+        }
+    }
     if let Some(values) = &ask.overlays {
         r.set_overlays(&values(&rev));
     }

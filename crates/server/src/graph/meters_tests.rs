@@ -298,6 +298,7 @@ fn the_masters_loudness_matches_m2_listen() {
         overlays: None,
         picture: false,
         threads: m2_editor::render::Threads::Exactly(1),
+        stinger: None,
     };
     let heard = m2_editor::listen::hear(session.accepted_arc(), &packages, &ask).unwrap().mix;
     let listened = heard.lufs_short_max.unwrap();
