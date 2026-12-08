@@ -3,10 +3,12 @@
 **In short**
 - `@music2/web` gives a web game its music and its sound effects. You write both as music2 songs, folders in the game's own repo, and the game plays them live in the browser.
 - Install it with `npm install @music2/web`, add its Vite plugin, and import each song's folder with `?music2` at the end.
-- The music follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
+- The music loops by itself, and follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
 - Sound effects play at once. A sound bank is a song: each track is one sound effect, and each clip on it is one take.
 - In a three.js game, sounds play in 3D: hear from the camera with `ears(camera)`, play from a mesh with `{ at: mesh }`.
 - A browser starts sound only from a click, a key press or a tap's end: call `audio.start()` from one.
+- A sound is built from std's blocks, in a track's code: [a table](#building-blocks-std) says what each does, with an example.
+- `vite build` makes the whole game, its songs too. For GitHub Pages set `base: "./"`, and build on a computer `m2` runs on ([Hosting](#hosting)).
 - A whole small game to copy from: `node_modules/@music2/web/examples/three-game/` once installed, or [on GitHub](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).
 
 | Word | Meaning |
@@ -26,6 +28,7 @@
 | stinger | a short phrase played over the music from the next beat or bar: a win, a death |
 | listener | where the player hears from in a 3D scene: the camera |
 | web bundle | the folder music2 makes from a song for a page to play; the Vite plugin makes it for you |
+| std | music2's toolbox: the blocks a sound is built from, such as oscillators, envelopes, filters and levels ([below](#building-blocks-std)) |
 
 ## Install
 
@@ -72,9 +75,12 @@ npx @music2/web new audio/sounds --template game-sounds
 
 - `audio/music` starts as the Starter beat, a song that plays.
 - `audio/sounds` starts as twelve designed game sounds, one track each (`click`, `hover`, `coin`, `jump`, `powerup`, `laser`, `hit`, `explosion`, `footstep`, `door`, `pickup`, `lose`), balanced in its mixer. Keep the ones you want, change them, add your own. `--template empty` starts with no tracks.
+- To drop a sound, `npx @music2/web delete-track audio/sounds door`, then fix the comments in its `song.ts` that still name it. The samples (recordings) a dropped sound played stay in the song's `assets/` folder, each with a `.json` beside it: no command removes them yet. The game never downloads them, as a web bundle carries only what a track plays; to take them out of the repo too, delete both files yourself while the app is closed.
 - Keep the songs outside `src/`. A song's TypeScript runs in `m2` when it builds the song, never in the game, so the game's own TypeScript must not check it.
 - Each song gets its own `AGENTS.md`, about working on that song.
 - After each change to a song, run `npx @music2/web check audio/music`: it builds the song and says what is wrong.
+- A command that changes a song ends with `(revision 2, …)`, and some that read it start with `revision 1`. The revision counts the song's versions since it was opened: with the app closed, each command opens the song afresh, so it reads revision 1, and its change makes revision 2, every time. Nothing to act on.
+- `--as <your name> --why "<a few words>"`, last on a command that changes a song, name the change in the song's undo history: `npx @music2/web undo audio/music --as <your name>` takes back your newest one. They are optional. While the app has the song open, its musician sees them there too.
 
 A song's folder:
 
@@ -127,6 +133,9 @@ With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, besid
 }
 ```
 
+- Add to what `types` has, never replace it: it names the packages whose types TypeScript loads for the whole game, and one left out isn't loaded. A Vite game starts with `"vite/client"` there.
+- To check the game's types, install TypeScript in the game, as the example does: `npm install --save-dev typescript`. Then `npx tsc` checks it (with `noEmit`, as above, it writes nothing). Without TypeScript installed, `npx tsc` fetches and runs npm's unrelated package `tsc`: the same trap as `npx m2`.
+
 | When you run | What the plugin does |
 |---|---|
 | `vite` (the dev server) | makes each song's bundle as the page first loads it, and again each time you save a change to the song: the page reloads with the new sound. A song that doesn't build shows `m2`'s words, with the file and line, over the page |
@@ -156,10 +165,12 @@ button.textContent = "Play";
 document.body.append(button);
 button.addEventListener("click", async () => {
   await audio.start(); // sound starts only from a click, a key press or a tap's end
-  await audio.music?.play(); // start() plays no music
+  await audio.music?.play(); // start() plays no music; play() plays it, looping
   button.remove();
 });
 ```
+
+The music loops by itself: `play()` plays its first part over and over, or, when it has no parts (no markers), the whole song, to the end of its last bar. Background music never stops after one pass. `to()` moves it to another part ([below](#music-parts-and-to)), and `gameAudio({ music, loop: false })` plays it once.
 
 | Option of `gameAudio` | What it is |
 |---|---|
@@ -169,6 +180,8 @@ button.addEventListener("click", async () => {
 | `hidden` | `"pause"` (unless given): the sound pauses while the page is hidden; `"play"`: it plays on |
 | `seed` | a whole number: the same random takes and spreads each run, for tests |
 | `cache` | `true` (unless given): keep the files and the baked takes in the browser, so the next visit is fast |
+| `loop` | `true` (unless given): the music loops, its first part, or the whole song when it has no parts. `false`: it plays once, then stops |
+| `refDistance`, `rolloffFactor`, `maxDistance`, `distanceModel` | how every sound played in 3D gets quieter with distance ([below](#how-loud-with-distance)) |
 
 | What it gives | What it is |
 |---|---|
@@ -187,7 +200,7 @@ button.addEventListener("click", async () => {
 A sound bank is a music2 song:
 
 - **Each track is one sound effect**, named by its key: the track `jump` is `audio.play("jump")`.
-- **Each clip on a track is one take.** A sound with several takes plays one of them each time, never the one it played last, so a sound heard often doesn't sound like a machine.
+- **Each clip on a track is one take.** A sound with several takes plays one of them each time, never the one it played last, so a sound heard often doesn't sound like a machine. With two takes that rule makes them take turns, A, B, A, B, which a player hears too: give a sound heard often three takes or more, or a little `vary` ([below](#play-and-its-options)), or both.
 - **A take** is what the bank plays when only that clip sounds: from the clip's start until it falls silent (10 s at most). So start a take's notes at its clip's start, or it starts with that silence.
 - **Its level is the track's channel in the bank's mixer**, in `song.ts`: a quiet coin, a loud hit. Where a clip sits on the timeline doesn't matter.
 
@@ -243,18 +256,20 @@ And the coin's two clips, two takes, each two notes up. Inside a clip, a note's 
 ]}
 ```
 
-Make a sound effect with `npx @music2/web`: add a track with its key, write its clips, check it, and render it to measure it.
+Make a sound effect with `npx @music2/web`: add a track with its key, write its clips, check it, and measure it.
 
 ```bash
 npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin
 echo '{"op": "set", "module": "coin", "lane": "notes", "put": [{"start": 4, "length": 1, "notes": [{"pitch": "B5", "start": 0, "length": 0.1}, {"pitch": "E6", "start": 0.125, "length": 0.4}]}, {"start": 8, "length": 1, "notes": [{"pitch": "C6", "start": 0, "length": 0.1}, {"pitch": "G6", "start": 0.125, "length": 0.4}]}], "delete": []}' | npx @music2/web clips audio/sounds json -
 npx @music2/web check audio/sounds
-npx @music2/web render audio/sounds sounds.wav
+npx @music2/web listen audio/sounds --bars 2-3 --tracks coin
 ```
 
-- `npx @music2/web search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks, as the example's jump, hit and explosion are.
+- `listen` measures the bars you name, counted from 1, 4 beats each: the take at beat 4 is in bar 2, the one at beat 8 in bar 3. `--tracks coin` measures the coin alone: its loudness as it comes out of the bank's mixer is its line's "as heard". `npx @music2/web render audio/sounds sounds.wav` renders the whole bank, one sound after another, to listen to.
+- `npx @music2/web search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks ([below](#building-blocks-std)), as the example's jump, hit and explosion are.
 - Only std and music2's own packs (`@m2/…`) play in a page. A CLAP plugin can't.
 - The game sounds template (`--template game-sounds`, above) has twelve designed sounds to copy from: each track's code says how it is made.
+- Take out a sound with `npx @music2/web delete-track audio/sounds door`. A sample it played stays in `assets/`, and the command names it; `npx @music2/web delete-data audio/sounds assets/door.wav` deletes it, with its note.
 
 ## play() and its options
 
@@ -280,8 +295,9 @@ addEventListener("keydown", async (e) => {
 | `pitch` | semitones up (or down, below 0), by playing the take faster or slower, as a tape: 12 is an octave up, twice as fast. 0 unless given |
 | `volume` | 0 to 1, times the take's own level from the bank's mixer. 1 unless given |
 | `vary` | 0 to 1: a random spread of pitch and volume, new for each play. 0.05 is a little. 0 unless given |
-| `at` | where the sound comes from in 3D: a three.js mesh (followed while it plays) or `{ x, y, z }` ([below](#3d-with-threejs)) |
+| `at` | where the sound comes from in 3D: a three.js mesh (followed while it plays) or `{ x, y, z }` ([below](#3d-with-threejs)). A `THREE.Vector3` is an `{ x, y, z }`, read again each frame too: give a copy, `enemy.position.clone()`, for a sound that stays where the enemy was |
 | `max` | the most copies of this sound at once: 8 unless given. One more stops the oldest |
+| `refDistance`, `rolloffFactor`, `maxDistance`, `distanceModel` | with `at`: how this sound gets quieter with distance, over `gameAudio`'s ([below](#how-loud-with-distance)) |
 
 - It plays at once: the browser starts it at its next block, about 3 ms, plus the device's own delay.
 - It gives `{ stop() }`, which stops that copy.
@@ -311,9 +327,48 @@ addEventListener("click", async () => {
 
 - `ears(camera)` follows the camera each frame: where it is, and where it looks. `ears(null)` stops.
 - `at: enemy` follows the mesh each frame while the sound plays. Any object with `getWorldPosition` works, and `ears` takes any object with a `matrixWorld`: music2 never imports three.js, so any version works, and so does another engine.
-- The sound gets quieter with distance, in three.js's units: half as loud at 2 units as at 1, a tenth at 10.
+- `at` can be a point, `{ x, y, z }`. A `THREE.Vector3` is one, and is read again each frame too: `at: enemy.position` follows the enemy as the game moves it (in its parent's space), while `at: enemy.position.clone()` is a fixed point, where the enemy was. Give a copy for a sound that stays where something happened, such as an explosion where the enemy was destroyed.
+- The sound gets quieter with distance from the camera ([below](#how-loud-with-distance)).
 - Without `at` a sound plays as it is, in both ears.
 - `THREE.AudioContext.setContext(audio.context)` makes three.js's own `Audio` and `PositionalAudio` play through music2's context, so one click starts all of it. Call it before you make any of them.
+
+### How loud with distance
+
+A sound played `at` a position plays at its own level as far as `refDistance` from the camera, then gets quieter: at twice that distance half as loud (6 dB down), at four times a quarter. `refDistance` is 10 unless you give another, in your scene's units.
+
+Set it to how far your camera is from the action, so a sound there is as loud as the same sound played without `at`:
+
+```ts
+import { gameAudio } from "@music2/web";
+import * as THREE from "three";
+import sounds from "../audio/sounds?music2";
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+const player = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+camera.position.set(0, 9, 11); // above and behind the player: about 14 units away
+camera.lookAt(player.position);
+
+// A sound as far from the camera as the player is, or nearer, plays at its own level.
+const audio = await gameAudio({ sounds, refDistance: camera.position.distanceTo(player.position) });
+audio.ears(camera);
+
+addEventListener("click", async () => {
+  await audio.start();
+  audio.play("hit", { at: player }); // as loud as audio.play("hit")
+  audio.play("explosion", { at: player, refDistance: 30 }); // a big sound: full level to 30 units away
+});
+```
+
+| Option | What it is |
+|---|---|
+| `refDistance` | the distance, in your scene's units, at and within which a sound plays at its own level: 10 unless given. Web Audio's own, which three.js keeps, is 1: a sound 15 units away then plays 23 dB down |
+| `rolloffFactor` | how fast it gets quieter beyond `refDistance`: 1 unless given; 2 is faster, 0.5 slower |
+| `maxDistance` | beyond it, the sound gets no quieter: 10000 unless given |
+| `distanceModel` | `"inverse"` unless given: half as loud at twice the distance. `"linear"`: silent at `maxDistance`. `"exponential"`: it falls faster |
+
+- Give them to `gameAudio` for every sound in 3D, or to one `play()`, which goes over `gameAudio`'s. They are Web Audio's own names, which three.js's `PositionalAudio` sets too (`setRefDistance`).
+- Measure your camera's distance once the scene is set up: `camera.position.distanceTo(player.position)`. A third-person or top-down camera is often 10 to 20 units away.
+- They work only with `at`: given to a `play()` without it, they are refused.
 
 ## Music: parts and to()
 
@@ -329,13 +384,15 @@ A part is a stretch of the music the game moves between. Each marker of the song
 }
 ```
 
-Write it with `npx @music2/web write`. It replaces the whole file: the tracks' order and colours go back to their defaults, which changes no sound.
+Mark the parts with `npx @music2/web markers`: each marker goes on the first beat of a bar, counted from 1, and the rest of `layout.json` (the tracks' order and colours) stays as it is.
 
 ```bash
-npx @music2/web write audio/music layout.json - <<'EOF'
-{"markers": [{"beat": 0, "name": "explore"}, {"beat": 16, "name": "fight"}]}
-EOF
+npx @music2/web markers audio/music add explore 1
+npx @music2/web markers audio/music add fight 5
+npx @music2/web markers audio/music
 ```
+
+The last lists the markers, each with its bar and the bars of its part. `npx @music2/web markers audio/music remove fight` takes one away.
 
 Then the game moves between parts with `to()`:
 
@@ -347,8 +404,7 @@ const audio = await gameAudio({ music });
 
 addEventListener("click", async () => {
   await audio.start();
-  audio.music?.to("explore", { at: "now" }); // stopped, the music waits at this part's start
-  await audio.music?.play(); // and plays it, looping it
+  await audio.music?.play(); // from its first part, explore, looping it
 });
 
 export function enemyNear(near: boolean) {
@@ -363,11 +419,23 @@ export function enemyNear(near: boolean) {
 | `"end"` | at the end of the part that plays |
 | `"now"` | at once (within 3 ms) |
 
-- A move lands exactly on that line, and from there the part loops until the game moves again.
+- The music starts in its first part, looping it: `gameAudio` moves it there as it loads, as `to("explore", { at: "now" })` would. A song opened with `open()` doesn't: call that `to()` before `play()`.
+- A move lands exactly on that line, at the part's start: its first bar, whichever bar of the part before the music was in. From there the part loops until the game moves again.
 - Called while the music is stopped, the music waits at the part's start, and `play()` plays from there.
 - Another `to()` before a move lands replaces it.
 - `audio.music.parts` lists the parts: `{ name, start, end }`, in beats.
 - The `"state"` events say a move waits (`waiting`) and where it landed (`moved`); the `"part"` event names each part as it starts ([below](#beat-and-bar-events)).
+
+**A version of a part**, such as the fight's for the boss, starts as a copy of its bars:
+
+```bash
+npx @music2/web sections audio/music duplicate fight --to 9
+```
+
+- It copies every track's clips in the part's bars (here bars 5 to 8) to bar 9 on, as one change, and prints each new clip's id.
+- Mark bar 9 (beat 32) as a part of its own, `boss`, as above. Then change the copies: their notes with `clips … json`, a `set` gesture naming the ids printed (`npx @music2/web docs api` shows each gesture), their sound in a track's code.
+- A stinger's clips in those bars are copied too, each one more take of the stinger: delete a copy you don't want, with `"delete": ["<its id>"]` in a `set` gesture.
+- [Sections](sections.md) tells the other gestures on whole bars (move, delete, insert); `npx @music2/web docs sections` prints it.
 
 ## Game values: music that follows the game
 
@@ -409,8 +477,21 @@ export function update(distance: number) {
 - Without `over` the value jumps, at the next block (about 3 ms). With `over`, in seconds, it moves there in a straight line.
 - A value's name is a key: lowercase letters, digits and hyphens.
 - `value()` with one name in several files is one game value: each call must say the same default, unit and range.
-- `npx @music2/web controls audio/music` lists it by its name. `npx @music2/web set audio/music danger 1` writes its default, so `npx @music2/web render` lets you measure the music with the danger up. Set it back after (`npx @music2/web set audio/music danger 0`): the music starts from it.
+- `npx @music2/web controls audio/music` lists it by its name.
+- `npx @music2/web listen audio/music --bars 1-4 --value danger=1` measures the music as the game plays it with danger at 1, and writes nothing into the song. Give `--value` once for each value; `render` takes it too.
+- `npx @music2/web set audio/music danger 0.2` changes its default, in the code: what the music starts with.
 - Set it before `play()`, and the music starts with it.
+
+**Will the player hear a layer?** `npx @music2/web listen` gives each track's loudness as it reaches the mix (its "as heard", in LUFS) beside the mix's own. A rule of thumb from mixing, not a measure of anyone's hearing:
+
+| The layer, against the mix | What a player hears |
+|---|---|
+| within about 10 dB | plainly: it changes the music |
+| 10 to 20 dB under | a detail, heard by someone listening for it |
+| more than about 20 dB under | little or nothing, unless it plays where nothing else does: compare its octave bands with the mix's, and see `listen`'s masking lines |
+
+- The mix's own loudness may not rise as a layer comes in: a compressor on the whole mix, such as the starter's, holds it level. Judge the layer by its own line, and by the bands it fills.
+- A layer plays in every part. With `danger` at 0 the drums leave the boss part too: keep the value up while the boss plays, or give that part a track of its own.
 
 ## Stingers
 
@@ -437,10 +518,14 @@ export function won() {
 }
 ```
 
-- Each clip of a stinger track is one take, as a sound effect's: a stinger plays one, never the one it played last.
+- Each clip of a stinger track is one take, as a sound effect's: a stinger plays one, never the one it played last, so two takes take turns.
 - A move or a loop doesn't cut it; `stop()` does. A second stinger on the same track replaces the first.
 - `to("fight")` and `stinger("win", { at: "bar" })`, called together, land on the same bar line.
 - A stinger track can't have an audio lane: it plays notes.
+- Add one with `npx @music2/web add-track audio/music @m2/synths:synth-pluck --key win --name Win --stinger`, then write its clip. `npx @music2/web check audio/music` names it a `stinger track`.
+- No render plays a stinger where its clip sits. `npx @music2/web listen audio/music --bars 5-6 --stinger win` plays its take from bar 5's first beat over the music, and measures both (`--take 2` for its second take; `--tracks win` measures it alone).
+- Its clips can sit anywhere inside the song's bars, such as at beat 0, where the example's is: they never play there. A clip past the song's last bar makes the song longer, and its last part with it, which then loops bars of silence at its end.
+- A stinger plays over whatever chord is sounding, so notes of the song's key sit best. For a phrase that needs a chord of its own, move to a part written for it in the same call: `to("victory")` with `stinger("win", { at: "bar" })`.
 
 ## Beat and bar events
 
@@ -471,6 +556,64 @@ audio.music?.on("part", (part) => console.log("now in", part));
 
 Each `on` gives back a function that removes `f`. A time is on `audio.context.currentTime`'s clock, so a game can start a sound or an animation exactly then.
 
+## Building blocks: std
+
+A song's sounds are built from **std**, music2's toolbox of blocks: a sound effect's voice, a layer's level, a filter that follows a game value. The example's jump is std's blocks alone:
+
+<!-- three-game: audio/sounds/tracks/jump.ts -->
+```ts
+import { poly, track } from "@m2/core";
+import { adsr, osc, vca } from "std/dsp";
+
+// Two short square blips, a fifth apart: a retro jump, from std's blocks alone.
+export default track("jump", { name: "Jump" }, ({ lane }) =>
+  poly(lane.notes("notes"), (n) => vca(osc.square(n.pitch), adsr(n.gate, { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 })), { voices: 2 }),
+);
+```
+
+- `poly(notes, (n) => …)` plays the voice for each note: `n.pitch`, `n.gate` (1 while the note is held) and `n.velocity`. It, `track`, `value` and the units come from `@m2/core`: [How a song is written](code.md) tells them.
+- Each block is a function: import it from its module, then give its arguments in order. The ones the table puts in `{ … }` go by name in an object at the end, and any left out take the value the table gives.
+- Blocks pass two kinds of signal: **audio**, a sound, and **controls**, numbers that move, such as an envelope or a game value. A control, or a plain number, goes wherever a number goes.
+- A number is in the unit the block says. `hz()`, `db()`, `ms()` and `secs()` from `@m2/core` say it outright: `ms(150)` is 0.15 s.
+
+In the examples, `sound` and `kick` are sounds (a track's `out`, or what a block gives), `n` is the note `poly` gives a voice, and `danger` is the game value `value("danger", 0, { range: [0, 1] })`.
+
+<!-- std-blocks -->
+| Block | From | What it does | Arguments, in order | Example |
+|---|---|---|---|---|
+| `vca` | `std/dsp` | multiplies a sound by a gain: a level, an envelope, a layer's fade. 0 is silence, 1 the sound as it is | `x`, the sound; `gain`, 1 unless given | `vca(sound, scale(danger, danger))` |
+| `gain` | `std/dsp` | turns a sound up or down, in dB, smoothly | `x`; `db`, 0 unless given (-60 to 12) | `gain(sound, db(-6))` |
+| `pan` | `std/dsp` | places a sound from left (-1) to right (1): a mono sound becomes stereo, a stereo one is balanced | `x`; `position`, 0 unless given | `pan(sound, -0.5)` |
+| `scale` | `std/math` | multiplies a sound or a control by a number or a control. `scale(danger, danger)` is danger squared: a quarter (-12 dB) at 0.5, so a layer comes in late | `x`; `by`, 1 unless given | `scale(danger, danger)` |
+| `sum` | `std/math` | adds sounds (or controls) into one: layers, the parts of an explosion | one or more | `sum(sound, kick)` |
+| `add` | `std/math` | adds two signals, or a signal and a number. A pitch plus a number is still a pitch: 12 is an octave up | `a`; `b` | `add(n.pitch, 12)` |
+| `blend` | `std/math` | crossfades: `a` where `m` is 0, `b` where it is 1. A calm and a tense version of one sound, mixed by a game value | `a`; `b`; `m`, 0 to 1 | `blend(sound, kick, danger)` |
+| `range` | `std/math` | maps a control from 0 to 1 onto `lo` to `hi`, in a straight line: for a level or a mix. Under 0 counts as 0, over 1 as 1 | `x`; `lo`; `hi` | `range(danger, 0.2, 1)` |
+| `xrange` | `std/math` | maps a control from 0 to 1 onto `lo` to `hi` by equal ratios, so each step sounds as big: for a frequency or a time. Both ends above 0, else it maps as `range` does | `x`; `lo`; `hi` | `xrange(danger, hz(400), hz(4000))` |
+| `mtof` | `std/math` | a pitch in semitones (60 is middle C) to its frequency in Hz: for a filter that follows the note. An oscillator does this itself | `pitch` | `svf.lowpass(sound, mtof(add(n.pitch, 24)))` |
+| `osc.sine` | `std/dsp` | a sine wave: pure and round, for a boom or a whistle | `freq`, in Hz or a pitch such as `n.pitch`; 440 Hz unless given | `osc.sine(n.pitch)` |
+| `osc.saw` | `std/dsp` | a sawtooth wave: bright and buzzy, for a bass or a lead | `freq` | `osc.saw(hz(110))` |
+| `osc.square` | `std/dsp` | a pulse wave: hollow, old consoles' sound. `width` 0.5 is a square, 0.25 thinner | `freq`; `width`, 0.5 unless given (0.05 to 0.95) | `osc.square(n.pitch, 0.25)` |
+| `osc.tri` | `std/dsp` | a triangle wave: soft, between a sine and a square | `freq` | `osc.tri(n.pitch)` |
+| `noise` | `std/dsp` | white noise: hiss, for wind, a hit, a blast. The same seed always gives the same noise, so give each layer of noise its own | `seed`, 1 unless given | `noise(21)` |
+| `adsr` | `std/dsp` | an envelope from 0 to 1 that a note's gate starts: up over `attack`, down to `sustain` over `decay`, held while the note is, down to 0 over `release`. With `sustain: 0` and `release` as long as `decay`, it rings out the same however long the note | `gate`; `{ attack, decay, sustain, release }`: seconds, seconds, 0 to 1, seconds; 0.005, 0.2, 0.7 and 0.2 unless given | `adsr(n.gate, { attack: 0.002, decay: 0.3, sustain: 0, release: 0.3 })` |
+| `follow` | `std/dsp` | how loud a sound is right now, from 0 to 1: what `duck` listens to. It only listens: muting what it follows changes nothing | `x`; `{ attack, release }`: seconds; 0.002 and 0.12 unless given | `follow(kick, { release: ms(150) })` |
+| `svf.lowpass` | `std/dsp` | darker: takes away the highs above `cutoff`. A higher `q` rings at the cutoff | `x`; `cutoff`, 1000 Hz unless given; `q`, 0.707 (flat: no ring) unless given, 0.3 to 20 | `svf.lowpass(sound, xrange(danger, hz(400), hz(4000)))` |
+| `svf.highpass` | `std/dsp` | thinner: takes away the lows below `cutoff` | `x`; `cutoff`; `q` | `svf.highpass(sound, hz(150))` |
+| `svf.bandpass` | `std/dsp` | keeps only a band around `cutoff`; a higher `q` makes it narrower | `x`; `cutoff`; `q` | `svf.bandpass(noise(9), hz(2500), 0.8)` |
+| `lowpass` | `std/filter` | `svf.lowpass` as an effect, the same sound: its card in the app draws its curve | `x`; `cutoff`; `q`, or `{ q }` | `lowpass(sound, 1000, 2)` |
+| `highpass` | `std/filter` | `svf.highpass` as an effect | `x`; `cutoff`; `q` | `highpass(sound, 200)` |
+| `bandpass` | `std/filter` | `svf.bandpass` as an effect | `x`; `cutoff`; `q` | `bandpass(sound, 1000)` |
+| `notch` | `std/filter` | cuts a narrow band out around `cutoff` | `x`; `cutoff`; `q` | `notch(sound, 1000)` |
+| `duck` | `std/fx` | turns a sound down while `side` is up: the music under a voice, the bass under the kick. By `depth` when `side` is 1, part of it in between | `x`; `side`, 0 to 1, such as `follow(kick)` or a game value; `{ depth }`, -8 dB unless given | `duck(sound, follow(kick), { depth: db(-10) })` |
+| `compress` | `std/fx` | evens out loud and quiet moments: above `threshold` the level rises only 1/`ratio` as fast. Given a second sound, it listens to that one instead | `x`; `key`, a sound, if any; `{ threshold, ratio, attack, release, makeup }`: -18 dB, 3, 0.01 s, 0.15 s and 0 dB unless given | `compress(sound, { threshold: db(-12), ratio: 2 })` |
+| `limit` | `std/fx` | stops the peaks passing `ceiling` | `x`; `ceiling`, -1 dB unless given | `limit(sound, -1)` |
+| `mixer` | `std/mix` | the mix: a channel for each track, by its key, each its sound or `{ in, db, pan }`. In a sound bank, each sound's level | the channels | `mixer({ jump: sound, coin: { in: kick, db: db(-4) } })` |
+| `master` | `std/mix` | the end of the chain: a gain, then a limiter, so no peak passes the ceiling | `x`; `{ db, ceiling }`: 0 and -1 dB unless given | `master(mixer({ jump: sound }))` |
+
+- `npx @music2/web check` builds the song and says, at its file and line, a block given what it can't take.
+- std has more (`lfo`, `eq3`, the Sampler), and music2's packs add instruments and effects (`synth.pluck`, `drums.drum`, `reverb`, `drive`): [Sounds and effects](sounds.md) lists them.
+
 ## Phones and the iPhone's rules
 
 | What happens | What music2 does, or you do |
@@ -480,15 +623,94 @@ Each `on` gives back a function that removes `f`. A time is on `audio.context.cu
 | the page is hidden: another tab, a locked phone, another app | the sound pauses, and goes on when the page shows again. `gameAudio({ hidden: "play" })` plays on |
 | a call, Siri or another app takes the sound | it comes back when the page shows again, or at the next click, key or tap |
 | the speakers run at another rate than the song (44.1 kHz) | music2 converts the song to the speakers' rate itself, with the app's own converter |
-| testing on a phone from your computer over Wi-Fi | a page must come over https, or from the computer itself (`localhost`): serve the dev server over https (Vite's `server.https`), or test a build on your host |
+| testing on a phone | a page must come over https, or from the computer itself (`localhost`). The simplest: put a build on your host, such as GitHub Pages ([below](#hosting)), and open it on the phone. Or serve the dev server over https (Vite's `server.https`, which needs a certificate). The silent switch, a call and a locked screen are checked only on a real phone |
+| a phone has no keys | a game played on one needs touch controls, buttons on the screen or taps, for each thing that plays a sound: a jump, a shot. Only `start()` needs a tap's end: once it has run, `play()` and the music work from any event, `touchstart` too |
 
 ## Hosting
 
 - `vite build` puts the whole game in `dist/`. Put that folder on any static host: itch.io, GitHub Pages, Netlify, Cloudflare Pages, a game portal.
+- **The game's address.** Vite builds a game for the top of a site, `/`, unless its `base` says another. A GitHub Pages project site lives at `https://<user>.github.io/<repo>/`, where such a build finds none of its files, music included. Set `base: "./"`: every file is then found beside the page, at any address, itch.io's too. The plugin follows `base`, so each song's bundle is found the same way.
+
+```ts
+// vite.config.ts, for GitHub Pages and any other address
+import music2 from "@music2/web/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ base: "./", plugins: [music2()] });
+```
+
 - **No special headers are needed.** A page without the two headers for shared memory (COOP and COEP) plays through messages instead, with the same sound. One with them plays through shared memory; both are fine.
 - The page must come over https (or from `localhost`, to test).
 - The browser keeps each file and each baked sound effect by its hash, so a second visit downloads almost nothing and bakes nothing.
 - A strict Content-Security-Policy must allow WebAssembly (`'wasm-unsafe-eval'`), the game's own Workers (`worker-src 'self'`) and `blob:` scripts (`script-src 'self' blob:`).
+
+### Building on CI
+
+`vite build` runs `m2` to make each song's bundle, so the computer that builds the game needs what `m2` needs:
+
+| Builds on | It needs |
+|---|---|
+| Linux on x64 | glibc 2.35 or newer (Ubuntu 22.04 and newer), and ALSA's library `libasound.so.2`, even with no sound card: the package `libasound2`, or `libasound2t64` on Ubuntu 24.04 and newer. A slim Docker image often lacks it |
+| a Mac | Apple silicon |
+| Windows, Linux on Arm, or Linux with musl (Alpine) | not yet: build on one of the two above |
+
+`npm ci` installs what `package-lock.json` names, so commit it. When `vite build` there says "m2 isn't installed for this computer", the lock file was made without Linux's package of `m2`: make it again, as [When it says no](#when-it-says-no) tells.
+
+**GitHub Pages.** This workflow builds the game on each push to `main` and puts it on the repo's Pages site. Save it as `.github/workflows/pages.yml`, set `base: "./"` (above), and in the repo's **Settings → Pages** pick **GitHub Actions** as the source. Each action is pinned by its full commit, its version in the comment, as music2's own workflows are.
+
+```yaml
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      # vite build runs m2, which needs ALSA's library, even with no sound card.
+      - run: dpkg -s libasound2t64 > /dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y libasound2t64; }
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Only this job may write: the Pages site, and the token Pages checks it by.
+    permissions:
+      pages: write # publish the site
+      id-token: write # prove to Pages that this workflow built it
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+```
+
+- `npm run build` is the game's own script, `vite build` (the example's `package.json` has it).
+- A self-hosted runner, or another image, may not run Ubuntu 24.04: there the package is `libasound2`.
 
 ## Size
 
@@ -499,7 +721,7 @@ Each `on` gives back a function that removes `f`. A time is on `audio.context.cu
 | the example's sound bank, its bundle | 305 KB, about 100 KB compressed |
 
 - The whole example game, three.js included, is about 1.4 MB as a host sends it.
-- A song is notes, not recordings, so its own files are small: 70 to 80 KB here. The rest of a bundle is the kernels (the compiled sound code) of the packs it plays: std's 133 KB, `@m2/synths`' 57 KB, `@m2/drums`' 47 KB. The browser keeps a file both songs hold once.
+- A song is notes, not recordings, so its own files are small: 70 to 80 KB here. The rest of a bundle is the kernels (the compiled sound code) it runs: std's, 133 KB, always, and a pack's own only when a sound the song plays runs one: `@m2/effects`' 104 KB (its delay, reverb, widen and others), `@m2/synths`' 57 KB (its `synth` and `fm` sounds), `@m2/drums`' 47 KB. `@m2/synths`' `bass`, `pad` and `pluck`, the starter's, are built from std's kernels and add none. The browser keeps a file both songs hold once.
 - Samples (recordings) a song plays go into its bundle whole: that is where a bundle grows.
 - Game portals limit a game's size: Poki asks for 8 MB in all.
 
@@ -515,14 +737,15 @@ Every refusal is an `Error` whose words say the fix first.
 | Play a sound the bank has: coin, hit or jump. It has no sound named "jmp". | name a track of the sound bank by its key |
 | Put a clip on the track laser of the sound bank: it has no clip, so there is nothing to play. | write the track's clip: a clip is a take |
 | gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump. | `gameAudio({ music, sounds })` |
-| gameAudio takes music, sounds, context, hidden, seed and cache, not musc. | the options' spelling |
+| gameAudio takes music, sounds, context, hidden, seed, cache, loop, distanceModel, refDistance, rolloffFactor and maxDistance, not musc. | the options' spelling |
 | Name one of the song's parts: explore or fight. It has no part figth. | a part is a marker's name, as written in `layout.json` |
-| Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | add `markers` to the music's `layout.json` ([above](#music-parts-and-to)) |
+| Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | `npx @music2/web markers audio/music add explore 1` ([above](#music-parts-and-to)) |
 | This song has no control danger. | add `value("danger", 0, { range: [0, 1] })` to the song's code, then `npx @music2/web check audio/music` |
 | Set song.ts#1/@db without over: only a game value glides. | `over` only on a game value |
 | Declare a stinger track in the song's code first: stinger("win", fn), whose clips play only as a stinger. This song has none. | declare it with `stinger("win", …)` ([above](#stingers)) |
 | at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not 5. | give a mesh or `{ x, y, z }` |
 | ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}. | give the camera itself |
+| refDistance is for a sound played at a position: give at too, or leave refDistance out. | a distance only with `at` ([above](#how-loud-with-distance)) |
 | Cannot find module '../audio/music?music2' or its corresponding type declarations. (TypeScript) | add `"@music2/web/client"` to `types` in `tsconfig.json` |
 | Give the import the folder of a music2 song: audio/musc has no music2.toml (imported by src/main.ts). | import the song's folder, the one with `music2.toml` |
 | Fix the song in audio/music and save it: the page then reloads. m2 export said: … (over the page, in `vite`) | fix what `m2` names, at the file and line it gives; `npx @music2/web check audio/music` says it too |
@@ -530,6 +753,8 @@ Every refusal is an `Error` whose words say the fix first.
 | m2 isn't installed for this computer: delete node_modules and package-lock.json, then run npm install, without --omit=optional. | as it says: a lockfile made on another computer left `m2` out |
 | m2 doesn't run on Windows on x64 yet: … | use WSL, a Mac with Apple silicon, or Linux on x64 |
 | `npx m2` runs something that isn't music2 | write `npx @music2/web`: npm's `m2` is another package |
+| `npx tsc` asks to install a package `tsc`, or runs something that isn't TypeScript | `npm install --save-dev typescript` in the game's folder: then `npx tsc` is TypeScript's |
+| on GitHub Pages the game's page is blank, and its files are "404 Not Found" | `base: "./"` in `vite.config.ts` ([Hosting](#hosting)), then build again |
 | `npx @music2/web` asks to install `@music2/web` | it isn't installed where you ran it: say no, and run `npm install @music2/web` in the game's folder, so `m2` is the game's own version |
 | This song plays a plugin (…). A web page can't load plugins. … | play std's or music2's own instruments instead of the plugin |
 | This song plays @alice/felt-piano, which isn't one of music2's own packs. … | play music2's own packs, or serve the page with COOP and COEP ([A song in your web page](web-page.md#when-a-sound-takes-too-long)) |

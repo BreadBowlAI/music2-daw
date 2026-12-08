@@ -175,7 +175,7 @@ try {
   check(opened.unknown === "Name one of the song's parts: explore, fight or boss. It has no part figth." && opened.cased === "no refusal", `an unknown part is refused naming the song's parts, and a part's name in another case is it: "${opened.unknown}"`);
   check(opened.at === 'at is "now", "beat", "bar" or "end", not "bars".' && opened.options === 'to takes its options as { at }: { at: "bar" }, not 2.', `to's at and options are refused in words: "${opened.at}", "${opened.options}"`);
   check(
-    opened.noParts === "Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none." &&
+    opened.noParts === "Mark the song's parts first: each marker names a part, to the next marker (m2 markers <song> add <name> <bar>, or the app's ruler). This song has none." &&
       JSON.stringify(opened.plainParts) === "[]",
     `a song without markers has no parts, and says how to mark one: "${opened.noParts}"`,
   );
@@ -191,6 +191,57 @@ try {
   );
   check(opened.stingAt === 'at is "beat" or "bar", not "end".' && opened.stingOptions === 'stinger takes its options as { at }: { at: "beat" }, not bar.', `a stinger's at and options are refused in words: "${opened.stingAt}", "${opened.stingOptions}"`);
   check(opened.event === 'A song tells "state", "fault", "beat", "bar" and "part", not "beats".', `on() names what a song tells: "${opened.event}"`);
+
+  // GAME-41: a song's length in music, the manifest's: the parts' 24 beats are 6 bars, the
+  // starter's 32 are 8. GAME-40: gameAudio's music loops, its first part, or the whole song
+  // without parts, unless loop is false; open's Song sets no loop.
+  const looped = await page.evaluate(
+    async (song, plain) => {
+      const { gameAudio, open } = await import("/js/index.mjs");
+      /** The loop and part the first "time" state of a play says, then everything closed. */
+      const heard = async (make) => {
+        try {
+          const a = await make();
+          const s = a.music ?? a;
+          const first = new Promise((resolve) => s.on("state", (st) => st.why === "time" && resolve(st)));
+          await a.start?.();
+          await s.play();
+          const st = await Promise.race([first, new Promise((r) => setTimeout(() => r(null), 5000))]);
+          const out = { length: [s.beats, s.bars], loop: st ? st.loop : "none told", part: st?.part };
+          await a.close();
+          return out;
+        } catch (e) {
+          return { error: String(e?.message ?? e) };
+        }
+      };
+      return {
+        parts: await heard(() => gameAudio({ music: `/bundles/${song}/` })),
+        plain: await heard(() => gameAudio({ music: `/bundles/${plain}/` })),
+        once: await heard(() => gameAudio({ music: `/bundles/${song}/`, loop: false })),
+        opened: await heard(() => open(`/bundles/${plain}/`)),
+        refused: await gameAudio({ music: `/bundles/${song}/`, loop: 1 }).then(
+          () => "no refusal",
+          (e) => String(e?.message ?? e),
+        ),
+      };
+    },
+    SONG,
+    PLAIN,
+  );
+  check(
+    JSON.stringify(looped.parts?.length) === "[24,6]" && JSON.stringify(looped.plain?.length) === "[32,8]",
+    `Song.beats and Song.bars are the song's length in music, the manifest's: ${JSON.stringify([looped.parts?.length, looped.plain?.length])}`,
+  );
+  check(
+    JSON.stringify(looped.parts?.loop) === '{"start":0,"end":8}' && looped.parts?.part === "explore",
+    `gameAudio's music plays its first part, looping it: ${JSON.stringify(looped.parts)}`,
+  );
+  check(JSON.stringify(looped.plain?.loop) === '{"start":0,"end":32}', `a song without parts loops whole, to the end of its last bar: ${JSON.stringify(looped.plain)}`);
+  check(
+    looped.once?.loop === null && looped.opened?.loop === null,
+    `with loop: false, and from open, the music has no loop: ${JSON.stringify([looped.once, looped.opened])}`,
+  );
+  check(looped.refused === "loop takes true or false: not 1.", `a loop that isn't true or false is refused in words: "${looped.refused}"`);
 
   // GAME-12, GAME-14: each move and the stinger, the record's bits from play's first frame.
   const ring = await scenarios(page, SCENARIOS);

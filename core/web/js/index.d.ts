@@ -40,6 +40,11 @@ export interface Song {
   readonly sampleRate: number;
   /** To the last clip's end, as `m2 render` counts it. */
   readonly seconds: number;
+  /** Its length in beats (quarter notes), to the end of its last bar: where a loop of the whole
+   * song ends, `loop({ start: 0, end: song.beats })` (GAME-41). */
+  readonly beats: number;
+  /** How many bars that is, as the app counts them. */
+  readonly bars: number;
   readonly tracks: Track[];
   /** What `set` takes. A control's `value` is the one set last. */
   readonly controls: Control[];
@@ -261,13 +266,31 @@ export interface GameAudioOptions {
   seed?: number;
   /** Keep the bundles' files and the baked takes in Cache Storage: true unless given. */
   cache?: boolean;
+  /** The music loops: true unless given. A song with parts waits at its first part's start and
+   * loops it, as `to(first, { at: "now" })` does; one without loops whole, from 0 to the end of
+   * its last bar. false: it plays once and ends, as `open`'s song does (GAME-40). */
+  loop?: boolean;
+  /** How every sound played `at` a position gets quieter with distance (GAME-42); play() can say
+   * another for one sound. Unless given: "inverse", 10, 1 and 10000. */
+  distanceModel?: DistanceModel;
+  /** The distance, in your scene's units, at and within which a sound plays at its own level: set
+   * it to your camera's distance from the action. 10 unless given (Web Audio's own is 1). */
+  refDistance?: number;
+  /** How fast a sound gets quieter beyond refDistance: 1 unless given. 0 to 1 with "linear". */
+  rolloffFactor?: number;
+  /** Beyond it a sound gets no quieter: 10000 unless given. */
+  maxDistance?: number;
 }
+
+/** Web Audio's distance models: with "inverse", a sound at twice refDistance is half as loud. */
+export type DistanceModel = "inverse" | "linear" | "exponential";
 
 export interface GameAudio {
   /** Everything plays through it. A game that also uses three.js's own audio calls
    * `THREE.AudioContext.setContext(audio.context)` first, so all of it shares this one. */
   readonly context: AudioContext;
-  /** The music, a Song on `context`; null when no `music` was given. */
+  /** The music, a Song on `context`, set to loop unless `loop: false` (its first part, else the
+   * whole song); null when no `music` was given. */
   readonly music: Song | null;
   /** The sound bank's sound effects, by name, sorted. */
   readonly sounds: string[];
@@ -297,11 +320,21 @@ export interface PlayOptions {
   volume?: number;
   /** 0 to 1: a random spread of speed and volume for each play, such as 0.05: 0 unless given. */
   vary?: number;
-  /** Where the sound comes from, followed each animation frame while it plays: a position, or
-   * a three.js mesh (anything with `getWorldPosition`). Through an HRTF panner. */
+  /** Where the sound comes from, read again each animation frame while it plays: a position, or
+   * a three.js mesh (anything with `getWorldPosition`). Through an HRTF panner. A point is read
+   * again too: `enemy.position` (a THREE.Vector3 the game moves) follows it; a copy,
+   * `enemy.position.clone()`, stays where it was. */
   at?: Position | { getWorldPosition(target: any): any };
   /** The most copies of this sound at once: 8 unless given. One more stops the oldest. */
   max?: number;
+  /** With `at`: how this sound gets quieter with distance, over gameAudio's (GAME-42). */
+  distanceModel?: DistanceModel;
+  /** With `at`: the distance at and within which it plays at its own level (gameAudio's, else 10). */
+  refDistance?: number;
+  /** With `at`: how fast it gets quieter beyond refDistance (gameAudio's, else 1). */
+  rolloffFactor?: number;
+  /** With `at`: beyond it the sound gets no quieter (gameAudio's, else 10000). */
+  maxDistance?: number;
 }
 
 export interface Position {

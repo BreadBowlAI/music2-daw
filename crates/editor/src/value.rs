@@ -291,6 +291,58 @@ pub(crate) fn commit(
     label: (String, String),
     said: impl Fn(&str) -> EditError,
 ) -> Result<m2_session::Committed, EditError> {
+    let tx = values_tx(s, parts, label)?;
+    plan::run_as(s, tx, said, |_, _| Ok(()))
+}
+
+/// The game values `values` (each a name and a number in its unit) as the one `Values` Tx `m2 set`
+/// would write for them all (GAME-5), planned on the accepted revision and never committed: what
+/// `m2 listen` and `m2 render` check and render with `--value` (GAME-43). None when each is its
+/// value already. Refused, in words, for a name that is no game value, or one given twice.
+pub fn game_values_tx(s: &Session, values: &[(String, f64)]) -> Result<Option<m2_song::Tx>, EditError> {
+    ready(s)?;
+    let at = s.accepted().number;
+    let games: Vec<Control> = crate::controls::controls(s).into_iter().filter(|c| c.game.is_some()).collect();
+    let mut names: Vec<String> = games.iter().map(|c| c.id.clone()).collect();
+    names.sort();
+    names.dedup();
+    let mut parts = vec![];
+    let mut seen: Vec<&str> = vec![];
+    for (name, number) in values {
+        if !names.contains(name) {
+            return Err(EditError::Rejected(match names.is_empty() {
+                true => "This song has no game value: declare one in its code, value(\"danger\", 0).".into(),
+                false => format!("--value names a game value of the song: {}. It has none named {name}.", or(&names)),
+            }));
+        }
+        if seen.contains(&name.as_str()) {
+            return Err(EditError::Rejected(format!("--value names {name} twice: give each game value once.")));
+        }
+        seen.push(name);
+        let c = resolve(s, at, name)?;
+        let value = Json::from(*number);
+        let (number, text) = spell(&c, &value)?;
+        parts.extend(self::parts(s, &c, &value, number, text)?);
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    let label = (String::new(), values.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(", "));
+    values_tx(s, parts, label).map(Some)
+}
+
+/// "a, b or c".
+fn or(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+/// One `Values` Tx writing `parts`, named `label`, planned on the accepted revision (see
+/// [`commit`]).
+fn values_tx(s: &Session, parts: Vec<Part>, label: (String, String)) -> Result<m2_song::Tx, EditError> {
     let mut edits: BTreeMap<String, Vec<(u32, u32, String)>> = BTreeMap::new();
     let mut inserts: BTreeMap<(String, u32), Vec<(Insertion, String)>> = BTreeMap::new();
     let mut anchors = vec![];
@@ -320,7 +372,7 @@ pub(crate) fn commit(
     }
     let mut tx = plan::planned(s, label, ops, Expect::Values(anchors));
     tx.in_place = !adds_call;
-    plan::run_as(s, tx, said, |_, _| Ok(()))
+    Ok(tx)
 }
 
 /// The origin of the constant now written in the accepted revision for `inherited`, a control

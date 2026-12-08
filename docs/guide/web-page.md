@@ -78,7 +78,7 @@ import sounds from "../audio/sounds?music2";
 const audio = await gameAudio({ music, sounds });
 ```
 
-With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it knows the import is an address (a string): `"types": ["@music2/web/client"]`.
+With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`'s `compilerOptions`, beside what is there, so it knows the import is an address (a string): in a Vite game, `"types": ["vite/client", "@music2/web/client"]`. A name left out of `types` isn't loaded, so never replace the list. To check types, install TypeScript in the game, `npm install --save-dev typescript`: without it, `npx tsc` fetches npm's unrelated package `tsc`.
 
 | When you run | What the plugin does |
 |---|---|
@@ -86,6 +86,7 @@ With TypeScript, add one line to `tsconfig.json`'s `compilerOptions`, so it know
 | `vite build` | puts each song's files in `assets/<name>-<hash>/` beside the game's. `<hash>` changes whenever the song does, so a web host may keep the files for ever |
 
 - Keep each song in a folder of its own, outside `src/` (here `audio/music`), so the game's TypeScript doesn't check the song's code.
+- A GitHub Pages project site lives at `/<repo>/`, where a game built for `/` finds none of its files: set `base: "./"` in the Vite config, and the plugin follows it. [Hosting](games.md#hosting) has a whole workflow that builds and publishes it.
 - The plugin runs the `m2` that npm installs with `@music2/web`. Without npm, name yours: `music2({ m2: "/Applications/music2.app/Contents/MacOS/m2" })` on a Mac, `music2({ m2: "/usr/bin/m2" })` with music2's Linux package.
 
 ## Put the song on the web
@@ -138,6 +139,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 |---|---|
 | `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `seed` (a whole number: the stingers' takes in the same order each time), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
 | `song.name`, `sampleRate`, `seconds` | the song's name, its rate in Hz, and its length to the last clip's end |
+| `song.beats`, `song.bars` | its length in music: the beats to the end of its last bar, and how many bars. `song.loop({ start: 0, end: song.beats })` loops the whole song |
 | `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null); and `stinger: true` for a stinger track |
 | `song.parts` | the song's parts: each marker in the song names one, from it to the next marker (the last to the end of its last bar): `{ name, start, end }`, in beats. None without markers |
 | `song.controls` | each knob: `id`, `label`, `unit`, `value`, `range`, `log`, `default` |
@@ -269,7 +271,7 @@ Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `st
 | `seek` to no beat | "seek takes a beat: a number, 0 or more, not -1." |
 | `loop` with no range | "A loop is { start, end } in beats, 0 or more, with start before end; or null for none." |
 | `to` a part the song hasn't | "Name one of the song's parts: explore, fight or boss. It has no part figth." |
-| `to` in a song without markers | "Mark the song's parts first: each marker names a part, to the next marker (on the app's ruler, or POST /api/graph/markers with m2 call). This song has none." |
+| `to` in a song without markers | "Mark the song's parts first: each marker names a part, to the next marker (m2 markers \<song\> add \<name\> \<bar\>, or the app's ruler). This song has none." |
 | `stinger` on a track that isn't a stinger track | "Declare drums with stinger("drums", …) in the song's code, so its clips don't also play in the arrangement: a stinger plays a stinger track." |
 | `stinger` in a song without one | "Declare a stinger track in the song's code first: stinger("win", fn), whose clips play only as a stinger. This song has none." |
 | a call after `close()` | "This song is closed." |

@@ -206,9 +206,19 @@ pub fn plan(s: &Session) -> Result<Plan> {
     head.insert("ir".into(), json!(c.ir.ir));
     head.insert("abi".into(), json!(m2_runtime::packages::KERNEL_ABI));
     let seconds = data.tempo().seconds_at(data.end());
+    // GAME-41: its length in music, to the end of the last bar that plays, where its last part ends.
+    let arrangement = &rev.project.arrangement;
+    let beats = crate::markers::last_bar_end(arrangement, data.end());
+    let bars = arrangement.bar_at(beats).0;
     head.insert(
         "song".into(),
-        json!({"name": rev.project.manifest.project.name, "sample_rate": rev.project.sample_rate(), "seconds": seconds}),
+        json!({
+            "name": rev.project.manifest.project.name,
+            "sample_rate": rev.project.sample_rate(),
+            "seconds": seconds,
+            "beats": beats,
+            "bars": bars,
+        }),
     );
     head.insert("tracks".into(), tracks(&c.ir));
     // GAME-10: the song's markers are its parts; the bundle carries no layout.json (WEB-1).

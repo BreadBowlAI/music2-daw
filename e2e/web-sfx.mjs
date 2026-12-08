@@ -398,6 +398,36 @@ try {
     `each animation frame they follow: the sounds where their things moved, the listener turned with the camera; no value ramped (${JSON.stringify(moved)})`,
   );
 
+  // GAME-42: how a sound in 3D gets quieter with distance, its panner's four values: Web Audio's
+  // own, inverse from 10 units unless gameAudio or play says another; play's over gameAudio's.
+  const far = await ev(async (song) => {
+    const { gameAudio } = await import("/js/index.mjs");
+    const a = globalThis.audio;
+    const at = { x: 0, y: 0, z: -5 };
+    const values = (g, name) => {
+      const n = globalThis.tap(g).playing(name).at(-1).panner;
+      return [n.distanceModel, n.refDistance, n.rolloffFactor, n.maxDistance];
+    };
+    a.play("coin", { at });
+    const plain = values(a, "coin");
+    a.play("coin", { at, distanceModel: "exponential", refDistance: 3, rolloffFactor: 2, maxDistance: 50 });
+    const own = values(a, "coin");
+    const b = await gameAudio({ sounds: `/bundles/${song}/`, context: a.context, distanceModel: "linear", refDistance: 14, rolloffFactor: 0.5, maxDistance: 60 });
+    await b.start();
+    b.play("hit", { at });
+    const game = values(b, "hit");
+    b.play("hit", { at, refDistance: 20 });
+    const over = values(b, "hit");
+    await b.close();
+    return { plain, own, game, over };
+  }, SONG);
+  check(JSON.stringify(far.plain) === '["inverse",10,1,10000]', `a sound in 3D is inverse from 10 units unless told: ${JSON.stringify(far.plain)}`);
+  check(JSON.stringify(far.own) === '["exponential",3,2,50]', `play() sets its own panner's distance, in Web Audio's words: ${JSON.stringify(far.own)}`);
+  check(
+    JSON.stringify(far.game) === '["linear",14,0.5,60]' && JSON.stringify(far.over) === '["linear",20,0.5,60]',
+    `gameAudio's are every sound's, and play's go over them: ${JSON.stringify([far.game, far.over])}`,
+  );
+
   // GAME-23: a second open of the bank bakes nothing; cache: false bakes them all again.
   const again = await ev(async (song) => {
     const { gameAudio } = await import("/js/index.mjs");
@@ -438,6 +468,13 @@ try {
       pitch: globalThis.said(() => a.play("jump", { pitch: "up" })),
       max: globalThis.said(() => a.play("jump", { max: 0 })),
       at: globalThis.said(() => a.play("jump", { at: 5 })),
+      model: globalThis.said(() => a.play("jump", { at: { x: 0, y: 0, z: 1 }, distanceModel: "log" })),
+      ref: globalThis.said(() => a.play("jump", { at: { x: 0, y: 0, z: 1 }, refDistance: 0 })),
+      rolloff: globalThis.said(() => a.play("jump", { at: { x: 0, y: 0, z: 1 }, rolloffFactor: -1 })),
+      linear: globalThis.said(() => a.play("jump", { at: { x: 0, y: 0, z: 1 }, distanceModel: "linear", rolloffFactor: 2 })),
+      maxDistance: globalThis.said(() => a.play("jump", { at: { x: 0, y: 0, z: 1 }, maxDistance: 5 })),
+      flat: globalThis.said(() => a.play("jump", { refDistance: 5 })),
+      gameRef: await globalThis.rejected(gameAudio({ sounds: `/bundles/${song}/`, refDistance: -1 })),
       ears: globalThis.said(() => a.ears({})),
       none: globalThis.said(() => music.play("jump")),
       empty: await globalThis.rejected(gameAudio({})),
@@ -453,16 +490,23 @@ try {
   }, SONG);
   const words = {
     name: 'Play a sound the bank has: coin, hit or jump. It has no sound named "jmp".',
-    option: "play takes pitch, volume, vary, at and max, not volum.",
+    option: "play takes pitch, volume, vary, at, max, distanceModel, refDistance, rolloffFactor and maxDistance, not volum.",
     volume: "volume takes a number from 0 to 1: not 2.",
     vary: "vary takes a number from 0 to 1, such as 0.05: not -1.",
     pitch: "pitch takes semitones, a number such as 2 or -12: not up.",
     max: "max takes a whole number, 1 or more: not 0.",
     at: "at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not 5.",
+    model: 'distanceModel takes "inverse", "linear" or "exponential": not "log".',
+    ref: "refDistance takes a distance above 0, in the scene's units, such as 10: not 0.",
+    rolloff: "rolloffFactor takes a number, 0 or more, such as 1: not -1.",
+    linear: 'rolloffFactor takes a number from 0 to 1 with "linear": not 2.',
+    maxDistance: "maxDistance takes a distance beyond refDistance (10): not 5.",
+    flat: "refDistance is for a sound played at a position: give at too, or leave refDistance out.",
+    gameRef: "refDistance takes a distance above 0, in the scene's units, such as 10: not -1.",
     ears: "ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}.",
     none: "gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump.",
     empty: "gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).",
-    typo: "gameAudio takes music, sounds, context, hidden, seed and cache, not musc.",
+    typo: "gameAudio takes music, sounds, context, hidden, seed, cache, loop, distanceModel, refDistance, rolloffFactor and maxDistance, not musc.",
     seed: "seed takes a whole number, such as 1: not 1.5.",
     closed: "This game's audio is closed.",
   };

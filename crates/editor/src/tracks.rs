@@ -413,6 +413,22 @@ fn track_text(
     )
 }
 
+/// A new track's file, `text` as [`track_text`] writes it, declaring a stinger track (GAME-13,
+/// GAME-45): `stinger` imported from `@m2/core` in place of `track`, and called in its place.
+fn as_stinger(text: &str) -> String {
+    let lines = text.split_inclusive('\n').map(|line| {
+        match line.strip_prefix("import { ").and_then(|l| l.strip_suffix(" } from \"@m2/core\";\n")) {
+            Some(names) => {
+                let mut names: Vec<&str> = names.split(", ").map(|n| if n == "track" { "stinger" } else { n }).collect();
+                names.sort_unstable();
+                format!("import {{ {} }} from \"@m2/core\";\n", names.join(", "))
+            }
+            None => line.replacen("export default track(", "export default stinger(", 1),
+        }
+    });
+    lines.collect()
+}
+
 /// The mixer, or why a track can't be added to it.
 pub(crate) fn the_mixer(rev: &Revision) -> Result<Mixer, EditError> {
     match mix::mixer(rev) {
@@ -565,6 +581,9 @@ pub struct NewTrack {
     /// An audio track's lane is mono (`lane.audio("clips", 1)`): the bounce of a track whose sound
     /// is, which its channel's pan then places as it placed the track's (RENDER-40).
     pub mono: bool,
+    /// A stinger track (GAME-13, GAME-45): its file declares it with `stinger(…)` in place of
+    /// `track(…)`, so its clips play only as a stinger. An instrument's track only.
+    pub stinger: bool,
 }
 
 /// A track that becomes a bus in the same Tx as the tracks added to go to it (Make it a kit,
@@ -620,6 +639,29 @@ pub fn add(s: &mut Session, component: &str, label: Option<&str>, key: Option<&s
     Ok(add_tracks(s, &[one], after, None)?.remove(0))
 }
 
+/// [`add`], as a stinger track (GAME-45): `stinger(…)` in place of `track(…)`. An instrument only:
+/// a stinger plays in a web page, which can't load a plugin.
+pub fn add_stinger(
+    s: &mut Session,
+    component: &str,
+    label: Option<&str>,
+    key: Option<&str>,
+    after: Option<&str>,
+) -> Result<Made, EditError> {
+    let one = NewTrack {
+        play: Play::Instrument(component.to_string()),
+        label: label.map(str::to_string),
+        key: key.map(str::to_string),
+        stinger: true,
+        ..NewTrack::default()
+    };
+    Ok(add_tracks(s, &[one], after, None)?.remove(0))
+}
+
+/// Why a stinger track can't play a plugin (GAME-45).
+pub const STINGER_PLUGIN: &str =
+    "A stinger plays in a web page, which can't load plugins: give an instrument, such as @m2/synths:synth-pluck.";
+
 /// Add `tracks` as one Tx, one undo step (WRITE-10): each new track's file, all their imports in
 /// one insertion, all their channels in one edit of the mixer's object (in order, last; one that
 /// goes to a new bus as `{ in: kick.out, to: "drums" }`), each lane's file with its clips,
@@ -657,6 +699,9 @@ pub(crate) fn add_tracks_as(
         {
             plugins.insert(id.clone(), crate::plugins::instrument(s, id)?);
         }
+    }
+    if tracks.iter().any(|t| t.stinger && !matches!(t.play, Play::Instrument(_))) {
+        return Err(EditError::Rejected(STINGER_PLUGIN.into()));
     }
     let catalog = instruments(s);
     // Where each kind of bus a new track plays imports from (PACK-11).
@@ -805,7 +850,8 @@ pub(crate) fn add_tracks_as(
                 }
                 let exports = tracks.iter().any(|o| o.hits_of.iter().any(|(_, j)| *j == n));
                 let (values, ctors) = values_text(d, &t.values, &t.code, &rev.compiled.units)?;
-                track_text(i, &key, &label, &file, &(format!("{args}{values}"), ctors), &reads, exports)
+                let text = track_text(i, &key, &label, &file, &(format!("{args}{values}"), ctors), &reads, exports);
+                if t.stinger { as_stinger(&text) } else { text }
             }
             (None, Some((id, _)), _) => crate::plugins::track_text(id, &key, &label),
             (None, None, Some(kind)) => {

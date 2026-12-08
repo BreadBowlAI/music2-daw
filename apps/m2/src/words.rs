@@ -10,6 +10,7 @@
 //! | `<clip>…` | one place word or more |
 //! | `<tx.json \| ->` | a place word, or `-`: standard input |
 //! | `--at <place>`, `--json` | a flag, with its value or none, given once at most |
+//! | `--value <name=number>…` | a flag that can be given again, each with its value |
 //! | `--old <text>` | a flag whose value is the next word, whatever it is |
 //! | `--with <tx.json \| ->` | a flag whose value can be `-`: standard input |
 //! | `[…]` | can be left out; of `[--from S \| --from-bar N]`, one at most |
@@ -58,6 +59,22 @@ pub fn is_flag(word: &str) -> bool {
 /// m2: the code reads a flag its usage doesn't say, which the usage would refuse.
 pub fn value(args: &[String], name: &str) -> Option<String> {
     flag_given(args, name).flatten()
+}
+
+/// Every value of flag `name` in `args`, in order: a flag that can be given again
+/// (`--value <name=number>…`, GAME-43); none when it wasn't given.
+pub fn values(args: &[String], name: &str) -> Vec<String> {
+    let g = Grammar::of_command(&args[0]);
+    let Taken::Run { form, given, .. } = g.take(&args[0], &args[1..]) else {
+        panic!("m2 handed on words its usage doesn't take: {args:?}")
+    };
+    debug_assert!(
+        g.forms[form].flag(name).is_some(),
+        "m2 {} reads {name}, which `{}` doesn't show (AGENT-13)",
+        args[0],
+        g.forms[form].line
+    );
+    given.flags.iter().filter(|(f, _)| *f == name).filter_map(|(_, v)| v.map(String::from)).collect()
 }
 
 /// Whether flag `name` was given in `args`, as [`value`] reads it.
@@ -132,6 +149,8 @@ struct Flag {
     gone: bool,
     /// Written outside `[…]`: it must be given.
     required: bool,
+    /// Its value ends in `…` (`--value <name=number>…`): it can be given again.
+    many: bool,
     /// Of the flags written in one `[…]`, one at most is given.
     group: usize,
 }
@@ -141,7 +160,8 @@ impl Flag {
     fn new(name: &'static str, value: Option<&'static str>, required: bool, group: usize) -> Flag {
         let inner = value.and_then(|v| v.strip_prefix('<')).and_then(|v| v.strip_suffix('>'));
         let stdin = inner.is_some_and(|v| split(v, '|').contains(&"-"));
-        Flag { name, value, text: value == Some("<text>"), stdin, gone: false, required, group }
+        let many = value.is_some_and(|v| v.ends_with('…'));
+        Flag { name, value, text: value == Some("<text>"), stdin, gone: false, required, group, many }
     }
 
     /// What its value can be: none, any word, any word but a flag, or that or `-`.
@@ -303,10 +323,10 @@ impl Form {
             if f.gone {
                 continue;
             }
-            if before.iter().any(|(g, _)| *g == w) {
+            if before.iter().any(|(g, _)| *g == w) && !f.many {
                 return Err(miss(1, format!("`{w}` is given twice"), None));
             }
-            if let Some((other, _)) = before.iter().find(|(o, _)| self.flag(o).is_some_and(|o| o.group == f.group)) {
+            if let Some((other, _)) = before.iter().find(|(o, _)| *o != w && self.flag(o).is_some_and(|o| o.group == f.group)) {
                 return Err(miss(1, format!("`{other}` and `{w}` are one or the other: give one"), None));
             }
         }
@@ -463,7 +483,11 @@ impl Grammar {
             return refuse(why.clone(), &forms);
         }
         if let Some(f) = unknown(&forms) {
-            return refuse(format!("`{f}` isn't a flag of {name}"), &forms);
+            // A flag no form has: every form, since the words may have meant another (`m2 markers
+            // -x add …` meant `add`, whose project became the flag).
+            let all: Vec<&Form> = self.forms.iter().collect();
+            let shown = if all.iter().any(|form| form.flag(f).is_some()) { &forms } else { &all };
+            return refuse(format!("`{f}` isn't a flag of {name}"), shown);
         }
         if short {
             return refuse(self.needs_more(cmd, &forms, &given.places), &forms);
@@ -665,7 +689,12 @@ mod tests {
                     let flag = form.flag(f).unwrap();
                     if flag.value.is_some() {
                         says(line(&places, &[rest(2), vec![f.clone()]].concat()), &format!("`{f}` needs a value"));
-                        says(line(&places, &[flags.clone(), vec![f.clone(), "2".into()]].concat()), &format!("`{f}` is given twice"));
+                        // A flag written with `…` takes another value; any other, once at most.
+                        let twice = line(&places, &[flags.clone(), vec![f.clone(), "2".into()]].concat());
+                        match flag.many {
+                            true => assert!(matches!(read(&twice), Read::Run(_)), "{twice:?} isn't taken"),
+                            false => says(twice, &format!("`{f}` is given twice")),
+                        }
                         // `-` as its value: standard input where the form writes `<x | ->`, any
                         // word for `<text>`, else refused.
                         let dash = line(&places, &[rest(2), vec![f.clone(), "-".into()]].concat());
@@ -741,6 +770,19 @@ mod tests {
         assert_eq!(run("pack get"), words("pack get"));
         assert!(matches!(read(&words("edit song f --old x --new y --help")), Read::Help(_)));
         assert!(matches!(read(&words("render --help")), Read::Help(_)));
+    }
+
+    // AGENT-13, GAME-43: a flag whose value ends in `…` can be given again, each with its value,
+    // handed on in order; any other still once at most.
+    #[test]
+    fn a_flag_written_with_dots_can_be_given_again() {
+        let line = "render song out.wav --value danger=1 --seconds 2 --value speed=0.5";
+        assert_eq!(run(line), words("render song out.wav --value danger=1 --seconds 2 --value speed=0.5"));
+        assert_eq!(values(&words(line), "--value"), ["danger=1", "speed=0.5"]);
+        assert!(values(&words("render song out.wav"), "--value").is_empty());
+        assert_eq!(run("listen song --value a=1 --value b=2 --bars 3"), words("listen song --value a=1 --value b=2 --bars 3"));
+        assert!(refused(&words("render song out.wav --seconds 1 --seconds 2")).contains("`--seconds` is given twice"));
+        assert!(refused(&words("render song out.wav --value")).contains("`--value` needs a value"));
     }
 
     // AGENT-13, the review's W1: a command reads only flags its form shows, as `value`, `on` and

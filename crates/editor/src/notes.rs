@@ -272,13 +272,20 @@ pub fn describe(before: &[NoteClip], after: &[NoteClip], arrangement: &Arrangeme
     let at = |(start, n): &(f64, Note)| {
         format!("{} at {}", pitch_name(n.pitch).unwrap_or_else(|| number(n.pitch)), place(arrangement, start + n.start))
     };
-    let list = |ns: &[(f64, Note)]| match ns {
-        [] => "no note".to_string(),
-        [n] => at(n),
-        ns => format!("{} notes", ns.len()),
-    };
     let (gone, new) = (only(&before, &after), only(&after, &before));
-    let (mut was, mut is) = (list(&gone), list(&new));
+    // Notes that changed among others the clips keep are said as so many of all: "8 of 9 notes",
+    // never as if the clips held 8 (the dogfood test's request 6).
+    let replaced = !gone.is_empty() && !new.is_empty();
+    let list = |ns: &[(f64, Note)], clips: &[NoteClip]| {
+        let all: usize = clips.iter().map(|c| c.notes.len()).sum();
+        match ns {
+            [] => "no note".to_string(),
+            [n] => at(n),
+            ns if replaced && ns.len() < all => format!("{} of {all} notes", ns.len()),
+            ns => format!("{} notes", ns.len()),
+        }
+    };
+    let (mut was, mut is) = (list(&gone, &before), list(&new, &after));
     if let ([(_, a)], [(_, b)]) = (gone.as_slice(), new.as_slice())
         && was == is
     {
@@ -774,7 +781,7 @@ mod tests {
         );
         assert_eq!(
             d(&plain, &run(&|k| note(33.0 + k as f64, k as f64 * 0.25, 1.0 - k as f64 * 0.25, 0.8))),
-            "3 notes, 0.25 beats long → 3 notes, 0.5 to 1 beats long"
+            "3 of 4 notes, 0.25 beats long → 3 of 4 notes, 0.5 to 1 beats long"
         );
         let louder = run(&|k| note(33.0 + k as f64, k as f64 * 0.25, 0.25, 0.9));
         assert_eq!(d(&plain, &louder), "4 notes, velocity 80% → 4 notes, velocity 90%");
@@ -783,6 +790,23 @@ mod tests {
         assert_eq!(d(&[], &one), "no clip → clip at bar 2 (2 bars)");
         assert_eq!(d(&one, &[clip(36.0, 8.0, vec![c4.clone()])]), "clip at bar 2 (2 bars) → clip at bar 10 (2 bars)");
         assert_eq!(d(&one, &[clip(4.0, 4.0, vec![c4])]), "clip at bar 2 (2 bars) → clip at bar 2 (1 bar)");
+    }
+
+    // The dogfood test's jingle (its request 6): an A major arpeggio and chord, 9 notes, made C
+    // major. One note, the chord's E5, is in both, so 8 changed: said as 8 of the clip's 9, never
+    // as if the clip held 8.
+    #[test]
+    fn notes_changed_among_others_say_of_how_many() {
+        let clip = |notes: Vec<Note>| [NoteClip { id: None, other_id: None, versions: vec![], start: 0.0, length: 4.0, notes }];
+        let jingle = |p: [f64; 5], chord: [f64; 4]| {
+            let mut notes: Vec<Note> = p.iter().zip([0.0, 0.25, 0.5, 0.75, 1.25]).map(|(&p, s)| note(p, s, 0.25, 0.9)).collect();
+            notes.extend(chord.iter().map(|&p| note(p, 1.5, 2.0, 0.8)));
+            clip(notes)
+        };
+        let a = jingle([69.0, 73.0, 76.0, 81.0, 76.0], [69.0, 73.0, 76.0, 81.0]);
+        let c = jingle([72.0, 76.0, 79.0, 84.0, 79.0], [72.0, 76.0, 79.0, 84.0]);
+        let (x, y) = describe(&a, &c, &Arrangement::default());
+        assert_eq!(format!("{x} → {y}"), "8 of 9 notes, A4 to A5 → 8 of 9 notes, C5 to C6");
     }
 
     /// Each clip's canonical line by id: what the diff and the assertion compared before they

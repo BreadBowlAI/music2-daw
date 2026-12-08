@@ -187,11 +187,16 @@ fn m2_new_from_the_launcher_names_npx_m2() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         std::fs::read_to_string(song.join("AGENTS.md")).unwrap()
     };
+    // AGENT-22: a song made in a game gets the game's page, as it is, which names npx @music2/web
+    // on its one m2 line; `m2 docs agents` prints the same.
     let npx = made("npm", "from-npm");
+    let game = std::fs::read_to_string(root().join("templates/game-song-agents.md")).unwrap();
+    assert_eq!(npx, game);
     let line = "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it";
     assert_eq!(npx.lines().filter(|l| l.starts_with("m2 for this song: ")).collect::<Vec<_>>(), [line]);
-    let other = |t: &str| t.lines().filter(|l| !l.starts_with("m2 for this song: ")).map(String::from).collect::<Vec<_>>();
-    assert_eq!(other(&npx), other(&agents_md()));
+    let printed =
+        Command::new(env!("CARGO_BIN_EXE_m2")).env("HOME", &home.0).env("M2_LAUNCHER", "npm").args(["docs", "agents"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&printed.stdout), game);
     assert_eq!(made("yarn", "from-yarn"), agents_md());
 }
 

@@ -3404,6 +3404,14 @@ impl Renderer {
     /// allocates.
     pub fn stinger(&mut self, slot: usize, clip: usize, at: At) -> bool {
         let (_, wait) = self.next_line(at);
+        self.stinger_in(slot, clip, wait)
+    }
+
+    /// Play take `clip` of notes lane `slot` as a stinger (GAME-14) from `wait` frames after the
+    /// next block line, by the engine's clock: what `m2 listen --stinger` plays from the first
+    /// frame of its bars (GAME-44). False when the slot isn't a stinger track's notes lane. Never
+    /// allocates.
+    pub fn stinger_in(&mut self, slot: usize, clip: usize, wait: u64) -> bool {
         match self.lanes.slots.get_mut(slot) {
             Some(LaneSlot::Notes(Some(s))) if s.is_stinger() => {
                 s.stinger(wait, clip);

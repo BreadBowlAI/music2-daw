@@ -37,8 +37,11 @@ const coins = [
   return coin;
 });
 
-// The sound: both songs open at once, and each sound effect is made ready to play at once.
-const audio = await gameAudio({ music, sounds });
+// The sound: both songs open at once, and each sound effect is made ready to play at once. The
+// music loops its first part, explore, until the game moves it. The camera (below) is about 14
+// units from the player: a sound played in 3D that near, or nearer, plays at its own level, as loud
+// as one played without a position; twice as far, half as loud.
+const audio = await gameAudio({ music, sounds, refDistance: 15 });
 // A game that also uses three.js's own audio shares music2's context first:
 // THREE.AudioContext.setContext(audio.context);
 audio.ears(camera); // the player hears from the camera, in 3D
@@ -50,8 +53,7 @@ start.textContent = "Play";
 start.disabled = false;
 start.addEventListener("click", async () => {
   await audio.start();
-  audio.music?.to("explore", { at: "now" }); // stopped, the music waits at this part's start, looping it
-  await audio.music?.play();
+  await audio.music?.play(); // from its first part, explore, looping it
   start.remove();
   started = true;
 });
@@ -141,4 +143,4 @@ function win() {
 }
 
 // For your browser's console, and for music2's own test of this game (e2e/web-game.mjs).
-Object.assign(globalThis, { game: { audio, player, enemy, coins } });
+Object.assign(globalThis, { game: { audio, player, enemy, coins, camera } });
