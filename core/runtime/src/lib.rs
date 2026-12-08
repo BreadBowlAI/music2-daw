@@ -290,6 +290,14 @@ struct Ports<'a> {
 static LIVE_KERNELS: AtomicUsize = AtomicUsize::new(0);
 
 /// Kernel instances alive in the process now.
+/// Part lines as a renderer holds them (GAME-61): the finite beats of `beats`, sorted. Made off the
+/// audio thread, by [`Renderer::set_part_lines`] or before a live engine's `PartLines`.
+pub fn part_lines(mut beats: Vec<f64>) -> Vec<f64> {
+    beats.retain(|b| b.is_finite());
+    beats.sort_by(f64::total_cmp);
+    beats
+}
+
 pub fn live_kernels() -> usize {
     LIVE_KERNELS.load(Ordering::Relaxed)
 }
@@ -3867,10 +3875,15 @@ impl Renderer {
 
     /// The beats where the song's parts start, and where the last ends (GAME-10): a move `at: End`
     /// lands on the next of them while the transport doesn't loop (GAME-12).
-    pub fn set_part_lines(&mut self, mut beats: Vec<f64>) {
-        beats.retain(|b| b.is_finite());
-        beats.sort_by(f64::total_cmp);
-        self.part_lines = beats;
+    pub fn set_part_lines(&mut self, beats: Vec<f64>) {
+        self.part_lines = part_lines(beats);
+    }
+
+    /// The part lines `beats` ([`part_lines`]'s order: finite, sorted) in place of the ones it
+    /// holds, which it gives back: the live engine's `PartLines` (GAME-61), on the audio thread, so
+    /// it never sorts, allocates or drops.
+    pub fn swap_part_lines(&mut self, beats: Vec<f64>) -> Vec<f64> {
+        std::mem::replace(&mut self.part_lines, beats)
     }
 
     /// The next line of `at` (GAME-11), as the transport is at the next block line: its transport

@@ -28,6 +28,8 @@ import { togglePlayground } from "./lib/playground";
 // MIDI keyboards: the window tells the server what they play.
 import "./lib/midi";
 import KeyboardPiano from "./components/KeyboardPiano";
+import GamePreview from "./components/GamePreview";
+import { toggleGame } from "./lib/game";
 import { importAudio } from "./lib/audioImport";
 import { importMidi } from "./lib/midiFiles";
 import MidiTempoAsk from "./components/MidiTempoAsk";
@@ -271,6 +273,7 @@ export default function App() {
         {graph && <Spotlight graph={graph} />}
         <DropLayer />
         <KeyboardPiano />
+        <GamePreview />
         {/* With a song open, the top bar's status pill says it; on the start screen, this one does. */}
         {!connected && !graph && (
           <div className="fixed top-3 right-3 z-50 h-ctl-sm px-2 inline-flex items-center gap-1.5 rounded-sm bg-danger-soft text-danger-strong text-sm font-medium">
@@ -498,6 +501,9 @@ export function appCommand(id: string) {
       // View ▸ Keyboard Piano, the desktop app's ⌘K. In a browser lib/piano.ts takes ⌘K itself, before
       // a field or the code editor can.
       return togglePiano();
+    case "game_preview":
+      // View ▸ Game Preview (GAME-60): the song played as a game plays it.
+      return toggleGame();
     case "import_audio":
       return void importAudio();
     case "import_midi":

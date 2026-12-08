@@ -138,6 +138,9 @@ const ITEMS: &[(&str, &str, Option<&str>)] = &[
     // The keyboard piano (Q8): the letter keys play the selected track. ⌘K from anywhere, typing
     // included: the code editor's own ⌘K chords give way to it (X15).
     ("piano", "Keyboard Piano", Some("CmdOrCtrl+K")),
+    // The game preview (GAME-60): the song played as a game plays it. No chord: neither Logic nor
+    // Live has one to follow.
+    ("game_preview", "Game Preview", None),
     ("shortcuts", "Keyboard Shortcuts", None),
     // Make Your First Song (the studio plan's Q47): the guide's seven steps, in the side browser.
     ("guide", "Make Your First Song", None),
@@ -263,6 +266,7 @@ fn layout(mac: bool) -> Vec<(&'static str, Vec<Row>)> {
         Item("find"),
         Item("browser"),
         Item("piano"),
+        Item("game_preview"),
         Line,
         Item("grid_narrower"),
         Item("grid_wider"),
@@ -667,6 +671,19 @@ mod tests {
             let view = &bar.iter().find(|m| m.0 == "View").expect("View").1;
             let at = view.iter().position(|r| *r == Row::Item("browser")).expect("Show Browser");
             assert_eq!(view[at + 1], Row::Item("piano"), "mac: {mac}");
+        }
+    }
+
+    /// GAME-60: View ▸ Game Preview, right after Keyboard Piano on both menu bars, with no chord of
+    /// its own (neither Logic nor Live has one to follow).
+    #[test]
+    fn the_game_preview_is_in_view_after_the_keyboard_piano() {
+        assert_eq!(ITEMS.iter().find(|i| i.0 == "game_preview").map(|i| (i.1, i.2)), Some(("Game Preview", None)));
+        for mac in [true, false] {
+            let bar = layout(mac);
+            let view = &bar.iter().find(|m| m.0 == "View").expect("View").1;
+            let at = view.iter().position(|r| *r == Row::Item("piano")).expect("Keyboard Piano");
+            assert_eq!(view[at + 1], Row::Item("game_preview"), "mac: {mac}");
         }
     }
 
