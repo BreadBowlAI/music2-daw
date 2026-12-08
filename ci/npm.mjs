@@ -379,11 +379,15 @@ async function check(out) {
   if (made.status !== 0) fail(`npx @music2/web new music/theme failed:\n${made.stdout}${made.stderr}`);
   const song = path.join(game, "music/theme");
   for (const f of ["music2.toml", ".gitignore", "AGENTS.md"]) if (!fs.existsSync(path.join(song, f))) fail(`npx @music2/web new made no ${f}`);
-  // FMT-23: the song's AGENTS.md names the m2 it was made by as it was started, npx @music2/web (WEB-31),
-  // not by its path in node_modules, which a reinstall moves.
+  // FMT-23, AGENT-22: a song made through the launcher (WEB-31) gets a game's own AGENTS.md, the platform
+  // package's templates/game-song-agents.md as it is, which names m2 as npx @music2/web, never by its path in
+  // node_modules, which a reinstall moves.
   const agents = fs.readFileSync(path.join(song, "AGENTS.md"), "utf8");
-  if (!agents.includes("m2 for this song: `npx @music2/web`") || agents.includes("node_modules")) fail(`the new song's AGENTS.md doesn't name npx @music2/web:\n${agents}`);
-  say("npx @music2/web new music/theme: a song, its .gitignore and its AGENTS.md, which names npx @music2/web");
+  const gameAgents = fs.readFileSync(path.join(game, "node_modules", ...p.pkg.split("/"), "lib/music2/templates/game-song-agents.md"), "utf8");
+  if (agents !== gameAgents) fail(`the new song's AGENTS.md isn't the game's own (templates/game-song-agents.md):\n${agents}`);
+  // It points at the docs in node_modules/@music2/web; m2 itself is never named by a path there.
+  if (!agents.includes("`npx @music2/web") || /node_modules\/@music2\/cli-/.test(agents)) fail(`the new song's AGENTS.md doesn't name m2 as npx @music2/web:\n${agents}`);
+  say("npx @music2/web new music/theme: a song, its .gitignore and the game's own AGENTS.md, which names npx @music2/web");
   const exported = npx(game, e, ["export", "music/theme", "--web", "public/music/theme"]);
   if (exported.status !== 0) fail(`npx @music2/web export music/theme --web public/music/theme failed:\n${exported.stdout}${exported.stderr}`);
   const integrity = /sha256-[A-Za-z0-9+/]{43}=/.exec(exported.stdout)?.[0];
