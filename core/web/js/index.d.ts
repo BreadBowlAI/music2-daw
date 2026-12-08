@@ -308,9 +308,30 @@ export interface GameAudio {
   /** Hear from `object` (a three.js camera, or anything with a `matrixWorld`), followed each
    * animation frame; null stops. */
   ears(object: { matrixWorld: { elements: ArrayLike<number> } } | null): void;
+  /** The game's volume, as setVolume last set it: { master: 1, music: 1, sounds: 1, muted: false }
+   * until then. A frozen copy: keep it (localStorage) and give it to setVolume at the next visit. */
+  readonly volume: Readonly<Volume>;
+  /** Set the game's volume, at any time, before start() too: any of master (everything), music and
+   * sounds (the sound effects), each a gain from 0 to 1 (0.5 is 6 dB down), and muted. Each moves
+   * smoothly, over about 60 ms, so a slider dragged or a mute clicked never clicks. Throws in
+   * words, changing nothing: a key it doesn't take, a volume outside 0 to 1, muted not a boolean.
+   * three.js's own Audio goes past it: set its volume with three.js (GAME-50). */
+  setVolume(volume: Partial<Volume>): void;
   /** Stop every sound and the music, take every listener away, and close the context when
    * gameAudio made it. Each call after it is refused: "This game's audio is closed." */
   close(): Promise<void>;
+}
+
+/** A game's volume (GAME-50): each a gain from 0 to 1, and muted. */
+export interface Volume {
+  /** Everything the game plays: the music and the sound effects. */
+  master: number;
+  /** The music. */
+  music: number;
+  /** The sound effects. */
+  sounds: number;
+  /** Silence everything, keeping the three volumes as they are. */
+  muted: boolean;
 }
 
 export interface PlayOptions {

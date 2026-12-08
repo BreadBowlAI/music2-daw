@@ -116,7 +116,9 @@ fn m2_listen_reports_every_track_and_the_mix() {
     for word in ["mix", "kick", "hats", "bass", "keys", "LUFS", "dBTP"] {
         assert!(text.contains(word), "{word}: {text}");
     }
-    assert!(text.contains("press V"), "it asks the musician to listen: {text}");
+    // AGENT-26: with no app open there is no musician to point at, nor a V to press: it says only
+    // that these are measures. (With the app open it asks them: `m2_listen_with_a_tx_writes_nothing`.)
+    assert!(text.contains("These are measures, not listening.") && !text.contains("press V"), "{text}");
     // Unknown tracks and bars past the end are refused, naming what there is.
     let o = listen(&home, &[dir, "--tracks", "snare"]);
     assert!(!o.status.success() && said(&o).contains("kick"), "{}", said(&o));
@@ -171,6 +173,68 @@ fn m2_listen_with_a_tx_writes_nothing() {
     let v = json_of(&listen(&a.home, &[a.dir(), "--bars", "1-2", "--with", tx.to_str().unwrap(), "--json"]));
     assert!(v["difference"]["tracks"]["hats"]["heard"]["lufs"].as_f64().unwrap() > 5.0, "{v:#}");
     assert_eq!((a.top(), tree(&a.song)), (top, before), "the app's song and undo unchanged");
+    // AGENT-26: the app has the song open, so the musician can play the bars, and press V.
+    let text = String::from_utf8_lossy(&listen(&a.home, &[a.dir(), "--bars", "1-2"]).stdout).into_owned();
+    assert!(
+        text.contains("point at the bars (m2 point <song> bars:1-2") && text.contains("press V"),
+        "it asks the musician to listen: {text}"
+    );
+}
+
+// AGENT-25: each track is compared with the mix at the same place. `before_master` is what the
+// tracks' "as heard" add up to, std's mixer's sum; `mix` is the song's output, after the master. A
+// master turned down 6 dB moves the mix, and nothing before it. `--tracks` measures those tracks
+// alone: the mix is theirs, as the listening solo of them makes it, bit for bit.
+#[test]
+fn m2_listen_compares_each_track_with_the_mix_before_the_master() {
+    let (temp, song, home) = first_song("listen-master");
+    let dir = song.to_str().unwrap();
+    let lufs = |v: &Value, what: &str| number(&v["lufs"], what);
+    let all = json_of(&listen(&home, &[dir, "--bars", "1-4", "--json"]));
+    for k in ["lufs", "true_peak", "crest"] {
+        number(&all["before_master"][k], &format!("the mix before the master, {k}"));
+    }
+    assert_eq!(all["before_master"]["bands"].as_object().map(|b| b.len()), Some(10), "{all:#}");
+    // The tracks as heard add up to it: it is louder than the loudest of them.
+    let loudest = ["kick", "hats", "bass", "keys"].iter().map(|t| lufs(&all["tracks"][t]["heard"], t)).fold(f64::MIN, f64::max);
+    assert!(lufs(&all["before_master"], "before") > loudest, "{all:#}");
+    // The master 6 dB down, in a copy: the mix falls; nothing before the master moves.
+    let down = temp.0.join("down");
+    copy(&song, &down);
+    let code = std::fs::read_to_string(down.join("song.ts")).unwrap();
+    let turned = code.replace("    }),\n  ),\n);", "    }),\n    { db: db(-6) },\n  ),\n);");
+    assert_ne!(turned, code, "the master's call: {code}");
+    std::fs::write(down.join("song.ts"), turned).unwrap();
+    let quiet = json_of(&listen(&home, &[down.to_str().unwrap(), "--bars", "1-4", "--json"]));
+    assert_eq!(quiet["before_master"], all["before_master"], "the master's level changes nothing before it");
+    for t in ["kick", "hats", "bass", "keys"] {
+        assert_eq!(quiet["tracks"][t]["heard"], all["tracks"][t]["heard"], "{t} as heard is before the master");
+    }
+    let fell = lufs(&all["mix"], "the mix") - lufs(&quiet["mix"], "the mix, the master down");
+    assert!((5.0..6.5).contains(&fell), "the mix falls with the master: {fell} dB");
+    // In words: the mix before the master, and how much the master moves it.
+    let text = String::from_utf8_lossy(&listen(&home, &[down.to_str().unwrap(), "--bars", "1-4"]).stdout).into_owned();
+    let line = text.lines().find(|l| l.contains("before the master")).unwrap_or_else(|| panic!("{text}"));
+    let moved = lufs(&quiet["mix"], "mix") - lufs(&quiet["before_master"], "before");
+    let at = format!("{:.1} LUFS", lufs(&quiet["before_master"], "before"));
+    assert!(line.contains(&at) && line.contains(&format!("{moved:+.1} dB")), "{line}");
+    // --tracks: the mix of those tracks alone, as the listening solo of them makes it, bit for bit.
+    std::fs::create_dir_all(song.join(".music2")).unwrap();
+    std::fs::write(song.join(".music2/overlays.json"), r#"{"mute": [], "solo": ["kick", "hats"]}"#).unwrap();
+    let solo = json_of(&listen(&home, &[dir, "--bars", "1-4", "--as-heard", "--json"]));
+    let alone = json_of(&listen(&home, &[dir, "--bars", "1-4", "--tracks", "kick,hats", "--json"]));
+    assert_eq!((&alone["mix"], &alone["before_master"]), (&solo["mix"], &solo["before_master"]), "--tracks kick,hats is those two alone");
+    assert!(lufs(&alone["mix"], "alone") < lufs(&all["mix"], "all") - 1.0, "without the bass and keys: {alone:#}");
+    assert_eq!(alone["tracks"]["kick"], all["tracks"]["kick"], "a track's own lines are as they were");
+    // With --as-heard, the musician's solo keeps only the tracks both name.
+    let kick = json_of(&listen(&home, &[dir, "--bars", "1-4", "--tracks", "kick", "--json"]));
+    let both = json_of(&listen(&home, &[dir, "--bars", "1-4", "--tracks", "kick,bass", "--as-heard", "--json"]));
+    assert_eq!(both["mix"], kick["mix"], "kick and bass named, kick and hats soloed: the kick alone");
+    // A song whose mixer is its output (a sound bank with no master): the two are the same.
+    let bank = temp.0.join("bank");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/session/tests/fixtures/bank"), &bank);
+    let v = json_of(&listen(&home, &[bank.to_str().unwrap(), "--bars", "2", "--tracks", "coin", "--json"]));
+    assert_eq!(v["before_master"], v["mix"], "{v:#}");
 }
 
 // AGENT-7, MON-4 (D4): `--as-heard` hears the listening mute and solo, from the open app, else
@@ -268,6 +332,23 @@ fn m2_listen_png_writes_a_band_picture() {
     };
     let (low, high) = (3, 27); // 31.5 Hz and 10 kHz
     assert!(bright(1, low) > 2 * bright(1, high), "the kick: low {} against high {}", bright(1, low), bright(1, high));
+    // AGENT-25: what the picture shows is said, in its JSON and in words: the blocks top to bottom,
+    // the rows' bands from the bottom up, the columns' time, and what each colour's level is.
+    assert_eq!(
+        (&png["levels_dbfs"], &png["colours"]),
+        (&json!([-80, -10]), &json!(["black", "violet", "magenta", "orange", "pale yellow"])),
+        "{v:#}"
+    );
+    let o = listen(&home, &[song.to_str().unwrap(), "--bars", "1-4", "--tracks", "kick,hats", "--png", out.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for words in [
+        "blocks top to bottom: mix, kick, hats",
+        "31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top",
+        "a column for each 50 ms, left to right",
+        "black at -80 dBFS or quieter, through violet, magenta and orange, to pale yellow at -10 dBFS or louder",
+    ] {
+        assert!(text.contains(words), "{words}: {text}");
+    }
     assert!(bright(2, high) > 2 * bright(2, low), "the hats: high {} against low {}", bright(2, high), bright(2, low));
 }
 

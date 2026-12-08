@@ -184,7 +184,9 @@ fn a_new_clip_is_a_bar_long_and_automation_holds_the_lanes_value() {
     let done = go(&mut s, Gesture::Create { lane: addr("bass/notes"), start: 32.0, length: None });
     let [(_, id)] = &done.made[..] else { panic!("{:?}", done.made) };
     assert!(clips(&s, "bass/notes").contains(&(Some(id.clone()), 32.0, 4.0)));
-    assert_eq!((done.edited.before.as_str(), done.edited.after.as_str()), ("no clip", "clip at bar 9 (1 bar)"));
+    // AGENT-27: beside the lane's one clip, said with how many it had and has (it said "no clip →
+    // clip at bar 9 (1 bar)", as if the lane had been empty).
+    assert_eq!((done.edited.before.as_str(), done.edited.after.as_str()), ("1 clip", "2 clips, clip at bar 9 (1 bar) added"));
     // The cutoff's clip rises from 300 to 2200 over beats 0 to 16; after it, the fallback (500).
     for (start, value) in [(8.0, 1250.0), (40.0, 500.0)] {
         let done = go(&mut s, Gesture::Create { lane: addr("bass/cutoff"), start, length: Some(2.0) });

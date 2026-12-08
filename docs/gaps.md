@@ -331,6 +331,10 @@ Each line is one small gap, without a number.
 - **A move from the game preview isn't told to feeds or to a take being recorded** (GAME-61, FEED-1, lane B): a seek and a stop tell them of their jump; a move lands on its line in the engine, and the server doesn't follow it there.
 - **`m2 check` doesn't list samples nothing reads**: only `delete-track` names them as it leaves them (AGENT-21).
 - **`m2` panics on a closed pipe**: `m2 controls … | head` ends with "failed printing to stdout: Broken pipe" instead of quietly.
+- **`m2 listen` stops at the song's last bar** (AGENT-25): a tail ringing past it can't be measured whole; `render --seconds` writes it.
+- **Nothing measures a sound's 3D placement offline** (GAME-42).
+- **The oldest iPhone is worked out, not tried** (WEB-41): iOS 15.1 from MDN's data (module Workers, the engine's WebAssembly features); the silent switch needs `navigator.audioSession`, 16.4 by MDN and 17 by a WebKit engineer; the owner's iPhone check (`e2e/webkit/iphone/`) hasn't run. A game for iPhones older than 16.4 sets Vite's `build.target`, untried.
+- **The starter template is loud for a game**: -12.2 LUFS against the game sounds template's main effects near -20, and its tracks sum to +4.2 dBTP before the master's limiter. The games guide says to turn the music down (`setVolume`, or the master's `db`); the template stays as the app's starting song.
 
 ### Export
 

@@ -529,13 +529,18 @@ pub enum TapAt {
 }
 
 /// What an offline render's copy taps copied (AGENT-7): each tapped buffer, block by block, since
-/// they were last cleared.
+/// they were last cleared. Each block is placed on the render's own line of time: the transport
+/// frame the render started at, plus the frames rendered since. Without a jump that is the
+/// transport's frame; a move the render is sent (`m2 listen --to`, GAME-51) jumps the transport,
+/// and the copies go on in the order they play.
 #[derive(Debug, Default)]
 pub struct Copies {
     taps: Vec<Copied>,
-    /// Blocks that end before this transport frame aren't copied.
+    /// Blocks that end before this frame of the render's time aren't copied.
     from: u64,
-    /// Each block copied: the transport frame its first frame is at.
+    /// The engine clock and the transport frame the render's time starts from.
+    origin: (u64, u64),
+    /// Each block copied: the frame of the render's time its first frame is at.
     blocks: Vec<u64>,
     /// Each tap's blocks, one after another.
     data: Vec<Vec<f32>>,
@@ -551,9 +556,9 @@ pub(crate) struct Copied {
 }
 
 impl Copies {
-    pub(crate) fn new(taps: Vec<Copied>, from: u64) -> Copies {
+    pub(crate) fn new(taps: Vec<Copied>, from: u64, origin: (u64, u64)) -> Copies {
         let data = vec![vec![]; taps.len()];
-        Copies { taps, from, blocks: vec![], data }
+        Copies { taps, from, origin, blocks: vec![], data }
     }
 
     /// How many taps it has.
@@ -572,7 +577,8 @@ impl Copies {
         self.taps[tap].late
     }
 
-    /// Each block copied: the transport frame its first frame is at.
+    /// Each block copied: the frame of the render's time its first frame is at (the transport's,
+    /// until a jump).
     pub fn blocks(&self) -> &[u64] {
         &self.blocks
     }
@@ -589,10 +595,12 @@ impl Copies {
         self.data.iter_mut().for_each(Vec::clear);
     }
 
-    /// After the block whose first frame is at transport frame `at`: copy each tap. `bufs` are the
+    /// After the block the engine rendered at clock `clock`: copy each tap, the block at its frame
+    /// of the render's time. `bufs` are the
     /// graph's, by exec node and port; `out` is the block the song gave. A node narrower than its
     /// tap gives each channel it lacks its last one, as the meters read it.
-    pub(crate) fn copy(&mut self, at: u64, bufs: &[Vec<Vec<f32>>], out: &[[f32; 2]; BLOCK]) {
+    pub(crate) fn copy(&mut self, clock: u64, bufs: &[Vec<Vec<f32>>], out: &[[f32; 2]; BLOCK]) {
+        let at = self.origin.1 + clock.saturating_sub(self.origin.0);
         if at + (BLOCK as u64) <= self.from {
             return;
         }
@@ -619,7 +627,8 @@ impl Copying {
     /// tapped buffer. Refused for a renderer the live engine plays, or one prepared for it.
     pub fn new(r: Renderer, at: &[TapAt], from: u64) -> Result<Copying> {
         let taps = r.copied(at)?;
-        Ok(Copying { r, copies: Copies::new(taps, from) })
+        let origin = (r.clock(), r.transport().pos());
+        Ok(Copying { r, copies: Copies::new(taps, from, origin) })
     }
 
     /// Render the next `out.len()` frames on `runner`'s threads, as [`Renderer::process_on`] does,
@@ -636,6 +645,12 @@ impl Copying {
     /// Its renderer, to read.
     pub fn renderer(&self) -> &Renderer {
         &self.r
+    }
+
+    /// Its renderer, to send a transport command between blocks: a listen's move (GAME-51). It
+    /// stays this render's: the live engine never takes it.
+    pub fn renderer_mut(&mut self) -> &mut Renderer {
+        &mut self.r
     }
 }
 

@@ -15,13 +15,19 @@
 //!   range's song time (RENDER-19), into a [`Meter`] of their own, warmed with that second: the mix
 //!   with its bands and stereo, each track's own sound with its loudness and peaks, and each track
 //!   as heard with its bands, stereo and moments too.
+//! - **Before the master** (AGENT-25): what std's mixer sums from its channels, where it leaves
+//!   the mixer ([`crate::mix::sum_out`]): what the tracks as heard add up to, before the master and
+//!   whatever else follows the mixer. A song whose mixer is its output reads it there.
 //! - **Tracks by key**: the listening mute and solo are given to each revision by its tracks' keys
 //!   ([`Overlaid`]), and two revisions' tracks are matched by key ([`difference`]).
+//! - **A move** (GAME-51): sent to the render's transport as the engine's own `Cmd::To`, at the
+//!   first block line after the range's first frame; the copies keep the render's own time
+//!   ([`m2_runtime::Copies`]), so the meters read what plays as it plays, through the jump.
 
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use m2_runtime::{BLOCK, Copies, Copying, PackageSet, Renderer, TapAt};
+use m2_runtime::{At, BLOCK, Cmd, Copies, Copying, PackageSet, Renderer, TapAt};
 use m2_session::Revision;
 use m2_song::ROOT;
 use serde_json::{Map, Value, json};
@@ -130,6 +136,27 @@ pub struct Ask {
     /// A stinger track's take (GAME-44): played as a stinger from `from`, the range's first frame,
     /// by the engine's own stinger path. None: no stinger.
     pub stinger: Option<Stinger>,
+    /// A move to a part (GAME-51), asked at the first block line after `from`. None: no move.
+    pub move_to: Option<Move>,
+}
+
+/// A move to a part (GAME-51): the part's beats, the line it waits for, and the beats of the song's
+/// part lines (each part's start, and the last one's end), which `at: End` lands on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Move {
+    pub part: String,
+    pub start: f64,
+    pub end: f64,
+    pub at: At,
+    pub lines: Vec<f64>,
+}
+
+/// Where a move landed: the line's beat, in the song as it played before the move, and its
+/// seconds from the range's first frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landed {
+    pub beat: f64,
+    pub seconds: f64,
 }
 
 /// A stinger track's take, by the track's key and the take's place among its takes, from 0, in
@@ -179,6 +206,10 @@ pub struct Heard {
     pub non_finite: u64,
     pub threads: usize,
     pub mix: Measures,
+    /// The mix before the master (AGENT-25): std's mixer's sum; or why it isn't measured.
+    pub before_master: Result<Measures, String>,
+    /// Where a move landed (GAME-51).
+    pub landed: Option<Landed>,
     pub tracks: Vec<TrackHeard>,
     pub masking: Vec<Masked>,
     /// The picture's blocks, by name: "mix" first.
@@ -238,10 +269,23 @@ pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Hear
     if let Some(values) = &ask.overlays {
         r.set_overlays(&values(&rev));
     }
-    // A tap and a meter for the mix, then for each track its own sound and its strip.
+    // GAME-51: the song's part lines, where a move `at: End` lands, as a page sets them.
+    if let Some(mv) = &ask.move_to {
+        r.set_part_lines(mv.lines.clone());
+    }
+    // A tap and a meter for the mix, then for the mix before the master, then for each track its
+    // own sound and its strip.
     let pictured = ask.picture && ask.tracks.is_some();
     let wants = |picture: bool| Wants { picture, ..Wants::default() };
     let (mut at, mut meters) = (vec![TapAt::Out], vec![Meter::new(rate, Wants { bands: true, stereo: true, ..wants(ask.picture) })]);
+    let before = match before_master(&rev) {
+        Before::At(a) => {
+            at.push(a);
+            meters.push(Meter::new(rate, Wants { bands: true, stereo: true, ..wants(false) }));
+            Before::At(a)
+        }
+        b => b,
+    };
     let mut slots = vec![];
     for t in &tracks {
         let mut tap = |a: TapAt, wants: Wants| {
@@ -265,12 +309,26 @@ pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Hear
     let deliver = (end + late.iter().copied().max().unwrap_or(0)).saturating_sub(t0);
     let mut scratch = vec![[0.0f32; 2]; CHUNK];
     let mut done = 0;
+    let (mut asked, mut landed) = (ask.move_to.as_ref(), None);
     while done < deliver {
-        let n = (deliver - done).min(CHUNK as u64) as usize;
+        // GAME-51: until the move is asked, a frame at a time, so it goes in at the block line right
+        // after the block that holds the range's first frame, whatever the song's latency.
+        let n = if asked.is_some() { 1 } else { (deliver - done).min(CHUNK as u64) as usize };
         c.process_on(&mut scratch[..n], &mut runner).map_err(|e| namer.faulted(e))?;
         done += n as u64;
         feed(c.copies(), &late, (first - warm, first, end), &mut meters);
         c.copies().clear();
+        if let Some(mv) = asked
+            && c.renderer().transport().pos() > first
+        {
+            let r = c.renderer_mut();
+            // Its line as the engine finds it, then the engine's own move (GAME-12).
+            let (line, _) = r.next_line(mv.at);
+            r.transport_cmd(Cmd::To { start: mv.start, end: mv.end, at: mv.at });
+            let seconds = (line as f64 - first as f64) / rate as f64;
+            landed = Some(Landed { beat: data.tempo().beat_at(line as f64 / rate as f64), seconds });
+            asked = None;
+        }
     }
     runner.rest();
     let measured = |i: Option<usize>| i.map(|i| meters[i].measures());
@@ -309,10 +367,41 @@ pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Hear
         non_finite: c.renderer().non_finite(),
         threads: runner.threads(),
         mix: meters[0].measures(),
+        before_master: match before {
+            Before::At(_) => Ok(meters[1].measures()),
+            Before::Mix => Ok(meters[0].measures()),
+            Before::Not(why) => Err(why),
+        },
+        landed,
         masking,
         tracks: heard,
         pictures,
     })
+}
+
+/// Where the mix before the master is read (AGENT-25).
+enum Before {
+    /// Where std's mixer's sum leaves the mixer.
+    At(TapAt),
+    /// The mixer is the song's output: the mix itself.
+    Mix,
+    /// Why it isn't measured.
+    Not(String),
+}
+
+/// Where `rev`'s mix before the master is read: std's mixer's sum, where it leaves the mixer.
+fn before_master(rev: &Revision) -> Before {
+    let out = rev.compiled.flat.out;
+    match mix::mixer(rev) {
+        Mixing::One(mx) => match mix::sum_out(rev, &mx) {
+            Some(n) if n == out.node && out.port == 0 => Before::Mix,
+            Some(n) => Before::At(TapAt::Port(n, 0)),
+            None => Before::Not("where the mixer's sum leaves it wasn't found".into()),
+        },
+        Mixing::None => Before::Not("the song doesn't use std's mixer".into()),
+        Mixing::Several(n) => Before::Not(format!("the song has {n} mixers")),
+        Mixing::Unwritten => Before::Not("the song's mixer isn't one object written in its code".into()),
+    }
 }
 
 /// Hand each tap's copied blocks to its meter: the samples that carry song frames `warm` to
@@ -425,16 +514,21 @@ impl Heard {
                 (t.key.clone(), v)
             })
             .collect();
-        json!({
+        let mut v = json!({
             "seconds": [(self.from * 1000.0).round() / 1000.0, (self.to * 1000.0).round() / 1000.0],
             "exact": self.exact,
             "reproducible": self.reproducible,
             "mix": self.mix.json(),
+            "before_master": self.before_master.as_ref().ok().map(Measures::json),
             "tracks": tracks,
             "masking": self.masking.iter().map(masking_json).collect::<Vec<_>>(),
             "silent": self.silent(),
             "non_finite": self.non_finite,
-        })
+        });
+        if let Err(why) = &self.before_master {
+            v["before_master_why"] = json!(why);
+        }
+        v
     }
 
     /// The tracks silent in the range: their own sound, else as heard.
@@ -478,6 +572,25 @@ impl Heard {
                 .map(|(&hz, l)| format!("{} {}", band_name(hz), l.map_or_else(|| "—".into(), |l| format!("{:.0}", l))))
                 .collect();
             out.push(format!("{:<12} {} (Hz dBFS)", "  bands", each.join(" · ")));
+        }
+        // AGENT-25: the mix before the master, which a track's "as heard" compares with.
+        match &self.before_master {
+            Ok(b) if b.silent => out.push(format!("{:<12} before the master: silent", "")),
+            Ok(b) => {
+                let moved = match (self.mix.lufs, b.lufs) {
+                    (Some(m), Some(b)) => {
+                        format!("; the master and what follows the mixer move it {:+.1} dB to the mix", tenth(m) - tenth(b))
+                    }
+                    _ => String::new(),
+                };
+                out.push(format!(
+                    "{:<12} before the master: {} LUFS, true peak {} dBTP, every track as heard, summed in the mixer{moved}. A track's \"as heard\" compares with this",
+                    "",
+                    n(b.lufs),
+                    n(b.true_peak)
+                ));
+            }
+            Err(why) => out.push(format!("{:<12} before the master: not measured: {why}", "")),
         }
         for t in &self.tracks {
             let own = t.own.as_ref().map_or_else(|| "not in the mix".into(), Measures::said);

@@ -48,7 +48,13 @@ const STINGS = ["beat", "bar"];
 /** What a song tells (WEB-12, GAME-15). */
 const EVENTS = ["state", "fault", "beat", "bar", "part"];
 /** `words` in a list: "a", "a or b", "a, b or c". */
-const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+// No `Array.prototype.at` or `findLast` here: Safari has them only from 15.4 (WEB-41).
+/** The last of `xs` that `f` takes. */
+const lastOf = (xs, f) => {
+  for (let i = xs.length - 1; i >= 0; i--) if (f(xs[i])) return xs[i];
+  return undefined;
+};
+const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`);
 const shown = (x) => (typeof x === "string" ? `"${x}"` : String(x));
 
 
@@ -63,11 +69,17 @@ function lacking() {
 /** A game's whole audio (GAME-20, game.mjs): one context, the music, and a sound bank's sound
  * effects, baked as it loads and played at once. */
 export function gameAudio(options) {
-  return game(options, { open, engine: ENGINE });
+  return game(options, { open: opening, engine: ENGINE });
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
-export async function open(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause", seed } = {}) {
+export function open(url, options) {
+  return opening(url, options, null);
+}
+
+/** `open`, the song playing into `output`, an AudioNode of its context (a game's music gain,
+ * GAME-50); its context's output when null. */
+async function opening(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause", seed } = {}, output = null) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
   // GAME-14: what a stinger's take is drawn from.
@@ -83,12 +95,13 @@ export async function open(url, { integrity, maxBytes, cache, context, signal, p
     p.close();
     throw words ? fail(words) : e;
   }
-  return song(p, context ?? null, hidden, seed ?? crypto.getRandomValues(new Uint32Array(1))[0]);
+  return song(p, context ?? null, hidden, seed ?? crypto.getRandomValues(new Uint32Array(1))[0], output);
 }
 
 /** The Song of player `p`, which has a bundle open; `hidden`, what it does while the page is
- * hidden (WEB-19); `seed`, its stingers' takes' (GAME-14). */
-function song(p, given, hidden, seed) {
+ * hidden (WEB-19); `seed`, its stingers' takes' (GAME-14); `output`, the node it plays into (a
+ * game's music gain, GAME-50), else its context's output. */
+function song(p, given, hidden, seed, output) {
   const m = p.manifest;
   const listed = p.controls.controls ?? [];
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
@@ -158,8 +171,8 @@ function song(p, given, hidden, seed) {
     // Where the song was: a seek the old Worker hadn't applied, else where its last block left it;
     // and Play or Stop the same.
     const unapplied = info.sent.slice(info.taken);
-    const seek = unapplied.filter((c) => c.cmd === "seek" && c.beat !== undefined).at(-1);
-    const moved = unapplied.filter((c) => c.cmd === "play" || c.cmd === "stop").at(-1);
+    const seek = lastOf(unapplied, (c) => c.cmd === "seek" && c.beat !== undefined);
+    const moved = lastOf(unapplied, (c) => c.cmd === "play" || c.cmd === "stop");
     const playing = moved ? moved.cmd === "play" : info.playing && !ended;
     for (const { origin, value } of sets.values()) await p.set(origin, value);
     let sent = 0;
@@ -177,7 +190,7 @@ function song(p, given, hidden, seed) {
         p.capture(armed.frames).then(armed.resolve, armed.reject);
         armed = null;
       }
-      await p.start({ context, frames: ringAt(context.sampleRate), play: playing });
+      await p.start({ context, frames: ringAt(context.sampleRate), play: playing, out: output });
       // A move that waited waits again for its line, the song playing (GAME-12): sent once the
       // new Worker has taken the song on.
       if (moving && playing) move("to", moving);
@@ -269,7 +282,7 @@ function song(p, given, hidden, seed) {
       } else {
         if (fromStart) feeds.moved("seek", { beat: 0 });
         feeds.moved("play");
-        starting = p.start({ context, frames: ringAt(context.sampleRate), play: true, seek: fromStart ? 0 : undefined });
+        starting = p.start({ context, frames: ringAt(context.sampleRate), play: true, seek: fromStart ? 0 : undefined, out: output });
         try {
           await starting;
         } catch (e) {

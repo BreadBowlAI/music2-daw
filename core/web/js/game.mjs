@@ -13,6 +13,7 @@
 //   audio.ears(camera);                          // hear from the camera
 //   audio.play("hit", { at: enemy });            // from where the enemy is
 //   gameAudio({ …, refDistance: 14 })            // a sound 14 units away, or nearer, at its own level
+//   audio.setVolume({ music: 0.5, muted: false }) // the options menu's sliders: master, music, sounds
 //
 // index.mjs gives `gameAudio`, made by `game` here with its own `open` and the engine module's
 // URL, which index.mjs names (WEB-16).
@@ -35,9 +36,13 @@ const MODELS = ["inverse", "linear", "exponential"];
 const MAX = 8;
 /** How long a copy stopped fades out, in seconds: the engine's own fade (5 ms). */
 const FADE = 0.005;
+/** GAME-50: the game's volume, what setVolume takes; and the time constant each gain moves by, in
+ * seconds: 95% of the way in 60 ms, 60 dB down in 140 ms, so a slider or a mute never clicks. */
+const VOLUMES = ["master", "music", "sounds", "muted"];
+const SMOOTH = 0.02;
 
-/** "a, b and c" or "a, b or c". */
-const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`);
+/** "a, b and c" or "a, b or c". (No `Array.prototype.at`: Safari has it only from 15.4, WEB-41.) */
+const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`);
 /** A value as a refusal shows it. */
 const shown = (v) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? JSON.stringify(v) ?? String(v) : String(v));
 const number = (v) => typeof v === "number" && Number.isFinite(v);
@@ -138,13 +143,19 @@ export async function game(options, { open, engine }) {
   // WEB-17: the device's own rate; "interactive": a sound effect wants the shortest delay.
   const context = given ?? new AudioContext({ latencyHint: "interactive" });
   const made = given === null;
+  // GAME-50: the game's own gains: the music's and the sound effects', both into the master's.
+  const gains = { master: new GainNode(context), music: new GainNode(context), sounds: new GainNode(context) };
+  gains.music.connect(gains.master);
+  gains.sounds.connect(gains.master);
+  gains.master.connect(context.destination);
   // Both bundles at once, each in its own Worker; one that fails closes the other.
   const [song, baked] = await Promise.allSettled([
-    music === null ? null : open(music, { context, hidden, cache, seed }).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
+    music === null ? null : open(music, { context, hidden, cache, seed }, gains.music).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
     sounds === null ? null : bank(sounds, { engine, cache, context }).catch((e) => Promise.reject(fail(`The sound bank didn't open: ${e?.message ?? e}`))),
   ]);
   if (song.status === "rejected" || baked.status === "rejected") {
     await (song.value?.close() ?? Promise.resolve()).catch(() => {});
+    gains.master.disconnect();
     if (made) await context.close().catch(() => {});
     throw (song.status === "rejected" ? song : baked).reason;
   }
@@ -154,11 +165,11 @@ export async function game(options, { open, engine }) {
     if (m.parts.length) m.to(m.parts[0].name, { at: "now" });
     else m.loop({ start: 0, end: m.beats });
   }
-  return audio({ context, made, hidden, seed, far, music: song.value, bank: baked.value });
+  return audio({ context, made, hidden, seed, far, gains, music: song.value, bank: baked.value });
 }
 
 /** GAME-20 to GAME-25: the object, once both bundles are open. */
-function audio({ context, made, hidden, seed, far, music, bank }) {
+function audio({ context, made, hidden, seed, far, gains, music, bank }) {
   const names = bank ? [...bank.sounds.keys()].sort() : [];
   let closed = false;
   let started = false;
@@ -174,6 +185,8 @@ function audio({ context, made, hidden, seed, far, music, bank }) {
   let ears = null;
   let frame = null;
   const target = vector();
+  /** GAME-50: the volume as last set. */
+  let volume = Object.freeze({ master: 1, music: 1, sounds: 1, muted: false });
   const live = () => {
     if (closed) throw fail("This game's audio is closed.");
   };
@@ -291,11 +304,12 @@ function audio({ context, made, hidden, seed, far, music, bank }) {
       const amp = new GainNode(context, { gain });
       source.connect(amp);
       let panner = null;
+      // Through the sound effects' gain (GAME-50).
       if (at !== null) {
         panner = new PannerNode(context, { panningModel: "HRTF", ...d });
         place(panner, at);
-        amp.connect(panner).connect(context.destination);
-      } else amp.connect(context.destination);
+        amp.connect(panner).connect(gains.sounds);
+      } else amp.connect(gains.sounds);
       const list = playing.get(name) ?? [];
       playing.set(name, list);
       while (list.length >= max) stop(list[0]);
@@ -314,6 +328,29 @@ function audio({ context, made, hidden, seed, far, music, bank }) {
       // At once: the browser plays it from its next block (GAME-24).
       source.start();
       return { stop: () => stop(v) };
+    },
+    get volume() {
+      return volume;
+    },
+    setVolume(options) {
+      live();
+      // GAME-50: all checked first, so a refused call changes nothing.
+      if (options === null || typeof options !== "object") throw fail(`setVolume takes { master, music, sounds, muted }: not ${shown(options)}.`);
+      for (const k of Object.keys(options)) if (!VOLUMES.includes(k)) throw fail(`setVolume takes ${listed(VOLUMES, "and")}, not ${k}.`);
+      for (const k of ["master", "music", "sounds"]) {
+        const v = options[k];
+        if (v !== undefined && !(number(v) && v >= 0 && v <= 1)) throw fail(`${k} takes a number from 0 to 1: not ${shown(v)}.`);
+      }
+      if (options.muted !== undefined && typeof options.muted !== "boolean") throw fail(`muted takes true or false: not ${shown(options.muted)}.`);
+      const was = volume;
+      const given = Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined));
+      volume = Object.freeze({ ...volume, ...given });
+      // Each gain that moves glides there from where it is, from now: never a step, so no click.
+      const glide = (gain, value) => gain.gain.setTargetAtTime(value, context.currentTime, SMOOTH);
+      const master = (v) => (v.muted ? 0 : v.master);
+      if (master(volume) !== master(was)) glide(gains.master, master(volume));
+      if (volume.music !== was.music) glide(gains.music, volume.music);
+      if (volume.sounds !== was.sounds) glide(gains.sounds, volume.sounds);
     },
     ears(object) {
       live();
@@ -342,11 +379,14 @@ function audio({ context, made, hidden, seed, far, music, bank }) {
       }
       life?.close();
       await music?.close();
+      gains.master.disconnect();
       if (made) await context.close();
     },
   };
   Object.defineProperty(a, TAP, {
     value: {
+      /** GAME-50: the game's gains: { master, music, sounds }. */
+      gains,
       /** GAME-22, GAME-23: how many takes were baked and read from the cache, and the ms it took. */
       bake: bank ? { baked: bank.baked, kept: bank.kept, ms: bank.ms } : null,
       /** Each sound's takes: [{ track, lane, clip, buffer }]. */

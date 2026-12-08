@@ -646,7 +646,11 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     let file = shown.first().cloned().unwrap_or_else(|| crate::song::FILE.into());
     if ops.is_empty() {
         let same = "no change".to_string();
-        return Ok(ClipsEdited { edited: Edited { revision: rev.number, file, before: same.clone(), after: same }, made: vec![] });
+        return Ok(ClipsEdited {
+            edited: Edited { revision: rev.number, file, before: same.clone(), after: same },
+            made: vec![],
+            files: vec![],
+        });
     }
     let lanes = wrote.iter().map(|w| w.lane.clone()).collect();
     let label = planned.label.clone();
@@ -667,7 +671,7 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
             _ => Ok(()),
         }
     })?;
-    Ok(ClipsEdited { edited: Edited { revision: done.number, file, before: label.0, after: label.1 }, made })
+    Ok(ClipsEdited { edited: Edited { revision: done.number, file, before: label.0, after: label.1 }, made, files: shown })
 }
 
 #[cfg(test)]
