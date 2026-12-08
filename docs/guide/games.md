@@ -3,7 +3,7 @@
 **In short**
 - `@music2/web` gives a web game its music and its sound effects. You write both as music2 songs, folders in the game's own repo, and the game plays them live in the browser.
 - Install it with `npm install @music2/web`, add its Vite plugin, and import each song's folder with `?music2` at the end.
-- The music follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
+- The music loops by itself, and follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
 - Sound effects play at once. A sound bank is a song: each track is one sound effect, and each clip on it is one take.
 - In a three.js game, sounds play in 3D: hear from the camera with `ears(camera)`, play from a mesh with `{ at: mesh }`.
 - A browser starts sound only from a click, a key press or a tap's end: call `audio.start()` from one.
@@ -156,10 +156,12 @@ button.textContent = "Play";
 document.body.append(button);
 button.addEventListener("click", async () => {
   await audio.start(); // sound starts only from a click, a key press or a tap's end
-  await audio.music?.play(); // start() plays no music
+  await audio.music?.play(); // start() plays no music; play() plays it, looping
   button.remove();
 });
 ```
+
+The music loops by itself: `play()` plays its first part over and over, or, when it has no parts (no markers), the whole song, to the end of its last bar. Background music never stops after one pass. `to()` moves it to another part ([below](#music-parts-and-to)), and `gameAudio({ music, loop: false })` plays it once.
 
 | Option of `gameAudio` | What it is |
 |---|---|
@@ -169,6 +171,8 @@ button.addEventListener("click", async () => {
 | `hidden` | `"pause"` (unless given): the sound pauses while the page is hidden; `"play"`: it plays on |
 | `seed` | a whole number: the same random takes and spreads each run, for tests |
 | `cache` | `true` (unless given): keep the files and the baked takes in the browser, so the next visit is fast |
+| `loop` | `true` (unless given): the music loops, its first part, or the whole song when it has no parts. `false`: it plays once, then stops |
+| `refDistance`, `rolloffFactor`, `maxDistance`, `distanceModel` | how every sound played in 3D gets quieter with distance ([below](#how-loud-with-distance)) |
 
 | What it gives | What it is |
 |---|---|
@@ -255,6 +259,7 @@ npx @music2/web render audio/sounds sounds.wav
 - `npx @music2/web search <words>` finds instruments and effects, each with the id `add-track` takes; [Sounds and effects](sounds.md) lists them all. A sound can also be built from std's blocks, as the example's jump, hit and explosion are.
 - Only std and music2's own packs (`@m2/…`) play in a page. A CLAP plugin can't.
 - The game sounds template (`--template game-sounds`, above) has twelve designed sounds to copy from: each track's code says how it is made.
+- Take out a sound with `npx @music2/web delete-track audio/sounds door`. A sample it played stays in `assets/`, and the command names it; `npx @music2/web delete-data audio/sounds assets/door.wav` deletes it, with its note.
 
 ## play() and its options
 
@@ -282,6 +287,7 @@ addEventListener("keydown", async (e) => {
 | `vary` | 0 to 1: a random spread of pitch and volume, new for each play. 0.05 is a little. 0 unless given |
 | `at` | where the sound comes from in 3D: a three.js mesh (followed while it plays) or `{ x, y, z }` ([below](#3d-with-threejs)) |
 | `max` | the most copies of this sound at once: 8 unless given. One more stops the oldest |
+| `refDistance`, `rolloffFactor`, `maxDistance`, `distanceModel` | with `at`: how this sound gets quieter with distance, over `gameAudio`'s ([below](#how-loud-with-distance)) |
 
 - It plays at once: the browser starts it at its next block, about 3 ms, plus the device's own delay.
 - It gives `{ stop() }`, which stops that copy.
@@ -311,9 +317,48 @@ addEventListener("click", async () => {
 
 - `ears(camera)` follows the camera each frame: where it is, and where it looks. `ears(null)` stops.
 - `at: enemy` follows the mesh each frame while the sound plays. Any object with `getWorldPosition` works, and `ears` takes any object with a `matrixWorld`: music2 never imports three.js, so any version works, and so does another engine.
-- The sound gets quieter with distance, in three.js's units: half as loud at 2 units as at 1, a tenth at 10.
+- `at` can be a point, `{ x, y, z }`. A `THREE.Vector3` is one, and is read again each frame too: `at: enemy.position` follows the enemy as the game moves it (in its parent's space), while `at: enemy.position.clone()` is a fixed point, where the enemy was. Give a copy for a sound that stays where something happened, such as an explosion where the enemy was destroyed.
+- The sound gets quieter with distance from the camera ([below](#how-loud-with-distance)).
 - Without `at` a sound plays as it is, in both ears.
 - `THREE.AudioContext.setContext(audio.context)` makes three.js's own `Audio` and `PositionalAudio` play through music2's context, so one click starts all of it. Call it before you make any of them.
+
+### How loud with distance
+
+A sound played `at` a position plays at its own level as far as `refDistance` from the camera, then gets quieter: at twice that distance half as loud (6 dB down), at four times a quarter. `refDistance` is 10 unless you give another, in your scene's units.
+
+Set it to how far your camera is from the action, so a sound there is as loud as the same sound played without `at`:
+
+```ts
+import { gameAudio } from "@music2/web";
+import * as THREE from "three";
+import sounds from "../audio/sounds?music2";
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+const player = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+camera.position.set(0, 9, 11); // above and behind the player: about 14 units away
+camera.lookAt(player.position);
+
+// A sound as far from the camera as the player is, or nearer, plays at its own level.
+const audio = await gameAudio({ sounds, refDistance: camera.position.distanceTo(player.position) });
+audio.ears(camera);
+
+addEventListener("click", async () => {
+  await audio.start();
+  audio.play("hit", { at: player }); // as loud as audio.play("hit")
+  audio.play("explosion", { at: player, refDistance: 30 }); // a big sound: full level to 30 units away
+});
+```
+
+| Option | What it is |
+|---|---|
+| `refDistance` | the distance, in your scene's units, at and within which a sound plays at its own level: 10 unless given. Web Audio's own, which three.js keeps, is 1: a sound 15 units away then plays 23 dB down |
+| `rolloffFactor` | how fast it gets quieter beyond `refDistance`: 1 unless given; 2 is faster, 0.5 slower |
+| `maxDistance` | beyond it, the sound gets no quieter: 10000 unless given |
+| `distanceModel` | `"inverse"` unless given: half as loud at twice the distance. `"linear"`: silent at `maxDistance`. `"exponential"`: it falls faster |
+
+- Give them to `gameAudio` for every sound in 3D, or to one `play()`, which goes over `gameAudio`'s. They are Web Audio's own names, which three.js's `PositionalAudio` sets too (`setRefDistance`).
+- Measure your camera's distance once the scene is set up: `camera.position.distanceTo(player.position)`. A third-person or top-down camera is often 10 to 20 units away.
+- They work only with `at`: given to a `play()` without it, they are refused.
 
 ## Music: parts and to()
 
@@ -329,13 +374,15 @@ A part is a stretch of the music the game moves between. Each marker of the song
 }
 ```
 
-Write it with `npx @music2/web write`. It replaces the whole file: the tracks' order and colours go back to their defaults, which changes no sound.
+Mark the parts with `npx @music2/web markers`: each marker goes on the first beat of a bar, counted from 1, and the rest of `layout.json` (the tracks' order and colours) stays as it is.
 
 ```bash
-npx @music2/web write audio/music layout.json - <<'EOF'
-{"markers": [{"beat": 0, "name": "explore"}, {"beat": 16, "name": "fight"}]}
-EOF
+npx @music2/web markers audio/music add explore 1
+npx @music2/web markers audio/music add fight 5
+npx @music2/web markers audio/music
 ```
+
+The last lists the markers, each with its bar and the bars of its part. `npx @music2/web markers audio/music remove fight` takes one away.
 
 Then the game moves between parts with `to()`:
 
@@ -347,8 +394,7 @@ const audio = await gameAudio({ music });
 
 addEventListener("click", async () => {
   await audio.start();
-  audio.music?.to("explore", { at: "now" }); // stopped, the music waits at this part's start
-  await audio.music?.play(); // and plays it, looping it
+  await audio.music?.play(); // from its first part, explore, looping it
 });
 
 export function enemyNear(near: boolean) {
@@ -363,6 +409,7 @@ export function enemyNear(near: boolean) {
 | `"end"` | at the end of the part that plays |
 | `"now"` | at once (within 3 ms) |
 
+- The music starts in its first part, looping it: `gameAudio` moves it there as it loads, as `to("explore", { at: "now" })` would. A song opened with `open()` doesn't: call that `to()` before `play()`.
 - A move lands exactly on that line, and from there the part loops until the game moves again.
 - Called while the music is stopped, the music waits at the part's start, and `play()` plays from there.
 - Another `to()` before a move lands replaces it.
@@ -409,7 +456,9 @@ export function update(distance: number) {
 - Without `over` the value jumps, at the next block (about 3 ms). With `over`, in seconds, it moves there in a straight line.
 - A value's name is a key: lowercase letters, digits and hyphens.
 - `value()` with one name in several files is one game value: each call must say the same default, unit and range.
-- `npx @music2/web controls audio/music` lists it by its name. `npx @music2/web set audio/music danger 1` writes its default, so `npx @music2/web render` lets you measure the music with the danger up. Set it back after (`npx @music2/web set audio/music danger 0`): the music starts from it.
+- `npx @music2/web controls audio/music` lists it by its name.
+- `npx @music2/web listen audio/music --bars 1-4 --value danger=1` measures the music as the game plays it with danger at 1, and writes nothing into the song. Give `--value` once for each value; `render` takes it too.
+- `npx @music2/web set audio/music danger 0.2` changes its default, in the code: what the music starts with.
 - Set it before `play()`, and the music starts with it.
 
 ## Stingers
@@ -441,6 +490,8 @@ export function won() {
 - A move or a loop doesn't cut it; `stop()` does. A second stinger on the same track replaces the first.
 - `to("fight")` and `stinger("win", { at: "bar" })`, called together, land on the same bar line.
 - A stinger track can't have an audio lane: it plays notes.
+- Add one with `npx @music2/web add-track audio/music @m2/synths:synth-pluck --key win --name Win --stinger`, then write its clip. `npx @music2/web check audio/music` names it a `stinger track`.
+- No render plays a stinger where its clip sits. `npx @music2/web listen audio/music --bars 5-6 --stinger win` plays its take from bar 5's first beat over the music, and measures both (`--take 2` for its second take; `--tracks win` measures it alone).
 
 ## Beat and bar events
 
@@ -515,14 +566,15 @@ Every refusal is an `Error` whose words say the fix first.
 | Play a sound the bank has: coin, hit or jump. It has no sound named "jmp". | name a track of the sound bank by its key |
 | Put a clip on the track laser of the sound bank: it has no clip, so there is nothing to play. | write the track's clip: a clip is a take |
 | gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump. | `gameAudio({ music, sounds })` |
-| gameAudio takes music, sounds, context, hidden, seed and cache, not musc. | the options' spelling |
+| gameAudio takes music, sounds, context, hidden, seed, cache, loop, distanceModel, refDistance, rolloffFactor and maxDistance, not musc. | the options' spelling |
 | Name one of the song's parts: explore or fight. It has no part figth. | a part is a marker's name, as written in `layout.json` |
-| Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | add `markers` to the music's `layout.json` ([above](#music-parts-and-to)) |
+| Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | `npx @music2/web markers audio/music add explore 1` ([above](#music-parts-and-to)) |
 | This song has no control danger. | add `value("danger", 0, { range: [0, 1] })` to the song's code, then `npx @music2/web check audio/music` |
 | Set song.ts#1/@db without over: only a game value glides. | `over` only on a game value |
 | Declare a stinger track in the song's code first: stinger("win", fn), whose clips play only as a stinger. This song has none. | declare it with `stinger("win", …)` ([above](#stingers)) |
 | at takes a position, { x, y, z }, or an object with getWorldPosition, such as a three.js mesh: not 5. | give a mesh or `{ x, y, z }` |
 | ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}. | give the camera itself |
+| refDistance is for a sound played at a position: give at too, or leave refDistance out. | a distance only with `at` ([above](#how-loud-with-distance)) |
 | Cannot find module '../audio/music?music2' or its corresponding type declarations. (TypeScript) | add `"@music2/web/client"` to `types` in `tsconfig.json` |
 | Give the import the folder of a music2 song: audio/musc has no music2.toml (imported by src/main.ts). | import the song's folder, the one with `music2.toml` |
 | Fix the song in audio/music and save it: the page then reloads. m2 export said: … (over the page, in `vite`) | fix what `m2` names, at the file and line it gives; `npx @music2/web check audio/music` says it too |
