@@ -128,10 +128,11 @@ impl Game {
             self.lines = lines;
             return;
         };
-        if !renderer && lines != self.lines {
-            if let Err(e) = player.part_lines(p.generation, lines.clone()) {
-                eprintln!("music2: couldn't send the song's parts: {e:#}");
-            }
+        if !renderer
+            && lines != self.lines
+            && let Err(e) = player.part_lines(p.generation, lines.clone())
+        {
+            eprintln!("music2: couldn't send the song's parts: {e:#}");
         }
         self.lines = lines;
         if reached && !renderer {
