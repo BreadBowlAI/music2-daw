@@ -320,6 +320,7 @@ test("@music2/web carries the iPhone check: its page, its logic and its server (
   assert.deepEqual((await iphoneCheck(dir, bundle)).missing, ["/js/worklet.mjs"]);
   fs.rmSync(path.join(dir, "tools/iphone/check.mjs"));
   assert.ok(shipped(dir).includes("there's no tools/iphone/check.mjs"), shipped(dir).join("\n"));
+  for (const d of [dir, bundle]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test("the iPhone check listens only on this computer's private address, never a public one (WEB-45)", () => {
