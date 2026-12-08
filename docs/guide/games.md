@@ -556,6 +556,10 @@ audio.music?.on("part", (part) => console.log("now in", part));
 
 Each `on` gives back a function that removes `f`. A time is on `audio.context.currentTime`'s clock, so a game can start a sound or an animation exactly then.
 
+## Hear it in the app
+
+Open a song in the app and choose View ▸ Game Preview (or Game preview in the command palette, ⇧⌘P) to hear it as the game will play it. The card's **Music** page moves the song to a part on the next beat, bar or part end, plays a stinger over the music, and sets a game value listening only: the song's code keeps its own number. Its **Sounds** page plays each sound effect one take at a time, never the same take twice in a row, through the sound bank's mixer. Each is the engine command a game's page sends, so what you hear is what the game plays. A stinger track has a lightning mark beside its name. An agent does the same while the app has the song open: `npx @music2/web call audio/music /api/game/to '{"part": "fight"}'`, with `/api/game/stinger`, `/api/game/play` and `/api/game/value` beside it, and `GET /api/game` lists what there is to play.
+
 ## Building blocks: std
 
 A song's sounds are built from **std**, music2's toolbox of blocks: a sound effect's voice, a layer's level, a filter that follows a game value. The example's jump is std's blocks alone:

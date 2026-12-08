@@ -64,13 +64,14 @@
 - A section's header is `text-xs` 600 `fg-muted`, with its timing at its right as a segmented control. A row is 28 px, a button, `text-sm`: its name, and at its right in `text-xs` `fg-muted` what it is or what it just did.
 - **Parts:** one row for each part (GAME-10), named by its marker, with its bars. A click moves there on the line chosen above (`to(part, { at })`). While the move waits the row says "on bar 4" (or "on beat 9.5", "now") in `accent`; the part the playhead is in has a `Play` glyph (filled, 12 px) before its name. With no markers the section says "Mark the song's parts with markers on the ruler: each marker names a part." Stopped, a move lands at once: the playhead goes to the part, which loops.
 - **Stingers:** one row for each stinger track, its colour chip, its label, and its number of takes; once played, "take 2 of 3". A click plays one on the line chosen above.
-- **Game values:** one bar each (DV-14's bar: drag up and down, ⇧ fine, double-click types, ⌥-click or ⌫ resets), named by the value's name, over its declaration's range. Moving it is **listening only**: the value plays as a game sets it, and the code keeps its default. A value set here shows its number in `accent`, its tooltip "As the game sets it, listening only: the song's code says 0.00. ⌥-click to hear the song's own." The values come back to the code's when the song closes. The knob on the value's node (GAME-5) stays the one that writes the code.
+- **Game values:** one bar each (DV-14's bar: drag up and down, ⇧ fine, the arrow keys step it, ⌥-click or ⌫ resets), named by the value's name, over its declaration's range. Moving it is **listening only**: the value plays as a game sets it, and the code keeps its default. A value set here shows its number in `accent`, its tooltip "As the game sets it, listening only: the song's code says 0.00. ⌥-click to hear the song's own." The values come back to the code's when the song closes. The knob on the value's node (GAME-5) stays the one that writes the code.
 - **Sounds:** one row for each sound effect (each track with a clip on a notes or audio lane, GAME-21; a stinger track is music, so it isn't one), its colour chip, label and takes; once played, "take 1 of 2". A click plays one take now.
 - Keyboard: Tab goes through the rows and controls; Return or Space on a row plays it (Space only while a row has the focus); Esc closes the card when the focus is in it.
+- A move waiting says its line as a bar ("on bar 2") or, on a beat inside a bar, as the transport shows a position ("on 3.2.1").
 
 ### Marks and the markers
 
-- **A stinger track's mark:** Lucide `Zap`, 14 px, `fg-muted`, before the track's name in its header (the name moves 18 px right) and in its Mix strip's name row, and on its row in the card. Its tooltip: "Stinger: its clips play only when a game calls for one, over the music. Game preview plays one." One mark, one meaning, everywhere (taste.md §2.12): `Zap` is used for nothing else.
+- **A stinger track's mark:** Lucide `Zap`, `fg-muted`: 14 px after the track's name in its header, where the Bus tag sits; 12 px before its name in its Mix strip, where a bus's mark sits; and on its row in the card. Its tooltip: "Stinger: its clips play only when a game calls for one, over the music. Game preview plays one." One mark, one meaning, everywhere (taste.md §2.12): `Zap` is used for nothing else.
 - **A marker's menu** gains, after Loop to next marker and Select to next marker, a line and **Move here on the next bar**: `to(<that part>, { at: "bar" })`, the default a game's `to()` has. Moving on another line is the card's. The plain click on a marker is unchanged: it goes there at once.
 
 ### What the musician hears
@@ -147,3 +148,14 @@ GAME-60 to GAME-65 in [the contract](../../architecture.md#games):
 - `play()`'s `pitch`, `volume` and `vary`, and a value's glide (`over`, GAME-6): the card plays each as the game does with none.
 - A stinger track's clips are drawn in the arrangement as every clip is, though they play only as stingers.
 - The beat, bar and part events (GAME-15) have nothing to show in the app.
+
+## 10. As built: departures
+
+| The note said | Built | Why |
+|---|---|---|
+| the header's mark before the name | after it, where the Bus tag sits | the header's other marks (Bus, Live, Takes, a problem) all follow the name |
+| a value's bar types a value on a double-click | it doesn't yet | the bar's type-in belongs to the graph's knobs (a lease and a write); a listening-only one needs its own |
+| (not said) | a move while stopped answers at once; while playing, the route waits up to 1 s for the engine to take it | so its answer says the line it waits for, as a page's `state` event does |
+| (not said) | `/api/graph/status` says `takes`, how many play | the browser suite reads what the engine plays from it; a take is mixed after the song's meters, which never see it |
+| Sounds lists the sound effects | in GAME-21's order, by key | the order `gameAudio`'s `sounds` lists them in |
+
