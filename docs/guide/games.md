@@ -688,6 +688,10 @@ npx @music2/web check audio/music
 - A short sound's loudness is measured while it sounds, near its loudest moment, which is what the player hears over the music; a long one, such as the explosion, reads lower than its loudest.
 - The starter's tracks, summed, peak over 0 dBFS before its master (`listen`'s `before the master` line), and its master's limiter holds them at -1 dBFS. Turned down 15 dB, the limiter has nothing to do.
 
+## Hear it in the app
+
+Open a song in the app and choose View ▸ Game Preview (or Game preview in the command palette, ⇧⌘P) to hear it as the game will play it. The card's **Music** page moves the song to a part on the next beat, bar or part end, plays a stinger over the music, and sets a game value listening only: the song's code keeps its own number. Its **Sounds** page plays each sound effect one take at a time, never the same take twice in a row, through the sound bank's mixer. Each is the engine command a game's page sends, so what you hear is what the game plays. A stinger track has a lightning mark beside its name. These are the musician's to press: an agent can't hear them, so it measures the same with `listen` instead: a part with `--bars`, a move to one with `--to` (`--to boss@bar`), a stinger with `--stinger` and a game value with `--value` (`npx @music2/web listen audio/music --bars 3-4 --value danger=1`). While the app has the song open, `npx @music2/web call audio/music /api/game` lists what there is to play.
+
 ## Building blocks: std
 
 A song's sounds are built from **std**, music2's toolbox of blocks: a sound effect's voice, a layer's level, a filter that follows a game value. The example's jump is std's blocks alone:

@@ -23,6 +23,7 @@ mod routes_audio;
 mod routes_exchange;
 mod routes_feed;
 mod routes_fx;
+mod routes_game;
 mod routes_leases;
 mod routes_library;
 mod routes_mix;

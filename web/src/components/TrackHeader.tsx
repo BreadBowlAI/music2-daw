@@ -12,6 +12,7 @@ import MuteSolo from "./MuteSolo";
 import TrackMeter from "./TrackMeter";
 import { TrackMenuButton } from "./Tracks";
 import TrackName from "./TrackName";
+import { StingerMark } from "./GamePreview";
 
 /**
  * What a track's header row shows (taste.md §3.4), placed from its right edge so it fits the
@@ -86,6 +87,7 @@ export default function TrackHeader({
           listen="header"
           className={clsx("text-base", selected ? "font-semibold" : "font-medium", tone)}
         />
+        {track.stinger && <StingerMark name={name} />}
         {mine && hasTakes && <TakesButton module={module} name={name} />}
         {mine && <Live module={module} name={name} />}
         {track.bus && (

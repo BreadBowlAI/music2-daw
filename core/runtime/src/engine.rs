@@ -88,6 +88,17 @@ pub enum Msg {
         slot: u32,
         input: Option<Arc<dyn LiveInput>>,
     },
+    /// Play a baked take over the output from this block line (GAME-63): its frames added after
+    /// the song's block and the click. Refused while held for an export, as a live On is.
+    Take {
+        frames: crate::take::Frames,
+    },
+    /// The song's part lines for the renderer with this generation (GAME-61): where a move at
+    /// `End` with no loop lands. Sorted, finite beats; the old list is retired.
+    PartLines {
+        generation: u64,
+        lines: Vec<f64>,
+    },
 }
 
 impl Msg {
@@ -104,6 +115,10 @@ pub enum Retired {
     Nodes(Box<Leftovers>),
     /// A live input no longer heard (MON-8), or one refused.
     Input(Arc<dyn LiveInput>),
+    /// A take played to its end, ended, or refused (GAME-63).
+    Take(crate::take::Frames),
+    /// Part lines replaced, or sent to a renderer that is gone (GAME-61).
+    Lines(Vec<f64>),
 }
 
 /// When a message took effect: the engine clock of the block it applied at, the callback that
@@ -167,6 +182,12 @@ pub struct Status {
     /// Held for an export: nothing was processed since its fade out ended, and nothing is until a
     /// resume (RENDER-1).
     pub held: bool,
+    /// The beat of the line a waiting move lands on (GAME-12).
+    pub waiting: Option<f64>,
+    /// The loop the transport plays, in beats: one a move set when it landed too.
+    pub looping: Option<(f64, f64)>,
+    /// Takes playing over the output (GAME-63).
+    pub takes: u32,
 }
 
 pub struct Engine {
@@ -204,6 +225,8 @@ pub struct Engine {
     panic_held: bool,
     /// The metronome, mixed after the plan renders (gaps #19).
     click: Click,
+    /// Baked takes playing over the output, mixed after the click (GAME-63).
+    takes: crate::take::Playing,
 }
 
 impl Engine {
@@ -237,6 +260,7 @@ impl Engine {
             fade: fade_len(rate),
             panic_held: false,
             click: Click::default(),
+            takes: crate::take::Playing::default(),
         }
     }
 
@@ -383,8 +407,11 @@ impl Engine {
                 live: r.live_notes() as u32,
                 wheels: r.live_wheels() as u32,
                 held: self.is_held(),
+                waiting: r.transport().waiting().map(|m| m.line()),
+                looping: r.transport().looping().map(|l| (l.start_beat, l.end_beat)),
+                takes: self.takes.count() as u32,
             },
-            None => Status { pos: self.pos, seconds, held: self.is_held(), ..Status::default() },
+            None => Status { pos: self.pos, seconds, held: self.is_held(), takes: self.takes.count() as u32, ..Status::default() },
         }
     }
 
@@ -509,6 +536,8 @@ impl Engine {
         if let Some(r) = &mut self.current {
             r.panic();
         }
+        // Stop All Sound ends the takes too (GAME-63): retired from the next block line.
+        self.takes.end_all();
     }
 
     /// Apply a structural message, or give it back when it can't apply yet. Ok(true): an activation
@@ -587,6 +616,27 @@ impl Engine {
                 };
                 self.refused_live += u64::from(!took);
             }
+            Msg::Take { frames } => {
+                // Held for an export, nothing renders: it would sound only once it ends (GAME-63).
+                let gone = match self.hold {
+                    true => {
+                        self.refused_live += 1;
+                        Some(frames)
+                    }
+                    false => self.takes.start(frames),
+                };
+                if let Some(f) = gone {
+                    self.retire_now(Retired::Take(f), retire);
+                }
+            }
+            Msg::PartLines { generation, lines } => {
+                let old = match &mut self.current {
+                    Some(r) if r.generation() == generation => r.swap_part_lines(lines),
+                    // Meant for a renderer that is gone, or never came: never applied.
+                    _ => lines,
+                };
+                self.retire_now(Retired::Lines(old), retire);
+            }
             Msg::Hear { generation, slot, input } => {
                 let back = match &mut self.current {
                     Some(r) if r.generation() == generation => r.hear(slot as usize, input),
@@ -637,6 +687,12 @@ impl Engine {
             && let Some(l) = self.current.as_mut().and_then(|r| r.end_fade())
         {
             self.retire_now(Retired::Nodes(l), retire);
+        }
+        // Takes that played to their end leave (GAME-63); without room, they wait in their slots.
+        while self.stash_room()
+            && let Some(t) = self.takes.finished()
+        {
+            self.retire_now(Retired::Take(t), retire);
         }
         // Structural messages that waited, in order.
         if let Some(h) = self.head.take() {
@@ -699,7 +755,7 @@ impl Engine {
             self.out.silence(self.pos);
             return;
         };
-        if self.idle && !self.click.counting() {
+        if self.idle && !self.click.counting() && !self.takes.sounding() {
             // A plugin that slept may ask to run again (CLAP's request_process): it wakes the
             // engine here, at the block line, as a message does.
             if cur.woken() {
@@ -724,6 +780,8 @@ impl Engine {
         };
         let runs = *cur.last_runs();
         self.click.mix(&mut frames, &runs, cur);
+        // The takes over it all, as a page's buffers over its music (GAME-63).
+        self.takes.mix(&mut frames);
         // A count-in's bar ended with this block: the song plays from the next (lane B).
         if self.click.count_ended() {
             cur.transport_cmd(Cmd::Play);
@@ -744,7 +802,7 @@ impl Engine {
         // RENDER-6a: idle only stopped, after 8 silent blocks, when nothing can sound later.
         let silent = frames.iter().all(|f| f[0].abs() < SILENT && f[1].abs() < SILENT);
         self.silent_blocks = if silent && !cur.transport().playing() { self.silent_blocks + 1 } else { 0 };
-        if self.silent_blocks >= IDLE_AFTER && cur.can_idle() && !self.click.counting() {
+        if self.silent_blocks >= IDLE_AFTER && cur.can_idle() && !self.click.counting() && !self.takes.sounding() {
             self.idle = true;
         }
     }

@@ -110,3 +110,69 @@ pub fn bake(flat: &Flat, data: &DataSet, packages: &PackageSet, sample_rate: u32
     }
     Ok(out)
 }
+
+/// The most takes that play over the live engine's output at once (GAME-63).
+pub const PLAYING: usize = 16;
+
+/// A baked take's frames, sent to the live engine to play over its output (GAME-63).
+pub type Frames = std::sync::Arc<[[f32; 2]]>;
+
+/// The takes the live engine plays over its output (GAME-63; the app's game preview): each its
+/// frames and how far it got, added to each block after the song's, from the block line where the
+/// engine read it, as a page's buffer plays over its music. Up to [`PLAYING`] at once; one more ends
+/// the oldest. Never allocates: the frames come made, and leave through the engine's retire.
+#[derive(Default)]
+pub struct Playing {
+    slots: [Option<(Frames, usize)>; PLAYING],
+    /// When each slot's take started, counted: the oldest has the least.
+    started: [u64; PLAYING],
+    n: u64,
+}
+
+impl Playing {
+    /// Play `frames` from the next block: in a free slot, else in place of the oldest, which is
+    /// given back to retire.
+    pub fn start(&mut self, frames: Frames) -> Option<Frames> {
+        let at = match self.slots.iter().position(Option::is_none) {
+            Some(free) => free,
+            None => (0..PLAYING).min_by_key(|&i| self.started[i]).expect("a slot"),
+        };
+        self.n += 1;
+        self.started[at] = self.n;
+        self.slots[at].replace((frames, 0)).map(|(old, _)| old)
+    }
+
+    /// Add what each take plays next to `out`, a block of the engine's.
+    pub fn mix(&mut self, out: &mut [[f32; 2]]) {
+        for (frames, pos) in self.slots.iter_mut().flatten() {
+            let rest = frames.get(*pos..).unwrap_or_default();
+            for (o, f) in out.iter_mut().zip(rest) {
+                *o = [o[0] + f[0], o[1] + f[1]];
+            }
+            *pos = (*pos + out.len()).min(frames.len());
+        }
+    }
+
+    /// Whether a take has frames still to play: the engine doesn't idle under it.
+    pub fn sounding(&self) -> bool {
+        self.slots.iter().flatten().any(|(frames, pos)| *pos < frames.len())
+    }
+
+    /// How many still play.
+    pub fn count(&self) -> usize {
+        self.slots.iter().flatten().filter(|(frames, pos)| *pos < frames.len()).count()
+    }
+
+    /// End them all (Stop All Sound): each is retired at the next block line.
+    pub fn end_all(&mut self) {
+        for (frames, pos) in self.slots.iter_mut().flatten() {
+            *pos = frames.len();
+        }
+    }
+
+    /// A take that has played to its end, out of its slot to retire.
+    pub fn finished(&mut self) -> Option<Frames> {
+        let at = self.slots.iter().position(|s| s.as_ref().is_some_and(|(frames, pos)| *pos >= frames.len()))?;
+        self.slots[at].take().map(|(frames, _)| frames)
+    }
+}

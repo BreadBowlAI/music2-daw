@@ -36,6 +36,7 @@ import Meter, { ClipDot } from "./Meter";
 import { StripMuteSolo } from "./MuteSolo";
 import { bounceTrack, Colours, makeKit, openChangeInstrument } from "./Tracks";
 import TrackName from "./TrackName";
+import { StingerMark } from "./GamePreview";
 import { Button, EmptyState, MenuRow, Popover } from "./ui";
 
 // The Mix view (taste.md §3.5, design-8b §5.5, MX-1, MX-2, MX-5): a strip per track in track order,
@@ -186,6 +187,8 @@ const SEND_H = 20;
 const Strip = memo(function Strip({ strip, selected, knobs, session, revision, locked, mixer, buses }: StripProps & { strip: MixStrip; selected: boolean }) {
   const one = strip.modules.length === 1 ? strip.modules[0] : null;
   const tracks = strip.modules.length > 0;
+  // A stinger track's strip carries its mark (GAME-60).
+  const stinger = useStore((s) => !!one && !!s.graph?.timeline.tracks.find((t) => t.module === one)?.stinger);
   const db = strip.db ? (knobs.get(strip.db) ?? null) : null;
   const pan = strip.pan ? (knobs.get(strip.pan) ?? null) : null;
   const name = useRef<HTMLDivElement>(null);
@@ -212,6 +215,7 @@ const Strip = memo(function Strip({ strip, selected, knobs, session, revision, l
       <div className="h-[3px] shrink-0" style={{ background: tones(strip.colour).bar }} />
       <div ref={name} className="h-5 shrink-0 px-1.5 flex items-center justify-center gap-1 min-w-0">
         {strip.bus && <BusTag />}
+        {stinger && <StingerMark name={strip.label} size={12} />}
         {one ? (
           <TrackName
             module={one}

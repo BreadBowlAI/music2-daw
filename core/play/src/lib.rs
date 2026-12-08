@@ -260,6 +260,15 @@ struct Shared {
     /// pair, so an input's callback places its stamps by one callback, never by two.
     pair_ns: AtomicU64,
     pair_clock: AtomicU64,
+    /// Whether a move waits, and its line (f64 bits); whether the transport loops, and its beats
+    /// (f64 bits): in the seqlock (GAME-61).
+    waits: AtomicBool,
+    waiting: AtomicU64,
+    loops: AtomicBool,
+    loop_start: AtomicU64,
+    loop_end: AtomicU64,
+    /// Takes playing over the output (GAME-63), outside the seqlock.
+    takes: AtomicU32,
     applied: [AppliedSlot; APPLIED],
     applied_n: AtomicU64,
     heard: [HeardSlot; APPLIED],
@@ -346,6 +355,11 @@ impl Shared {
                 playing: s.playing.load(Ordering::Relaxed),
                 generation: s.generation.load(Ordering::Relaxed),
                 pending: None,
+                waiting: s.waits.load(Ordering::Relaxed).then(|| f64::from_bits(s.waiting.load(Ordering::Relaxed))),
+                looping: s
+                    .loops
+                    .load(Ordering::Relaxed)
+                    .then(|| (f64::from_bits(s.loop_start.load(Ordering::Relaxed)), f64::from_bits(s.loop_end.load(Ordering::Relaxed)))),
             };
             fence(Ordering::Acquire);
             if s.seq.load(Ordering::Relaxed) == a {
@@ -428,6 +442,10 @@ pub struct Status {
     pub generation: u64,
     /// A seek the audio thread hasn't taken yet: its target beat, which is where playback is.
     pub pending: Option<f64>,
+    /// The beat of the line a waiting move lands on (GAME-12, GAME-61).
+    pub waiting: Option<f64>,
+    /// The loop the transport plays, in beats, as the engine last said: one a move set too.
+    pub looping: Option<(f64, f64)>,
 }
 
 struct LiveFade {
@@ -631,6 +649,8 @@ impl Callback {
                         EngineMsg::SwapLane { data, .. } => self.retire(Gone::Engine(Retired::Lane(data))),
                         EngineMsg::Hear { input: Some(i), .. } => self.retire(Gone::Engine(Retired::Input(i))),
                         EngineMsg::Hear { input: None, .. } => {}
+                        EngineMsg::Take { frames } => self.retire(Gone::Engine(Retired::Take(frames))),
+                        EngineMsg::PartLines { lines, .. } => self.retire(Gone::Engine(Retired::Lines(lines))),
                         EngineMsg::Transport(Cmd::Seek(_)) => self.seeks += 1,
                         EngineMsg::Transport(Cmd::Play | Cmd::Stop) => self.plays += 1,
                         EngineMsg::Transport(_)
@@ -726,6 +746,8 @@ impl Callback {
             Msg::Engine(Envelope { msg: EngineMsg::Activate { renderer }, .. }) => Some(Gone::Engine(Retired::Renderer(renderer))),
             Msg::Engine(Envelope { msg: EngineMsg::SwapLane { data, .. }, .. }) => Some(Gone::Engine(Retired::Lane(data))),
             Msg::Engine(Envelope { msg: EngineMsg::Hear { input: Some(i), .. }, .. }) => Some(Gone::Engine(Retired::Input(i))),
+            Msg::Engine(Envelope { msg: EngineMsg::Take { frames }, .. }) => Some(Gone::Engine(Retired::Take(frames))),
+            Msg::Engine(Envelope { msg: EngineMsg::PartLines { lines, .. }, .. }) => Some(Gone::Engine(Retired::Lines(lines))),
             Msg::Threads(h) => Some(Gone::Runner(h)),
             Msg::Input(i) => i.map(Gone::Input),
             Msg::Engine(_) | Msg::Unload => None,
@@ -756,6 +778,13 @@ impl Callback {
         s.seconds.store(st.seconds.to_bits(), Ordering::Relaxed);
         s.playing.store(st.playing, Ordering::Relaxed);
         s.generation.store(st.generation, Ordering::Relaxed);
+        s.waits.store(st.waiting.is_some(), Ordering::Relaxed);
+        s.waiting.store(st.waiting.unwrap_or(0.0).to_bits(), Ordering::Relaxed);
+        let (a, b) = st.looping.unwrap_or((0.0, 0.0));
+        s.loops.store(st.looping.is_some(), Ordering::Relaxed);
+        s.loop_start.store(a.to_bits(), Ordering::Relaxed);
+        s.loop_end.store(b.to_bits(), Ordering::Relaxed);
+        s.takes.store(st.takes, Ordering::Relaxed);
         s.latency.store(self.live.as_ref().and_then(|l| l.engine.current()).map_or(0, |r| r.latency()), Ordering::Relaxed);
         s.pair_ns.store(ns, Ordering::Relaxed);
         s.pair_clock.store(self.live.as_ref().map_or(0, |l| l.engine.clock()), Ordering::Relaxed);
@@ -1374,6 +1403,23 @@ impl Player {
     /// next line of `at` (GAME-14), found at the block line the engine takes it at.
     pub fn stinger(&self, generation: u64, slot: u32, clip: u32, at: m2_runtime::At) -> Result<u64> {
         self.envelope(EngineMsg::Stinger { generation, slot, clip, at })
+    }
+
+    /// Play a baked take over the output from the next block line the engine reads it at, after the
+    /// song's block and the click (GAME-63): what a page's buffer plays over its music.
+    pub fn take(&self, frames: m2_runtime::take::Frames) -> Result<u64> {
+        self.envelope(EngineMsg::Take { frames })
+    }
+
+    /// Takes playing over the output, as of the last callback (GAME-63).
+    pub fn takes(&self) -> u32 {
+        self.shared.takes.load(Ordering::Relaxed)
+    }
+
+    /// The song's part lines, `beats`, for the plan with this generation (GAME-61): where a move at
+    /// `End` with no loop lands. In order behind activations, as a live note is.
+    pub fn part_lines(&self, generation: u64, beats: Vec<f64>) -> Result<u64> {
+        self.envelope(EngineMsg::PartLines { generation, lines: m2_runtime::part_lines(beats) })
     }
 
     /// Every note off and every instance reset (RENDER-10).

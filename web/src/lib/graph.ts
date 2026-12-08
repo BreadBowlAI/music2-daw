@@ -421,6 +421,8 @@ export interface TimelineTrack {
   track: boolean;
   /** It is a bus (RENDER-34): no notes or audio lanes; it plays what the tracks send it. */
   bus?: boolean;
+  /** It is a stinger track (GAME-13): its clips play only as stingers, never where they sit. */
+  stinger?: boolean;
   /** Its colour by palette name (taste.md §2.7), from `layout.json` or by its place; `graphite` for the song. */
   colour?: string;
   lanes: TimelineLane[];
