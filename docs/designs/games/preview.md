@@ -5,7 +5,7 @@
 - **Where.** A card, **Game preview**, at the timeline's lower right, opened from View ▸ Game Preview, as the keyboard piano is. It has two pages, **Music** and **Sounds**, the two things a game opens (`gameAudio({ music, sounds })`). Music lists the song's parts, stinger tracks and game values; Sounds lists its sound effects. Each row plays its thing when clicked.
 - **Marks.** A stinger track carries a small lightning mark wherever tracks are listed: its header, its Mix strip and the card. A marker's menu offers **Move here on the next bar**.
 - **The same engine.** Each control sends the web's own engine command: a move is `Cmd::To`, a stinger is `Msg::Stinger`, a sound effect is the take `take::bake` makes, played as it is baked. So a move and a stinger land on the same frame and give the same bits as a page's, which tests check against the web's records (`e2e/parts.sha256`).
-- **Agents.** Every control is a route an agent can call with `m2 call` (GAME-60 to GAME-65), and `GET /api/game` lists what there is to play.
+- **Agents.** `GET /api/game` lists what there is to play, for agents too. The acts that play or move are the musician's, as the transport and audition are (AGENT-11): an agent can't hear, so it measures the same offline with `m2 listen` (`--bars`, `--stinger`, `--value`). The lead decided so on 2026-12-08, over this note's first draft, which opened them to agents.
 - **Status:** being built by track `game-preview`, from 2026-12-08. The owner delegates look-and-feel calls; this track made the ones below by the taste guide and what good Mac apps do, and each is reversible (section 7).
 
 ## Words used here
@@ -107,7 +107,7 @@ A stinger's take and a sound effect's take are drawn as a page draws them (GAME-
 
 ## 6. Routes
 
-All are open to agents (`m2 call`), write no file and take no undo step, so they answer a read-only window too. AGENT-11 lists them beside feeds as what an agent may do though it sounds: an agent shows the musician what the game will play when asked, and the card shows each act as it happens.
+None writes a file or takes an undo step, so each answers a read-only window too. `GET /api/game` is open to agents; the four acts are the musician's (AGENT-11): the tools key gets 403, and `m2 call` refuses them before sending. An agent measures what they play with `m2 listen` instead: a part's bars with `--bars`, a stinger with `--stinger`, a game value with `--value` (GAME-43, GAME-44).
 
 | Route | Body | Answer |
 |---|---|---|
@@ -117,7 +117,7 @@ All are open to agents (`m2 call`), write no file and take no undo step, so they
 | `POST /api/game/play` | `{"sound": "coin", "seed": 7}` | `{sound, take, takes, clip, seconds}` |
 | `POST /api/game/value` | `{"name": "danger", "value": 0.8}`, or `"value": null` | `{name, value, song}`: what plays, and the code's |
 
-Each refuses in a page's words, the fix first (a part or a track the song hasn't, an `at` that isn't one), so an agent learns one set of words.
+Each refuses in a page's words, the fix first (a part or a track the song hasn't, an `at` that isn't one).
 
 ## 7. Choices, reversible
 
@@ -141,7 +141,7 @@ GAME-60 to GAME-65 in [the contract](../../architecture.md#games):
 | GAME-62 | a stinger from the app, its draw | the server's stingers are the records' bits; 12 of `lose` seeded 7 draw as a page |
 | GAME-63 | a sound effect's take from the app: the bake, `Msg::Take` | the engine's output is the music plus the baked frames from the block line; the bank's takes drawn as `play()` |
 | GAME-64 | a game value set listening only | the value plays, survives a new plan, never written; null puts back the code's |
-| GAME-65 | the routes, open to agents | each route over HTTP with the tools key; refusals in words |
+| GAME-65 | the routes: `GET /api/game` for agents, the acts the musician's | each route over HTTP, with the tools key and the page's; refusals in words |
 
 ## 9. Left for later
 
