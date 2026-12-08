@@ -141,8 +141,8 @@ fixes it), so no suite needed `serial`. Run 1 shared the machine with another tr
 
 ### Tiers and parts (`--tier`, `--shard`)
 
-In short: every pull request runs the PR tier, `all --tier pr` (119 of the 145 runs), split over CI
-machines with `--shard`. The other 26 runs are tagged `tier: "nightly"` in `run.mjs`, each with
+In short: every pull request runs the PR tier, `all --tier pr` (121 of the 148 runs), split over CI
+machines with `--shard`. The other 27 runs are tagged `tier: "nightly"` in `run.mjs`, each with
 why, and run every night with all the rest (`ci/check.sh --nightly`: `all`, one at a time).
 
 - `--tier pr` keeps the runs with no tag; `--tier nightly` only the tagged ones. Without `--tier`,
@@ -208,6 +208,7 @@ The nightly runs and why:
 | `web-vite-play-web` | speed: the game web-vite builds plays 10 s from a click with no underrun, isolated and not; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code |
 | `web-sfx-bake-web` | speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code |
 | `web-bits-webkit` | flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (see "WebKit and Firefox"); and it takes 5 min |
+| `web-rate-webkit` | flake: in WebKitGTK 2.52 the time states stop coming ("undefined s told") while a set's lead still measures, as when `web-bits-webkit`'s ring stopped; it passed only on a retry in three full checks and failed twice in a fourth, none touching it |
 
 ## Byte-identity of renders
 
