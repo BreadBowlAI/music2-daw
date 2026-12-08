@@ -41,8 +41,8 @@ const FADE = 0.005;
 const VOLUMES = ["master", "music", "sounds", "muted"];
 const SMOOTH = 0.02;
 
-/** "a, b and c" or "a, b or c". */
-const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`);
+/** "a, b and c" or "a, b or c". (No `Array.prototype.at`: Safari has it only from 15.4, WEB-41.) */
+const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`);
 /** A value as a refusal shows it. */
 const shown = (v) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? JSON.stringify(v) ?? String(v) : String(v));
 const number = (v) => typeof v === "number" && Number.isFinite(v);

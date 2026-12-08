@@ -48,7 +48,13 @@ const STINGS = ["beat", "bar"];
 /** What a song tells (WEB-12, GAME-15). */
 const EVENTS = ["state", "fault", "beat", "bar", "part"];
 /** `words` in a list: "a", "a or b", "a, b or c". */
-const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words.at(-1)}`);
+// No `Array.prototype.at` or `findLast` here: Safari has them only from 15.4 (WEB-41).
+/** The last of `xs` that `f` takes. */
+const lastOf = (xs, f) => {
+  for (let i = xs.length - 1; i >= 0; i--) if (f(xs[i])) return xs[i];
+  return undefined;
+};
+const either = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} or ${words[words.length - 1]}`);
 const shown = (x) => (typeof x === "string" ? `"${x}"` : String(x));
 
 
@@ -165,8 +171,8 @@ function song(p, given, hidden, seed, output) {
     // Where the song was: a seek the old Worker hadn't applied, else where its last block left it;
     // and Play or Stop the same.
     const unapplied = info.sent.slice(info.taken);
-    const seek = unapplied.filter((c) => c.cmd === "seek" && c.beat !== undefined).at(-1);
-    const moved = unapplied.filter((c) => c.cmd === "play" || c.cmd === "stop").at(-1);
+    const seek = lastOf(unapplied, (c) => c.cmd === "seek" && c.beat !== undefined);
+    const moved = lastOf(unapplied, (c) => c.cmd === "play" || c.cmd === "stop");
     const playing = moved ? moved.cmd === "play" : info.playing && !ended;
     for (const { origin, value } of sets.values()) await p.set(origin, value);
     let sent = 0;
