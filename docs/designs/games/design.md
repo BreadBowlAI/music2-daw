@@ -13,6 +13,7 @@
   6. a Vite plugin;
   7. docs for agents, checked by a fresh agent building a game from them alone.
 - **Status: accepted, 2026-12-07.** The owner said yes to the plan ("Yes, build it") and chose to publish only once it is proven: Firefox, Safari and the iPhone pass, the example game plays, and a fresh agent adds sound to a game from the docs alone. Docs only. Each track adds its rules to the contract first, as always.
+- **The publish gate is met, 2026-12-10.** The web suites pass in Firefox and WebKit, the example game plays (`web-game`), fresh agents added sound to games from the docs alone (the dogfood tests), and the owner's second iPhone check passed (WEB-45). The owner: "iPhone check, then publish". `@music2/web` goes to npm with music2 0.5.0 (WEB-47).
 
 ## Words used here
 
@@ -206,7 +207,7 @@ An agent copies what it sees. So a template, `m2 new --template game-sounds`, gi
 | Risk | What would show it | Measured? |
 |---|---|---|
 | A phone can't run the music live and bake too | a mid-range Android phone and an iPhone playing the example game | no |
-| Safari's audio life (interruptions, the silent switch, memory after reloads) | the WebKit suites; the owner's iPhone | no |
+| Safari's audio life (interruptions, the silent switch, memory after reloads) | the WebKit suites; the owner's iPhone | partly: the owner's iPhone, 2026-12-10 (the silent switch, Siri, a locked screen, headphones); a real call, `/isolated/` and memory after reloads not yet |
 | The `MessagePort` path underruns under a busy game | `web-play` with a page that draws WebGL on the main thread | no |
 | Bundlers don't find the Worker | the bundler suite | no: `here()` in `player.mjs` probably hides both files from them today |
 | Firefox's or Safari's floats give other bits | the bits suites in each | no |
@@ -231,6 +232,6 @@ An agent copies what it sees. So a template, `m2 new --template game-sounds`, gi
 | `game-docs` | docs in the package, `m2 agents`, the example game, the guide page, `llms.txt`; then the dogfood test | the dogfood test's dead ends, counted to zero |
 | `game-sounds` | the game sounds template | the owner's ears |
 | `web-compiler` | `m2` built to WebAssembly | the starter's IR, byte for byte, from Node |
-| publish | `@music2/web` on npm | the owner's call |
+| publish | `@music2/web` on npm | the owner's call; ready in 0.5.0 (track `release-0.5.0`) |
 
 **Later:** held sounds (`game-held`), crossfades and bridges, song code in the page, web versions of big sampled instruments, a React Three Fiber helper, and a Claude Code plugin.

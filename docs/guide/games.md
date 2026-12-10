@@ -234,7 +234,7 @@ The music loops by itself: `play()` plays its first part over and over, or, when
 | Browser | Plays the sound |
 |---|---|
 | Chrome, Edge and Firefox, on a computer or Android | yes. Tested: Chrome 133 and Firefox 158 |
-| Safari, and every browser on an iPhone or iPad (all of them run Safari's engine, WebKit) | from iOS 15.1 and Safari 15.1, worked out below. Tested: today's WebKit only (WebKitGTK 2.52, on Linux), not a real iPhone |
+| Safari, and every browser on an iPhone or iPad (all of them run Safari's engine, WebKit) | from iOS 15.1 and Safari 15.1, worked out below. Tested: today's WebKit (WebKitGTK 2.52, on Linux), and one real iPhone by hand (Safari 27.3, December 2026) |
 
 The oldest iPhone whose sound plays runs **iOS 15.1**: an iPhone 6s, 6s Plus or SE (1st generation), or newer. That is the newest of the versions in which Safari on iOS added what `@music2/web` needs, by [MDN's browser compatibility data](https://github.com/mdn/browser-compat-data):
 
@@ -248,7 +248,7 @@ The oldest iPhone whose sound plays runs **iOS 15.1**: an iPhone 6s, 6s Plus or 
 
 - **The silent switch** is passed by `navigator.audioSession`: since iOS 16.4 by MDN's data (a WebKit engineer has said 17). On an older iPhone, a game plays its sound only with the switch off. iOS 16 runs on an iPhone 8, 8 Plus or X, or newer.
 - **Vite builds a game for iOS 16.4 and newer** unless told (its default `build.target`, `"baseline-widely-available"`). For an older iPhone, set `build: { target: ["es2022", "safari15"] }` in `vite.config.ts`. That build isn't tested.
-- What is tested: every suite of `@music2/web` in Chrome and Firefox, and in WebKit as WebKitGTK 2.52 on Linux, with the same sound as Chrome, bit for bit. No real iPhone, no Mac Safari and no older WebKit has run them; every version above is MDN's data, not a test. A page to try a game's music on an iPhone by hand comes with the package: [The iPhone check](#the-iphone-check).
+- What is tested: every suite of `@music2/web` in Chrome and Firefox, and in WebKit as WebKitGTK 2.52 on Linux, with the same sound as Chrome, bit for bit. No real iPhone, no Mac Safari and no older WebKit has run them. One iPhone (Safari 27.3) passed [the iPhone check](#the-iphone-check) by hand: a held touch and a quick tap, the silent switch, Siri, a locked screen and Bluetooth headphones. Every version above is MDN's data, not a test. A page to try a game's music on an iPhone by hand comes with the package: [The iPhone check](#the-iphone-check).
 - A browser without what it needs throws from `gameAudio` ("This browser can't play music2 songs: it has no AudioWorklet."), and the game above plays on, silent.
 
 ## Volume: the options menu
