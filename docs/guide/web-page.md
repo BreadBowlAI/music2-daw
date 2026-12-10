@@ -34,7 +34,7 @@ It brings `m2` too, for this computer: `npx @music2/web`. Without npm, it is pla
 ```bash
 cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
 mkdir -p mysite/music2-web
-cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs,life.mjs,game.mjs,random.mjs} mysite/music2-web/
+cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,engine.mjs,bundle.mjs,feeds.mjs,life.mjs,game.mjs,load.mjs,random.mjs} mysite/music2-web/
 cp target/wasm32-unknown-unknown/release/m2_web.wasm mysite/music2-web/engine.wasm
 ```
 

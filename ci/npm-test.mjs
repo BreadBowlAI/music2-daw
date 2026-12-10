@@ -314,6 +314,23 @@ test("the example game asks for @music2/web at its own version, so a copy instal
   assert.equal(example.dependencies["@music2/web"], `^${web.version}`, "core/web/examples/three-game/package.json follows core/web/package.json's version");
 });
 
+test("the web page guide's copy line takes every module index.mjs loads, so a site copied by hand plays", () => {
+  const line = fs.readFileSync(path.join(ROOT, "docs/guide/web-page.md"), "utf8").match(/^cp core\/web\/js\/\{([^}]+)\} /m);
+  assert.ok(line, "docs/guide/web-page.md copies core/web/js/{…}");
+  const copied = line[1].split(",");
+  // What index.mjs imports, and what those import, and the Worker and the worklet each loads by its URL.
+  const reached = new Set();
+  const visit = (f) => {
+    if (reached.has(f)) return;
+    reached.add(f);
+    for (const m of fs.readFileSync(path.join(WEB, "js", f), "utf8").matchAll(/(?:from |new URL\()"\.\/([\w-]+\.mjs)"/g)) visit(m[1]);
+  };
+  visit("index.mjs");
+  assert.deepEqual([...reached].filter((f) => !copied.includes(f)).sort(), [], "docs/guide/web-page.md's cp line leaves out a module the page loads");
+  for (const f of copied) assert.ok(fs.existsSync(path.join(WEB, "js", f)), `core/web/js/${f}, which the guide copies, is there`);
+  assert.ok(copied.includes("index.d.ts"), "the guide copies the types");
+});
+
 test("@music2/web carries the iPhone check: its page, its logic and its server (WEB-45)", async () => {
   for (const f of ["tools/iphone/index.html", "tools/iphone/check.mjs", "tools/iphone/serve.mjs"]) assert.ok(web.files.includes(f), `files names ${f}`);
   const dir = packageOf();
