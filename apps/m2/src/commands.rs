@@ -121,7 +121,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "listen",
         also: &[],
-        usage: "m2 listen <project | file.wav | file.flac> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
         words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
@@ -134,9 +134,10 @@ pub const COMMANDS: &[Command] = &[
                 bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: \
                 a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, \
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. Its own \
-                process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file \
-                (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, rate and channels first: \
-                to balance a sound that came as a file against a song; it takes `--json` and `--png` only",
+                process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
+                place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
+                rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \
+                and `--png` only",
         more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
     },
     Command {

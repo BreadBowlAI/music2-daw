@@ -884,7 +884,7 @@ mod tests {
             ("listen song --png", "--png needs a value"),
             ("listen song --bars 1 --bars 2", "named twice"),
             ("listen song other", "one song"),
-            ("listen --json", "m2 listen <project | file.wav | file.flac>"),
+            ("listen --json", "m2 listen <project>"),
         ] {
             let e = of(bad).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(e.contains(says), "{bad}: {e}");
