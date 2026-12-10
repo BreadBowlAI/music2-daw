@@ -1,0 +1,32 @@
+# What changed in @music2/web
+
+**In short**
+- What changed for a game in each version of `@music2/web`, newest first. Each change that needs your game's code to change says what to write instead.
+- `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
+- The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
+
+## 0.4.0
+
+### Starting sound
+
+- **`audio.start()` and `song.play()` no longer throw outside a click.** Called anywhere else (at load, from `touchstart`), each waits for the player's next tap, click or key press, and says so once in the console. A `try` around `start()` for that is no longer needed: call `start()` from your Start button's click.
+- **Once sound runs on the page, everything plays from any event.** After `start()` has run (the context runs), `audio.play()`, `audio.music.play()` and a level's `music.play()` sound at once, from a timer, a `ready()`, or a `touchstart`. Only before then does a call wait for a gesture.
+
+### Loading from anywhere
+
+- **`audio.load({ music, sounds, files })` loads a level** in the background: a song, a sound bank and plain audio files, from the game's own site or any other whose server allows CORS. It returns at once; `await level.ready()` waits for it, and `level.free()` lets it go. See `docs/games.md`, "Loading from anywhere".
+- **Plain files** (MP3, M4A, WAV) play as sound effects, with every `play()` option: `files: { roar: "https://…/roar.mp3" }`.
+- **A loading bar:** `progress(p)` tells `p.fraction` by bytes, and each item's state.
+- **`npx @music2/web check-address <url> --from <your game's address>`** asks a server what a page would get: whether the page may read it (CORS), the rule to add when not, what the file is and how big.
+
+### What the fourth test of the docs asked for
+
+- **`gameAudio()` with nothing loads nothing.** A game whose first level is all its audio starts with `const audio = await gameAudio()` and loads every level, the first too, with `audio.load()`, so it can free each. Before, `gameAudio({})` threw. What you give `gameAudio` itself is for what every level uses (the menu's clicks), and lives until `audio.close()`.
+- **`level.ready("music")`** waits for the level's music alone, so it can take over before the sounds arrive. In a level with music, no sound may be named `music`: such a file is refused before anything downloads.
+- **`load()` needs no click.** Call it at the page's load, while the Start button waits; `start()` still goes in the button's click.
+- **A sound bank that failed to load:** `play()` of any name the game doesn't know plays nothing while that bank's level holds it, and the console names the bank and why, once for each name. Before, a name of that bank threw. Once every bank has opened (or its level is freed), an unknown name throws, as a typo.
+- **`level.retry()`, then a new `level.ready()`**, waits for what loads again. The guide's level example shows the whole of it: the bar, "ready", the words naming what failed, and a Try again button.
+- **A song's or a bank's bundle without CORS** now fails in the same words as a plain file: "its server doesn't let this page read it (CORS). Add a CORS rule that allows …" when the server answered, or the words naming `check-address` when it didn't.
+- **`check-address` says more:** a bundle's parts, stinger tracks, tracks (a sound bank's sounds) and game values; a file's length, and a WAV's or FLAC's loudness; and when no player could load the address at all: one on your computer or your network (`127.0.0.1`, `192.168.…`) for a game that isn't, or `http://` for a game on `https://`.
+- **`npx @music2/web listen roar.wav`** measures a WAV or FLAC file as a song's mix is measured (loudness, true peak, bands), to balance a sound that came as a file. An MP3 isn't measured: music2 has no MP3 decoder.
+- **`npx @music2/web agents`** says where this file is when it updates the block.

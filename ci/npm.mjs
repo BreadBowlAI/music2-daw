@@ -165,13 +165,20 @@ export function docs(into, version) {
   fs.writeFileSync(path.join(into, "llms.txt"), index(pages, { href: (t) => `${t}.md`, intro }));
 }
 
-/** What is wrong with the docs, example game and README of the package at `root` (WEB-37), in
- * words: a file missing, a link of the docs to no file there, an anchor that isn't a heading. */
-export function shipped(root) {
+/** What is wrong with the docs, example game, README and changelog of the package at `root`, at
+ * `version` (WEB-37), in words: a file missing, a link of the docs to no file there, an anchor that
+ * isn't a heading, a changelog whose first part isn't this version's. */
+export function shipped(root, version) {
   const out = [];
   const docsDir = path.join(root, "docs");
-  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "README.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml", ...IPHONE]) {
+  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "README.md", "CHANGELOG.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml", ...IPHONE]) {
     if (!fs.existsSync(path.join(root, f))) out.push(`there's no ${f}`);
+  }
+  // What changed, version by version, newest first: its first part this version's.
+  const changelog = path.join(root, "CHANGELOG.md");
+  if (fs.existsSync(changelog)) {
+    const first = /^## (\S+)/m.exec(fs.readFileSync(changelog, "utf8"))?.[1] ?? "none";
+    if (first !== version) out.push(`CHANGELOG.md's first part is ${first}, not this version, ${version}: write what changed in it first`);
   }
   if (fs.existsSync(docsDir)) out.push(...problems(docsDir).map((p) => `docs/${p}`));
   for (const f of ["node_modules", "dist"]) if (fs.existsSync(path.join(root, "examples/three-game", f))) out.push(`examples/three-game/${f} is in it`);
@@ -239,7 +246,7 @@ function pack(out, prefix, engine, needs) {
     if (f === "docs/") docs(path.join(w, "docs"), web.version);
     else copy(from(f), path.join(w, f));
   }
-  const bad = shipped(w);
+  const bad = shipped(w, web.version);
   if (bad.length) fail(`@music2/web's docs, example or README aren't right:\n${bad.join("\n")}`);
   packed(w, out);
 }
@@ -283,7 +290,7 @@ function fields(out, version) {
         fail(`${name}: its optionalDependencies are ${JSON.stringify(m.optionalDependencies)}, not ${JSON.stringify(want)}`);
       }
       if (m.dependencies) fail(`${name} has dependencies, and @music2/web has none but its platform packages (WEB-9)`);
-      for (const f of [...LICENCES, "README.md", "docs/", "examples/three-game/", ...IPHONE]) if (!m.files.includes(f)) fail(`${name}: its files don't name ${f}`);
+      for (const f of [...LICENCES, "README.md", "CHANGELOG.md", "docs/", "examples/three-game/", ...IPHONE]) if (!m.files.includes(f)) fail(`${name}: its files don't name ${f}`);
       // A folder of `files` (written with its last /) stands for every file under it, at least one.
       const listed = m.files.flatMap((f) => {
         if (!f.endsWith("/")) return [f];
@@ -293,7 +300,7 @@ function fields(out, version) {
       });
       const d = differ([...listed, "package.json"].sort(), files);
       if (d) fail(`${name} doesn't hold exactly its package.json's files: ${d}`);
-      const bad = shipped(root);
+      const bad = shipped(root, m.version);
       if (bad.length) fail(`${name}: its docs, example or README aren't right (WEB-37):\n${bad.join("\n")}`);
       web = { file, root, m };
     } else {

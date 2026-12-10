@@ -55,6 +55,7 @@ They come with the package, matched to its version:
 | `node_modules/@music2/web/docs/web-page.md` | every call of `@music2/web` |
 | `node_modules/@music2/web/docs/llms.txt` | the index of these docs, for agents |
 | `node_modules/@music2/web/examples/three-game/` | a small three.js game with music and sound effects, to copy from |
+| `node_modules/@music2/web/CHANGELOG.md` | what changed for a game in each version, and what to write instead |
 | `npx @music2/web docs` | the whole guide of music2, built into `m2` |
 
 Online: [the guide](https://breadbowlai.github.io/music2-daw/games.html), and [the example game](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).

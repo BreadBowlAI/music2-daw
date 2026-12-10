@@ -54,6 +54,7 @@
     "tools/iphone/check.mjs",
     "tools/iphone/serve.mjs",
     "README.md",
+    "CHANGELOG.md",
     "docs/",
     "examples/three-game/",
     "LICENSE-MIT",

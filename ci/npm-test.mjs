@@ -260,9 +260,22 @@ test("@music2/web's files name its README, its docs and the example game (WEB-37
   assert.ok(!fs.existsSync(path.join(WEB, "docs")), "core/web has no docs/: ci/npm.mjs pack makes it from docs/guide/");
 });
 
+test("@music2/web carries CHANGELOG.md, its first part this version's (WEB-37)", () => {
+  assert.ok(web.files.includes("CHANGELOG.md"), "files names CHANGELOG.md");
+  const dir = packageOf();
+  assert.deepEqual(shipped(dir, web.version), []);
+  // A changelog whose first part is another version's, and none, are each said.
+  fs.writeFileSync(path.join(dir, "CHANGELOG.md"), "# What changed\n\n## 0.0.1\n\n- Something old.\n");
+  const said = shipped(dir, web.version).join("\n");
+  assert.ok(said.includes(`CHANGELOG.md's first part is 0.0.1, not this version, ${web.version}: write what changed in it first`), said);
+  fs.rmSync(path.join(dir, "CHANGELOG.md"));
+  assert.ok(shipped(dir, web.version).includes("there's no CHANGELOG.md"), shipped(dir, web.version).join("\n"));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("the docs it carries: each page a game needs, as the site's Markdown, and llms.txt; every link good", () => {
   const dir = packageOf();
-  assert.deepEqual(shipped(dir), []);
+  assert.deepEqual(shipped(dir, web.version), []);
   assert.deepEqual(fs.readdirSync(path.join(dir, "docs")).sort(), [...DOCS.map((t) => `${t}.md`), "llms.txt"].sort());
   const llms = fs.readFileSync(path.join(dir, "docs/llms.txt"), "utf8");
   assert.match(llms, new RegExp(`^# music2\n\n> The docs of @music2/web ${web.version.replace(/\./g, "\\.")}: `));
@@ -277,7 +290,7 @@ test("a page missing, a link to no file and an anchor that isn't a heading are e
   fs.rmSync(path.join(dir, "docs/code.md"));
   fs.appendFileSync(path.join(dir, "docs/games.md"), "\n[gone](gone.md) [here](#not-a-heading)\n");
   fs.mkdirSync(path.join(dir, "examples/three-game/node_modules"));
-  const said = shipped(dir).join("\n");
+  const said = shipped(dir, web.version).join("\n");
   for (const words of ["there's no docs/code.md", "docs/games.md", "gone.md: there's no gone.md here", "#not-a-heading: games.md has no heading #not-a-heading", "examples/three-game/node_modules is in it"]) {
     assert.ok(said.includes(words), `${words}:\n${said}`);
   }
@@ -302,7 +315,7 @@ test("the example game asks for @music2/web at its own version, so a copy instal
 test("@music2/web carries the iPhone check: its page, its logic and its server (WEB-45)", async () => {
   for (const f of ["tools/iphone/index.html", "tools/iphone/check.mjs", "tools/iphone/serve.mjs"]) assert.ok(web.files.includes(f), `files names ${f}`);
   const dir = packageOf();
-  assert.deepEqual(shipped(dir), []);
+  assert.deepEqual(shipped(dir, web.version), []);
   // Laid out as npm installs it, with an engine and a web bundle standing in: each file the page
   // asks the server for is found, every module of js/ it loads among them.
   fs.writeFileSync(path.join(dir, "js/engine.wasm"), "");
@@ -319,7 +332,7 @@ test("@music2/web carries the iPhone check: its page, its logic and its server (
   fs.rmSync(path.join(dir, "js/worklet.mjs"));
   assert.deepEqual((await iphoneCheck(dir, bundle)).missing, ["/js/worklet.mjs"]);
   fs.rmSync(path.join(dir, "tools/iphone/check.mjs"));
-  assert.ok(shipped(dir).includes("there's no tools/iphone/check.mjs"), shipped(dir).join("\n"));
+  assert.ok(shipped(dir, web.version).includes("there's no tools/iphone/check.mjs"), shipped(dir, web.version).join("\n"));
   for (const d of [dir, bundle]) fs.rmSync(d, { recursive: true, force: true });
 });
 
