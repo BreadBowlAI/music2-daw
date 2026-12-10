@@ -1,7 +1,8 @@
 // In short: the types of @music2/web (index.mjs), written by hand (WEB-9 to WEB-15, GAME-20 to
-// GAME-25). A music2 song in a web page: open a song's web bundle, play, stop, seek, loop, set a
-// knob, render, and hear what happened; feeds, an agent playing a track live (`song.feed`,
-// `song.feeds`); and a game's whole audio, its music and its sound effects (`gameAudio`).
+// GAME-25, GAME-80 to GAME-85). A music2 song in a web page: open a song's web bundle, play, stop,
+// seek, loop, set a knob, render, and hear what happened; feeds, an agent playing a track live
+// (`song.feed`, `song.feeds`); and a game's whole audio, its music and its sound effects
+// (`gameAudio`), loaded from any address, level by level (`audio.load`).
 
 /**
  * Open the song whose web bundle (what `m2 export <song> --web <folder>` writes) is at `url`, a
@@ -249,10 +250,13 @@ export interface Relay {
 /**
  * A game's whole audio, one object (GAME-20): one AudioContext, the music, and the sound effects of
  * a sound bank, a song whose tracks are sound effects (named by their keys) and whose clips are
- * their takes. Both bundles open at once, each in a Worker of its own; each take is baked as the
- * game loads, into an AudioBuffer the browser plays itself, and kept in Cache Storage, so the next
- * visit bakes nothing (GAME-22, GAME-23). Rejects in words: no music and no sounds, an option it
- * doesn't take, a seed that isn't a whole number, and what `open` refuses, saying which bundle.
+ * their takes, and of plain audio files. Both bundles open at once, each in a Worker of its own;
+ * each take is baked as the game loads, into an AudioBuffer the browser plays itself, and kept in
+ * Cache Storage, so the next visit bakes nothing (GAME-22, GAME-23). What it is given is the
+ * game's own level, ready when it resolves (GAME-85); load more later with `audio.load()`. Rejects
+ * in words: no music, no sounds and no files, an option it doesn't take, a seed that isn't a whole
+ * number, and an item that failed (what `open` refuses, saying which bundle; a file, in its words,
+ * GAME-81), closing what it opened.
  */
 export function gameAudio(options: GameAudioOptions): Promise<GameAudio>;
 
@@ -261,6 +265,15 @@ export interface GameAudioOptions {
   music?: string;
   /** The address of the sound bank's web bundle. */
   sounds?: string;
+  /** Plain audio files (MP3, M4A, WAV), each a sound by its name: `{ roar: "/audio/roar.mp3" }`.
+   * A list is the sound's takes. They play with every play() option, as a bank's sounds do. */
+  files?: Files;
+  /** Told how far the loading is, by bytes, for a loading bar (GAME-83). */
+  progress?: (p: Loading) => void;
+  /** Stops the loading: what isn't ready fails, "Loading roar was stopped." */
+  signal?: AbortSignal;
+  /** The longest a plain file may be, in seconds: 120 unless given (GAME-81). */
+  maxSeconds?: number;
   /** The page's own AudioContext; without it, one at the device's own rate. */
   context?: AudioContext;
   /** While the page is hidden: "pause" (unless given) suspends the context; "play" plays on. */
@@ -289,13 +302,24 @@ export interface GameAudioOptions {
 export type DistanceModel = "inverse" | "linear" | "exponential";
 
 export interface GameAudio {
+  /**
+   * Load more, in the background: a **level**, its items loaded together and freed together
+   * (GAME-84). Returns at once; `await level.ready()` before playing its sounds. Its music, its
+   * sound bank and its files may be on any site whose server lets this page read them (CORS:
+   * `npx @music2/web check-address <url> --from <your game's address>` says). Throws in words,
+   * fetching nothing: a key or an option it doesn't take, nothing to load, a file that isn't an
+   * address, an address music2 doesn't fetch (https, or http on this computer), and a sound's name
+   * already loaded (GAME-85).
+   */
+  load(items: LoadItems, options?: LoadOptions): Level;
   /** Everything plays through it. A game that also uses three.js's own audio calls
    * `THREE.AudioContext.setContext(audio.context)` first, so all of it shares this one. */
   readonly context: AudioContext;
   /** The music, a Song on `context`, set to loop unless `loop: false` (its first part, else the
    * whole song); null when no `music` was given. */
   readonly music: Song | null;
-  /** The sound bank's sound effects, by name, sorted. */
+  /** The sound effects the game can play now, by name, sorted: its sound bank's, its files', and
+   * those of every level that are ready. */
   readonly sounds: string[];
   /** Start sound. Call it from a click, a key press or a tap's end (`touchend`): the browser starts
    * sound only then, and it starts at once. Called anywhere else (at load, `touchstart`), it waits
@@ -306,8 +330,10 @@ export interface GameAudio {
   start(): Promise<void>;
   /** Play one take of sound effect `name` now: the browser plays it from its next block. A sound
    * with several takes plays another than the last each time. Throws in words: before start(), a
-   * name the bank hasn't, and options that aren't these. While the page is hidden, and while
-   * start() waits for the player's gesture, it plays nothing: a sound effect is now or never. */
+   * name no sound has, and options that aren't these. While the page is hidden, and while start()
+   * waits for the player's gesture, it plays nothing: a sound effect is now or never. A sound still
+   * loading, one that failed or was freed, and any name while a sound bank loads, plays nothing,
+   * and the console says why, once (GAME-82). */
   play(name: string, options?: PlayOptions): Played;
   /** Hear from `object` (a three.js camera, or anything with a `matrixWorld`), followed each
    * animation frame; null stops. */
@@ -321,9 +347,100 @@ export interface GameAudio {
    * words, changing nothing: a key it doesn't take, a volume outside 0 to 1, muted not a boolean.
    * three.js's own Audio goes past it: set its volume with three.js (GAME-50). */
   setVolume(volume: Partial<Volume>): void;
-  /** Stop every sound and the music, take every listener away, and close the context when
-   * gameAudio made it. Each call after it is refused: "This game's audio is closed." */
+  /** Stop every sound and the music, free every level, take every listener away, and close the
+   * context when gameAudio made it. Each call after it is refused: "This game's audio is closed." */
   close(): Promise<void>;
+}
+
+/** Plain audio files, each a sound by its name (GAME-80): an address, `{ url, integrity }`, or a
+ * list of them, the sound's takes. */
+export type Files = Record<string, FileAddress | FileAddress[]>;
+
+/** A plain file's address: https://, or http:// on this computer; or a path on the game's own
+ * site ("/audio/roar.mp3"). With `integrity` ("sha256-" and its SHA-256 in base64), the file must be
+ * that one, and it is kept in the browser by its hash, so loading it again fetches nothing. */
+export type FileAddress = string | { url: string; integrity?: string };
+
+/** What a level loads (GAME-84): at least one. */
+export interface LoadItems {
+  /** A song's web bundle: the level's music. */
+  music?: string;
+  /** A sound bank's web bundle: its tracks are the level's sound effects. */
+  sounds?: string;
+  /** Plain audio files, each a sound by its name. */
+  files?: Files;
+}
+
+export interface LoadOptions {
+  /** Told how far the loading is, by bytes, for a loading bar (GAME-83). */
+  progress?: (p: Loading) => void;
+  /** Stops the level's downloads: what isn't ready fails, "Loading roar was stopped." */
+  signal?: AbortSignal;
+  /** Keep the files in the browser: gameAudio's unless given. */
+  cache?: boolean;
+  /** The level's music loops (GAME-40): gameAudio's unless given. */
+  loop?: boolean;
+  /** The longest a plain file may be, in seconds: gameAudio's (120) unless given. */
+  maxSeconds?: number;
+}
+
+/** How far a loading is (GAME-83), as `progress` is told it: at each change of an item's state, and
+ * at most every 50 ms between. */
+export interface Loading {
+  /** 0 to 1, for a bar: the bytes come over the bytes expected. It never goes back (but at
+   * retry()), and is 1 only once every item is ready or failed: while sounds are prepared it holds,
+   * at 0.99 at most. */
+  fraction: number;
+  /** The bytes come, of every item. */
+  done: number;
+  /** The bytes expected so far: each item's size once known (an item not known yet counted as the
+   * mean of those known). */
+  total: number;
+  items: LoadItem[];
+}
+
+/** One address loaded (GAME-82). */
+export interface LoadItem {
+  /** The sound's name for a file; "music" or "sounds" for a bundle. */
+  name: string;
+  kind: "music" | "sounds" | "file";
+  /** As the game gave it. */
+  address: string;
+  /** "preparing": its bytes are in, and a song is built, a bank's takes baked, a file decoded. */
+  state: "waiting" | "downloading" | "preparing" | "ready" | "failed";
+  done: number;
+  /** Its size once known; 0 until then. */
+  total: number;
+  /** Why it failed, in words that say the fix; null while it hasn't. */
+  error: string | null;
+}
+
+/** What a level's ready() rejects with: the failed item's words (or, for several, each, a line
+ * each), and the items that failed. */
+export interface LoadError extends Error {
+  failed: LoadItem[];
+}
+
+/** A group of music, sounds and files, loaded together and freed together (GAME-84). */
+export interface Level {
+  /** Its song, on the game's context, through the music's volume, looping (gameAudio's `loop`):
+   * null until it is ready, and for a level without music. One song at a time is the rule of thumb
+   * on a phone: stop one before you play the next. */
+  readonly music: Song | null;
+  /** Its sounds' names, sorted: its files' at once, its bank's once the bank has opened. */
+  readonly sounds: string[];
+  /** Resolves once every item is ready, or once the sound `name` is. Rejects with a LoadError once
+   * every item is ready or failed and one failed (what loaded stays usable), or with the sound's
+   * own error; and in words for a name the level hasn't. */
+  ready(name?: string): Promise<void>;
+  /** The last `Loading` told. */
+  readonly progress: Loading;
+  /** Load again what failed, and nothing else: phones lose the network. Throws once the level is
+   * freed, or its signal stopped it. */
+  retry(): void;
+  /** Stop its sounds (faded out over 5 ms), close its song, let its sounds go and free their names.
+   * The files the browser kept stay, so loading it again is quick. */
+  free(): Promise<void>;
 }
 
 /** A game's volume (GAME-50): each a gain from 0 to 1, and muted. */

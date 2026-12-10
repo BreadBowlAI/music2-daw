@@ -18,7 +18,9 @@
 //!   speakers (WEB-7), each file found by a bundler or loaded from a Blob (WEB-16); `js/life.mjs`,
 //!   the song's context through the page's life (WEB-18, WEB-19); `js/game.mjs`, a game's whole
 //!   audio (`gameAudio`: its music, and a sound bank's takes baked by [`Song::bake`] in a second
-//!   Worker and played by the browser itself, GAME-20 to GAME-25); `js/bundle.mjs` fetches a web bundle and checks it: its paths, sizes and
+//!   Worker and played by the browser itself, GAME-20 to GAME-25); `js/load.mjs`, the loader of a
+//!   game's songs, sound banks and plain audio files, in levels (GAME-80 to GAME-85);
+//!   `js/bundle.mjs` fetches a web bundle and checks it: its paths, sizes and
 //!   hashes, the page's `integrity`, kept in Cache Storage by hash (WEB-8, NET-7).
 
 mod feeds;

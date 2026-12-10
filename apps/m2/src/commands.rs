@@ -709,6 +709,18 @@ pub const COMMANDS: &[Command] = &[
                a song has its own `AGENTS.md`. [Sound and music for a web game](games.md#tell-your-coding-agent) \
                says more.",
     },
+    Command {
+        name: "check-address",
+        also: &[],
+        usage: "m2 check-address <url> --from <address>",
+        words: "ask the server at `<url>` what a web page at `--from` (the game's address) gets when `@music2/web` \
+                loads a file from it: whether the page may read it (CORS), and the rule to add when not, for R2, S3 \
+                and a plain server; what the file is; and its size. Exit 0 when the game can load it",
+        more: "It sends one GET, as a browser does, with `Origin` (the game's origin) and no cookie, and follows no \
+               redirect, as `@music2/web` follows none. An address ending in `/` is a web bundle's folder: its \
+               `m2web.json` is asked. It needs no song and no app. [Loading from \
+               anywhere](games.md#loading-from-anywhere) says more.",
+    },
 ];
 
 /// Flags that are gone: never shown, but still known, so that the command says why, in words that

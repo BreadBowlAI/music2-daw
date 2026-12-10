@@ -4,9 +4,11 @@
 //! something big to a file, through a `.part` file of its own beside it, checked by size and hash
 //! before it is put in place. Both take an address that is `https://`, `http://` to this computer
 //! only, or `file://` (NET-3); a size limit and a deadline for the whole download (NET-4, NET-6);
-//! and a cancel. Neither retries nor caches: the caller decides.
+//! and a cancel. Neither retries nor caches: the caller decides. [`ask_as_page`] asks a server
+//! what a web page of another site would get (GAME-86, `m2 check-address`): its answer's head and
+//! first bytes, nothing kept.
 //!
-//! Both block. Call them from a thread of their own (in the server, `spawn_blocking`), never from
+//! Each blocks. Call them from a thread of their own (in the server, `spawn_blocking`), never from
 //! async code: there they panic, as tokio's `block_on` does, so a blocked runtime is a loud bug
 //! and never a quiet stall of the app's server. Inside, fetch drives reqwest's client on a small
 //! runtime of its own, one thread for the whole process, made at the first download: so while it
@@ -32,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use m2_song::Sha;
 use reqwest::Url;
-use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue, LOCATION};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, HeaderMap, HeaderValue, LOCATION, ORIGIN};
 use rustls::pki_types::CertificateDer;
 use rustls_platform_verifier::BuilderVerifierExt;
 use sha2::{Digest, Sha256};
@@ -178,6 +180,58 @@ pub fn get(url: &str, expect: &Expect, cancel: &AtomicBool) -> Result<Vec<u8>, E
 /// each lands whole, the last one last.
 pub fn get_to_file(url: &str, dest: &Path, expect: &Expect, mut progress: impl FnMut(Progress), cancel: &AtomicBool) -> Result<Got, Error> {
     get_to_file_with(&SETUP, url, dest, expect, &mut progress, cancel)
+}
+
+/// What a server answered one request of [`ask_as_page`]: its host (name and port), its status and
+/// the words HTTP gives it (`Not Found`, empty for none), every header (each name in lower case,
+/// in the order sent; a value that isn't text read as well as it can be), and the first bytes of
+/// its body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub host: String,
+    pub status: u16,
+    pub reason: String,
+    pub headers: Vec<(String, String)>,
+    pub first: Vec<u8>,
+}
+
+impl Asked {
+    /// Every value of header `name` (lower case), in order.
+    pub fn header(&self, name: &str) -> Vec<&str> {
+        self.headers.iter().filter(|(k, _)| k == name).map(|(_, v)| v.as_str()).collect()
+    }
+}
+
+/// One GET of `url` as a web page at `origin` asks it of another site (GAME-86, `m2
+/// check-address`): with `Origin: <origin>` too, as a browser sends it, and NET-2's headers; no
+/// redirect followed; at most `most` bytes of the answer read, then the connection let go, within
+/// `within`. `url` is one music2 downloads from (NET-3), on the web: `file://` is refused. `origin`
+/// is sent as it is, so the caller makes it one (`https://mygame.com`, a scheme and a host).
+pub fn ask_as_page(url: &str, origin: &str, most: usize, within: Duration, cancel: &AtomicBool) -> Result<Asked, Error> {
+    let Source::Web(url) = source(url)? else {
+        return Err(Error::Refused("a page's file is on a server: give an https:// address, not a file:// one".into()));
+    };
+    let origin = HeaderValue::from_str(origin).map_err(|_| Error::Refused(format!("{origin} can't be sent as a page's origin")))?;
+    let ctl = Control::new(within, cancel);
+    ctl.check()?;
+    let t = &SETUP.timeouts;
+    runtime().block_on(async {
+        let host = host_of(&url);
+        let client = client_for(&url, SETUP.roots)?;
+        let mut answer =
+            wait(client.get(url.clone()).header(ORIGIN, origin).send(), t.answer, &ctl, &host).await?.map_err(|e| failed(&e, &host))?;
+        let status = answer.status();
+        let headers =
+            answer.headers().iter().map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect();
+        let mut first = vec![];
+        while first.len() < most {
+            match wait(answer.chunk(), t.quiet, &ctl, &host).await?.map_err(|e| failed(&e, &host))? {
+                Some(piece) => first.extend_from_slice(&piece[..piece.len().min(most - first.len())]),
+                None => break,
+            }
+        }
+        Ok(Asked { host, status: status.as_u16(), reason: status.canonical_reason().unwrap_or_default().to_string(), headers, first })
+    })
 }
 
 /// How long a download waits (NET-6).

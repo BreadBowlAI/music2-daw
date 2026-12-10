@@ -30,6 +30,7 @@ macro_rules! eprintln {
     ($($t:tt)*) => { ::std::eprintln!("{}", $crate::npx::said(&::std::format!($($t)*))) };
 }
 
+mod address;
 mod agents;
 mod app;
 mod call;
@@ -75,6 +76,13 @@ fn main() -> ExitCode {
         Some("agents") => {
             return match command_words(args) {
                 Ok(words) => agents::command(&words),
+                Err(code) => code,
+            };
+        }
+        // Nor does asking a server what a game's page would get (GAME-86).
+        Some("check-address") => {
+            return match command_words(args) {
+                Ok(words) => address::command(&words),
                 Err(code) => code,
             };
         }

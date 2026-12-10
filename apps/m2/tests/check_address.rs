@@ -68,9 +68,11 @@ fn head(s: &mut TcpStream) -> String {
     String::from_utf8_lossy(&got).into_owned()
 }
 
-/// What the server answers for `path`: by its first folder, the CORS header it sends.
+/// What the server answers for `path`: by its first folder, the CORS header it sends; by its last
+/// name, the file (`/any/unsized/roar.mp3` is roar.mp3 with no Content-Length).
 fn answer(path: &str, port: u16) -> Vec<u8> {
-    let (dir, file) = path.trim_start_matches('/').split_once('/').unwrap_or(("", ""));
+    let dir = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    let file = path.rsplit('/').next().unwrap_or("");
     let cors: Vec<String> = match dir {
         "any" => vec!["*".into()],
         "game" => vec![GAME.into()],
@@ -87,7 +89,7 @@ fn answer(path: &str, port: u16) -> Vec<u8> {
         "roar.mp3" => ("200 OK", "audio/mpeg", MP3),
         "step.wav" => ("200 OK", "audio/wav", WAV),
         "page.html" => ("200 OK", "text/html", PAGE),
-        "bundle/m2web.json" => ("200 OK", "application/json", MANIFEST.as_bytes()),
+        "m2web.json" => ("200 OK", "application/json", MANIFEST.as_bytes()),
         "moved.mp3" => {
             head += &format!("Location: http://127.0.0.1:{port}/any/roar.mp3\r\n");
             ("302 Found", "text/plain", b"")
@@ -194,7 +196,7 @@ fn an_origin_that_isnt_the_one_allowed_is_named() {
     assert!(words.contains("its server sends Access-Control-Allow-Origin twice, and a browser takes only one"), "{words}");
     let (words, code) = said(&m2(&[&s.url("/list/roar.mp3"), "--from", GAME]));
     assert_eq!(code, 1, "{words}");
-    assert!(words.contains(&format!("its server names more than one site in Access-Control-Allow-Origin ({GAME}, https://other.example), and a browser takes only one: `*`, or the game's own")), "{words}");
+    assert!(words.contains(&format!("its server names more than one site in Access-Control-Allow-Origin ({GAME}, https://other.example), and a browser takes only one: * or the game's own")), "{words}");
 }
 
 // GAME-86: a redirect, a missing file, a web page in a file's place and a file of no size said:
@@ -204,19 +206,23 @@ fn a_redirect_a_missing_file_a_page_and_no_size_are_said() {
     let s = Server::new();
     let (words, code) = said(&m2(&[&s.url("/any/moved.mp3"), "--from", GAME]));
     assert_eq!(code, 1, "{words}");
+    let host = format!("127.0.0.1:{}", s.port);
     assert!(
-        words.contains("127.0.0.1 answered 302 Found: it sends the file elsewhere (a redirect, to 127.0.0.1), and music2 fetches only from the address it is given. Give it the address the server sends it to."),
+        words.contains(&format!("{host} answered 302 Found: it sends the file elsewhere (a redirect, to {host}), and music2 fetches only from the address it is given. Give it the address the server sends it to.")),
         "{words}"
     );
     assert_eq!(s.heads().len(), 1, "the redirect isn't followed: {:?}", s.heads());
 
     let (words, code) = said(&m2(&[&s.url("/any/gone.mp3"), "--from", GAME]));
     assert_eq!(code, 1, "{words}");
-    assert!(words.contains("127.0.0.1 answered 404 Not Found: it hasn't that file. Check the address."), "{words}");
+    assert!(words.contains(&format!("{host} answered 404 Not Found: it hasn't that file. Check the address.")), "{words}");
 
     let (words, code) = said(&m2(&[&s.url("/any/page.html"), "--from", GAME]));
     assert_eq!(code, 1, "{words}");
-    assert!(words.contains("It is a web page (HTML), not audio (Content-Type: text/html): a game can't play it. Check the address."), "{words}");
+    assert!(
+        words.contains("It is a web page (HTML), not audio (Content-Type: text/html): a game can't play it. Check the address."),
+        "{words}"
+    );
 
     let (words, code) = said(&m2(&[&s.url("/any/unsized/roar.mp3"), "--from", GAME]));
     assert_eq!(code, 0, "{words}");
@@ -242,7 +248,10 @@ fn the_games_own_site_needs_no_cors_and_bad_words_are_refused() {
     let from = format!("http://127.0.0.1:{}/index.html", s.port);
     let (words, code) = said(&m2(&[&s.url("/none/roar.mp3"), "--from", &from]));
     assert_eq!(code, 0, "{words}");
-    assert!(words.contains(&format!("It is on the game's own site (http://127.0.0.1:{}): a page there reads it with no CORS rule.", s.port)), "{words}");
+    assert!(
+        words.contains(&format!("It is on the game's own site (http://127.0.0.1:{}): a page there reads it with no CORS rule.", s.port)),
+        "{words}"
+    );
 
     let (words, code) = said(&m2(&[&s.url("/any/roar.mp3"), "--from", "mygame.com"]));
     assert_eq!(code, 1, "{words}");

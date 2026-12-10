@@ -120,8 +120,8 @@ const other = http.createServer((req, res) => {
   const cors = way === "nocors" ? {} : { "Access-Control-Allow-Origin": "*" };
   const body = name.startsWith("bank/") ? (fs.existsSync(path.join(dir, SONG, name.slice(5))) ? fs.readFileSync(path.join(dir, SONG, name.slice(5))) : null) : (FILES[name] ?? null);
   const type = { "Content-Type": TYPES[path.extname(name)] ?? "application/octet-stream" };
-  if (way === "missing" || (way === "fix" && !fixed.has(name)) || !body) return res.writeHead(404, { ...cors, "Content-Type": "text/plain" }).end("no such file");
   if (way === "page") return res.writeHead(200, { ...cors, "Content-Type": "text/html" }).end("<!doctype html><title>Not found</title><p>This page isn't here.");
+  if (way === "missing" || (way === "fix" && !fixed.has(name)) || !body) return res.writeHead(404, { ...cors, "Content-Type": "text/plain" }).end("no such file");
   if (way === "held" && (!name.startsWith("bank/") || name.endsWith("/ir.json"))) {
     // Its head and its first bytes, then nothing, until the browser lets it go.
     const h = { path: url, closed: false };
@@ -248,8 +248,8 @@ try {
       }
     };
     globalThis.calls = { start: [], stop: [], connect: [] };
-    const start = AudioScheduledSourceNode.prototype.start;
-    AudioScheduledSourceNode.prototype.start = function (...args) {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
       globalThis.calls.start.push({ source: this, args });
       return start.apply(this, args);
     };
@@ -580,7 +580,8 @@ try {
   const workersBefore = await ev(() => globalThis.workers.length);
   const aborted = await ev(async (O) => {
     const stop = new AbortController();
-    const l = globalThis.audio.load({ music: `${O}/held/bank/`, files: { held: `${O}/held/a.wav`, ok: `${O}/cors/b.wav` } }, { signal: stop.signal });
+    // Without the cache, or the bank's files would come from it, the one held too (WEB-8).
+    const l = globalThis.audio.load({ music: `${O}/held/bank/`, files: { held: `${O}/held/a.wav`, ok: `${O}/cors/b.wav` } }, { signal: stop.signal, cache: false });
     globalThis.l9 = l;
     globalThis.stop9 = stop;
     const ok = await globalThis.rejected(l.ready("ok"));
@@ -641,7 +642,7 @@ try {
   const loading = await ev(async (O) => {
     const a = globalThis.audio;
     const l = a.load({ files: { later: `${O}/held/c.wav` } });
-    const b = a.load({ sounds: `${O}/held/bank/` });
+    const b = a.load({ sounds: `${O}/held/bank/` }, { cache: false });
     await globalThis.until(() => l.progress.items[0].state === "downloading");
     globalThis.warned.length = 0;
     const n = globalThis.calls.start.length;
@@ -792,8 +793,8 @@ try {
   // Every request to the other site was a GET, as a page's fetch is (no preflight).
   const methods = [...new Set(asked.map((x) => x.method))];
   check(JSON.stringify(methods) === '["GET"]', `every request to the other site was a GET, none a preflight: ${JSON.stringify(methods)}`);
-  // The browser's own console errors for what failed (a 404, CORS, the probe); nothing else.
-  const other_ = errors.filter((e) => !/CORS|Cross-Origin|access control|Failed to load resource|ERR_FAILED|NetworkError|Load failed|404|decodeAudioData|could not be decoded/.test(e));
+  // The browser's own console errors for what failed (a 404, the file without CORS); nothing else.
+  const other_ = errors.filter((e) => !/blocked by CORS policy|Cross-Origin Request Blocked|due to access control checks|Failed to load resource/.test(e));
   check(other_.length === 0, `no other error on the page or in its Workers${other_.length ? `: ${other_.join(" | ")}` : ""}`);
 } finally {
   await browser.close();
