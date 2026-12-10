@@ -4,6 +4,7 @@
 - This is the owner's checklist for opening music2 to everyone. Each step is done once, in GitHub's settings or on the owner's own machine.
 - Do part 1's steps before the repository is public. Parts 2 to 5 can follow in any order, but do them soon after.
 - Nothing here is done by the code or by an agent: each step changes a setting only the owner should change.
+- Part 7, publishing to npm, is done once, when the owner decides `@music2/web` goes public.
 
 ## 1. Before it goes public
 
@@ -101,3 +102,17 @@ When the limit binds, runs wait in a queue: nothing fails, it is only slower. Wh
 4. In an organization, the merge queue tests pull requests in groups, so many don't each need bringing up to date: raise its group size in the ruleset.
 5. Run only the parts that save caches on the push to `main` (a small change to `ci.yml`, listed in [gaps.md](gaps.md)).
 6. A bigger plan (Team, Enterprise), or ask GitHub Support to raise the limit.
+
+## 7. Publishing to npm
+
+`@music2/web` and m2's two platform packages (`@music2/cli-darwin-arm64`, `@music2/cli-linux-x64-gnu`) go to npm from the release workflow's `npm` job, on a `v*` tag ([WEB-47](architecture.md#the-web)). It uses npm's **trusted publishing**: npm trusts this repository's workflow by GitHub's own short-lived token, so no npm token is kept anywhere. Until `core/web/package.json` stops saying `"private": true`, the job doesn't run.
+
+Once, before the first publish:
+
+| Where | What |
+|---|---|
+| **npmjs.com → your avatar → Add Organization** | Name it `music2`, the free plan. The three packages are `@music2/…`, so they live in it. |
+| **npmjs.com → each package → Settings → Trusted publishing** | Add GitHub Actions: organization `BreadBowlAI`, repository `music2-daw`, workflow `release.yml`, environment `npm`. If npm offers this only for a package that exists already, publish each once by hand from the workflow's `npm-linux` and `npm-macos` artifacts (`npm publish <file>.tgz --access public`, signed in as you), then set it, and turn on **Require two-factor authentication and disallow tokens**. |
+| **GitHub → Settings → Environments → New environment** | Name it `npm`. **Required reviewers:** you. **Deployment branches and tags:** selected, the tag rule `v*`. It holds no secret. |
+
+Then making it public is one pull request: take `"private": true` out of `core/web/package.json`, turn `ci/npm.mjs`'s check that it is private around, and say so in WEB-9. After that, each `v*` tag builds the release, makes the draft, and waits for you to approve the `npm` job, which publishes the three packages with their provenance.
