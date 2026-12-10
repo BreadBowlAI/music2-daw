@@ -42,6 +42,7 @@
     "js/feeds.mjs",
     "js/life.mjs",
     "js/game.mjs",
+    "js/load.mjs",
     "js/random.mjs",
     "js/engine.wasm",
     "js/vite.mjs",

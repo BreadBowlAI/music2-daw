@@ -514,6 +514,14 @@ m2 agents [<folder>]
 
 Write music2's block into a game's `AGENTS.md`, between the lines `<!-- BEGIN:music2 -->` and `<!-- END:music2 -->`: what a coding agent needs to know of `@music2/web`, and where its docs are in `node_modules`. The folder is `.` unless given. It changes only the block, and nothing when it is up to date: run it again after each update of `@music2/web`. A game with a `CLAUDE.md` and no `AGENTS.md` gets the block in `CLAUDE.md`, as Claude Code reads `AGENTS.md` only where there is no `CLAUDE.md`. It writes no other file, and refuses a song's folder: a song has its own `AGENTS.md`. [Sound and music for a web game](games.md#tell-your-coding-agent) says more.
 
+## m2 check-address
+
+```
+m2 check-address <url> --from <address>
+```
+
+Ask the server at `<url>` what a web page at `--from` (the game's address) gets when `@music2/web` loads a file from it: whether the page may read it (CORS), and the rule to add when not, for R2, S3 and a plain server; what the file is; and its size. Exit 0 when the game can load it. It sends one GET, as a browser does, with `Origin` (the game's origin) and no cookie, and follows no redirect, as `@music2/web` follows none. An address ending in `/` is a web bundle's folder: its `m2web.json` is asked. It needs no song and no app. [Loading from anywhere](games.md#loading-from-anywhere) says more.
+
 ## Try them on a copy
 
 Commands that change a song write into its folder, so try them on a copy, not on the examples:

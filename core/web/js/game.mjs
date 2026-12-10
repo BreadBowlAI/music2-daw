@@ -15,11 +15,15 @@
 //   audio.play("hit", { at: enemy });            // from where the enemy is
 //   gameAudio({ …, refDistance: 14 })            // a sound 14 units away, or nearer, at its own level
 //   audio.setVolume({ music: 0.5, muted: false }) // the options menu's sliders: master, music, sounds
+//   gameAudio({ files: { roar: "https://cdn.example.com/roar.mp3" }, progress })  // plain files, a bar
+//   const level = audio.load({ music, sounds, files }, { progress, signal })   // GAME-84: a level,
+//   await level.ready(); level.free();                                         // load.mjs
 //
 // index.mjs gives `gameAudio`, made by `game` here with its own `open` and the engine module's
-// URL, which index.mjs names (WEB-16).
+// URL, which index.mjs names (WEB-16). What it and `load` load, load.mjs loads: the loader, its
+// items and levels (GAME-80 to GAME-85).
 import { follow, gesture, session, waits } from "./life.mjs";
-import { player } from "./player.mjs";
+import { MAX_SECONDS, checkItems, checkOptions, listed, loader, shown } from "./load.mjs";
 import { mulberry32, take } from "./random.mjs";
 
 /** What the suites reach a game's audio by (music2's own, not the API). */
@@ -27,7 +31,7 @@ const TAP = Symbol.for("@music2/web tap");
 const fail = (words) => new Error(words);
 /** How a sound in 3D gets quieter with distance: its panner's values, in Web Audio's words (GAME-42). */
 const DISTANCES = ["distanceModel", "refDistance", "rolloffFactor", "maxDistance"];
-const OPTIONS = ["music", "sounds", "context", "hidden", "seed", "cache", "loop", ...DISTANCES];
+const OPTIONS = ["music", "sounds", "files", "context", "hidden", "seed", "cache", "loop", "progress", "signal", "maxSeconds", ...DISTANCES];
 const PLAYS = ["pitch", "volume", "vary", "at", "max", ...DISTANCES];
 /** GAME-42: unless gameAudio or play says another. Web Audio's, and three.js's, but refDistance:
  * 10, not 1, as a game's camera sits 10 to 20 units from the action. */
@@ -42,10 +46,6 @@ const FADE = 0.005;
 const VOLUMES = ["master", "music", "sounds", "muted"];
 const SMOOTH = 0.02;
 
-/** "a, b and c" or "a, b or c". (No `Array.prototype.at`: Safari has it only from 15.4, WEB-41.) */
-const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`);
-/** A value as a refusal shows it. */
-const shown = (v) => (typeof v === "string" ? v : v !== null && typeof v === "object" ? JSON.stringify(v) ?? String(v) : String(v));
 const number = (v) => typeof v === "number" && Number.isFinite(v);
 
 
@@ -94,43 +94,22 @@ function write(params, set, x, y, z) {
   else set(x, y, z);
 }
 
-/** The sound bank at `url`, each take baked (or read from the cache) by a Worker of its own
- * (GAME-22, GAME-23): its takes by sound, the tracks without one, and what it cost. */
-async function bank(url, { engine, cache, context }) {
-  const t0 = performance.now();
-  const p = await player({ engine });
-  try {
-    await p.open(url, { cache, live: false });
-    const sounds = new Map();
-    let [baked, kept] = [0, 0];
-    for (const t of await p.takes()) {
-      const { left, right, rate, baked: made } = await p.bake(t, { cache });
-      made ? baked++ : kept++;
-      const buffer = context.createBuffer(2, left.length, rate);
-      buffer.copyToChannel(left, 0);
-      buffer.copyToChannel(right, 1);
-      if (!sounds.has(t.track)) sounds.set(t.track, []);
-      sounds.get(t.track).push({ ...t, buffer });
-    }
-    const none = p.manifest.tracks.map((t) => t.key).filter((k) => !sounds.has(k));
-    return { sounds, none, baked, kept, ms: performance.now() - t0 };
-  } finally {
-    p.close();
-  }
-}
-
 /** GAME-20: the game's audio. `open` is index.mjs's, `engine` the engine module's URL. */
 export async function game(options, { open, engine }) {
   if (options === null || typeof options !== "object") throw fail(`gameAudio takes its options as { music, sounds }, each the address of a web bundle (m2 export --web): not ${shown(options)}.`);
   for (const k of Object.keys(options)) if (!OPTIONS.includes(k)) throw fail(`gameAudio takes ${listed(OPTIONS, "and")}, not ${k}.`);
-  const { music = null, sounds = null, context: given = null, hidden = "pause", seed, cache = true, loop = true } = options;
-  if (music === null && sounds === null) throw fail("gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).");
+  const { music = null, sounds = null, files = null, context: given = null, hidden = "pause", seed, cache = true, loop = true, progress, signal, maxSeconds = MAX_SECONDS } = options;
+  const none = files === null || (typeof files === "object" && !Array.isArray(files) && Object.keys(files).length === 0);
+  if (music === null && sounds === null && none) throw fail("gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).");
   if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (hidden !== "pause" && hidden !== "play") throw fail(`hidden takes "pause" or "play": not ${shown(hidden)}.`);
   if (loop !== true && loop !== false) throw fail(`loop takes true or false: not ${shown(loop)}.`);
   // GAME-42: every sound in 3D's distance, unless play says another.
   const far = distance(options, DISTANCE);
   if (typeof far === "string") throw fail(far);
+  // GAME-80 to GAME-84: its files and the loader's options, as load() checks them.
+  checkOptions(options, "gameAudio");
+  const items = checkItems(options, "gameAudio");
   if (given !== null && !(typeof AudioContext === "function" && given instanceof (globalThis.BaseAudioContext ?? AudioContext))) {
     throw fail(`context takes the page's own AudioContext: not ${shown(given)}.`);
   }
@@ -149,29 +128,32 @@ export async function game(options, { open, engine }) {
   gains.music.connect(gains.master);
   gains.sounds.connect(gains.master);
   gains.master.connect(context.destination);
-  // Both bundles at once, each in its own Worker; one that fails closes the other.
-  const [song, baked] = await Promise.allSettled([
-    music === null ? null : open(music, { context, hidden, cache, seed }, gains.music).catch((e) => Promise.reject(fail(`The music didn't open: ${e?.message ?? e}`))),
-    sounds === null ? null : bank(sounds, { engine, cache, context }).catch((e) => Promise.reject(fail(`The sound bank didn't open: ${e?.message ?? e}`))),
-  ]);
-  if (song.status === "rejected" || baked.status === "rejected") {
-    await (song.value?.close() ?? Promise.resolve()).catch(() => {});
-    gains.master.disconnect();
-    if (made) await context.close().catch(() => {});
-    throw (song.status === "rejected" ? song : baked).reason;
+  // GAME-85: what it was given is a level of the game's own, its bundles at once, each in its own
+  // Worker (GAME-40's loop set as its music opens); one item that fails closes it all.
+  const a = audio({ context, made, hidden, seed, far, gains, open, engine, cache, loop, maxSeconds });
+  try {
+    await a[OWN](items, { progress, signal }).ready();
+  } catch (e) {
+    await a.close().catch(() => {});
+    throw e;
   }
-  // GAME-40: a game's music loops, waiting at its start: its first part, else the whole song.
-  if (loop && song.value) {
-    const m = song.value;
-    if (m.parts.length) m.to(m.parts[0].name, { at: "now" });
-    else m.loop({ start: 0, end: m.beats });
-  }
-  return audio({ context, made, hidden, seed, far, gains, music: song.value, bank: baked.value });
+  return a;
 }
 
-/** GAME-20 to GAME-25: the object, once both bundles are open. */
-function audio({ context, made, hidden, seed, far, gains, music, bank }) {
-  const names = bank ? [...bank.sounds.keys()].sort() : [];
+/** The game's own level, loaded once: what gameAudio was given (GAME-85). */
+const OWN = Symbol("own");
+
+/** GAME-20 to GAME-25: the object, its sounds loaded by its levels (load.mjs). */
+function audio({ context, made, hidden, seed, far, gains, open, engine, cache, loop, maxSeconds }) {
+  /** GAME-82, GAME-85: every sound of the game, by its name: { name, from, kind ("file" or "bank"),
+   * level, state ("loading", "ready" or "failed"), takes, none (a bank's track with no clip),
+   * error }; the names freed with their level; the banks loading, whose names aren't known yet;
+   * and what the console said last of each name, said once. */
+  const registry = new Map();
+  const freed = new Set();
+  const banks = new Set();
+  const told = new Map();
+  let own = null;
   let closed = false;
   let started = false;
   /** The context through the page's life, from start() (WEB-19). */
@@ -247,11 +229,58 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
     }
   };
   const nothing = { stop() {} };
+  /** GAME-82: the console says why a sound plays nothing, once for each name and reason. */
+  const quiet = (name, words) => {
+    if (told.get(name) === words) return;
+    told.set(name, words);
+    console.warn(`music2: ${words}`);
+  };
+  /** The sounds the game can play now, by name, sorted. */
+  const ready = () => [...registry.values()].filter((s) => s.state === "ready" && !s.none).map((s) => s.name).sort();
+  /** The loader (load.mjs), with what it needs of the game. */
+  const loading = loader({
+    context,
+    gains,
+    engine,
+    open,
+    cache,
+    loop,
+    seed,
+    hidden,
+    maxSeconds,
+    sounds: registry,
+    freed,
+    banks,
+    told,
+    /** A sound freed: each copy playing stopped, faded out over 5 ms (GAME-84). */
+    stop(name) {
+      for (const v of [...(playing.get(name) ?? [])]) stop(v);
+      last.delete(name);
+    },
+  });
+  /** Whether a level ever asked for a sound: a bank or files. */
+  let asked = false;
+  const load = (items, options) => {
+    if (items.sounds !== null || items.files.length) asked = true;
+    return loading.load(items, options);
+  };
 
   const a = {
     context,
-    music,
-    sounds: names,
+    /** The music gameAudio was given (GAME-20), once its level is ready. */
+    get music() {
+      return own?.music ?? null;
+    },
+    get sounds() {
+      return ready();
+    },
+    /** GAME-84: a level, loaded in the background. */
+    load(items, options = {}) {
+      live();
+      const checked = checkItems(items, "load");
+      checkOptions(options, "load");
+      return load(checked, options);
+    },
     async start() {
       live();
       // WEB-10, GAME-20: the autoplay rule. A context that runs, or one paused for a hidden page
@@ -277,13 +306,25 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
       live();
       if (options === null || typeof options !== "object") throw fail(`play takes its options as { pitch, volume, vary, at, max }: not ${shown(options)}.`);
       for (const k of Object.keys(options)) if (!PLAYS.includes(k)) throw fail(`play takes ${listed(PLAYS, "and")}, not ${k}.`);
-      if (!bank) throw fail(`gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play ${shown(name)}.`);
-      const takes = bank.sounds.get(name);
-      if (!takes) {
-        if (bank.none.includes(name)) throw fail(`Put a clip on the track ${name} of the sound bank: it has no clip, so there is nothing to play.`);
-        if (names.length === 0) throw fail("Put a clip on a track of the sound bank: it has none, so there is nothing to play.");
-        throw fail(`Play a sound the bank has: ${listed(names, "or")}. It has no sound named "${shown(name)}".`);
-      }
+      if (!asked) throw fail(`gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play ${shown(name)}.`);
+      // GAME-82: a sound loading, failed or freed, and any name while a bank loads, plays nothing;
+      // a name no sound has otherwise is a typo, and throws (GAME-24).
+      const s = registry.get(name);
+      let why = null;
+      if (!s) {
+        if (freed.has(name)) why = `${name} plays nothing: its level was freed. Load it again to play it.`;
+        else if (banks.size) why = `${shown(name)} plays nothing: no sound of that name is loaded, and a sound bank is still loading. Await its level's ready() first.`;
+        else {
+          const names = ready();
+          const files = [...registry.values()].some((x) => x.kind === "file");
+          if (names.length === 0 && !files) throw fail("Put a clip on a track of the sound bank: it has none, so there is nothing to play.");
+          if (names.length === 0) throw fail(`No sound is loaded yet, so none is named "${shown(name)}": await a level's ready() first.`);
+          throw fail(`Play a sound the ${files ? "game" : "bank"} has: ${listed(names, "or")}. It has no sound named "${shown(name)}".`);
+        }
+      } else if (s.none) throw fail(`Put a clip on the track ${name} of the sound bank: it has no clip, so there is nothing to play.`);
+      else if (s.state === "failed") why = `${name} plays nothing: it didn't load. ${s.error}`;
+      else if (s.state !== "ready") why = `${name} plays nothing yet: it is still loading. Await its level's ready("${name}") first.`;
+      const takes = s?.takes;
       const { pitch = 0, volume = 1, vary = 0, at = null, max = MAX } = options;
       if (!number(pitch)) throw fail(`pitch takes semitones, a number such as 2 or -12: not ${shown(pitch)}.`);
       if (!(number(volume) && volume >= 0 && volume <= 1)) throw fail(`volume takes a number from 0 to 1: not ${shown(volume)}.`);
@@ -296,6 +337,10 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
       const d = at === null ? null : distance(options, far);
       if (typeof d === "string") throw fail(d);
       if (!started) throw fail("Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then.");
+      if (why) {
+        quiet(name, why);
+        return nothing;
+      }
       // WEB-19: a hidden page's sound is paused, and GAME-20: a start() waiting for the player's
       // gesture hasn't started it; a sound effect is now or never, unless called from the gesture
       // that starts it.
@@ -386,19 +431,29 @@ function audio({ context, made, hidden, seed, far, gains, music, bank }) {
         }
       }
       life?.close();
-      await music?.close();
+      // GAME-84: every level freed, its music closed.
+      await Promise.all([...loading.levels].map((l) => l.free()));
       gains.master.disconnect();
       if (made) await context.close();
+    },
+    /** GAME-85: what gameAudio was given, its own level. */
+    [OWN](items, options) {
+      own = load(items, options);
+      return own;
     },
   };
   Object.defineProperty(a, TAP, {
     value: {
       /** GAME-50: the game's gains: { master, music, sounds }. */
       gains,
-      /** GAME-22, GAME-23: how many takes were baked and read from the cache, and the ms it took. */
-      bake: bank ? { baked: bank.baked, kept: bank.kept, ms: bank.ms } : null,
-      /** Each sound's takes: [{ track, lane, clip, buffer }]. */
-      takes: (name) => bank?.sounds.get(name) ?? [],
+      /** GAME-22, GAME-23: how many takes gameAudio's bank baked and read from the cache, and the
+       * ms it took. */
+      get bake() {
+        return own?.[TAP].bake ?? null;
+      },
+      /** Each sound's takes: a bank's [{ track, lane, clip, start, buffer }], a file's [{ file,
+       * buffer }]. */
+      takes: (name) => registry.get(name)?.takes ?? [],
       /** A sound's copies playing now, oldest first: [{ take, source, amp, panner, rate, gain }]. */
       playing: (name) => [...(playing.get(name) ?? [])],
       get ears() {

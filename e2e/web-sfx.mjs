@@ -696,7 +696,7 @@ try {
     ears: "ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}.",
     none: "gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump.",
     empty: "gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).",
-    typo: "gameAudio takes music, sounds, context, hidden, seed, cache, loop, distanceModel, refDistance, rolloffFactor and maxDistance, not musc.",
+    typo: "gameAudio takes music, sounds, files, context, hidden, seed, cache, loop, progress, signal, maxSeconds, distanceModel, refDistance, rolloffFactor and maxDistance, not musc.",
     seed: "seed takes a whole number, such as 1: not 1.5.",
     closed: "This game's audio is closed.",
   };
