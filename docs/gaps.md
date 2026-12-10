@@ -346,6 +346,13 @@ Each line is one small gap, without a number.
 - **The iPhone check's server isn't run on a Mac** (WEB-45): its certificate comes from `openssl req -addext`, which macOS's LibreSSL is said to take; and a computer whose first private address isn't the Wi-Fi's (a VPN's, a Docker bridge's) serves there, where the phone can't reach it: a `--host` to pick the address would help.
 - **A boss version of a part is written note by note** (the third dogfood test, request 4): after `sections duplicate`, nothing transposes a copy or changes its chords in one gesture; `stamp` needs a key set (the starter has one since track `dogfood-4`).
 - **Comparing a layer's bands with the mix's takes two `listen` runs** (the third dogfood test, request 3): `--tracks` measures the layer alone, and the mix's bands come from a run without it.
+- **Loading from anywhere, what's left** (GAME-80 to GAME-87):
+  - A bundle's failed cross-origin fetch still can't tell a CORS refusal from no answer: only a plain file asks again to find out (`web-player` pins the bundle's words).
+  - `gameAudio({})`'s refusal names music and sounds, not `files`.
+  - Not tried in a browser: a plain file behind a redirect, a server that stops halfway, the "didn't answer" words, and the 6-at-once limit.
+  - `m2 check-address` doesn't print a file's `integrity`; the guide gives an `openssl` line instead.
+  - Long audio that plays while it downloads is later (the loading note, section 8).
+  - The note's dogfood run (a fresh agent adds a second level from another site to the example game) is still to do.
 
 ### Export
 

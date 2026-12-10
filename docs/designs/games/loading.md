@@ -156,6 +156,20 @@ A new browser suite, `web-load`, at the PR tier in Chrome, Firefox and WebKit, w
 5. **Plain files get no music2 mix.** Their place is the sounds that only exist elsewhere; a sound the musician has goes in a sound bank (section 2).
 6. **120 seconds** is the longest plain file, unless asked for another (section 2).
 
+## As built: departures (track `game-load`, 2026-12-10)
+
+1. **Plain files are fetched on the page's thread**, not in a Worker: `decodeAudioData` needs the game's AudioContext, which a Worker can't hold. The browser still fetches and decodes off the main thread. Bundles still download and bake in Workers.
+2. **Only a file with `integrity` is kept in Cache Storage**, by its hash. Without a hash, a kept copy can't be told from a changed file, so the browser's own cache keeps it.
+3. **A byte limit per file**, `maxSeconds` × 768,000, so a huge file stops before it is decoded.
+4. **A failed file asks once more**, with a `no-cors` request stopped at once, to tell a CORS refusal from no answer (NET-7 says so).
+5. **The bar:** an item whose size isn't known yet counts as the mean of the known ones; the bar holds at 0.99 while items prepare; `retry()` starts it again.
+6. **The API:**
+   - `ready(name)` takes sound names only (the music is ready when `ready()` resolves).
+   - `load()` also takes `cache`, `loop` and `maxSeconds`.
+   - `retry()` returns nothing.
+   - `gameAudio` still rejects, closing everything, when one of its own items fails.
+7. **While a bank loads, `play()` of a name nobody asked for warns** instead of throwing, as the bank's names aren't known yet; a bank's name clash is found once it opens.
+
 ## The build
 
 One track, `game-load`: the contract first (GAME-80 to GAME-87), then `web-load`'s tests, then the code (`core/web/js/game.mjs`, a new `load.mjs`, `index.d.ts`), `check-address`, the games guide, and `templates/game-agents.md`. Then a dogfood run: a fresh agent gives the example game a second level from another origin, from the docs alone.
