@@ -19,7 +19,7 @@
 // A plain file is fetched as a bundle's file is (NET-7), on the page's thread: the browser fetches
 // off it, and decodes off it (`decodeAudioData`), so only its bytes are copied here. A bundle is
 // fetched and opened by a Worker of its own (player.mjs), and a bank's takes baked there.
-import { CACHE, size } from "./bundle.mjs";
+import { CACHE, size, unread } from "./bundle.mjs";
 import { player } from "./player.mjs";
 
 /** GAME-81: the longest a plain file may be unless told, in seconds; and the most bytes a second
@@ -36,11 +36,12 @@ const EVERY = 50;
 const GAP = EVERY + 1;
 /** GAME-83: the most `fraction` is before every item is ready or failed. */
 const ALMOST = 0.99;
-/** How long the request that tells a server's CORS refusal from no answer may take, in ms. */
-const PROBE = 10_000;
 const ITEMS = ["music", "sounds", "files"];
 export const OPTIONS = ["progress", "signal", "cache", "loop", "maxSeconds"];
 const fail = (words) => new Error(words);
+/** GAME-85: the words of a sound named music in a level with music: a file's, and a bank's track's. */
+const MUSIC_FILE = 'A level with music can\'t have a sound named music: ready("music") waits for its song. Give the sound another name.';
+const MUSIC_TRACK = 'The sound bank has a track named music, and its level has music: ready("music") waits for the song. Rename the track, or load the bank in a level without music.';
 
 /** "a, b and c" or "a, b or c". (No `Array.prototype.at`: Safari has it only from 15.4, WEB-41.) */
 export const listed = (names, last) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${last} ${names[names.length - 1]}`);
@@ -95,6 +96,8 @@ export function checkItems(items, who) {
     out.files.push({ name, takes });
   }
   if (who === "load" && music === null && sounds === null && out.files.length === 0) throw fail("load needs something to load: music, sounds or files, each an address.");
+  // GAME-85: ready("music") names a level's song, so no sound of such a level is called music.
+  if (music !== null && out.files.some((f) => f.name === "music")) throw fail(MUSIC_FILE);
   return out;
 }
 
@@ -168,26 +171,6 @@ const fileOf = (url) => {
   }
 };
 
-/** GAME-81: why a fetch of `url` failed with nothing the page may read: one request more, whose
- * answer the page can't read (no-cors), tells a server that answered from one that didn't. */
-async function unread(name, url) {
-  const origin = globalThis.location?.origin ?? "this page's site";
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), PROBE);
-  let answered = false;
-  try {
-    await fetch(url, { method: "GET", mode: "no-cors", credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal });
-    answered = true;
-  } catch {
-    // No answer, or one a cross-origin isolated page refuses too.
-  } finally {
-    clearTimeout(timer);
-    stop.abort();
-  }
-  if (answered) return `Couldn't load ${name} from ${url.host}: its server doesn't let this page read it (CORS). Add a CORS rule that allows ${origin}: on R2, in the bucket's Settings ▸ CORS policy.`;
-  return `Couldn't load ${name} from ${url.host}: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address ${bare(url.href)} --from ${origin}.`;
-}
-
 /** GAME-81: a plain file's bytes, fetched as NET-7 says and checked; `progress(done, total)` as
  * they come (total 0 while unknown). */
 async function fetchFile({ name, url, hex: want }, { cache, maxSeconds, signal, progress }) {
@@ -216,7 +199,9 @@ async function fetchFile({ name, url, hex: want }, { cache, maxSeconds, signal, 
     answer = await fetch(url, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", redirect: "manual", signal });
   } catch {
     if (signal.aborted) throw stopped();
-    throw fail(await unread(name, url));
+    const words = await unread(`Couldn't load ${name} from ${host}`, url, bare(url.href), signal);
+    if (signal.aborted) throw stopped();
+    throw fail(words);
   }
   if (answer.type === "opaqueredirect" || (answer.status >= 300 && answer.status < 400)) {
     throw fail(`Couldn't load ${name} from ${host}: the server sends it elsewhere (a redirect), and music2 fetches only from the address it is given. Give it the address the server sends it to.`);
@@ -366,6 +351,7 @@ export function loader(g) {
     let bankStats = null;
     const waiters = [];
     const bankItem = list.find((x) => x.kind === "sounds") ?? null;
+    const musicItem = list.find((x) => x.kind === "music") ?? null;
 
     // GAME-83: the bar. The last `p` given, the fraction it said, and its clock.
     let last = -Infinity;
@@ -430,7 +416,8 @@ export function loader(g) {
     const sounds = () => [...new Set([...files.map((f) => f.name), ...bankNames])].sort();
     const noName = (name) => {
       const have = sounds();
-      return fail(`This level has no sound named ${name}: ${have.length ? `its sounds are ${listed(have, "and")}` : "it has none"}.`);
+      const none = name === "music" ? "This level has no music, nor a sound named music" : `This level has no sound named ${name}`;
+      return fail(`${none}: ${have.length ? `its sounds are ${listed(have, "and")}` : "it has none"}.`);
     };
     /** Each ready() waiting, answered once it can be. */
     const settle = () => {
@@ -441,6 +428,10 @@ export function loader(g) {
             const failed = list.filter((x) => x.state === "failed");
             answer = failed.length ? ["reject", errorOf(failed)] : ["resolve"];
           }
+        } else if (w.name === "music" && musicItem) {
+          // GAME-84: the level's song alone.
+          if (musicItem.state === "ready") answer = ["resolve"];
+          else if (musicItem.state === "failed") answer = ["reject", errorOf([musicItem], 1)];
         } else {
           const f = files.find((x) => x.name === w.name);
           if (f) {
@@ -473,7 +464,8 @@ export function loader(g) {
         const f = files.find((y) => y.items.includes(x));
         if (!freed) fileSound(f);
       }
-      if (x === bankItem && (state === "ready" || state === "failed")) g.banks.delete(bankItem);
+      // GAME-82: a bank whose names aren't known: loading, or failed while its level holds it.
+      if (x === bankItem && state === "ready") g.banks.delete(bankItem);
       if (freed) return;
       emit();
       settle();
@@ -540,6 +532,7 @@ export function loader(g) {
             if (had && had.level !== lvl) throw taken(name, had.from);
             if (files.some((f) => f.name === name)) throw taken(name, files.find((f) => f.name === name).from);
           }
+          if (musicItem && all.includes("music")) throw fail(MUSIC_TRACK);
           for (const name of all) {
             g.freed.delete(name);
             g.told.delete(name);
@@ -640,8 +633,20 @@ export function loader(g) {
     return lvl;
   }
 
+  /** GAME-82: why `name`, which no sound has, plays nothing while a sound bank of the game hasn't
+   * opened, whose names aren't known: one failed (the first, while its level holds it), or one
+   * loading; null when every bank has opened, and the name is a typo. */
+  const unopened = (name) => {
+    const all = [...g.banks];
+    const failed = all.find((x) => x.state === "failed");
+    if (failed) return `${shown(name)} plays nothing: no sound of that name is loaded, and the sound bank ${bare(failed.address)} didn't load. ${failed.error}`;
+    if (all.length) return `${shown(name)} plays nothing: no sound of that name is loaded, and a sound bank is still loading. Await its level's ready() first.`;
+    return null;
+  };
+
   return {
     load,
+    unopened,
     /** Every level, to free at close(). */
     levels,
   };

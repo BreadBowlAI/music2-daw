@@ -807,3 +807,81 @@ fn a_busy_app_never_holds_up_a_listen() {
     assert!(v["app"].as_str().is_some_and(|s| s.contains("didn't answer")), "{v:#}");
     assert_eq!(v["as_heard"], json!(true));
 }
+
+/// A mono 16-bit WAV at 48 kHz: `seconds` of a 1 kHz sine 0.1 high (-20 dBFS).
+fn sine_wav(seconds: u32) -> Vec<u8> {
+    let n = seconds * 48_000;
+    let mut b = vec![];
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + 2 * n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    // PCM, mono, 48 kHz, 96,000 bytes a second, 2 bytes a frame, 16 bits.
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&48_000u32.to_le_bytes());
+    b.extend_from_slice(&96_000u32.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&(2 * n).to_le_bytes());
+    for i in 0..n {
+        let x = 0.1 * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / 48_000.0).sin();
+        b.extend_from_slice(&((x * 32768.0).round() as i16).to_le_bytes());
+    }
+    b
+}
+
+// AGENT-33 (track dogfood-5): a WAV or FLAC file is measured whole, with a song's mix's meters: a
+// 1 kHz sine 0.1 high reads -20 LUFS, a peak of -20 dBFS and a crest of 3 dB, its band at 1 kHz the
+// loudest, a mono file read on both sides; a FLAC measures as the WAV of its samples; a song's flags
+// and a file that is neither are refused in words.
+#[test]
+fn m2_listen_measures_a_wav_or_flac_file() {
+    let temp = Temp::new("listen-file");
+    let home = temp.0.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let wav = temp.0.join("tone.wav");
+    std::fs::write(&wav, sine_wav(4)).unwrap();
+    let file = wav.to_str().unwrap();
+
+    let v = json_of(&listen(&home, &[file, "--json"]));
+    assert_eq!((&v["kind"], &v["seconds"], &v["rate"], &v["channels"]), (&json!("WAV"), &json!(4.0), &json!(48000), &json!(1)), "{v:#}");
+    let m = &v["measures"];
+    assert!((number(&m["lufs"], "lufs") + 20.0).abs() < 0.2, "{m:#}");
+    assert!((number(&m["peak"], "peak") + 20.0).abs() < 0.11, "{m:#}");
+    assert!((number(&m["crest"], "crest") - 3.0).abs() < 0.11, "{m:#}");
+    assert_eq!((&m["silent"], &m["clipped"], &m["stereo"]["correlation"]), (&json!(false), &json!(0), &json!(1.0)), "{m:#}");
+    let bands = m["bands"].as_object().unwrap();
+    let loudest = bands.iter().max_by(|a, b| a.1.as_f64().unwrap_or(-999.0).total_cmp(&b.1.as_f64().unwrap_or(-999.0))).unwrap().0;
+    assert_eq!(loudest, "1000", "{m:#}");
+
+    let o = listen(&home, &[file]);
+    let words = said(&o);
+    assert!(o.status.success(), "{words}");
+    assert!(words.contains("tone.wav: a WAV file, 4 s, 48000 Hz, mono"), "{words}");
+    assert!(words.contains("-20.0 LUFS") || words.contains("-19.9 LUFS") || words.contains("-20.1 LUFS"), "{words}");
+    assert!(words.contains("These are measures, not listening."), "{words}");
+
+    // A FLAC and the WAV of its samples measure the same.
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures/flac");
+    let of = |name: &str| json_of(&listen(&home, &[fixtures.join(name).to_str().unwrap(), "--json"]));
+    let (flac, its_wav) = (of("16bit-stereo.flac"), of("16bit-stereo.wav"));
+    assert_eq!(flac["kind"], json!("FLAC"), "{flac:#}");
+    assert_eq!((&flac["measures"], &flac["seconds"], &flac["channels"]), (&its_wav["measures"], &its_wav["seconds"], &its_wav["channels"]));
+
+    // A song's flags, and a file that is neither, are refused in words.
+    let o = listen(&home, &[file, "--bars", "1-2"]);
+    assert!(!o.status.success() && said(&o).contains("--bars is for a song: a file is measured whole."), "{}", said(&o));
+    let mp3 = temp.0.join("roar.mp3");
+    std::fs::write(&mp3, b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x54\xc4").unwrap();
+    let o = listen(&home, &[mp3.to_str().unwrap()]);
+    assert!(
+        !o.status.success()
+            && said(&o).contains(
+                "m2 listen measures a song's folder, or a WAV or FLAC file: roar.mp3 is neither (music2 has no MP3 decoder). Measure the WAV or FLAC it was made from."
+            ),
+        "{}",
+        said(&o)
+    );
+}

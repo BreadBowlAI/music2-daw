@@ -667,7 +667,15 @@ try {
       gameRef: await globalThis.rejected(gameAudio({ sounds: `/bundles/${song}/`, refDistance: -1 })),
       ears: globalThis.said(() => a.ears({})),
       none: globalThis.said(() => music.play("jump")),
-      empty: await globalThis.rejected(gameAudio({})),
+      // GAME-20 (track dogfood-5): with nothing to load, it resolves; every level from load().
+      empty: await gameAudio({ context: a.context }).then(
+        async (x) => {
+          const got = JSON.stringify({ sounds: x.sounds, music: x.music });
+          await x.close();
+          return got;
+        },
+        (e) => String(e?.message ?? e),
+      ),
       typo: await globalThis.rejected(gameAudio({ musc: "/x/" })),
       seed: await globalThis.rejected(gameAudio({ sounds: `/bundles/${song}/`, seed: 1.5 })),
       missing: await globalThis.rejected(gameAudio({ sounds: "/bundles/nothing/", context: a.context })),
@@ -694,14 +702,14 @@ try {
     flat: "refDistance is for a sound played at a position: give at too, or leave refDistance out.",
     gameRef: "refDistance takes a distance above 0, in the scene's units, such as 10: not -1.",
     ears: "ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}.",
-    none: "gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump.",
-    empty: "gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).",
+    none: "Load sounds first to play jump: audio.load({ sounds, files }) for a level, or gameAudio({ sounds, files }) for every level.",
+    empty: '{"sounds":[],"music":null}',
     typo: "gameAudio takes music, sounds, files, context, hidden, seed, cache, loop, progress, signal, maxSeconds, distanceModel, refDistance, rolloffFactor and maxDistance, not musc.",
     seed: "seed takes a whole number, such as 1: not 1.5.",
     closed: "This game's audio is closed.",
   };
   const wrong = Object.entries(words).filter(([k, w]) => refused[k] !== w);
-  check(wrong.length === 0, `each mistake is refused in words, the fix first${wrong.length ? `: ${wrong.map(([k]) => `${k}: "${refused[k]}"`).join("; ")}` : ""}`);
+  check(wrong.length === 0, `each mistake is refused in words, the fix first, and gameAudio({}) resolves with nothing loaded${wrong.length ? `: ${wrong.map(([k]) => `${k}: "${refused[k]}"`).join("; ")}` : ""}`);
   check(
     refused.missing?.startsWith("The sound bank didn't open: Couldn't fetch m2web.json from 127.0.0.1:") && refused.state === "closed",
     `a sound bank that isn't there is refused, saying which bundle: "${refused.missing}"; close() closes the context gameAudio made (${refused.state})`,

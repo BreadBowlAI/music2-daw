@@ -160,6 +160,8 @@ fn the_block_is_updated_in_place_and_the_rest_kept() {
     let (said, _) = s.agents();
     assert_eq!(s.read("AGENTS.md"), format!("{before}{}{after}", block()));
     assert!(said.contains("updated"), "{said}");
+    // Track dogfood-5: and where to read what changed (WEB-37's CHANGELOG.md).
+    assert!(said.contains("What changed in @music2/web, version by version: node_modules/@music2/web/CHANGELOG.md"), "{said}");
     // An END line with no newline after it, at the file's end, is the block's end too.
     let s = Scratch::new("update-end");
     s.write("AGENTS.md", &format!("{before}{BEGIN}\nold\n{END}"));

@@ -134,7 +134,10 @@ pub const COMMANDS: &[Command] = &[
                 bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: \
                 a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, \
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. Its own \
-                process, at background priority, one at a time; it writes nothing into the song",
+                process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
+                place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
+                rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \
+                and `--png` only",
         more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
     },
     Command {
@@ -715,10 +718,15 @@ pub const COMMANDS: &[Command] = &[
         usage: "m2 check-address <url> --from <address>",
         words: "ask the server at `<url>` what a web page at `--from` (the game's address) gets when `@music2/web` \
                 loads a file from it: whether the page may read it (CORS), and the rule to add when not, for R2, S3 \
-                and a plain server; what the file is; and its size. Exit 0 when the game can load it",
+                and a plain server; what the file is; and its size. For a song's bundle, what a game's code calls: \
+                its parts (`to()`), stinger tracks (`stinger()`), tracks (a sound bank's sounds, `play()`) and game \
+                values (`set()`). For a file, its length, and a WAV's or a FLAC's loudness as `m2 listen` measures \
+                it. It says when no player can load it whatever its server sends: an address on this computer or \
+                a private network for a game that isn't, or http for a game on https. Exit 0 when the game can load it",
         more: "It sends one GET, as a browser does, with `Origin` (the game's origin) and no cookie, and follows no \
-               redirect, as `@music2/web` follows none. An address ending in `/` is a web bundle's folder: its \
-               `m2web.json` is asked. It needs no song and no app. [Loading from \
+               redirect, as `@music2/web` follows none; for a bundle, a second for its `controls.json`. An address \
+               ending in `/` is a web bundle's folder: its `m2web.json` is asked. A file is read whole, up to what \
+               a file of 120 s may be (92 MB). It needs no song and no app. [Loading from \
                anywhere](games.md#loading-from-anywhere) says more.",
     },
 ];

@@ -13,6 +13,7 @@
 
 use std::io::{Chain, Cursor, Read, Seek, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
@@ -213,6 +214,27 @@ pub(crate) fn load_from(reads: &Reads, path: &Path) -> Result<Asset> {
         }
         Some(Kind::Flac) => flac_whole(Cursor::new(bytes), path),
         None => bail!("{} isn't a WAV or FLAC file", path.display()),
+    }
+}
+
+/// A WAV or FLAC file given as its `bytes` (a download: `m2 check-address`, GAME-86), its header
+/// and its samples decoded whole by the code that decodes [`load`]'s, to the same bits, held to the
+/// same budget; `name` names it in the words of an error.
+pub fn load_bytes(bytes: Arc<[u8]>, name: &Path) -> Result<(Header, Asset)> {
+    let opening = || format!("opening {}", name.display());
+    match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(opening)? {
+        Some(Kind::Wav) => {
+            let r = hound::WavReader::new(Cursor::new(bytes)).with_context(opening)?;
+            let spec = r.spec();
+            let frames = r.len() as u64 / spec.channels.max(1) as u64;
+            let h = Header { kind: Kind::Wav, channels: spec.channels, rate: spec.sample_rate, bits: spec.bits_per_sample, frames };
+            Ok((h, load_wav(r, name)?))
+        }
+        Some(Kind::Flac) => {
+            let h = Flac::new(Cursor::new(bytes.clone())).with_context(opening)?.header();
+            Ok((h, flac_whole(Cursor::new(bytes), name)?))
+        }
+        None => bail!("{} isn't a WAV or FLAC file", name.display()),
     }
 }
 

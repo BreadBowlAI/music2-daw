@@ -16,7 +16,10 @@ pub fn command(args: &[String]) -> ExitCode {
             match did {
                 Did::Made => println!("made {at}: music2's block, which tells a coding agent how this game's sound works"),
                 Did::Added => println!("added music2's block to the end of {at}"),
-                Did::Updated => println!("updated music2's block in {at}"),
+                // WEB-37: where to read what changed, as a block updated means a new version.
+                Did::Updated => println!(
+                    "updated music2's block in {at}. What changed in @music2/web, version by version: node_modules/@music2/web/CHANGELOG.md"
+                ),
                 Did::Same => println!("music2's block in {at} is up to date: nothing written"),
             }
             for w in warnings(&folder, &file) {

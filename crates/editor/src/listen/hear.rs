@@ -468,6 +468,44 @@ impl Measures {
         v
     }
 
+    /// In words, as `m2 listen` says the mix (and a file, AGENT-33): its loudness and short-term
+    /// maximum, true peak and crest; its stereo reading, and samples over 0 dBFS, when it has them;
+    /// "silent" for silence.
+    pub fn summary(&self) -> String {
+        let n = |x: Option<f64>| x.map_or_else(|| "—".into(), |x| format!("{:.1}", tenth(x)));
+        let mut out = match self.silent {
+            true => "silent".to_string(),
+            false => format!(
+                "{} LUFS, short-term max {}; true peak {} dBTP; crest {} dB",
+                n(self.lufs),
+                n(self.lufs_short_max),
+                n(self.true_peak),
+                n(self.crest)
+            ),
+        };
+        if let Some(s) = &self.stereo {
+            let c = s.correlation.map_or_else(|| "—".into(), |c| format!("{:.2}", hundredth(c)));
+            let w = s.width.map_or_else(|| "—".into(), |w| format!("{:.1}", tenth(w)));
+            let lows = if s.lows_mono { "lows mono" } else { "lows not mono" };
+            out.push_str(&format!("; correlation {c}, width {w} dB, {lows}"));
+        }
+        if self.clipped > 0 {
+            out.push_str(&format!("; {} samples over 0 dBFS", self.clipped));
+        }
+        out
+    }
+
+    /// Its octave bands in words, each its centre and its level in dBFS: `31.5 -60 · 63 -42 · …`.
+    pub fn bands_said(&self) -> Option<String> {
+        let b = self.bands.as_ref()?;
+        let each: Vec<String> = OCTAVES
+            .iter()
+            .zip(b)
+            .map(|(&hz, l)| format!("{} {}", band_name(hz), l.map_or_else(|| "—".into(), |l| format!("{:.0}", l))))
+            .collect();
+        Some(each.join(" · "))
+    }
+
     /// In words: its loudness, true peak and crest; a silent one says so; samples that weren't
     /// numbers, when there were.
     fn said(&self) -> String {
@@ -542,36 +580,13 @@ impl Heard {
         let mut out = vec![];
         let m = &self.mix;
         let n = |x: Option<f64>| x.map_or_else(|| "—".into(), |x| format!("{:.1}", tenth(x)));
-        let mut mix = match m.silent {
-            true => "silent".to_string(),
-            false => format!(
-                "{} LUFS, short-term max {}; true peak {} dBTP; crest {} dB",
-                n(m.lufs),
-                n(m.lufs_short_max),
-                n(m.true_peak),
-                n(m.crest)
-            ),
-        };
-        if let Some(s) = &m.stereo {
-            let c = s.correlation.map_or_else(|| "—".into(), |c| format!("{:.2}", hundredth(c)));
-            let w = s.width.map_or_else(|| "—".into(), |w| format!("{:.1}", tenth(w)));
-            let lows = if s.lows_mono { "lows mono" } else { "lows not mono" };
-            mix.push_str(&format!("; correlation {c}, width {w} dB, {lows}"));
-        }
-        if m.clipped > 0 {
-            mix.push_str(&format!("; {} samples over 0 dBFS", m.clipped));
-        }
+        let mut mix = m.summary();
         if self.non_finite > 0 {
             mix.push_str(&format!("; {} samples weren't numbers and were silenced", self.non_finite));
         }
         out.push(format!("{:<12} {mix}", "mix"));
-        if let Some(b) = &m.bands {
-            let each: Vec<String> = OCTAVES
-                .iter()
-                .zip(b)
-                .map(|(&hz, l)| format!("{} {}", band_name(hz), l.map_or_else(|| "—".into(), |l| format!("{:.0}", l))))
-                .collect();
-            out.push(format!("{:<12} {} (Hz dBFS)", "  bands", each.join(" · ")));
+        if let Some(bands) = m.bands_said() {
+            out.push(format!("{:<12} {bands} (Hz dBFS)", "  bands"));
         }
         // AGENT-25: the mix before the master, which a track's "as heard" compares with.
         match &self.before_master {

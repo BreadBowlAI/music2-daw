@@ -6,7 +6,7 @@
 - It sounds like the app: the same engine, the same sounds, the same bits as `m2 render`.
 - Install it with `npm install @music2/web`, or copy its files from music2's code into your site (below).
 - For a game, [Sound and music for a web game](games.md) shows it all: music that follows the game, sound effects, 3D, and a whole small game to copy.
-- A browser starts sound only at a click, a key press or the end of a quick tap. Call `play()` from one (`click`, `keydown` or `touchend`) and the sound starts at once. Called anywhere else (as the page loads, or from `touchstart`), it waits for the player's next tap, click or key press.
+- A browser starts sound only at a click, a key press or the end of a quick tap. Call `play()` from one (`click`, `keydown` or `touchend`) and the sound starts at once. Called anywhere else (as the page loads, or from `touchstart`), it waits for the player's next tap, click or key press. Once sound runs on the page, `play()` plays at once from anywhere.
 - It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
 - A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)), and with music2's plugin it imports a song's folder and gets the song's bundle ([With Vite](#with-vite-import-the-song)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
@@ -143,7 +143,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 | `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null); and `stinger: true` for a stinger track |
 | `song.parts` | the song's parts: each marker in the song names one, from it to the next marker (the last to the end of its last bar): `{ name, start, end }`, in beats. None without markers |
 | `song.controls` | each knob: `id`, `label`, `unit`, `value`, `range`, `log`, `default` |
-| `song.play()` | plays from where the song is. From a click, a key press or a tap's end it starts at once; from anywhere else, at the player's next one, as browsers start sound only then. It resolves once the sound runs. After the song ended, from the start |
+| `song.play()` | plays from where the song is. Once sound runs on the page (after a click started it, or a game's `audio.start()`), at once, from anywhere. Before then: from a click, a key press or a tap's end it starts at once; from anywhere else, at the player's next one, as browsers start sound only then. It resolves once the sound runs. After the song ended, from the start |
 | `song.stop()` | stops; sounds ring out, as in the app |
 | `song.seek(beat)` | goes to a beat, playing or not; at once, wherever it is |
 | `song.loop({ start, end })` | loops between two beats; `loop(null)` stops looping |
@@ -167,12 +167,12 @@ A song with no loop ends like `m2 render` ends it: after the last clip, once it 
 
 | Call | What it does |
 |---|---|
-| `gameAudio({ music, sounds, context, hidden, seed, cache })` | opens the music's bundle and the sound bank's, at once, and bakes each take. `music` and `sounds` are each a bundle's address (give one or both); `context` your own `AudioContext`; `hidden` as `open`'s; `seed` a whole number, for the same random takes each run, the music's stingers too; `cache` (true unless given) keeps the baked takes, so the next visit bakes nothing |
+| `gameAudio({ music, sounds, context, hidden, seed, cache })` | opens the music's bundle and the sound bank's, at once, and bakes each take. `music` and `sounds` are each a bundle's address (give one, both, or nothing: `gameAudio()` loads nothing, and every level comes from `audio.load()`); `context` your own `AudioContext`; `hidden` as `open`'s; `seed` a whole number, for the same random takes each run, the music's stingers too; `cache` (true unless given) keeps the baked takes, so the next visit bakes nothing |
 | `audio.context` | the one `AudioContext` everything plays through. With three.js's own audio too, call `THREE.AudioContext.setContext(audio.context)` first |
 | `audio.music` | the music: a song, as `open` gives it (the table above), or null |
 | `audio.sounds` | the sound effects' names: every one the game can play now |
-| `audio.load({ music, sounds, files }, { progress, signal })` | loads more in the background, from any site that allows it (CORS): a **level**, its music, its sound bank and its plain audio files (MP3, M4A, WAV, each a sound by its name), with a loading bar. `level.ready()` waits for it, `level.free()` lets it go. `gameAudio` takes `files`, `progress`, `signal` and `maxSeconds` too ([Loading from anywhere](games.md#loading-from-anywhere)) |
-| `audio.start()` | starts sound: at once from a click, a key press or a tap's end; from anywhere else, at the player's next one. Until then `audio.play(name)` plays nothing. It plays no music: `audio.music.play()` does |
+| `audio.load({ music, sounds, files }, { progress, signal })` | loads more in the background, from any site that allows it (CORS): a **level**, its music, its sound bank and its plain audio files (MP3, M4A, WAV, each a sound by its name), with a loading bar. It needs no click: call it at the page's load. `level.ready()` waits for it (`level.ready("music")` for its music alone), `level.retry()` loads again what failed, `level.free()` lets it go. `gameAudio` takes `files`, `progress`, `signal` and `maxSeconds` too ([Loading from anywhere](games.md#loading-from-anywhere)) |
+| `audio.start()` | starts sound: at once from a click, a key press or a tap's end; from anywhere else, at the player's next one. Until then `audio.play(name)` plays nothing; from then, it and the music play at once from any event. It plays no music: `audio.music.play()` does |
 | `audio.play(name, { pitch, volume, vary, at, max })` | plays one take of a sound effect, now; never the same take twice in a row. `pitch` in semitones (2 is a little higher), `volume` 0 to 1, `vary` a random spread of pitch and volume for each play (0.05 is a little), `at` where it comes from in 3D (`{ x, y, z }`, or a three.js mesh, followed while it plays), `max` the most copies at once (8 unless given; one more stops the oldest). Gives `{ stop() }` |
 | `audio.ears(camera)` | hears from the camera (or anything with a `matrixWorld`), followed each frame; `ears(null)` stops |
 | `audio.setVolume({ master, music, sounds, muted })` | the player's volume, for an options menu: any of `master` (everything), `music` and `sounds` (the sound effects), each 0 to 1, and `muted`; each moves smoothly, in about 60 ms. `audio.volume` says what they are ([Volume](games.md#volume-the-options-menu)) |
@@ -262,7 +262,7 @@ A stranger's pack is someone else's code. If its sound hangs (it never finishes 
 
 Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `stinger` throw at once, the others reject.
 
-`play()` never refuses for the browser's rule on sound. Called outside a click, a key press or a tap's end, it waits for the player's next one, and the console says so once (a warning, not an error): "music2: to start sound at once, call play() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then."
+`play()` never refuses for the browser's rule on sound. Before sound runs on the page, called outside a click, a key press or a tap's end, it waits for the player's next one, and the console says so once (a warning, not an error): "music2: to start sound at once, call play() from a click, a key press or the end of a quick tap. This one waits for the player's next tap, click or key press: browsers start sound only then."
 
 | When | Words |
 |---|---|
@@ -281,7 +281,8 @@ Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `st
 | a stranger's sound too slow to get ready, as the song opens | "Spin on Spinner, from @test/spin, took too long to get ready and was stopped, so the song didn't open." |
 | a feed message the song refuses | the [feed protocol's words](feed-protocol.md#refusals), as `{ error }` from the relay, thrown by `song.feed` and a feed's calls |
 | `signal` aborted | "Opening the song was stopped." |
-| the host doesn't answer, or sends no CORS headers | "Couldn't fetch m2web.json from example.com: the server didn't answer, or it doesn't let this page read it (CORS)." |
+| the host sends no CORS headers | "Couldn't fetch m2web.json from example.com: its server doesn't let this page read it (CORS). Add a CORS rule that allows https://mygame.com: on R2, in the bucket's Settings ▸ CORS policy." ([the games guide](games.md#other-sites-cors) has the rule for R2, S3 and a plain server) |
+| the host doesn't answer (or the page is cross-origin isolated, which can't tell) | "Couldn't fetch m2web.json from example.com: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address https://example.com/songs/starter/ --from https://mygame.com." |
 | a redirect | "Couldn't fetch m2web.json from example.com: the server sends it elsewhere (a redirect), and music2 fetches only from the bundle's own address." |
 | `integrity` differs | "m2web.json isn't the file this page asked for: its hash differs." |
 | a file changed on the host | "assets/kick.wav isn't the file the bundle names: its hash differs. The host changed it, or a copy is half written. Export it again." |

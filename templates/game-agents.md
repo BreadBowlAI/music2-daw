@@ -35,7 +35,7 @@ audio.music?.set("danger", 0.8, { over: 2 }); // a game value, moved there over 
 audio.music?.stinger("win", { at: "bar" }); // the stinger track "win", over the music
 audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it sounds at
 const level = audio.load({ music: "/audio/l2/", files: { roar: "https://x.com/roar.mp3" } }, { progress });
-await level.ready(); // a level loads, and level.free() frees it, together; progress(p): p.fraction, a bar
+await level.ready(); // load() needs no click; level.free() frees it; progress(p): p.fraction, a bar
 ```
 
 ### Rules that trip agents
@@ -43,7 +43,8 @@ await level.ready(); // a level loads, and level.free() frees it, together; prog
 1. Sound starts only at a `click`, a `keydown` or a quick tap's `touchend`: call `audio.start()` in
    one, such as a Start button's click. Called anywhere else (at load, `touchstart`), it waits for
    the player's next one, and sound effects played meanwhile play nothing. `start()` plays no
-   music: `audio.music.play()` does, after it.
+   music: `audio.music.play()` does, after it. Once it has run, every `play()` sounds from any
+   event.
 2. A sound effect is a track of the sound bank, named by its key (`jump`). Each clip on that track is
    one take: `play()` picks one, never the one it played last, so two takes alternate: give a sound
    heard often three or more, or `vary`. A sound's level is its channel in the bank's mixer

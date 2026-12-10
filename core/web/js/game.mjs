@@ -95,12 +95,10 @@ function write(params, set, x, y, z) {
 }
 
 /** GAME-20: the game's audio. `open` is index.mjs's, `engine` the engine module's URL. */
-export async function game(options, { open, engine }) {
+export async function game(options = {}, { open, engine }) {
   if (options === null || typeof options !== "object") throw fail(`gameAudio takes its options as { music, sounds }, each the address of a web bundle (m2 export --web): not ${shown(options)}.`);
   for (const k of Object.keys(options)) if (!OPTIONS.includes(k)) throw fail(`gameAudio takes ${listed(OPTIONS, "and")}, not ${k}.`);
   const { music = null, sounds = null, files = null, context: given = null, hidden = "pause", seed, cache = true, loop = true, progress, signal, maxSeconds = MAX_SECONDS } = options;
-  const none = files === null || (typeof files === "object" && !Array.isArray(files) && Object.keys(files).length === 0);
-  if (music === null && sounds === null && none) throw fail("gameAudio needs a bundle to play: give it music, sounds or both, each the address of a web bundle (m2 export --web).");
   if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (hidden !== "pause" && hidden !== "play") throw fail(`hidden takes "pause" or "play": not ${shown(hidden)}.`);
   if (loop !== true && loop !== false) throw fail(`loop takes true or false: not ${shown(loop)}.`);
@@ -147,7 +145,8 @@ const OWN = Symbol("own");
 function audio({ context, made, hidden, seed, far, gains, open, engine, cache, loop, maxSeconds }) {
   /** GAME-82, GAME-85: every sound of the game, by its name: { name, from, kind ("file" or "bank"),
    * level, state ("loading", "ready" or "failed"), takes, none (a bank's track with no clip),
-   * error }; the names freed with their level; the banks loading, whose names aren't known yet;
+   * error }; the names freed with their level; the banks not opened, whose names aren't known
+   * (loading, or failed while their level holds them, GAME-82);
    * and what the console said last of each name, said once. */
   const registry = new Map();
   const freed = new Set();
@@ -306,14 +305,17 @@ function audio({ context, made, hidden, seed, far, gains, open, engine, cache, l
       live();
       if (options === null || typeof options !== "object") throw fail(`play takes its options as { pitch, volume, vary, at, max }: not ${shown(options)}.`);
       for (const k of Object.keys(options)) if (!PLAYS.includes(k)) throw fail(`play takes ${listed(PLAYS, "and")}, not ${k}.`);
-      if (!asked) throw fail(`gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play ${shown(name)}.`);
+      if (!asked) throw fail(`Load sounds first to play ${shown(name)}: audio.load({ sounds, files }) for a level, or gameAudio({ sounds, files }) for every level.`);
       // GAME-82: a sound loading, failed or freed, and any name while a bank loads, plays nothing;
       // a name no sound has otherwise is a typo, and throws (GAME-24).
       const s = registry.get(name);
       let why = null;
       if (!s) {
-        if (freed.has(name)) why = `${name} plays nothing: its level was freed. Load it again to play it.`;
-        else if (banks.size) why = `${shown(name)} plays nothing: no sound of that name is loaded, and a sound bank is still loading. Await its level's ready() first.`;
+        // A bank that hasn't opened may have it (GAME-82): said before a name freed, as a level
+        // loaded again (or failing) is the newer news.
+        const unopened = loading.unopened(name);
+        if (unopened) why = unopened;
+        else if (freed.has(name)) why = `${name} plays nothing: its level was freed. Load it again to play it.`;
         else {
           const names = ready();
           const files = [...registry.values()].some((x) => x.kind === "file");
