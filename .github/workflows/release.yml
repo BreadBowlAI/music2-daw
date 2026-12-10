@@ -342,5 +342,12 @@ jobs:
           echo "npm $npm, Node $node"
           for f in ./npm/macos/music2-cli-darwin-arm64-*.tgz ./npm/linux/music2-cli-linux-x64-gnu-*.tgz ./npm/linux/music2-web-*.tgz; do
             [ -f "$f" ] || { echo "no $f: the release's jobs packed nothing to publish"; exit 1; }
+            # A version npm has already is left as it is: a run that stopped halfway runs again, and
+            # a version first published by hand (a package's first, WEB-47) passes.
+            id=$(tar -xOzf "$f" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
+            if npm view "$id" version >/dev/null 2>&1; then
+              echo "$id is on npm already: left as it is"
+              continue
+            fi
             npm publish "$f" --access public --provenance
           done

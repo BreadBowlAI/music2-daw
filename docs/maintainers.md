@@ -122,7 +122,7 @@ npm sets up a trusted publisher in a package's settings, so the package must exi
 | | | `npm publish ./npm-linux/music2-cli-linux-x64-gnu-0.5.0.tgz --access public` |
 | | | `npm publish ./npm-linux/music2-web-0.5.0.tgz --access public` |
 | 6 | **npmjs.com → each of the three packages → Settings → Publishing access** | Turn on **Require two-factor authentication and disallow tokens**. |
-| 7 | **The run's page** | The `npm` job can't publish 0.5.0: it is on npm already, and npm never takes a version twice. Approved, it fails ("You cannot publish over the previously published versions"); that is expected, nothing is wrong. You may **Reject** it instead (Review deployments). From the next version on, trusted publishing takes over. |
+| 7 | **The run's page** | Approve the `npm` job: it finds 0.5.0's three packages on npm already and leaves them ("… is on npm already: left as it is"). From the next version on, it publishes them itself, by trusted publishing. |
 | 8 | **npmjs.com → each of the three packages → Settings → Trusted publishing** | Within 2 days before the next release's tag, not sooner: a new trusted-publisher configuration that hasn't completed a publish within 2 days expires. Add GitHub Actions: organization `BreadBowlAI`, repository `music2-daw`, workflow `release.yml`, environment `npm`. Under **Allowed actions**, turn **`npm publish`** on: a configuration made after 2026-09-03 allows only staged publishing (`npm stage publish`) unless told, and the job runs `npm publish`, which fails otherwise. |
 | 9 | **GitHub → Releases** | Check the 0.5.0 draft, then publish it. Check npm too: `npm view @music2/web version` says `0.5.0`. |
 

@@ -33,8 +33,8 @@ design for whatever you pick up. Older versions of this page, with each track's 
      `npm publish ./npm-linux/music2-cli-linux-x64-gnu-0.5.0.tgz --access public`,
      `npm publish ./npm-linux/music2-web-0.5.0.tgz --access public`, in that order.
   7. npmjs.com, each of the three packages → Settings: Require two-factor authentication and disallow tokens.
-  8. The tag's `npm` job then **fails, as expected** if approved: 0.5.0 is on npm already, and npm never takes a version
-     twice. Nothing is wrong; it may be rejected instead. Trusted publishing takes over from the next version.
+  8. Approve the tag's `npm` job: it finds 0.5.0's packages on npm already and leaves them ("… is on npm already: left
+     as it is"). Trusted publishing takes over from the next version.
   9. Check the draft release `release.yml` made, then publish it. `npm view @music2/web version` says 0.5.0; in an empty
      folder, `npm install @music2/web` then `npx @music2/web --version` says `m2 0.5.0`.
   10. For the next release, within 2 days before its tag (a new configuration that hasn't published in 2 days
