@@ -702,7 +702,7 @@ try {
     flat: "refDistance is for a sound played at a position: give at too, or leave refDistance out.",
     gameRef: "refDistance takes a distance above 0, in the scene's units, such as 10: not -1.",
     ears: "ears takes an object with a matrixWorld, such as a three.js camera, or null: not {}.",
-    none: "gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump.",
+    none: "Load sounds first to play jump: audio.load({ sounds, files }) for a level, or gameAudio({ sounds, files }) for every level.",
     empty: '{"sounds":[],"music":null}',
     typo: "gameAudio takes music, sounds, files, context, hidden, seed, cache, loop, progress, signal, maxSeconds, distanceModel, refDistance, rolloffFactor and maxDistance, not musc.",
     seed: "seed takes a whole number, such as 1: not 1.5.",

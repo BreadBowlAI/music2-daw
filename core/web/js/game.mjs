@@ -305,7 +305,7 @@ function audio({ context, made, hidden, seed, far, gains, open, engine, cache, l
       live();
       if (options === null || typeof options !== "object") throw fail(`play takes its options as { pitch, volume, vary, at, max }: not ${shown(options)}.`);
       for (const k of Object.keys(options)) if (!PLAYS.includes(k)) throw fail(`play takes ${listed(PLAYS, "and")}, not ${k}.`);
-      if (!asked) throw fail(`gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play ${shown(name)}.`);
+      if (!asked) throw fail(`Load sounds first to play ${shown(name)}: audio.load({ sounds, files }) for a level, or gameAudio({ sounds, files }) for every level.`);
       // GAME-82: a sound loading, failed or freed, and any name while a bank loads, plays nothing;
       // a name no sound has otherwise is a typo, and throws (GAME-24).
       const s = registry.get(name);

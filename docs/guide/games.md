@@ -1170,7 +1170,7 @@ Every refusal is an `Error` whose words say the fix first.
 | Call audio.start() first, from a click, a key press or a tap's end: browsers start sound only then. | a sound played before `start()`: start first |
 | Play a sound the bank has: coin, hit or jump. It has no sound named "jmp". | name a track of the sound bank by its key |
 | Put a clip on the track laser of the sound bank: it has no clip, so there is nothing to play. | write the track's clip: a clip is a take |
-| gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump. | `gameAudio({ music, sounds })` |
+| Load sounds first to play jump: audio.load({ sounds, files }) for a level, or gameAudio({ sounds, files }) for every level. | `audio.load({ sounds })`, or `gameAudio({ sounds })` |
 | gameAudio takes music, sounds, files, context, hidden, seed, cache, loop, progress, signal, maxSeconds, distanceModel, refDistance, rolloffFactor and maxDistance, not musc. | the options' spelling |
 | Name one of the song's parts: explore or fight. It has no part figth. | a part is a marker's name, as written in `layout.json` |
 | Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | `npx @music2/web markers audio/music add explore 1` ([above](#music-parts-and-to)) |
