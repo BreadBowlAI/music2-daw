@@ -30,6 +30,10 @@ const BYTES_A_SECOND = 768_000;
 const AT_ONCE = 6;
 /** GAME-83: the least time between two calls of `progress` with no change of state between, in ms. */
 const EVERY = 50;
+/** EVERY on this page's clock, and one ms more: WebKit and Firefox count `performance.now()` in
+ * whole ms on a page that isn't cross-origin isolated, so a bar that reads the clock in its call
+ * could see two calls EVERY less one ms apart. */
+const GAP = EVERY + 1;
 /** GAME-83: the most `fraction` is before every item is ready or failed. */
 const ALMOST = 0.99;
 /** How long the request that tells a server's CORS refusal from no answer may take, in ms. */
@@ -391,8 +395,9 @@ export function loader(g) {
     const emit = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      last = performance.now();
       p = snapshot();
+      // The time of the call itself, after the snapshot, which takes a while with many items.
+      last = performance.now();
       if (!progress) return;
       try {
         progress(p);
@@ -404,14 +409,14 @@ export function loader(g) {
     };
     const tick = () => {
       timer = null;
-      const wait = EVERY - (performance.now() - last);
+      const wait = GAP - (performance.now() - last);
       if (wait > 0) timer = setTimeout(tick, wait);
       else emit();
     };
-    /** Bytes came: told at most every EVERY ms. */
+    /** Bytes came: told at most every EVERY ms (GAP on the page's clock). */
     const moved = () => {
       if (timer !== null) return;
-      const wait = EVERY - (performance.now() - last);
+      const wait = GAP - (performance.now() - last);
       if (wait <= 0) emit();
       else timer = setTimeout(tick, wait);
     };
