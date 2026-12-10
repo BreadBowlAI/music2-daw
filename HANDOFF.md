@@ -1,16 +1,37 @@
 # Handoff
 
-Written 2026-10-18, brought up to date 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
+Written 2026-10-18, brought up to date 2026-12-10 (0.5.0 ready: `@music2/web` public, the first release on npm), 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
 design for whatever you pick up. Older versions of this page, with each track's full story, are in git.
 
 ## In short
 
-- **0.4.0 is being made (branch `release-0.4.0`, 2026-12-06)**, from `main` after #187, #183 (`@m2/keys`) and
-  #188 (the Mac app signed with Bread Bowl LLC's Developer ID and notarized): version 0.4.0
-  everywhere `ci/release.sh version` reads it, and [docs/releases/0.4.0.md](docs/releases/0.4.0.md), what is new since
-  0.3.0 (signed, the library live at `https://music2-packs.suite2.app` with its 11 recorded packs, `@m2/keys`,
-  versions and the Playground, live feeds, the web bundle). Once it merges, the tag `v0.4.0` on `main` runs
-  `release.yml`; **publishing it is the owner's.**
+- **0.5.0 is ready (branch `release-0.5.0`, 2026-12-10)**, from `main` after #213, and is the first release that
+  publishes `@music2/web` and m2's two platform packages to npm. The owner's gate for that ("iPhone check, then
+  publish") is met: the second iPhone check passed (WEB-45). Version 0.5.0 everywhere `ci/release.sh version` reads
+  it; `core/web/package.json` no longer says `"private": true` (WEB-9), and `ci/npm.mjs check` now refuses one that
+  does; [docs/releases/0.5.0.md](docs/releases/0.5.0.md) says what is new since 0.4.0 (published 2026-12-07): music2
+  for web games ([the games note](docs/designs/games/design.md): `gameAudio`, music that follows the game, sound
+  effects, 3D, levels loaded from anywhere, the Vite plugin, every browser, the docs and example game inside the
+  package), the app's Game Preview, the Game sounds template, the organ rebuilt (`@m2/keys` 1.1.0). A song made with
+  0.4.0 that plays `@m2/keys` locks 1.0.0: on a computer that never had 0.4.0 it needs `m2 pack lock` (the notes say
+  so). **Releasing and publishing are the owner's**, in this order (each step in
+  [maintainers.md](docs/maintainers.md), part 7):
+  1. Merge `release-0.5.0`'s pull request into `main`.
+  2. npmjs.com: the organization `music2` (the free plan), with two-factor authentication on the account.
+  3. GitHub → Settings → Environments: `npm` (required reviewer: the owner; tags `v*`; no secret).
+  4. The tag, on `main` once the merge is in: `git checkout main && git pull && git tag v0.5.0 && git push origin v0.5.0`.
+     Approve the Mac job (environment `release`: signing and notarizing, as for 0.4.0).
+  5. npm sets up trusted publishing only for a package that exists (`npm help trust`: "Package must exist"), so
+     0.5.0 goes to npm by hand: from that run's artifacts `npm-macos` and `npm-linux`, signed in (`npm login`),
+     `npm publish <file>.tgz --access public` for `music2-cli-darwin-arm64-0.5.0.tgz`, then
+     `music2-cli-linux-x64-gnu-0.5.0.tgz`, then `music2-web-0.5.0.tgz`.
+  6. npmjs.com, each of the three packages → Settings → Trusted publishing: GitHub Actions, `BreadBowlAI` /
+     `music2-daw` / `release.yml` / environment `npm`; then Require two-factor authentication and disallow tokens.
+  7. **Reject** the tag's `npm` job (Review deployments): npm never takes a version twice, so it would fail. From the
+     next release on, approving it is the whole npm step, with provenance (0.5.0, by hand, has none).
+  8. Check the draft release `release.yml` made, then publish it.
+  9. Check from outside: `npm view @music2/web version` says 0.5.0; in an empty folder, `npm install @music2/web`
+     then `npx @music2/web --version` says `m2 0.5.0`.
 
 - **The organ rebuilt (round three, 2026-12-06; [the note](docs/designs/instruments/organ.md)).** The owner heard the
   second round's organ as fake. Researched (191 sourced facts, in `~/m2-runs/instruments/organ3/research/`) and rebuilt in
@@ -588,8 +609,8 @@ whether it is one of these or a real failure, and fixes the real ones (most were
 
 ## What comes next
 
-1. **Release 0.4.0** (the owner's): land #183 and #188, merge `release-0.4.0`, tag `v0.4.0` on `main` (the test tag
-   `v0.4.0-rc.1` first proves the signing), check the draft `release.yml` makes, publish it.
+1. **Release 0.5.0 and publish `@music2/web`** (the owner's): the steps under In short, above. 0.4.0 is out
+   (2026-12-07).
 2. **After the release, the zoom:** track `drawn-zoom-2` (Notes and the beat grid drawn as the timeline is; work in
    progress on the local branch `drawn-zoom-2`, worktree `~/m2-runs/wt-drawn-zoom-2`), then the glide, from the
    release speeds in the note's §6, then the scroll bar's thumb that jumps at a zoom's end (gaps.md,

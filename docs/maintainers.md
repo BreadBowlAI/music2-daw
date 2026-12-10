@@ -4,7 +4,7 @@
 - This is the owner's checklist for opening music2 to everyone. Each step is done once, in GitHub's settings or on the owner's own machine.
 - Do part 1's steps before the repository is public. Parts 2 to 5 can follow in any order, but do them soon after.
 - Nothing here is done by the code or by an agent: each step changes a setting only the owner should change.
-- Part 7, publishing to npm, is done once, when the owner decides `@music2/web` goes public.
+- Part 7, publishing to npm, is done once, for 0.5.0, the first release of `@music2/web` on npm.
 
 ## 1. Before it goes public
 
@@ -105,14 +105,18 @@ When the limit binds, runs wait in a queue: nothing fails, it is only slower. Wh
 
 ## 7. Publishing to npm
 
-`@music2/web` and m2's two platform packages (`@music2/cli-darwin-arm64`, `@music2/cli-linux-x64-gnu`) go to npm from the release workflow's `npm` job, on a `v*` tag ([WEB-47](architecture.md#the-web)). It uses npm's **trusted publishing**: npm trusts this repository's workflow by GitHub's own short-lived token, so no npm token is kept anywhere. Until `core/web/package.json` stops saying `"private": true`, the job doesn't run.
+`@music2/web` and m2's two platform packages (`@music2/cli-darwin-arm64`, `@music2/cli-linux-x64-gnu`) go to npm from the release workflow's `npm` job, on a `v*` tag ([WEB-47](architecture.md#the-web)). It uses npm's **trusted publishing**: npm trusts this repository's workflow by GitHub's own short-lived token, so no npm token is kept anywhere. From 0.5.0, `core/web/package.json` no longer says `"private": true`, so every `v*` tag runs the job (while it said so, the job didn't run).
 
-Once, before the first publish:
+npm sets up trusted publishing only for a package that exists already (`npm help trust`: "Package must exist"). So the first version, 0.5.0, goes out by hand. Once, for 0.5.0, in this order:
 
-| Where | What |
-|---|---|
-| **npmjs.com → your avatar → Add Organization** | Name it `music2`, the free plan. The three packages are `@music2/…`, so they live in it. |
-| **npmjs.com → each package → Settings → Trusted publishing** | Add GitHub Actions: organization `BreadBowlAI`, repository `music2-daw`, workflow `release.yml`, environment `npm`. If npm offers this only for a package that exists already, publish each once by hand from the workflow's `npm-linux` and `npm-macos` artifacts (`npm publish <file>.tgz --access public`, signed in as you), then set it, and turn on **Require two-factor authentication and disallow tokens**. |
-| **GitHub → Settings → Environments → New environment** | Name it `npm`. **Required reviewers:** you. **Deployment branches and tags:** selected, the tag rule `v*`. It holds no secret. |
+| # | Where | What |
+|---|---|---|
+| 1 | **npmjs.com → your avatar → Add Organization** | Name it `music2`, the free plan. The three packages are `@music2/…`, so they live in it. Turn on two-factor authentication for your account, if it isn't. |
+| 2 | **GitHub → Settings → Environments → New environment** | Name it `npm`. **Required reviewers:** you. **Deployment branches and tags:** selected, the tag rule `v*`. It holds no secret. |
+| 3 | **Your terminal** | Tag the release: `git tag v0.5.0 && git push origin v0.5.0` (from `main`, once the release's pull request is in). Approve its Mac job when it asks (the environment `release`: signing, as for 0.4.0). The release workflow builds everything and makes the draft release; its `npm` job then waits for your approval. Leave it waiting. |
+| 4 | **That run's page → Artifacts** | Download `npm-macos` and `npm-linux`, and unzip them into one folder. Then, signed in to npm as you (`npm login`), publish the platform packages first, then `@music2/web`: `npm publish music2-cli-darwin-arm64-0.5.0.tgz --access public`, `npm publish music2-cli-linux-x64-gnu-0.5.0.tgz --access public`, `npm publish music2-web-0.5.0.tgz --access public` (both artifacts hold a `music2-web-0.5.0.tgz`, the same files: either one). |
+| 5 | **npmjs.com → each of the three packages → Settings → Trusted publishing** | Add GitHub Actions: organization `BreadBowlAI`, repository `music2-daw`, workflow `release.yml`, environment `npm`. Then, in **Publishing access**, turn on **Require two-factor authentication and disallow tokens**. |
+| 6 | **The run's page → Review deployments** | **Reject** the `npm` job: the three packages are on npm already, and npm never takes a version twice, so it would fail. |
+| 7 | **GitHub → Releases** | Check the draft, then publish it. |
 
-Then making it public is one pull request: take `"private": true` out of `core/web/package.json`, turn `ci/npm.mjs`'s check that it is private around, and say so in WEB-9. After that, each `v*` tag builds the release, makes the draft, and waits for you to approve the `npm` job, which publishes the three packages with their provenance.
+From the next release on, each `v*` tag builds the release, makes the draft, and waits for you to approve the `npm` job, which publishes the three packages with their provenance (a record, signed by GitHub, of the workflow run that built each). 0.5.0, published by hand, has none. Check a publish with `npm view @music2/web version`.
