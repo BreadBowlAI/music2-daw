@@ -265,9 +265,10 @@ jobs:
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "music2 $v (alpha)" --notes-file "docs/releases/$v.md"
 
-  # npm (WEB-47): whether @music2/web is public yet. While its package.json says "private": true,
-  # the npm job below doesn't run, so no tag asks the owner to approve a publish that can't happen.
-  # Making it public is the owner's switch, one pull request (docs/maintainers.md, part 7).
+  # npm (WEB-47): whether @music2/web is public (it is from 0.5.0), and the tag's version, for the
+  # npm job's link. While its package.json says "private": true, the npm job below doesn't run, so
+  # no tag asks the owner to approve a publish that can't happen. Making it public was the owner's
+  # switch, one pull request (docs/maintainers.md, part 7).
   npm-ready:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [release]
@@ -277,14 +278,19 @@ jobs:
       contents: read
     outputs:
       public: ${{ steps.ready.outputs.public }}
+      version: ${{ steps.ready.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: ready
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
           public=$(node -p 'require("./core/web/package.json").private === true ? "false" : "true"')
+          v=$(ci/release.sh version "$TAG")
           echo "public=$public" >> "$GITHUB_OUTPUT"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
           if [ "$public" = false ]; then
             echo "@music2/web is private (core/web/package.json): nothing goes to npm. Publishing is the owner's call."
           fi
@@ -295,13 +301,20 @@ jobs:
   # which only v* tags may use and the owner approves each run of, holds no secret. The platform
   # packages first, as @music2/web's optionalDependencies name them, then @music2/web from the
   # Linux job's tarballs (the Mac job packs one too, the same files). Each goes out with its
-  # provenance. npm 11.5.1 or newer publishes this way; Node 24's npm is.
+  # provenance. npm 11.5.1 or newer and Node 22.14 or newer publish this way (Node 24's npm is);
+  # the job stops in words on older ones rather than install npm from the network. Each tarball's
+  # path starts with ./, as npm could read npm/linux/... as GitHub's owner/repo shorthand. The
+  # environment links to the package's page at the tag's version. npm sets up trusted publishing
+  # only for a package that exists, so the first version (0.5.0) goes out by hand, and this job
+  # then fails on that tag, the version being there already (docs/maintainers.md, part 7).
   npm:
     if: needs.npm-ready.outputs.public == 'true'
     needs: [npm-ready]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: npm
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@music2/web/v/${{ needs.npm-ready.outputs.version }}
     permissions:
       contents: read
       id-token: write
@@ -321,8 +334,20 @@ jobs:
           path: npm/macos
       - run: |
           set -eu
-          npm --version
-          for f in npm/macos/music2-cli-darwin-arm64-*.tgz npm/linux/music2-cli-linux-x64-gnu-*.tgz npm/linux/music2-web-*.tgz; do
+          npm=$(npm --version)
+          node=$(node -p process.versions.node)
+          at_least() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
+          at_least "$npm" 11.5.1 || { echo "Give setup-node a Node whose npm is 11.5.1 or newer (Node 24's is): this npm is $npm, and npm publishes by trusted publishing only from 11.5.1."; exit 1; }
+          at_least "$node" 22.14.0 || { echo "Give setup-node Node 22.14 or newer: this Node is $node, and npm's trusted publishing needs 22.14."; exit 1; }
+          echo "npm $npm, Node $node"
+          for f in ./npm/macos/music2-cli-darwin-arm64-*.tgz ./npm/linux/music2-cli-linux-x64-gnu-*.tgz ./npm/linux/music2-web-*.tgz; do
             [ -f "$f" ] || { echo "no $f: the release's jobs packed nothing to publish"; exit 1; }
+            # A version npm has already is left as it is: a run that stopped halfway runs again, and
+            # a version first published by hand (a package's first, WEB-47) passes.
+            id=$(tar -xOzf "$f" package/package.json | node -p 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); `${m.name}@${m.version}`')
+            if npm view "$id" version >/dev/null 2>&1; then
+              echo "$id is on npm already: left as it is"
+              continue
+            fi
             npm publish "$f" --access public --provenance
           done

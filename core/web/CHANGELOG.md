@@ -5,7 +5,9 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
-## 0.4.0
+## 0.5.0
+
+The first version on npm: `npm install @music2/web`. Before it, `@music2/web` came only as files copied from music2's code (music2 0.4.0); what follows changed since then.
 
 ### Starting sound
 

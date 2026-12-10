@@ -129,13 +129,15 @@ test("@music2/web lists each platform package in optionalDependencies, at its ow
   assert.equal(web.dependencies, undefined, "no other dependency (WEB-9)");
 });
 
-test("@music2/web's bin m2 is the launcher, shipped, with no script, and stays private", () => {
+test("@music2/web's bin m2 is the launcher, shipped, with no script, and public from 0.5.0", () => {
   assert.deepEqual(web.bin, { m2: "bin/m2.mjs" });
   for (const f of ["bin/m2.mjs", "bin/launch.mjs", "js/engine.wasm", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt"]) {
     assert.ok(web.files.includes(f), `files names ${f}`);
   }
   assert.equal(web.scripts, undefined);
-  assert.equal(web.private, true, "publishing is the owner's call");
+  // The owner made it public for 0.5.0 (WEB-9): "private": true would stop npm publishing it,
+  // and the release workflow's npm job would never run (WEB-47).
+  assert.equal(web.private, undefined, "@music2/web is public: core/web/package.json says nothing of private");
   assert.match(fs.readFileSync(path.join(WEB, "bin/m2.mjs"), "utf8"), /^#!\/usr\/bin\/env node\n/);
 });
 
@@ -310,6 +312,23 @@ test("every path music2's block names under node_modules/@music2/web/ is in the 
 test("the example game asks for @music2/web at its own version, so a copy installs the one it was written for", () => {
   const example = JSON.parse(fs.readFileSync(path.join(WEB, "examples/three-game/package.json"), "utf8"));
   assert.equal(example.dependencies["@music2/web"], `^${web.version}`, "core/web/examples/three-game/package.json follows core/web/package.json's version");
+});
+
+test("the web page guide's copy line takes every module index.mjs loads, so a site copied by hand plays", () => {
+  const line = fs.readFileSync(path.join(ROOT, "docs/guide/web-page.md"), "utf8").match(/^cp core\/web\/js\/\{([^}]+)\} /m);
+  assert.ok(line, "docs/guide/web-page.md copies core/web/js/{…}");
+  const copied = line[1].split(",");
+  // What index.mjs imports, and what those import, and the Worker and the worklet each loads by its URL.
+  const reached = new Set();
+  const visit = (f) => {
+    if (reached.has(f)) return;
+    reached.add(f);
+    for (const m of fs.readFileSync(path.join(WEB, "js", f), "utf8").matchAll(/(?:from |new URL\()"\.\/([\w-]+\.mjs)"/g)) visit(m[1]);
+  };
+  visit("index.mjs");
+  assert.deepEqual([...reached].filter((f) => !copied.includes(f)).sort(), [], "docs/guide/web-page.md's cp line leaves out a module the page loads");
+  for (const f of copied) assert.ok(fs.existsSync(path.join(WEB, "js", f)), `core/web/js/${f}, which the guide copies, is there`);
+  assert.ok(copied.includes("index.d.ts"), "the guide copies the types");
 });
 
 test("@music2/web carries the iPhone check: its page, its logic and its server (WEB-45)", async () => {
