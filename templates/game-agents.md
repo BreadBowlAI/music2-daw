@@ -34,6 +34,8 @@ audio.music?.to("fight", { at: "bar" }); // the part marked "fight", from the ne
 audio.music?.set("danger", 0.8, { over: 2 }); // a game value, moved there over 2 seconds
 audio.music?.stinger("win", { at: "bar" }); // the stinger track "win", over the music
 audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it sounds at
+const level = audio.load({ music: "/audio/l2/", files: { roar: "https://x.com/roar.mp3" } }, { progress });
+await level.ready(); // a level loads, and level.free() frees it, together; progress(p): p.fraction, a bar
 ```
 
 ### Rules that trip agents
@@ -66,6 +68,7 @@ audio.music?.on("beat", (beat, time) => {}); // time: the AudioContext time it s
 10. `vite build` runs `m2`. On GitHub Pages set `base: "./"` in `vite.config.ts`; games.md's
     "Hosting" has the CI workflow (Linux needs ALSA's `libasound2`). To type-check the game,
     `npm install --save-dev typescript @types/three` first: else `npx tsc` runs npm's unrelated `tsc`.
+11. A file on another site loads only if its server allows CORS: `npx @music2/web check-address <url> --from <game's address>`.
 
 ### m2 commands
 

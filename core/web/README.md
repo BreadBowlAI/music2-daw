@@ -38,6 +38,7 @@ audio.play("jump"); // a sound effect, now
 audio.play("explosion", { at: enemyMesh }); // in 3D; audio.ears(camera) hears from the camera
 audio.music?.set("danger", 0.8, { over: 2 }); // a game value the song reads
 audio.music?.to("fight", { at: "bar" }); // the part marked "fight", from the next bar line
+const level = audio.load({ files: { roar: "https://cdn.example.com/roar.mp3" } }); // more, later: a level
 ```
 
 With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, beside what is there: `"types": ["vite/client", "@music2/web/client"]`. To check types, `npm install --save-dev typescript` first, and `@types/three` for a three.js game: without TypeScript, `npx tsc` fetches npm's unrelated `tsc`.

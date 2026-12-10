@@ -8,6 +8,7 @@
 - In a three.js game, sounds play in 3D: hear from the camera with `ears(camera)`, play from a mesh with `{ at: mesh }`.
 - A browser starts sound only at a click, a key press or a quick tap's end: call `audio.start()` from one, such as a Start button's click. Called anywhere else, it waits for the player's next tap, click or key press.
 - The player's volume, for an options menu: `audio.setVolume({ master, music, sounds, muted })`.
+- Load more while the game runs, from any site: `audio.load({ music, sounds, files })` loads a level, with a loading bar; plain MP3, M4A and WAV files play as sound effects too. A file on another site needs that site's CORS rule ([Loading from anywhere](#loading-from-anywhere)).
 - A sound is built from std's blocks, in a track's code: [a table](#building-blocks-std) says what each does, with an example.
 - `vite build` makes the whole game, its songs too. For GitHub Pages set `base: "./"`, and build on a computer `m2` runs on ([Hosting](#hosting)).
 - A whole small game to copy from: `node_modules/@music2/web/examples/three-game/` once installed, or [on GitHub](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).
@@ -29,6 +30,9 @@
 | stinger | a short phrase played over the music from the next beat or bar: a win, a death |
 | listener | where the player hears from in a 3D scene: the camera |
 | web bundle | the folder music2 makes from a song for a page to play; the Vite plugin makes it for you |
+| level | music, a sound bank and files loaded together and freed together: `audio.load()` |
+| plain file | an audio file music2 didn't make (MP3, M4A, WAV), played as a sound effect |
+| CORS | the rule that a page may read a file from another site only when that site's server says so |
 | std | music2's toolbox: the blocks a sound is built from, such as oscillators, envelopes, filters and levels ([below](#building-blocks-std)) |
 
 ## Install
@@ -198,6 +202,10 @@ The music loops by itself: `play()` plays its first part over and over, or, when
 |---|---|
 | `music` | the music's address: what `?music2` gives |
 | `sounds` | the sound bank's address. Give `music`, `sounds` or both |
+| `files` | plain audio files, each a sound by its name: `{ roar: "/audio/roar.mp3" }` ([below](#loading-from-anywhere)) |
+| `progress` | a function told how far the loading is, for a loading bar ([below](#the-loading-bar)) |
+| `signal` | an `AbortController`'s signal: stops the loading |
+| `maxSeconds` | the longest a plain file may be, in seconds: 120 unless given |
 | `context` | your own `AudioContext`; without it, one is made at the speakers' own rate |
 | `hidden` | `"pause"` (unless given): the sound pauses while the page is hidden; `"play"`: it plays on |
 | `seed` | a whole number: the same random takes and spreads each run, for tests |
@@ -209,11 +217,12 @@ The music loops by itself: `play()` plays its first part over and over, or, when
 |---|---|
 | `audio.start()` | starts sound. Call it from a `click`, `keydown` or `touchend` handler, before anything plays, and the sound starts at once. Called anywhere else, it waits for the player's next tap, click or key press, and a sound effect played meanwhile plays nothing. Calling it again does no harm |
 | `audio.play(name, options)` | plays a sound effect now ([below](#play-and-its-options)) |
+| `audio.load(items, options)` | loads more in the background, a level ([below](#loading-from-anywhere)) |
 | `audio.ears(camera)` | hears from the camera, in 3D ([below](#3d-with-threejs)) |
 | `audio.setVolume({ master, music, sounds, muted })` | the player's volume, for an options menu ([below](#volume-the-options-menu)) |
 | `audio.volume` | the volume as last set: `{ master, music, sounds, muted }` |
 | `audio.music` | the music: `play()`, `stop()`, `to()`, `set()`, `stinger()`, `on()`; null without `music` |
-| `audio.sounds` | the sound effects' names, sorted |
+| `audio.sounds` | the sound effects' names, sorted: every one the game can play now |
 | `audio.context` | the one `AudioContext` everything plays through |
 | `audio.close()` | stops everything and lets it go |
 
@@ -818,6 +827,155 @@ node node_modules/@music2/web/tools/iphone/serve.mjs audio/music
 - The same address with `/isolated/` is the page with the two headers for shared memory: run every step there a second time, and send both reports.
 - Ctrl-C stops it.
 
+## Loading from anywhere
+
+A game can load more sound while it runs, from its own site or from any other: the next level's music, its sound bank, and plain audio files music2 didn't make (MP3, M4A, WAV). `gameAudio` loads what the game can't start without, such as the menu's clicks. `audio.load()` loads the rest, a **level** at a time, in the background, with a loading bar:
+
+```ts
+import { gameAudio, type Loading } from "@music2/web";
+
+// In index.html: <div id="bar"></div> and <button id="start">Play</button>
+const bar = document.querySelector("#bar") as HTMLDivElement;
+const showLoading = (p: Loading) => (bar.style.width = `${Math.round(p.fraction * 100)}%`);
+
+// The start: the sounds every level uses (the menu's clicks), with a loading bar.
+const audio = await gameAudio({ sounds: "/audio/menu-sounds/", progress: showLoading });
+const start = document.querySelector("#start") as HTMLButtonElement;
+await new Promise((go) => start.addEventListener("click", () => go(audio.start()), { once: true }));
+
+// Level 1, from the game's own site.
+const level1 = audio.load({ music: "/audio/level1/music/", sounds: "/audio/level1/sounds/" }, { progress: showLoading });
+await level1.ready();
+await level1.music?.play();
+
+// Level 2 loads in the background while the player is still in level 1.
+const level2 = audio.load(
+  {
+    music: "https://cdn.example.com/level2/music/", // a music2 song
+    sounds: "https://pub-123.r2.dev/level2/sounds/", // a music2 sound bank
+    files: {
+      roar: "https://cdn.example.com/roar.mp3", // one file: one take
+      rain: ["https://cdn.example.com/rain-1.mp3", "https://cdn.example.com/rain-2.mp3"], // two takes
+    },
+  },
+  { progress: showLoading },
+);
+
+const boss = { x: 0, y: 0, z: -20 }; // where the boss is
+await level2.ready("roar"); // just this one: the boss can roar before the rest arrives
+audio.play("roar", { at: boss });
+
+await level2.ready(); // everything, or an error that names each item that failed
+level1.music?.stop();
+await level2.music?.play();
+await level1.free(); // its sounds stop, its music closes, its memory is let go
+```
+
+- **A level returns at once.** `audio.load()` starts the downloads and gives the level back; `await level.ready()` waits for it. The downloads and the baking run in Workers, and the browser decodes a file off the page's thread, so the music plays on while the next level loads.
+- **Names are one per game.** A sound named like one already loaded is refused before anything downloads: "A sound named roar is loaded already, from https://cdn.example.com/level1/roar.mp3. Free that level first, or give this one another name."
+- **One song at a time, as a rule of thumb.** Each song is a Worker running the engine: two can play, but on a phone two cost twice. Stop one before you play the next.
+- What `gameAudio` loads is the game's own level: it lives until `audio.close()`, and `gameAudio` rejects when any of it fails. A level is for what can come later, or fail and be tried again.
+
+| A level | What it does |
+|---|---|
+| `level.music` | its song: `play()`, `to()`, `set()` and every call of `audio.music`, looping as `audio.music` does. `null` until it is ready, and for a level without music |
+| `level.sounds` | its sounds' names: its files' at once, its sound bank's once the bank has opened |
+| `level.ready()` | waits for every item: resolves once all are ready, and rejects once all are ready or failed and one failed. What loaded stays usable |
+| `level.ready("roar")` | waits for one sound: its files, or the sound bank that has it |
+| `level.progress` | how far it is, as the last `progress` call was told |
+| `level.retry()` | loads again only what failed: phones lose the network |
+| `level.free()` | stops its sounds (a 5 ms fade), closes its song, lets its sounds go and frees their names. The browser keeps its files, so loading it again is quick |
+
+| Option of `audio.load` | What it is |
+|---|---|
+| `progress` | a function told how far the loading is ([below](#the-loading-bar)) |
+| `signal` | an `AbortController`'s signal: stops every download of the level, as `free()` does. What is ready stays |
+| `maxSeconds` | the longest a plain file may be, in seconds: `gameAudio`'s, 120 unless given |
+| `cache`, `loop` | as `gameAudio`'s, unless given |
+
+### Plain audio files
+
+`files` gives sounds that exist only elsewhere: an asset library on a CDN, voice lines a server makes, a player's own upload. A sound you have yourself is better as a track of the sound bank: drag its WAV onto a track in the app. Then its takes, its mix and its effects are music2's, Game Preview plays it, and `npx @music2/web listen` measures it.
+
+- Each file is one take; a list of files is a sound's takes. `play()` takes every option for it (`pitch`, `volume`, `vary`, `at`, `max`), picks a take as for a bank's sound, never the one it played last, and plays it through the sound effects' volume.
+- It plays as the file is: no mix, no effects.
+- MP3, M4A (AAC) and WAV play in every browser. Ogg doesn't play on every iPhone. The browser converts each file to the speakers' rate.
+- A file may be 120 seconds long at most, unless `maxSeconds` says another: two minutes of stereo take 46 MB once decoded, which is a lot for a phone.
+- `{ url, integrity }` pins a file to its SHA-256, as a script's `integrity` does: `integrity: "sha256-…"`, from `openssl dgst -sha256 -binary roar.mp3 | openssl base64 -A`. The browser then keeps it by its hash, and loading it again fetches nothing. A file without `integrity` is kept as its server's headers say.
+- A sound whose file failed plays nothing, and the console says why, once: one missing file never stops the game. A sound still loading plays nothing too. A name no level asked for throws: that is a typo.
+
+### The loading bar
+
+`progress` is told how far a loading is at each item's change of state, and at most every 50 ms between. An **item** is one address: a song, a sound bank, or one file.
+
+| Field | What it is |
+|---|---|
+| `fraction` | 0 to 1, for a bar: the bytes come over the bytes expected. It never goes back, and is 1 only once every item is ready or failed |
+| `done`, `total` | the bytes come, and the bytes expected so far |
+| `items` | each item: `name` (the sound's for a file, `"music"` or `"sounds"` for a bundle), `kind` (`"music"`, `"sounds"` or `"file"`), `address`, `state`, `done`, `total`, `error` |
+
+- An item is `waiting` (at most 6 download at once), then `downloading`, then `preparing` (a song built, a bank's sounds baked, a file decoded), then `ready`; or `failed`, with its `error` in words.
+- The bar moves by bytes, not by items: one big song and four small files don't jump to 80%.
+- While items prepare, the bar holds still, at 99% at most: show "Preparing sounds…" when an item's `state` is `"preparing"`.
+- A file's size is known once its server says it (`Content-Length`); until then it counts as the files whose size is known.
+
+### Other sites: CORS
+
+A file from another site loads only when that site's server lets the page read it: its answer carries `Access-Control-Allow-Origin` with the game's address (or `*`, any site). That rule is CORS. Files on the game's own site need nothing, nor do files beside the game on itch.io and GitHub Pages.
+
+Your coding agent can't open a browser to see a CORS error. `check-address` asks the server as a browser would, and says whether a page at the game's address may read the file, what the file is, how big, and the rule to add when not:
+
+```bash
+npx @music2/web check-address https://pub-123.r2.dev/level2/roar.mp3 --from https://mygame.com
+```
+
+It exits 0 when the game can load the file. An address ending in `/` is a song's bundle folder: it asks for its `m2web.json`.
+
+The rule to add, with your game's own address:
+
+**Cloudflare R2:** the bucket's Settings ▸ CORS policy ▸ Add CORS policy. **Amazon S3:** the bucket's Permissions ▸ Cross-origin resource sharing (CORS) ▸ Edit. Both take this rule:
+
+```text
+[
+  {
+    "AllowedOrigins": ["https://mygame.com"],
+    "AllowedMethods": ["GET"]
+  }
+]
+```
+
+**A plain server** sends the header with each file. nginx:
+
+```text
+location /audio/ {
+    add_header Access-Control-Allow-Origin "https://mygame.com";
+}
+```
+
+Netlify and Cloudflare Pages, in a file `_headers` beside the site's files:
+
+```text
+/audio/*
+  Access-Control-Allow-Origin: https://mygame.com
+```
+
+- No cookie is sent with a file. A private file takes a signed address (R2's and S3's presigned URLs), which works as any other.
+- music2 follows no redirect: give the address the file is at. And the page itself must come over https (or from `localhost`, to test), as each file must.
+
+| You see | The fix |
+|---|---|
+| Couldn't load roar from cdn.example.com: its server doesn't let this page read it (CORS). Add a CORS rule that allows https://mygame.com: on R2, in the bucket's Settings ▸ CORS policy. | the rule above; `check-address` checks it |
+| Couldn't load roar from cdn.example.com: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address … | run that `check-address`: it says which |
+| Couldn't load roar from cdn.example.com: the server answered 404 Not Found. Check the address. | the address is wrong, or the file isn't uploaded |
+| Couldn't load roar from cdn.example.com: the server sends it elsewhere (a redirect), and music2 fetches only from the address it is given. Give it the address the server sends it to. | the address the redirect goes to |
+| roar.html, from cdn.example.com, isn't audio this browser can play: it is a web page (HTML). Check the address; a sound plays as an MP3, M4A or WAV file. | a server answers a page for a file it hasn't: the address is wrong |
+| roar.wav, from cdn.example.com, is 150 s long: a file may be 120 s at most here (maxSeconds). Give maxSeconds a larger number, or cut the file. | cut it, or `maxSeconds` |
+| roar.mp3, from cdn.example.com, isn't the file this game asked for: its hash differs from its integrity. The file changed, or its integrity is wrong. | make the `integrity` again from the file |
+| A sound named roar is loaded already, from …. Free that level first, or give this one another name. | `free()` the level that has it, or another name |
+| Some of this level didn't load (2 of 5): … | each line is one item's words; `level.retry()` loads those again |
+| music2: roar plays nothing: it didn't load. … (a warning in the console) | fix what it says; the game plays on |
+| Loading roar was stopped. | its level's `signal` aborted, or `free()` |
+
 ## Hosting
 
 - `vite build` puts the whole game in `dist/`. Put that folder on any static host: itch.io, GitHub Pages, Netlify, Cloudflare Pages, a game portal.
@@ -937,7 +1095,7 @@ Every refusal is an `Error` whose words say the fix first.
 | Play a sound the bank has: coin, hit or jump. It has no sound named "jmp". | name a track of the sound bank by its key |
 | Put a clip on the track laser of the sound bank: it has no clip, so there is nothing to play. | write the track's clip: a clip is a take |
 | gameAudio was given no sounds: give it sounds, the address of a sound bank's web bundle, to play jump. | `gameAudio({ music, sounds })` |
-| gameAudio takes music, sounds, context, hidden, seed, cache, loop, distanceModel, refDistance, rolloffFactor and maxDistance, not musc. | the options' spelling |
+| gameAudio takes music, sounds, files, context, hidden, seed, cache, loop, progress, signal, maxSeconds, distanceModel, refDistance, rolloffFactor and maxDistance, not musc. | the options' spelling |
 | Name one of the song's parts: explore or fight. It has no part figth. | a part is a marker's name, as written in `layout.json` |
 | Mark the song's parts first: each marker names a part, to the next marker (…). This song has none. | `npx @music2/web markers audio/music add explore 1` ([above](#music-parts-and-to)) |
 | This song has no control danger. | add `value("danger", 0, { range: [0, 1] })` to the song's code, then `npx @music2/web check audio/music` |
