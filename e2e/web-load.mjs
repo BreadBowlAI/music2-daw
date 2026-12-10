@@ -29,6 +29,11 @@
 //     loading plays nothing, saying why once;
 //   - each refusal of load() in words; a gameAudio whose file fails rejects and closes its context;
 //   - a cross-origin isolated page loads a file from another site under CORS;
+//   - track dogfood-5: a sound bank without CORS fails in words that tell a CORS refusal from no
+//     answer, and while its level holds it, play() of any name plays nothing, naming the bank; once
+//     freed, such a name throws; gameAudio() with nothing; load() before start() on a suspended
+//     context, ready("music"), then start() and the level's music played from no event; the
+//     refusals of a level's "music";
 //   - no other error on the page.
 //
 //   node e2e/web-load.mjs <root> <home> <m2 cli> <engine>     (the web kinds)
@@ -88,20 +93,25 @@ const bitsOf = (name) => Buffer.from(Float32Array.from(SOUNDS[name]).buffer).toS
 
 const PAGE = () => `<!doctype html>${head()}<title>m2 web-load</title><p id=here>here</p>`;
 
-/** The game's own site: the page, @music2/web, and a file of its own at /files/. */
+/** The game's own site: the page, @music2/web, and a file of its own at /files/. The cross-origin
+ * isolated page loads @music2/web from /isolated/js/, its Workers isolated too; the plain page from
+ * /js/, with no COOP or COEP, as a game's site serves it, so its Workers aren't isolated either. */
 const game = http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  let url = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (url.split("/").includes("..")) return res.writeHead(400).end();
   if (url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(PAGE());
   if (url === "/isolated/") return res.writeHead(200, { ...isolated, "Content-Type": "text/html" }).end(PAGE());
+  const iso = url.startsWith("/isolated/js/");
+  if (iso) url = url.slice("/isolated".length);
+  const headers = iso ? isolated : {};
   let body = null;
   if (url === "/js/engine.wasm") body = fs.readFileSync(ENGINE);
   else if (url.startsWith("/js/")) {
     const f = path.join(REPO, "core/web/js", url.slice(4));
     body = fs.existsSync(f) && fs.statSync(f).isFile() ? fs.readFileSync(f) : null;
   } else if (url.startsWith("/files/")) body = FILES[url.slice(7)] ?? null;
-  if (!body) return res.writeHead(404, isolated).end();
-  res.writeHead(200, { ...isolated, "Content-Type": TYPES[path.extname(url)] ?? "application/octet-stream", "Content-Length": body.length }).end(body);
+  if (!body) return res.writeHead(404, headers).end();
+  res.writeHead(200, { ...headers, "Content-Type": TYPES[path.extname(url)] ?? "application/octet-stream", "Content-Length": body.length }).end(body);
 });
 
 /** Every request the other site was asked: { path, origin, method }. */
@@ -714,6 +724,103 @@ try {
   );
   check(freed.ready === "This level is freed." && freed.retry === "This level is freed." && freed.again === "no refusal", `after free(), ready() and retry() say so, and free() again does nothing: ${JSON.stringify({ ready: freed.ready, retry: freed.retry, again: freed.again })}`);
 
+  // GAME-82, NET-7 (track dogfood-5): a sound bank that failed, here as its server sends no CORS
+  // header: its bundle's words tell that from no answer, as a plain file's do; while its level
+  // holds it, play() of any name the game hasn't plays nothing, naming the bank once for each name;
+  // once it is freed, such a name throws.
+  const failedBank = await ev(async (O) => {
+    const a = globalThis.audio;
+    const l = a.load({ sounds: `${O}/nocors/bank/` }, { cache: false });
+    const said = await globalThis.rejected(l.ready());
+    globalThis.warned.length = 0;
+    const n = globalThis.calls.start.length;
+    const plays = [globalThis.said(() => a.play("coin")), globalThis.said(() => a.play("coin")), globalThis.said(() => a.play("zap"))];
+    const sources = globalThis.calls.start.length - n;
+    const warned = [...globalThis.warned];
+    await l.free();
+    const after = globalThis.said(() => a.play("zap"));
+    return { said, plays, sources, warned, after };
+  }, O);
+  const bankWords = `The sound bank didn't open: Couldn't fetch m2web.json from ${HOST}: its server doesn't let this page read it (CORS). Add a CORS rule that allows ${BASE}: on R2, in the bucket's Settings ▸ CORS policy.`;
+  check(failedBank.said === bankWords, `a sound bank whose server sends no CORS header fails in words with the fix, as a plain file does: "${failedBank.said}"`);
+  check(
+    failedBank.plays.every((x) => x === "no refusal") && failedBank.sources === 0 &&
+      JSON.stringify(failedBank.warned) ===
+        JSON.stringify([`coin`, `zap`].map((x) => `music2: ${x} plays nothing: no sound of that name is loaded, and the sound bank ${O}/nocors/bank/ didn't load. ${bankWords}`)),
+    `while it is held, a name of its, or any, plays nothing, naming the bank once for each name: ${JSON.stringify(failedBank.warned)}`,
+  );
+  check(failedBank.after.startsWith("Play a sound the game has: ") && failedBank.after.endsWith('It has no sound named "zap".'), `once its level is freed, that name throws: "${failedBank.after}"`);
+
+  // GAME-20, GAME-84, GAME-85 (track dogfood-5): gameAudio with nothing; load() before start(), on
+  // a context not running; ready("music"); then start(), and the level's music plays at once from
+  // no event, the context running.
+  const nothing = await ev(async (O) => {
+    const { gameAudio } = await import("/js/index.mjs");
+    const n = globalThis.contexts.length;
+    const bare = await gameAudio().then(
+      async (a) => {
+        const got = { sounds: a.sounds, music: a.music, made: globalThis.contexts.length - n };
+        await a.close();
+        return got;
+      },
+      (e) => String(e?.message ?? e),
+    );
+    const context = new AudioContext({ sampleRate: 48000 });
+    await context.suspend();
+    let a;
+    try {
+      a = await gameAudio({ context, seed: 3 });
+    } catch (e) {
+      return { bare, error: String(e?.message ?? e) };
+    }
+    const empty = { sounds: a.sounds, music: a.music, volume: globalThis.said(() => a.setVolume({ music: 0.5 })), ears: globalThis.said(() => a.ears(null)) };
+    const l = a.load({ music: `${O}/cors/bank/`, sounds: `${O}/cors/bank/`, files: { far: `${O}/cors/b.wav` } });
+    const music = await globalThis.rejected(l.ready("music"));
+    const song = l.music?.name ?? null;
+    const ready = await globalThis.rejected(l.ready());
+    const loaded = { state: context.state, sounds: a.sounds, level: l.sounds };
+    await context.resume();
+    const started = await globalThis.rejected(a.start());
+    const s = globalThis.calls.start.length;
+    const far = globalThis.said(() => a.play("far"));
+    const sources = globalThis.calls.start.length - s;
+    const states = [];
+    l.music?.on("state", (x) => states.push(x.why));
+    const playing = l.music ? await Promise.race([globalThis.rejected(l.music.play()), new Promise((r) => setTimeout(() => r("still waiting after 3 s"), 3000))]) : "no music";
+    await globalThis.until(() => states.includes("play"), 3000);
+    l.music?.stop();
+    // ready("music") of a level without music, and of one whose music failed; a file named music
+    // in a level with music, refused before anything is fetched, by load() and by gameAudio().
+    const files = a.load({ files: { near: `${O}/cors/a.wav` } });
+    const noMusic = await globalThis.rejected(files.ready("music"));
+    const gone = a.load({ music: `${O}/missing/bank/` });
+    const goneMusic = await globalThis.rejected(gone.ready("music"));
+    const named = globalThis.said(() => a.load({ music: `${O}/cors/bank/`, files: { music: `${O}/cors/never-music.wav` } }));
+    const own = await globalThis.rejected(gameAudio({ music: `${O}/cors/bank/`, files: { music: `${O}/cors/never-music.wav` }, context }));
+    await a.close();
+    return { bare, empty, music, song, ready, loaded, started, far, sources, playing, states, noMusic, goneMusic, named, own };
+  }, O);
+  check(
+    JSON.stringify(nothing.bare) === '{"sounds":[],"music":null,"made":1}' && JSON.stringify(nothing.empty) === '{"sounds":[],"music":null,"volume":"no refusal","ears":"no refusal"}',
+    `gameAudio() and gameAudio({ context }) resolve with nothing loaded, setVolume and ears working: ${JSON.stringify({ bare: nothing.bare, empty: nothing.empty, error: nothing.error })}`,
+  );
+  check(
+    nothing.music === "no refusal" && nothing.song === "bank" && nothing.ready === "no refusal" && nothing.loaded?.state === "suspended" &&
+      JSON.stringify(nothing.loaded.sounds) === '["coin","far","hit","jump"]' && JSON.stringify(nothing.loaded.level) === '["coin","far","hit","jump"]',
+    `load() before start(), the context suspended: ready("music") gives its song, ready() all of it, nothing waiting for a gesture (${JSON.stringify({ music: nothing.music, song: nothing.song, ready: nothing.ready, loaded: nothing.loaded })})`,
+  );
+  check(
+    nothing.started === "no refusal" && nothing.far === "no refusal" && nothing.sources === 1 && nothing.playing === "no refusal" && nothing.states?.includes("play"),
+    `then start(): its file plays, and the level's music, played from no event, plays at once, the context running (${JSON.stringify({ far: nothing.far, sources: nothing.sources, playing: nothing.playing, states: nothing.states })})`,
+  );
+  check(
+    nothing.noMusic === "This level has no music, nor a sound named music: its sounds are near." &&
+      nothing.goneMusic === `The music didn't open: Couldn't fetch m2web.json from ${HOST}: the server answered 404 Not Found.` &&
+      nothing.named === 'A level with music can\'t have a sound named music: ready("music") waits for its song. Give the sound another name.' &&
+      nothing.own === nothing.named && !asked.some((x) => x.path === "/cors/never-music.wav"),
+    `ready("music") of a level without music, and of one whose music failed, reject in words; a file named music beside music is refused by load() and gameAudio(), fetching nothing: ${JSON.stringify({ noMusic: nothing.noMusic, goneMusic: nothing.goneMusic, named: nothing.named, own: nothing.own })}`,
+  );
+
   // GAME-84: load() refuses in words, fetching nothing.
   const asked1 = asked.length;
   const refused = await ev((O) => {
@@ -779,7 +886,7 @@ try {
   const iso = await newPage(browser, `${BASE}/isolated/`, errors);
   const isolatedLoad = await iso.evaluate(async (O) => {
     try {
-      const { gameAudio } = await import("/js/index.mjs");
+      const { gameAudio } = await import("/isolated/js/index.mjs");
       const a = await gameAudio({ files: { far: `${O}/cors/b.wav` }, context: new AudioContext({ sampleRate: 48000 }) });
       const frames = a[Symbol.for("@music2/web tap")].takes("far")[0].buffer.length;
       await a.close();

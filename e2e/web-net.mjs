@@ -268,7 +268,11 @@ try {
   got = await opening(`${BASE}/b/gone/`, { cache: false });
   check(got.error === `Couldn't fetch ir.json from ${HOST}: the server answered 404 Not Found.`, `a file that isn't there is refused in words: ${said(got)}`);
   got = await opening(`http://127.0.0.1:${closed}/songs/starter/`);
-  check(got.error === `Couldn't fetch m2web.json from 127.0.0.1:${closed}: the server didn't answer, or it doesn't let this page read it (CORS).`, `a server that doesn't answer is refused in words: ${said(got)}`);
+  check(
+    got.error ===
+      `Couldn't fetch m2web.json from 127.0.0.1:${closed}: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address http://127.0.0.1:${closed}/songs/starter/ --from ${BASE}.`,
+    `a server that doesn't answer is refused in words, naming the check that tells which (NET-7): ${said(got)}`,
+  );
 
   // NET-7: every request the loader made.
   const asked = log.filter((a) => a.raw.startsWith("/b/"));

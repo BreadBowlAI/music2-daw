@@ -26,6 +26,36 @@ const key = (hex) => `https://music2.invalid/sha256/${hex}`;
 const MANIFEST = "m2web.json";
 const AGAIN = "Export the song again with the music2 that matches this @music2/web, or use the @music2/web that matches the bundle.";
 
+/** How long the request that tells a server's CORS refusal from no answer may take, in ms. */
+const PROBE = 10_000;
+
+/** NET-7, GAME-81: why a fetch of `url` failed with nothing the page may read. One request more,
+ * whose answer the page can't read (no-cors, as a browser fetches an `<img>`), tells a server that
+ * answered without CORS from one that didn't answer; it is stopped as soon as it is answered, or
+ * when `signal` aborts. `what` is the words' start ("Couldn't load roar from cdn.example.com"),
+ * `asked` the address `check-address` asks (a bundle's folder, a file's address without its
+ * query). */
+export async function unread(what, url, asked, signal) {
+  const origin = globalThis.location?.origin ?? "this page's site";
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), PROBE);
+  const gone = () => stop.abort();
+  signal?.addEventListener("abort", gone, { once: true });
+  let answered = false;
+  try {
+    await fetch(url, { method: "GET", mode: "no-cors", credentials: "omit", referrerPolicy: "no-referrer", signal: stop.signal });
+    answered = true;
+  } catch {
+    // No answer, or one a cross-origin isolated page refuses too.
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", gone);
+    stop.abort();
+  }
+  if (answered) return `${what}: its server doesn't let this page read it (CORS). Add a CORS rule that allows ${origin}: on R2, in the bucket's Settings ▸ CORS policy.`;
+  return `${what}: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address ${asked} --from ${origin}.`;
+}
+
 /** A size in words, as `m2 export` says it: `393 KB`, `1.8 MB`. */
 export function size(b) {
   if (b < 1000) return `${b} bytes`;
@@ -194,7 +224,11 @@ async function fetchAll({ base, host, want, maxBytes, cache, reads, signal, prog
     } catch (e) {
       if (signal?.aborted) throw stopped();
       if (stop.signal.aborted) throw e;
-      throw refused(`Couldn't fetch ${name} from ${host}: the server didn't answer, or it doesn't let this page read it (CORS).`);
+      // NET-7: a CORS refusal told from no answer, as a plain file's is (GAME-81).
+      const words = await unread(`Couldn't fetch ${name} from ${host}`, at, base.href, stop.signal);
+      if (signal?.aborted) throw stopped();
+      if (stop.signal.aborted) throw e;
+      throw refused(words);
     }
     if (answer.type === "opaqueredirect" || (answer.status >= 300 && answer.status < 400)) {
       throw refused(`Couldn't fetch ${name} from ${host}: the server sends it elsewhere (a redirect), and music2 fetches only from the bundle's own address.`);

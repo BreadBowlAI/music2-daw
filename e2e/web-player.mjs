@@ -598,8 +598,12 @@ try {
   }, other.url);
   check(cross.cors === MANIFEST.song.name, `a bundle on another origin that sends CORS headers opens: ${cross.cors}`);
   check(
-    cross.nocors === `Couldn't fetch m2web.json from ${other.host}: the server didn't answer, or it doesn't let this page read it (CORS).`,
-    `one that doesn't is refused in words: "${cross.nocors}"`,
+    // NET-7 (track dogfood-5): the page is cross-origin isolated, so the request that tells a CORS
+    // refusal from no answer is refused too (the server sends no Cross-Origin-Resource-Policy): the
+    // words name both, and the check that tells which.
+    cross.nocors ===
+      `Couldn't fetch m2web.json from ${other.host}: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address ${other.url}/nocors/templates-starter/ --from ${main.url}.`,
+    `one that doesn't is refused in words, on a cross-origin isolated page naming both and check-address: "${cross.nocors}"`,
   );
   // The CORS refusal is the browser's own console error; nothing else may be.
   const rest = errors.filter((e) => !/blocked by CORS policy|net::ERR_FAILED/.test(e));
