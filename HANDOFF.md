@@ -16,22 +16,33 @@ design for whatever you pick up. Older versions of this page, with each track's 
   0.4.0 that plays `@m2/keys` locks 1.0.0: on a computer that never had 0.4.0 it needs `m2 pack lock` (the notes say
   so). **Releasing and publishing are the owner's**, in this order (each step in
   [maintainers.md](docs/maintainers.md), part 7):
-  1. Merge `release-0.5.0`'s pull request into `main`.
-  2. npmjs.com: the organization `music2` (the free plan), with two-factor authentication on the account.
-  3. GitHub → Settings → Environments: `npm` (required reviewer: the owner; tags `v*`; no secret).
-  4. The tag, on `main` once the merge is in: `git checkout main && git pull && git tag v0.5.0 && git push origin v0.5.0`.
+  1. Merge `release-0.5.0`'s pull request into `main`. Before the tag, `ci/pr.sh advisories` must pass: on 2026-12-10
+     it failed on serde_json 1.0.154 (RUSTSEC-2026-0649, 0650 and 0659, fixed in 1.0.157), on `main` too; the update is a
+     dependency pull request of its own.
+  2. npmjs.com: the organization `music2` (the free plan); two-factor authentication on the account.
+  3. GitHub → Settings → Environments: `npm` (the tag rule `v*`; required reviewer: the owner; no secrets).
+  4. First see whether npm now offers a trusted publisher for a package not yet there (a pending one). If it does:
+     add it for each of the three packages as in step 10, within 2 days before the tag, approve the `npm` job, and
+     skip steps 6 and 8 (0.5.0 then has its provenance).
+  5. The tag, on `main` once the merge is in: `git checkout main && git pull && git tag v0.5.0 && git push origin v0.5.0`.
      Approve the Mac job (environment `release`: signing and notarizing, as for 0.4.0).
-  5. npm sets up trusted publishing only for a package that exists (`npm help trust`: "Package must exist"), so
-     0.5.0 goes to npm by hand: from that run's artifacts `npm-macos` and `npm-linux`, signed in (`npm login`),
-     `npm publish <file>.tgz --access public` for `music2-cli-darwin-arm64-0.5.0.tgz`, then
-     `music2-cli-linux-x64-gnu-0.5.0.tgz`, then `music2-web-0.5.0.tgz`.
-  6. npmjs.com, each of the three packages → Settings → Trusted publishing: GitHub Actions, `BreadBowlAI` /
-     `music2-daw` / `release.yml` / environment `npm`; then Require two-factor authentication and disallow tokens.
-  7. **Reject** the tag's `npm` job (Review deployments): npm never takes a version twice, so it would fail. From the
-     next release on, approving it is the whole npm step, with provenance (0.5.0, by hand, has none).
-  8. Check the draft release `release.yml` made, then publish it.
-  9. Check from outside: `npm view @music2/web version` says 0.5.0; in an empty folder, `npm install @music2/web`
-     then `npx @music2/web --version` says `m2 0.5.0`.
+  6. npm sets up a trusted publisher only for a package that exists, so 0.5.0 goes out by hand, with 2FA, from that
+     run's tarballs, in an empty folder: `gh run download <run> --repo BreadBowlAI/music2-daw -n npm-linux -n npm-macos`
+     (the run's number from `gh run list --repo BreadBowlAI/music2-daw --workflow release.yml --limit 3`), `npm login`,
+     then `npm publish ./npm-macos/music2-cli-darwin-arm64-0.5.0.tgz --access public`,
+     `npm publish ./npm-linux/music2-cli-linux-x64-gnu-0.5.0.tgz --access public`,
+     `npm publish ./npm-linux/music2-web-0.5.0.tgz --access public`, in that order.
+  7. npmjs.com, each of the three packages → Settings: Require two-factor authentication and disallow tokens.
+  8. The tag's `npm` job then **fails, as expected** if approved: 0.5.0 is on npm already, and npm never takes a version
+     twice. Nothing is wrong; it may be rejected instead. Trusted publishing takes over from the next version.
+  9. Check the draft release `release.yml` made, then publish it. `npm view @music2/web version` says 0.5.0; in an empty
+     folder, `npm install @music2/web` then `npx @music2/web --version` says `m2 0.5.0`.
+  10. For the next release, within 2 days before its tag (a new configuration that hasn't published in 2 days
+      expires): each package → Settings → Trusted publishing: GitHub Actions, `BreadBowlAI` / `music2-daw` /
+      `release.yml` / environment `npm`, with **`npm publish`** on under **Allowed actions** (since 2026-09-03 a new
+      one allows only `npm stage publish` unless told, and the job runs `npm publish`). Then tag, and approve the `npm`
+      job. As for `breadbowl` (`BreadBowlAI/breadbowl-embed`): no token, nothing shared between the repos, the same
+      steps once for each of our three packages.
 
 - **The organ rebuilt (round three, 2026-12-06; [the note](docs/designs/instruments/organ.md)).** The owner heard the
   second round's organ as fake. Researched (191 sourced facts, in `~/m2-runs/instruments/organ3/research/`) and rebuilt in
