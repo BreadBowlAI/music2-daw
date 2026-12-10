@@ -17,8 +17,9 @@
 # npm (WEB-30 to WEB-32): each job also builds and checks the npm tarballs of its platform, m2's
 # package (music2-cli-darwin-arm64-<v>.tgz, music2-cli-linux-x64-gnu-<v>.tgz) and @music2/web's
 # (music2-web-<v>.tgz, with its engine), and keeps them as workflow artifacts of their own,
-# npm-macos and npm-linux: never in the draft release, and never published. Publishing them is the
-# owner's call, later (the games note's decision 8); no job here can.
+# npm-macos and npm-linux: never in the draft release. Only the npm job publishes them, on a tag,
+# once the owner has made @music2/web public and approves the run (WEB-47; the games note's
+# decision 8): see the jobs npm-ready and npm at the end.
 #
 # Signing (from 0.4.0): on a tag, the mac job runs in the environment "release", which only v*
 # tags may use and the owner approves each run of; a ruleset lets only the owner make v* tags.
@@ -263,3 +264,65 @@ jobs:
           v=$(ci/release.sh version "$TAG")
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "music2 $v (alpha)" --notes-file "docs/releases/$v.md"
+
+  # npm (WEB-47): whether @music2/web is public yet. While its package.json says "private": true,
+  # the npm job below doesn't run, so no tag asks the owner to approve a publish that can't happen.
+  # Making it public is the owner's switch, one pull request (docs/maintainers.md, part 7).
+  npm-ready:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      public: ${{ steps.ready.outputs.public }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ready
+        run: |
+          public=$(node -p 'require("./core/web/package.json").private === true ? "false" : "true"')
+          echo "public=$public" >> "$GITHUB_OUTPUT"
+          if [ "$public" = false ]; then
+            echo "@music2/web is private (core/web/package.json): nothing goes to npm. Publishing is the owner's call."
+          fi
+
+  # npm (WEB-47): the packages to npm, by npm's trusted publishing. npm trusts this repository,
+  # this workflow file and the environment "npm" by GitHub's OIDC token (id-token: write), set up
+  # once on npmjs.com for each package, so no npm token is stored anywhere. The environment "npm",
+  # which only v* tags may use and the owner approves each run of, holds no secret. The platform
+  # packages first, as @music2/web's optionalDependencies name them, then @music2/web from the
+  # Linux job's tarballs (the Mac job packs one too, the same files). Each goes out with its
+  # provenance. npm 11.5.1 or newer publishes this way; Node 24's npm is.
+  npm:
+    if: needs.npm-ready.outputs.public == 'true'
+    needs: [npm-ready]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          # What is published reads no cache: npm only uploads the tarballs the jobs built.
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-linux
+          path: npm/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-macos
+          path: npm/macos
+      - run: |
+          set -eu
+          npm --version
+          for f in npm/macos/music2-cli-darwin-arm64-*.tgz npm/linux/music2-cli-linux-x64-gnu-*.tgz npm/linux/music2-web-*.tgz; do
+            [ -f "$f" ] || { echo "no $f: the release's jobs packed nothing to publish"; exit 1; }
+            npm publish "$f" --access public --provenance
+          done
