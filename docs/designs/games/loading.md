@@ -7,7 +7,7 @@
   1. **Plain audio files:** `files: { roar: "https://…/roar.mp3", step: [".../1.wav", ".../2.wav"] }`. They play by name with every `play()` option: takes, pitch, vary, volume, 3D, max.
   2. **One loader:** gameAudio takes `progress` and `signal`, and so does a new `audio.load()`. `progress(p)` gives one number for a bar, `p.fraction` from 0 to 1, and each item's state. Each item is ready as soon as it is ready, and a failed item has its own error in words. What loaded stays usable.
   3. **Levels:** `audio.load({ music, sounds, files })` gives a **level**, a group loaded together and freed together: `level.music`, `level.ready()`, `level.free()`.
-- **Status: proposed, 2026-12-10.** Waiting for the owner's yes. One track, `game-load`, rules GAME-80 to GAME-87.
+- **Status: accepted, 2026-12-10.** The owner said yes ("Yes, build it"), with the decisions below. One track, `game-load`, rules GAME-80 to GAME-87.
 
 ## Words used here
 
@@ -147,7 +147,7 @@ A new browser suite, `web-load`, at the PR tier in Chrome, Firefox and WebKit, w
 - Other people's packs in a page: they need a cross-origin isolated page, for the watchdog (WEB-15).
 - A microphone, voice chat.
 
-## Decisions to take (the lead proposes, the owner says yes)
+## Decisions (accepted, 2026-12-10)
 
 1. **The loader lives on the game's object**, not in a separate `loader()`. Sounds share one context and one set of names, so one owner of both is simpler for an agent to use.
 2. **The bar is bytes, not items** (section 3).
