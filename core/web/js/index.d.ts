@@ -52,11 +52,13 @@ export interface Song {
   /** The song's parts, in order: each marker in the song names one, which runs to the next marker
    * (or the end of the last bar that plays). Empty when the song has no markers (GAME-10). */
   readonly parts: Part[];
-  /** Start playing, from where the song is (from beat 0 after it ended). Call it from a click, a
-   * key press or a tap's end (`touchend`): the browser starts sound only then, and it starts at
-   * once. Called anywhere else (at load, `touchstart`, the end of a touch an iPhone doesn't count
-   * as a tap), it waits for the player's next tap, click or key press, and the console says so once;
-   * it never refuses for this. Resolves once the sound runs; a stop() or close() meanwhile ends the
+  /** Start playing, from where the song is (from beat 0 after it ended). Once sound runs on the
+   * page (its context runs: after a click started it, or a game's `audio.start()`), it plays at
+   * once, called from anywhere: a timer, a level's `ready()`, a `touchstart`. Before then, call it
+   * from a click, a key press or a tap's end (`touchend`): the browser starts sound only then, and
+   * it starts at once. Called anywhere else then (at load, `touchstart`, the end of a touch an
+   * iPhone doesn't count as a tap), it waits for the player's next tap, click or key press, and the
+   * console says so once; it never refuses for this. Resolves once the sound runs; a stop() or close() meanwhile ends the
    * wait, and nothing plays. On an iPhone it sets the audio session to "playback", so the silent
    * switch doesn't mute the song. While the song plays, a context the system interrupts (a call) is
    * resumed at the next click, key or tap, or when the page is shown again. */
@@ -253,12 +255,15 @@ export interface Relay {
  * their takes, and of plain audio files. Both bundles open at once, each in a Worker of its own;
  * each take is baked as the game loads, into an AudioBuffer the browser plays itself, and kept in
  * Cache Storage, so the next visit bakes nothing (GAME-22, GAME-23). What it is given is the
- * game's own level, ready when it resolves (GAME-85); load more later with `audio.load()`. Rejects
- * in words: no music, no sounds and no files, an option it doesn't take, a seed that isn't a whole
- * number, and an item that failed (what `open` refuses, saying which bundle; a file, in its words,
- * GAME-81), closing what it opened.
+ * game's own level, ready when it resolves, which only `close()` frees (GAME-85): give it what every
+ * level uses (the menu's clicks). Given nothing, `gameAudio()`, it resolves at once with nothing
+ * loaded, everything else working: a game whose first level is all its audio starts so, and loads
+ * every level, the first too, with `audio.load()`, so it can free each (GAME-20). Rejects in words:
+ * an option it doesn't take, a seed that isn't a whole number, a file named music beside music, and
+ * an item that failed (what `open` refuses, saying which bundle; a file, in its words, GAME-81),
+ * closing what it opened.
  */
-export function gameAudio(options: GameAudioOptions): Promise<GameAudio>;
+export function gameAudio(options?: GameAudioOptions): Promise<GameAudio>;
 
 export interface GameAudioOptions {
   /** The address of the music's web bundle (`m2 export --web`). */
@@ -304,12 +309,13 @@ export type DistanceModel = "inverse" | "linear" | "exponential";
 export interface GameAudio {
   /**
    * Load more, in the background: a **level**, its items loaded together and freed together
-   * (GAME-84). Returns at once; `await level.ready()` before playing its sounds. Its music, its
+   * (GAME-84). Returns at once; `await level.ready()` before playing its sounds. It needs no
+   * gesture: call it at the page's load, before `start()`, which your Start button's click calls. Its music, its
    * sound bank and its files may be on any site whose server lets this page read them (CORS:
    * `npx @music2/web check-address <url> --from <your game's address>` says). Throws in words,
    * fetching nothing: a key or an option it doesn't take, nothing to load, a file that isn't an
-   * address, an address music2 doesn't fetch (https, or http on this computer), and a sound's name
-   * already loaded (GAME-85).
+   * address, an address music2 doesn't fetch (https, or http on this computer), a sound's name
+   * already loaded, and a file named music in a level with music (GAME-85).
    */
   load(items: LoadItems, options?: LoadOptions): Level;
   /** Everything plays through it. A game that also uses three.js's own audio calls
@@ -326,14 +332,18 @@ export interface GameAudio {
    * for the player's next tap, click or key press, and the console says so once; it never refuses
    * for this. Resolves once the sound runs. On an iPhone it sets the audio session to "playback".
    * From then, a hidden page pauses the sound, and an interrupted one comes back at the next click,
-   * key or tap. It plays no music: `music.play()` does. */
+   * key or tap. It plays no music: `music.play()` does. Once it has run (the context runs),
+   * `play()`, `music.play()` and a level's `music.play()` sound at once, from any event or none.
+   * Loading needs no gesture: `load()` before it, at the page's load. */
   start(): Promise<void>;
   /** Play one take of sound effect `name` now: the browser plays it from its next block. A sound
    * with several takes plays another than the last each time. Throws in words: before start(), a
    * name no sound has, and options that aren't these. While the page is hidden, and while start()
    * waits for the player's gesture, it plays nothing: a sound effect is now or never. A sound still
-   * loading, one that failed or was freed, and any name while a sound bank loads, plays nothing,
-   * and the console says why, once (GAME-82). */
+   * loading, one that failed or was freed, and any name while a sound bank of a level loads or has
+   * failed (its names aren't known: the console names the bank that failed, and why), plays
+   * nothing, and the console says why, once for each name (GAME-82). Once every sound bank has
+   * opened, or its level is freed, a name no sound has throws: a typo. */
   play(name: string, options?: PlayOptions): Played;
   /** Hear from `object` (a three.js camera, or anything with a `matrixWorld`), followed each
    * animation frame; null stops. */
@@ -367,7 +377,8 @@ export interface LoadItems {
   music?: string;
   /** A sound bank's web bundle: its tracks are the level's sound effects. */
   sounds?: string;
-  /** Plain audio files, each a sound by its name. */
+  /** Plain audio files, each a sound by its name. In a level with music, none is named music:
+   * `ready("music")` names the song. */
   files?: Files;
 }
 
@@ -429,14 +440,18 @@ export interface Level {
   readonly music: Song | null;
   /** Its sounds' names, sorted: its files' at once, its bank's once the bank has opened. */
   readonly sounds: string[];
-  /** Resolves once every item is ready, or once the sound `name` is. Rejects with a LoadError once
-   * every item is ready or failed and one failed (what loaded stays usable), or with the sound's
-   * own error; and in words for a name the level hasn't. */
+  /** Resolves once every item is ready, or once the sound `name` is; `ready("music")`, in a level
+   * with music, once its song is (`music` is then the song), so it can take over before the
+   * sounds arrive. Rejects with a LoadError once every item is ready or failed and one failed (what
+   * loaded stays usable; `error.failed` says which), or with the sound's or the music's own error;
+   * and in words for a name the level hasn't. After `retry()`, call it again: a new `ready()` waits
+   * for what loads again (one that rejected stays rejected). */
   ready(name?: string): Promise<void>;
   /** The last `Loading` told. */
   readonly progress: Loading;
-  /** Load again what failed, and nothing else: phones lose the network. Throws once the level is
-   * freed, or its signal stopped it. */
+  /** Load again what failed, and nothing else: phones lose the network. Then `await ready()` again,
+   * which waits for it: a Try again button calls `retry()`, then `ready()`. Throws once the level
+   * is freed, or its signal stopped it. */
   retry(): void;
   /** Stop its sounds (faded out over 5 ms), close its song, let its sounds go and free their names.
    * The files the browser kept stay, so loading it again is quick. */

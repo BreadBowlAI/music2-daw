@@ -347,12 +347,11 @@ Each line is one small gap, without a number.
 - **A boss version of a part is written note by note** (the third dogfood test, request 4): after `sections duplicate`, nothing transposes a copy or changes its chords in one gesture; `stamp` needs a key set (the starter has one since track `dogfood-4`).
 - **Comparing a layer's bands with the mix's takes two `listen` runs** (the third dogfood test, request 3): `--tracks` measures the layer alone, and the mix's bands come from a run without it.
 - **Loading from anywhere, what's left** (GAME-80 to GAME-87):
-  - A bundle's failed cross-origin fetch still can't tell a CORS refusal from no answer: only a plain file asks again to find out (`web-player` pins the bundle's words).
-  - `gameAudio({})`'s refusal names music and sounds, not `files`.
-  - Not tried in a browser: a plain file behind a redirect, a server that stops halfway, the "didn't answer" words, and the 6-at-once limit.
+  - Not tried in a browser: a plain file behind a redirect, a server that stops halfway, a plain file's "didn't answer" words (a bundle's are, `web-net` and `web-player`), the 6-at-once limit, and a sound bank with a track named music in a level with music (GAME-85: the suites' bank has none).
   - `m2 check-address` doesn't print a file's `integrity`; the guide gives an `openssl` line instead.
+  - **An MP3's loudness isn't measured** (GAME-86, AGENT-33): `m2 listen` and `check-address` measure a WAV's or a FLAC's, but music2's Rust code has no MP3 decoder, and adding one is a dependency change, which waits for the owner's yes. A game balancing an MP3 it loads measures the WAV or FLAC it was made from. `check-address` reads an MP3's length from its frames' headers, as about that long (an encoder's first, silent Info frame counted), and no M4A's or Ogg's length.
+  - The guide's whole loading example is type-checked (WEB-39), not run in a browser; `web-load` runs each part of it (`gameAudio()`, `load()` before `start()`, `ready("music")`, `retry()` then `ready()`).
   - Long audio that plays while it downloads is later (the loading note, section 8).
-  - The note's dogfood run (a fresh agent adds a second level from another site to the example game) is still to do.
 
 ### Export
 
