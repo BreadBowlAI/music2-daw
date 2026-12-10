@@ -8,7 +8,6 @@
     "url": "git+https://github.com/BreadBowlAI/music2-daw.git",
     "directory": "core/web"
   },
-  "private": true,
   "type": "module",
   "exports": {
     ".": {

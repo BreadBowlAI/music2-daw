@@ -129,13 +129,15 @@ test("@music2/web lists each platform package in optionalDependencies, at its ow
   assert.equal(web.dependencies, undefined, "no other dependency (WEB-9)");
 });
 
-test("@music2/web's bin m2 is the launcher, shipped, with no script, and stays private", () => {
+test("@music2/web's bin m2 is the launcher, shipped, with no script, and public from 0.5.0", () => {
   assert.deepEqual(web.bin, { m2: "bin/m2.mjs" });
   for (const f of ["bin/m2.mjs", "bin/launch.mjs", "js/engine.wasm", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt"]) {
     assert.ok(web.files.includes(f), `files names ${f}`);
   }
   assert.equal(web.scripts, undefined);
-  assert.equal(web.private, true, "publishing is the owner's call");
+  // The owner made it public for 0.5.0 (WEB-9): "private": true would stop npm publishing it,
+  // and the release workflow's npm job would never run (WEB-47).
+  assert.equal(web.private, undefined, "@music2/web is public: core/web/package.json says nothing of private");
   assert.match(fs.readFileSync(path.join(WEB, "bin/m2.mjs"), "utf8"), /^#!\/usr\/bin\/env node\n/);
 });
 

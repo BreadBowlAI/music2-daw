@@ -283,7 +283,9 @@ function fields(out, version) {
     scriptless(m, name);
     if (m.name === "@music2/web") {
       if (web) fail(`two tarballs of @music2/web: ${web.file} and ${name}`);
-      if (m.private !== true) fail(`${name}: @music2/web isn't private, and publishing it is the owner's call`);
+      // Public since 0.5.0, the owner's call (WEB-9): npm refuses to publish a private package, so
+      // the release workflow's npm job would fail on it (WEB-47).
+      if (m.private !== undefined) fail(`${name}: @music2/web says "private": ${JSON.stringify(m.private)}, and npm won't publish it: take it out of core/web/package.json (it is public since 0.5.0)`);
       if (m.bin?.m2 !== "bin/m2.mjs" || Object.keys(m.bin).length !== 1) fail(`${name}: its bin isn't { m2: bin/m2.mjs }, the launcher`);
       const want = Object.fromEntries(PLATFORMS.map((p) => [p.pkg, version]));
       if (JSON.stringify(m.optionalDependencies) !== JSON.stringify(want)) {
