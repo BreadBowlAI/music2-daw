@@ -215,8 +215,128 @@ fn either(words: &[String]) -> String {
     }
 }
 
-/// `m2 listen <project> …`.
+/// The flags of a song's listen, which a file's refuses (AGENT-33).
+const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to"];
+
+/// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
+/// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
+fn listen_file(all: &[String], file: &Path) -> Result<()> {
+    let (mut json, mut png) = (false, None);
+    let mut it = all.iter().skip(1);
+    while let Some(arg) = it.next() {
+        if !arg.starts_with("--") {
+            if Path::new(arg) != file {
+                bail!("m2 listen takes one file, not `{arg}` too: {}", usage());
+            }
+            continue;
+        }
+        match arg.as_str() {
+            "--json" => json = true,
+            "--png" => match it.next() {
+                Some(v) if !v.starts_with("--") => png = Some(PathBuf::from(v)),
+                _ => bail!("--png needs a value: {}", usage()),
+            },
+            flag if SONG_FLAGS.contains(&flag) => bail!("{flag} is for a song: a file is measured whole."),
+            other => bail!("m2 listen doesn't know {other}: {}", usage()),
+        }
+    }
+    let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let Some(kind) = m2_runtime::decode::kind_of(file).with_context(|| format!("reading {}", file.display()))? else {
+        bail!(
+            "m2 listen measures a song's folder, or a WAV or FLAC file: {name} is neither (music2 has no MP3 decoder). Measure the WAV or FLAC it was made from."
+        );
+    };
+    if let Err(e) = m2_os::process::background() {
+        eprintln!("m2: couldn't lower its priority ({e})");
+    }
+    // The picture's path, before anything is decoded: one it can write.
+    let mut png = png.as_deref().map(|p| Claimed::new(p, None)).transpose()?;
+    let h = m2_runtime::decode::header_of(file).with_context(|| format!("reading {name}"))?;
+    let asset = m2_runtime::decode::load(file).with_context(|| format!("reading {name}"))?;
+    let (m, picture) = m2_editor::listen::measure(&asset, png.is_some());
+    let kind = match kind {
+        m2_runtime::decode::Kind::Wav => "WAV",
+        m2_runtime::decode::Kind::Flac => "FLAC",
+    };
+    let seconds = h.frames as f64 / h.rate.max(1) as f64;
+    let mut out = json!({
+        "file": file.canonicalize().unwrap_or(file.to_path_buf()),
+        "kind": kind,
+        "seconds": (seconds * 1000.0).round() / 1000.0,
+        "rate": h.rate,
+        "channels": h.channels,
+        "bits": h.bits,
+        "measures": m.json(),
+    });
+    if let (Some(claimed), Some(picture)) = (&mut png, &picture) {
+        let drawn = listen::png::draw(&[picture], &claimed.path)?;
+        claimed.done = true;
+        out["png"] = json!({
+            "path": claimed.path,
+            "blocks": ["file"],
+            "columns": drawn.columns,
+            "column_ms": 50 * drawn.merged,
+            "column_px": drawn.column_px,
+            "row_px": listen::png::ROW_PX,
+            "gap_px": listen::png::GAP_PX,
+            "rows_hz": listen::THIRDS,
+            "levels_dbfs": [listen::png::FLOOR as i64, listen::png::TOP as i64],
+            "colours": listen::png::COLOURS,
+        });
+    }
+    out["priority"] = priority();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    let ch = match h.channels {
+        1 => "mono".to_string(),
+        2 => "stereo".to_string(),
+        n => format!("{n} channels, the first two measured"),
+    };
+    let secs = (seconds * 100.0).round() / 100.0;
+    let secs = if secs.fract() == 0.0 { format!("{secs:.0}") } else { format!("{secs}") };
+    println!("{name}: a {kind} file, {secs} s, {} Hz, {ch}, {}-bit: measured whole", h.rate, h.bits);
+    let mut said = m.summary();
+    if m.non_finite > 0 {
+        said.push_str(&format!("; {} samples weren't numbers and were read as 0", m.non_finite));
+    }
+    println!("{:<12} {said}", "file");
+    if let Some(bands) = m.bands_said() {
+        println!("{:<12} {bands} (Hz dBFS)", "  bands");
+    }
+    if let Some(p) = out["png"]["path"].as_str() {
+        println!(
+            "picture   {p}: one block, the file; 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top; a column for \
+             each {} ms, left to right; a colour is a level: black at {} dBFS or quieter, through violet, magenta and orange, to pale \
+             yellow at {} dBFS or louder",
+            out["png"]["column_ms"],
+            listen::png::FLOOR,
+            listen::png::TOP
+        );
+    }
+    println!("These are measures, not listening.");
+    Ok(())
+}
+
+/// `m2 listen <project> …`, or `m2 listen <file.wav|file.flac> …` (AGENT-33).
 pub fn listen(all: &[String]) -> Result<()> {
+    // A file, not a song's folder: measured whole (AGENT-33). The first word that isn't a flag or
+    // a flag's value.
+    let mut given = all.iter().skip(1);
+    let mut first = None;
+    while let Some(w) = given.next() {
+        if !w.starts_with("--") {
+            first = Some(w);
+            break;
+        }
+        if !["--as-heard", "--json"].contains(&w.as_str()) {
+            given.next();
+        }
+    }
+    if let Some(file) = first.filter(|w| Path::new(w).is_file()) {
+        return listen_file(all, Path::new(file));
+    }
     let a = args(all)?;
     // Its own process at background priority, every thread of it, and its plugin host too: first,
     // so every thread it starts takes it (AGENT-7).
@@ -225,7 +345,7 @@ pub fn listen(all: &[String]) -> Result<()> {
     }
     m2_plugins::background_host();
     // The picture's path, before anything renders: never in the song, and one it can write.
-    let mut png = a.png.as_deref().map(|p| Claimed::new(p, &a.dir)).transpose()?;
+    let mut png = a.png.as_deref().map(|p| Claimed::new(p, Some(&a.dir))).transpose()?;
     // The open app, only for what the range or --as-heard need, before the lock: a busy app holds
     // up no other listen.
     let app = Asked::of(&a.dir, a.bars.is_none(), a.as_heard);
@@ -383,13 +503,18 @@ struct Claimed {
 }
 
 impl Claimed {
-    fn new(path: &Path, song: &Path) -> Result<Claimed> {
+    /// `song`: the song listened to, whose folder the picture may not be in; none for a file.
+    fn new(path: &Path, song: Option<&Path>) -> Result<Claimed> {
         let said = path.display();
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let folder = parent.canonicalize().with_context(|| format!("--png {said}: its folder isn't there, so nothing was rendered"))?;
-        let song = song.canonicalize().with_context(|| format!("reading {}", song.display()))?;
-        if folder.starts_with(&song) {
-            bail!("--png {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
+        if let Some(song) = song {
+            let song = song.canonicalize().with_context(|| format!("reading {}", song.display()))?;
+            if folder.starts_with(&song) {
+                bail!(
+                    "--png {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it"
+                );
+            }
         }
         let made = !path.exists();
         File::options()
@@ -759,7 +884,7 @@ mod tests {
             ("listen song --png", "--png needs a value"),
             ("listen song --bars 1 --bars 2", "named twice"),
             ("listen song other", "one song"),
-            ("listen --json", "m2 listen <project>"),
+            ("listen --json", "m2 listen <project | file.wav | file.flac>"),
         ] {
             let e = of(bad).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(e.contains(says), "{bad}: {e}");

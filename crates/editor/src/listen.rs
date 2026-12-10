@@ -317,6 +317,41 @@ impl TruePeak {
     }
 }
 
+/// AGENT-33: a file decoded whole (`m2_runtime::decode`) measured as a song's mix is: loudness,
+/// peaks, the octave bands and stereo, a mono file read on both sides; and its picture when asked.
+/// A band, or a row of the picture, that reaches past the file's Nyquist frequency (a file at
+/// 22.05 kHz has no 16 kHz octave) has no level.
+pub fn measure(asset: &m2_runtime::audio::Asset, picture: bool) -> (Measures, Option<Picture>) {
+    let rate = asset.sample_rate.round().max(1.0) as u32;
+    let mut m = Meter::new(rate, Wants { bands: true, stereo: true, picture, moments: false });
+    let left = asset.channels.first().map_or(&[][..], Vec::as_slice);
+    let right = asset.channels.get(1).map_or(left, Vec::as_slice);
+    const PIECE: usize = 4096;
+    for (l, r) in left.chunks(PIECE).zip(right.chunks(PIECE)) {
+        m.push(l, r);
+    }
+    let nyquist = rate as f64 / 2.0;
+    let mut measures = m.measures();
+    if let Some(b) = &mut measures.bands {
+        for (level, hz) in b.iter_mut().zip(OCTAVES) {
+            if hz / FRAC_1_SQRT_2 >= nyquist {
+                *level = None;
+            }
+        }
+    }
+    let mut drawn = m.picture();
+    if let Some(p) = &mut drawn {
+        for column in &mut p.columns {
+            for (level, hz) in column.iter_mut().zip(THIRDS) {
+                if hz * 2f64.powf(1.0 / 6.0) >= nyquist {
+                    *level = None;
+                }
+            }
+        }
+    }
+    (measures, drawn)
+}
+
 /// One stereo signal's meter.
 pub struct Meter {
     rate: f64,

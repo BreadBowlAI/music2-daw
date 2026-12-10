@@ -81,6 +81,26 @@ fn a_flac_gives_the_bits_of_the_wav_of_its_samples() {
     }
 }
 
+// GAME-86 (track dogfood-5): a file given as its bytes, as `m2 check-address` downloads it, gives
+// the header and the very bits of the file on the disk, a WAV's and a FLAC's; anything else is
+// neither.
+#[test]
+fn a_files_bytes_decode_as_the_file_does() {
+    for (b, ch, name) in PAIRS {
+        for ext in ["flac", "wav"] {
+            let path = fixture(&format!("{name}.{ext}"));
+            let bytes: std::sync::Arc<[u8]> = std::fs::read(&path).unwrap().into();
+            let (h, a) = decode::load_bytes(bytes, &path).unwrap();
+            assert_eq!(h, decode::header_of(&path).unwrap(), "{name}.{ext}: its header");
+            assert_eq!((h.bits, h.channels, h.rate, h.frames), (b, ch, 48_000, 4_800), "{name}.{ext}");
+            assert!(bits(&a) == bits(&decode::load(&path).unwrap()), "{name}.{ext}: the file's bits");
+        }
+    }
+    let said =
+        decode::load_bytes(std::sync::Arc::from(&b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb"[..]), Path::new("roar.mp3")).unwrap_err();
+    assert_eq!(said.to_string(), "roar.mp3 isn't a WAV or FLAC file");
+}
+
 // FMT-24: the kind is the first bytes', never the name's: a FLAC named `.wav` is a FLAC, a WAV
 // named `.flac` a WAV, and anything else is neither.
 #[test]
