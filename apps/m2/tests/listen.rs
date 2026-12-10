@@ -812,23 +812,17 @@ fn a_busy_app_never_holds_up_a_listen() {
 fn sine_wav(seconds: u32) -> Vec<u8> {
     let n = seconds * 48_000;
     let mut b = vec![];
-    for (word, v) in [(b"RIFF", 36 + 2 * n)] {
-        b.extend_from_slice(word);
-        b.extend_from_slice(&v.to_le_bytes());
-    }
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + 2 * n).to_le_bytes());
     b.extend_from_slice(b"WAVEfmt ");
-    for v in [16u32] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in [1u16, 1] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in [48_000u32, 96_000] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in [2u16, 16] {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
+    b.extend_from_slice(&16u32.to_le_bytes());
+    // PCM, mono, 48 kHz, 96,000 bytes a second, 2 bytes a frame, 16 bits.
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&48_000u32.to_le_bytes());
+    b.extend_from_slice(&96_000u32.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
     b.extend_from_slice(b"data");
     b.extend_from_slice(&(2 * n).to_le_bytes());
     for i in 0..n {
