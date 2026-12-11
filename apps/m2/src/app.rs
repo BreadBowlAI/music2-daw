@@ -42,6 +42,9 @@ static WHO: Mutex<Who> = Mutex::new(Who { by: None, why: None });
 static EXIT: AtomicU8 = AtomicU8::new(0);
 /// What to say once the command said what it did.
 static AFTER: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// The song a write changed, as the command named it, and the files whose knob ids its changes
+/// moved (AGENT-43).
+static MOVED: Mutex<Option<(PathBuf, std::collections::BTreeSet<String>)>> = Mutex::new(None);
 
 /// Take `--as <name>` and `--why <words>` off the end of the command line before the command reads
 /// it (every command refuses flags it doesn't know, AGENT-13); `--as` wins over `M2_AS`. Only at the
@@ -93,6 +96,41 @@ pub fn after() -> Vec<String> {
 
 fn say_after(line: String) {
     AFTER.lock().unwrap().push(line);
+}
+
+/// Note that a write to the song `named` (its folder as the command named it) moved the knob ids
+/// of `files` (AGENT-2's `moved`), to be said once the command said what it did (AGENT-43).
+pub fn ids_moved<'a>(named: &Path, files: impl IntoIterator<Item = &'a str>) {
+    let mut files = files.into_iter().peekable();
+    if files.peek().is_none() {
+        return;
+    }
+    let mut moved = MOVED.lock().unwrap();
+    let (_, all) = moved.get_or_insert_with(|| (named.to_path_buf(), Default::default()));
+    all.extend(files.map(str::to_string));
+}
+
+/// What to say of the knob ids the command's writes moved, once (AGENT-43): which files, and to
+/// list the ids again. None when they moved none.
+pub fn moved() -> Option<String> {
+    let (named, files) = MOVED.lock().unwrap().take()?;
+    // Knobs are written in code: a lane's file or a folder the change moved holds none.
+    let code = |f: &String| m2_song::DataPath::parse(Path::new(f)).class() == m2_song::Class::Code;
+    let files: Vec<String> = files.into_iter().filter(code).collect();
+    let files = match &files[..] {
+        [] => return None,
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!(
+        "Knob ids in {files} moved: an id listed before may name another knob now. List them again: m2 controls {}",
+        named.display()
+    ))
+}
+
+/// The files an answer of the app's says its change moved the ids of (`moved`, AGENT-2).
+fn moved_in(v: &Value) -> Vec<&str> {
+    v["moved"].as_array().map(|m| m.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
 }
 
 /// How long a busy write waits for the musician, retrying every 250 ms: 30 s, or `M2_BUSY_WAIT`
@@ -403,9 +441,7 @@ impl App {
         if status != 200 {
             bail!("{}", words(&v));
         }
-        if let Some(done) = done_in_app(&v) {
-            say_after(done);
-        }
+        self.landed(&v);
         Ok(v)
     }
 
@@ -419,9 +455,7 @@ impl App {
         if status != 200 {
             bail!("{}", words(&v));
         }
-        if let Some(done) = done_in_app(&v) {
-            say_after(done);
-        }
+        self.landed(&v);
         Ok(v)
     }
 
@@ -434,9 +468,7 @@ impl App {
         if status != 200 {
             bail!("{}", words(&v));
         }
-        if let Some(done) = done_in_app(&v) {
-            say_after(done);
-        }
+        self.landed(&v);
         Ok(v)
     }
 
@@ -454,6 +486,15 @@ impl App {
         self.write("/api/graph/undo", &json!({"session": self.session, "as": w.by}), false)
     }
 
+    /// What a write's answer `v` says it did in the app: its undo step (AGENT-8), and the knob ids
+    /// it moved (AGENT-43), each said once the command said what it did.
+    fn landed(&self, v: &Value) {
+        if let Some(done) = done_in_app(v) {
+            say_after(done);
+        }
+        ids_moved(&self.named, moved_in(v));
+    }
+
     /// Post a write: its answer, or why it was refused, waiting while the musician holds what it
     /// touches (busy) for up to [`patience`]. `step`: it makes a step, which is said after.
     fn write(&self, path: &str, body: &Value, step: bool) -> Result<Value> {
@@ -466,6 +507,8 @@ impl App {
                 if let Some(done) = done_in_app(&v).filter(|_| step) {
                     say_after(done);
                 }
+                // An undo moves what its step moved (AGENT-43).
+                ids_moved(&self.named, moved_in(&v));
                 Ok(v)
             }
             Ok((_, v)) => bail!("{}", words(&v)),

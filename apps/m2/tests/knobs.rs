@@ -284,3 +284,53 @@ fn the_sound_reference_has_every_knob_and_every_sounds_values() {
         assert!(delay.contains(row), "the Delay's part has no {row}:\n{delay}");
     }
 }
+
+// ---------------------------------------------------------------- ids a write moved (AGENT-43)
+
+/// The kick's channel level in first-song, which its code leaves out: setting it writes `db(…)`, a
+/// call, so the ids of the calls after it in song.ts move (`song.ts#3/0`, the hats' level, becomes
+/// `song.ts#4/0`).
+const KICK: &str = "song.ts#2/@channels.kick.db";
+
+/// The line `m2` says after a write that moved the ids in song.ts, of the song in `dir`.
+fn moved_line(dir: &str) -> String {
+    format!("Knob ids in song.ts moved: an id listed before may name another knob now. List them again: m2 controls {dir}")
+}
+
+// AGENT-43: a write whose change moved knob ids says so after its own words: the file, and to list
+// them again with `m2 controls`, the project as given. A value written where it was moves none and
+// says nothing of it. `set` writing a level as a new call, and its undo, with the app closed and
+// with it open.
+#[test]
+fn a_write_that_moves_knob_ids_says_so() {
+    let t = Temp::new("moved-ids");
+    let song = song(&t, "first-song");
+    let dir = song.to_str().unwrap();
+    let words = m2(&["set", dir, "song.ts#2/0.hats.pan", "0.45"]);
+    assert!(!words.contains("moved"), "a value written where it was moves no id: {words}");
+    let words = m2(&["set", dir, KICK, "-3"]);
+    assert!(read(&song, "song.ts").contains("db(-3)"), "written as a new call");
+    let lines: Vec<&str> = words.lines().collect();
+    assert_eq!(lines.len(), 2, "{words}");
+    assert!(lines[0].starts_with("song.ts: `kick: kick.out` → `kick: { in: kick.out, db: db(-3) }`"), "its own words first: {words}");
+    assert_eq!(lines[1], moved_line(dir));
+    let words = m2(&["undo", dir]);
+    assert!(words.ends_with(&format!("{}\n", moved_line(dir))), "its undo moves them back: {words}");
+    let words = m2(&["tempo", dir, "100"]);
+    assert!(!words.contains("moved"), "the tempo is no knob's code: {words}");
+
+    let a = App::open("first-song", |_| {});
+    let o = a.m2(&["set", a.dir(), "song.ts#2/0.hats.pan", "0.45", "--as", "tester"]);
+    assert!(o.status.success() && !said_out(&o).contains("moved"), "{}", said(&o));
+    let o = a.m2(&["set", a.dir(), KICK, "-3", "--as", "tester"]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(said_out(&o).ends_with(&format!("{}\n", moved_line(a.dir()))), "the app open: {}", said(&o));
+    let o = a.m2(&["undo", a.dir(), "--as", "tester"]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(said_out(&o).ends_with(&format!("{}\n", moved_line(a.dir()))), "its undo in the app: {}", said(&o));
+}
+
+/// What `o` printed on standard output.
+fn said_out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}

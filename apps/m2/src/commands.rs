@@ -42,7 +42,8 @@ itself, each write an undo step of the song's history, yours by `--as`, which th
 when it opens the song, and `m2 undo` takes back from here too. Reading, rendering and `bounce` without \
 `--place` work all the same. What is the musician's own (play, stop, seek, the loop, record, mute and solo while \
 listening, the view, plugin windows, redo, exports, settings, opening and closing songs) no agent can \
-do: `m2 call` refuses it, and `m2 point` shows them where instead.
+do: `m2 call` refuses it, and `m2 point` shows them where instead. A write that moved the knob ids in a file (code \
+written as a new call) says so after its own words: list them again with `m2 controls`.
 
 std, the templates and the examples are found at `$M2_STD`, `$M2_TEMPLATES` and `$M2_EXAMPLES`, \
 in the app or package `m2` came in (`music2.app/Contents/Resources`, or `lib/music2` beside the \

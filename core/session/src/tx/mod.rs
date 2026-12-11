@@ -920,6 +920,8 @@ impl Session {
         let sent = crate::forward::Sent { tx, seen: p.hash, assets, after };
         let to = self.forward.as_mut().expect("a forwarding session");
         let landed = to.commit(&sent)?;
+        // What the holder's step moves, judged as its own is (AGENT-43).
+        self.ids_moved.extend(moves(tx));
         let paths = crate::forward::landed_paths(self, tx, &self.forward_assets);
         if let Ok(snapshot) = Snapshot::read_paths(&self.dir, &paths, &|_| true, BTreeSet::new()) {
             self.take_in_only(snapshot, &paths);

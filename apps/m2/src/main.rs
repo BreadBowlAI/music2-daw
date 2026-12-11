@@ -110,8 +110,9 @@ fn main() -> ExitCode {
         m2_song::HashCache::global().save();
         match ran {
             Ok(()) => {
-                // A write the open app took: that it is one undo step there (AGENT-1).
-                for line in app::after() {
+                // A write the open app took: that it is one undo step there (AGENT-1). Then the
+                // knob ids its writes moved (AGENT-43).
+                for line in app::after().into_iter().chain(app::moved()) {
                     println!("{line}");
                 }
                 ExitCode::SUCCESS
@@ -121,6 +122,10 @@ fn main() -> ExitCode {
                 match m2_editor::faults::Faulted::of(&e) {
                     Some(f) => eprintln!("error: {e:#} ({})", f.code),
                     None => eprintln!("error: {e:#}"),
+                }
+                // What landed before it failed may have moved knob ids (AGENT-43).
+                if let Some(line) = app::moved() {
+                    eprintln!("{line}");
                 }
                 // A word the command couldn't take is 2, as one its usage doesn't (AGENT-41).
                 if words::is_untaken(&e) {
@@ -291,7 +296,7 @@ fn package_problems(packages: &PackageSet) -> Vec<m2_song::Diagnostic> {
 
 /// Open an editing session on a project, printing diagnostics on failure and what needs
 /// attention on success.
-fn session(dir: &Path) -> Result<Session> {
+fn session(dir: &Path) -> Result<Writing> {
     let s = writer(dir)?;
     attention(dir, s.problems());
     Ok(s)
@@ -300,12 +305,12 @@ fn session(dir: &Path) -> Result<Session> {
 /// Open a project for writing (WRITE-17, WRITE-18): a command that can't take its lock fails
 /// before changing anything, naming the holder, and one whose code doesn't compile can't be
 /// edited from here.
-fn writer(dir: &Path) -> Result<Session> {
+fn writer(dir: &Path) -> Result<Writing> {
     writer_saying(dir, "")
 }
 
 /// [`writer`], whose refusal adds `also` to WRITE-18's message.
-fn writer_saying(dir: &Path, also: &str) -> Result<Session> {
+fn writer_saying(dir: &Path, also: &str) -> Result<Writing> {
     let s = locked(dir, also)?;
     if !s.accepted().has_code() {
         return Err(broken(dir, &s));
@@ -317,7 +322,8 @@ fn writer_saying(dir: &Path, also: &str) -> Result<Session> {
 /// puts back recorded bytes whatever they compile to (P3, the step 6 design's 6.5). While the app
 /// holds its lock, a read-only session whose commits go to the app (AGENT-1), at background
 /// priority, so its builds never compete with playback; no wait for the lock.
-fn locked(dir: &Path, also: &str) -> Result<Session> {
+fn locked(dir: &Path, also: &str) -> Result<Writing> {
+    let named = dir.to_path_buf();
     if let Some(holder) = app::holder(dir) {
         let to = app::reach(dir, &holder, also)?;
         let mut s = Session::open_read_only(dir, packages()?).map_err(report)?;
@@ -325,7 +331,7 @@ fn locked(dir: &Path, also: &str) -> Result<Session> {
             eprintln!("m2: couldn't lower its priority beside the app ({e})");
         }
         s.forward_to(Box::new(to));
-        return Ok(s);
+        return Ok(Writing { s, named });
     }
     let mut s = Session::open_as(dir, packages()?, "m2").map_err(report)?;
     if let Some(r) = s.access().refusal() {
@@ -336,7 +342,34 @@ fn locked(dir: &Path, also: &str) -> Result<Session> {
     let who = app::who();
     let caller = m2_server::caller::Caller::agent(who.by.as_deref(), who.why.as_deref());
     s.act_as(caller.source(), caller.why());
-    Ok(s)
+    Ok(Writing { s, named })
+}
+
+/// A song open for writing, by [`locked`], and its folder as the command named it. Done with, it
+/// notes the files whose knob ids its changes moved, said once the command said what it did
+/// (AGENT-43): every write takes its song this way, with the app open or closed.
+struct Writing {
+    s: Session,
+    named: PathBuf,
+}
+
+impl std::ops::Deref for Writing {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        &self.s
+    }
+}
+
+impl std::ops::DerefMut for Writing {
+    fn deref_mut(&mut self) -> &mut Session {
+        &mut self.s
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        app::ids_moved(&self.named, self.s.ids_moved().iter().map(String::as_str));
+    }
 }
 
 /// Why a project whose code doesn't compile can't be read or edited from here: what needs
@@ -2120,7 +2153,7 @@ fn tx(args: &[String]) -> Result<()> {
     // Whatever the code says: the session refuses what needs it to compile, in JSON, and a
     // recovery fix's Tx needs it not (P3).
     let mut s = match check {
-        true => Session::open_read_only(&dir, packages()?).map_err(report)?,
+        true => Writing { s: Session::open_read_only(&dir, packages()?).map_err(report)?, named: dir.clone() },
         false => locked(&dir, "")?,
     };
     text_bases(&s, &mut tx);
@@ -2129,11 +2162,14 @@ fn tx(args: &[String]) -> Result<()> {
         false => s.commit(tx).map(|c| m2_editor::json::committed(&c)),
     };
     attention(&dir, s.problems());
+    // Done with: the ids it moved are noted (AGENT-43).
+    drop(s);
     match out {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v)?);
-            // Its answer is JSON alone: that it is one undo step in the open app goes to stderr.
-            for line in app::after() {
+            // Its answer is JSON alone: that it is one undo step in the open app, and the knob ids it
+            // moved, go to stderr.
+            for line in app::after().into_iter().chain(app::moved()) {
                 eprintln!("{line}");
             }
             Ok(())

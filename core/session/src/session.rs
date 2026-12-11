@@ -266,6 +266,8 @@ pub struct Session {
     pub(crate) forward_assets: BTreeSet<PathBuf>,
     /// Where the last forwarded Tx landed.
     pub(crate) landed: Option<crate::forward::Landed>,
+    /// The files whose knob ids this session's own changes moved since it opened (AGENT-43).
+    pub(crate) ids_moved: BTreeSet<String>,
     /// Who the steps recorded now are by, and what they are called (AGENT-2, AGENT-10).
     pub(crate) by: Source,
     pub(crate) why: Option<String>,
@@ -469,6 +471,7 @@ impl Session {
             forward: None,
             forward_assets: BTreeSet::new(),
             landed: None,
+            ids_moved: BTreeSet::new(),
             by: Source::Page,
             why: None,
             authored: std::collections::VecDeque::new(),
@@ -751,6 +754,10 @@ impl Session {
     pub(crate) fn record_tx(&mut self, mut step: TxStep) -> u64 {
         step.made = self.accepted.number;
         self.stamp(&mut step);
+        // Its own change's, not an outside write's it took in (AGENT-43).
+        if step.source != Source::Outside {
+            self.ids_moved.extend(step.moved.iter().cloned());
+        }
         self.steps += 1;
         step.images = crate::history::images(&self.dir, &step).unwrap_or_default();
         let cleared = std::mem::take(&mut self.redo);
@@ -845,6 +852,13 @@ impl Session {
     /// out of a full history are gone for good.
     pub fn keep_change(&mut self) {
         self.last_change = None;
+    }
+
+    /// The files whose knob ids this session's own changes moved since it opened (AGENT-43): each
+    /// step it recorded (a commit, a save), each undo and redo it made, and each Tx and save it
+    /// forwarded, judged by the change's kind as its step is ([`crate::tx::moves`], AGENT-2).
+    pub fn ids_moved(&self) -> &BTreeSet<String> {
+        &self.ids_moved
     }
 
     /// The id the newest step recorded got, 0 before the first: a change that records a step makes
@@ -1110,6 +1124,7 @@ impl Session {
                     (inverse.id, inverse.source) = (step.id, step.source.clone());
                     // And it moves what the change moved, whichever way it goes.
                     (inverse.moved, inverse.beats) = (step.moved.clone(), step.beats);
+                    self.ids_moved.extend(step.moved.iter().cloned());
                     if let Some(a) = self.authored.back_mut().filter(|a| a.number == done.number) {
                         (a.moved, a.beats) = (step.moved.iter().cloned().collect(), step.beats);
                     }

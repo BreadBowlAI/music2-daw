@@ -521,5 +521,8 @@ fn a_change_moves_the_files_its_kind_says() {
     assert_eq!(s.step_names().1.map(|t| t.moved), Some(vec!["tracks/keys.ts".to_string()]), "its undo moves what it moved");
     s.redo().unwrap();
     assert_eq!(moved_by_top(&s), vec!["tracks/keys.ts".to_string()], "and so does its redo");
+    // AGENT-43: what the session's own changes moved, all told, which `m2` says.
+    let all: Vec<&str> = s.ids_moved().iter().map(String::as_str).collect();
+    assert_eq!(all, ["song.ts", "tracks/keys.ts"]);
     std::fs::remove_dir_all(dir).ok();
 }

@@ -33,7 +33,7 @@ Below, `.` is this song's folder.
 | Command | What it does |
 |---|---|
 | `m2 check .` | build the song, and say what is wrong |
-| `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write can renumber the ids after it in its file: list them again |
+| `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write that changes code can renumber the ids in its file: `add-track`, `add-effect`, an `edit` of code…, and `m2 set` of a level the code doesn't write yet, which writes `db(…)`. A value set where it is written moves none. `m2` says when ids moved: list them again |
 | `m2 set . <id> <value>` | turn one knob |
 | `m2 tempo . 80`, `m2 key . A minor` | set the tempo, or the song's key (`m2 key . none` takes it out) |
 | `m2 search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |

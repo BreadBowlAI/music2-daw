@@ -431,6 +431,10 @@ impl Session {
         let to = self.forward.as_mut().expect("a forwarding session");
         let landed = to.save(&p, &base, text)?;
         self.landed = Some(landed);
+        // A save of code moves its file's ids, as the holder's step of it says (AGENT-2, AGENT-43).
+        if p.class() == m2_song::Class::Code {
+            self.ids_moved.insert(p.to_string());
+        }
         let paths = BTreeSet::from([file.to_path_buf()]);
         let taken = match Snapshot::read_paths(&self.dir, &paths, &|_| true, BTreeSet::new()) {
             Ok(snapshot) => self.take_in_only(snapshot, &paths),
