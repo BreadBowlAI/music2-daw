@@ -181,7 +181,9 @@ fn move_to(rev: &Revision, word: &str) -> Result<listen::Move> {
         "bar" => At::Bar,
         "end" => At::End,
         other => {
-            return Err(crate::words::untaken(format!("--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not {other}.")));
+            return Err(crate::words::untaken(format!(
+                "--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not {other}."
+            )));
         }
     };
     let marks = m2_editor::markers::on_disk(&rev.project.dir);

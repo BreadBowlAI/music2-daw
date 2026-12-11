@@ -109,7 +109,10 @@ pub fn pack_get(arg: Option<&str>) -> Result<()> {
     let catalog = catalog(&remote)?;
     if let Some(named) = arg.filter(|a| a.starts_with('@')) {
         let (name, version) = match named[1..].split_once('@') {
-            Some((n, v)) => (format!("@{n}"), Some(Version::parse(v).ok_or_else(|| crate::words::untaken(format!("`{v}` isn't a version such as 1.2.0")))?)),
+            Some((n, v)) => (
+                format!("@{n}"),
+                Some(Version::parse(v).ok_or_else(|| crate::words::untaken(format!("`{v}` isn't a version such as 1.2.0")))?),
+            ),
             None => (named.to_string(), None),
         };
         let name = PackName::new(&name).map_err(|e| anyhow!(e))?;

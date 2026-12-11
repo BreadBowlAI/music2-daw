@@ -559,7 +559,11 @@ fn run(args: Vec<String>) -> Result<()> {
             let from = match (flag(&args, "--from"), flag(&args, "--from-bar")) {
                 (Some(_), Some(_)) => unreachable!("its usage takes one of them at most"),
                 (None, Some(bar)) => {
-                    let bar: u64 = bar.parse().ok().filter(|&b| b >= 1).ok_or_else(|| words::untaken(format!("--from-bar {bar}: bars count from 1")))?;
+                    let bar: u64 = bar
+                        .parse()
+                        .ok()
+                        .filter(|&b| b >= 1)
+                        .ok_or_else(|| words::untaken(format!("--from-bar {bar}: bars count from 1")))?;
                     c.data.tempo().seconds_at(bar_start(&project.arrangement, bar - 1))
                 }
                 (_, None) => seconds(&args, "--from")?.unwrap_or(0.0),
@@ -1230,30 +1234,33 @@ fn run(args: Vec<String>) -> Result<()> {
                 None => None,
             };
             // The words are read before the song is (AGENT-41).
-            let bpm = || {
-                value
-                    .trim_end_matches("bpm")
-                    .trim()
-                    .parse::<f64>()
-                    .map_err(|_| words::untaken(format!("a tempo is a number of BPM, such as 128, not `{value}`")))
-            };
-            let meter = || {
-                value
-                    .split_once('/')
-                    .and_then(|(b, u)| Some((b.trim().parse::<u32>().ok()?, u.trim().parse::<u32>().ok()?)))
-                    .ok_or_else(|| words::untaken(format!("a time signature is written n/d, such as 7/8, not `{value}`")))
-            };
-            let (bpm, meter) = match command {
-                "tempo" => (bpm()?, None),
-                _ => (0.0, Some(meter()?)),
+            enum Change {
+                Tempo(f64),
+                Meter(u32, u32),
+            }
+            let change = match command {
+                "tempo" => Change::Tempo(
+                    value
+                        .trim_end_matches("bpm")
+                        .trim()
+                        .parse()
+                        .map_err(|_| words::untaken(format!("a tempo is a number of BPM, such as 128, not `{value}`")))?,
+                ),
+                _ => {
+                    let (beats, unit) = value
+                        .split_once('/')
+                        .and_then(|(b, u)| Some((b.trim().parse::<u32>().ok()?, u.trim().parse::<u32>().ok()?)))
+                        .ok_or_else(|| words::untaken(format!("a time signature is written n/d, such as 7/8, not `{value}`")))?;
+                    Change::Meter(beats, unit)
+                }
             };
             let mut s = session(Path::new(&arg(1)?))?;
             let at = bar.map(|n| bar_start(&s.accepted().project.arrangement, n - 1));
-            let e = match (meter, at) {
-                (None, Some(at)) => m2_editor::song::tempo_change(&mut s, at, bpm),
-                (None, None) => m2_editor::song::tempo(&mut s, 0.0, bpm),
-                (Some((beats, unit)), Some(at)) => m2_editor::song::meter_change(&mut s, at, beats, unit),
-                (Some((beats, unit)), None) => m2_editor::song::meter(&mut s, 0.0, beats, unit),
+            let e = match (change, at) {
+                (Change::Tempo(bpm), Some(at)) => m2_editor::song::tempo_change(&mut s, at, bpm),
+                (Change::Tempo(bpm), None) => m2_editor::song::tempo(&mut s, 0.0, bpm),
+                (Change::Meter(beats, unit), Some(at)) => m2_editor::song::meter_change(&mut s, at, beats, unit),
+                (Change::Meter(beats, unit), None) => m2_editor::song::meter(&mut s, 0.0, beats, unit),
             }
             .map_err(|e| anyhow!("{e}"))?;
             match e.before == e.after {
@@ -2056,7 +2063,8 @@ impl Place {
         let shape = || words::untaken("--place takes track.lane@beat, by keys, such as chops.clips@16");
         let (target, beat) = place.split_once('@').ok_or_else(shape)?;
         let (track, lane) = target.split_once('.').ok_or_else(shape)?;
-        let beat: f64 = beat.parse().map_err(|_| words::untaken(format!("--place takes track.lane@beat, a number of beats after @, not `{place}`")))?;
+        let beat: f64 =
+            beat.parse().map_err(|_| words::untaken(format!("--place beat: `{beat}` isn't a number of beats, as in chops.clips@16")))?;
         if !(beat.is_finite() && beat >= 0.0) {
             return Err(words::untaken(format!("--place puts the clip at a beat of 0 or later, not {beat}")));
         }

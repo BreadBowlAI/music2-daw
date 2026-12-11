@@ -120,7 +120,9 @@ fn sections(args: &[String]) -> Result<()> {
     let mut s = super::session(Path::new(dir))?;
     let arr = s.accepted().project.arrangement.clone();
     let span = || bars(&s, &words[0]);
-    let to = |name: &str| value(args, name).map(|t| m2_editor::clips::position(&arr, &t).map_err(|e| untaken(format!("{name}: {e}")))).transpose();
+    let to = |name: &str| {
+        value(args, name).map(|t| m2_editor::clips::position(&arr, &t).map_err(|e| untaken(format!("{name}: {e}")))).transpose()
+    };
     let g = match op.as_str() {
         "duplicate" => {
             let (start, end) = span()?;
@@ -218,7 +220,8 @@ fn bars(s: &m2_session::Session, text: &str) -> Result<(f64, f64)> {
 
 /// `track/lane`; any other word is [`untaken`] (AGENT-41).
 fn lane_addr(text: &str) -> Result<m2_song::LaneAddr> {
-    let (m, l) = text.split_once('/').ok_or_else(|| untaken(format!("`{text}` isn't a lane: write track/lane, by keys, such as bass/notes")))?;
+    let (m, l) =
+        text.split_once('/').ok_or_else(|| untaken(format!("`{text}` isn't a lane: write track/lane, by keys, such as bass/notes")))?;
     m2_song::LaneAddr::new(m, l).map_err(|e| untaken(format!("`{text}`: {e}")))
 }
 
@@ -228,7 +231,9 @@ pub(crate) fn clip_ref(text: &str, place: &dyn Fn(&str) -> Result<f64>) -> Resul
     let (lane, id, at) = match (text.split_once(':'), text.split_once('@')) {
         (Some((lane, id)), _) => (lane, Some(id.to_string()), None),
         (None, Some((lane, at))) => (lane, None, Some((place(at)?, 0))),
-        _ => return Err(untaken(format!("`{text}` isn't a clip: write track/lane:id, or track/lane@place for the clip that starts there"))),
+        _ => {
+            return Err(untaken(format!("`{text}` isn't a clip: write track/lane:id, or track/lane@place for the clip that starts there")));
+        }
     };
     Ok(m2_editor::clips::ClipRef { lane: lane_addr(lane)?, id, at, sha: None })
 }

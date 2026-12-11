@@ -334,7 +334,12 @@ fn a_word_m2_reads_itself_and_cant_take_exits_2() {
     let s = Scratch::new("untaken");
     let song = s.song();
     // The song's own files, .music2/ (this machine's) left out: what a refusal leaves as they were.
-    let songs = || s.files().into_iter().filter(|(p, _)| p.starts_with(s.0.join("song")) && !p.starts_with(s.0.join("song/.music2"))).collect::<Vec<_>>();
+    let songs = || {
+        s.files()
+            .into_iter()
+            .filter(|(p, _)| p.starts_with(s.0.join("song")) && !p.starts_with(s.0.join("song/.music2")))
+            .collect::<Vec<_>>()
+    };
     let refused = |args: &[&str], says: &str| {
         let before = songs();
         let o = s.m2(args);

@@ -1045,7 +1045,11 @@ mod tests {
             assert!(what.split(' ').count() >= 3 && !what.ends_with('.'), "{}'s line says what it does in a few words: {what:?}", c.name);
             assert!(line.chars().count() <= WIDTH, "{} columns: {line}", line.chars().count());
             // Its words start in one column, so the list reads as one.
-            assert_eq!(line.len() - what.len(), list[0].len() - list[0].trim_start().split_once(' ').unwrap().1.trim_start().len(), "{line}");
+            assert_eq!(
+                line.len() - what.len(),
+                list[0].len() - list[0].trim_start().split_once(' ').unwrap().1.trim_start().len(),
+                "{line}"
+            );
         }
         assert_eq!(lines[3 + COMMANDS.len()..5 + COMMANDS.len()], ["", "USAGE:"], "each command's part follows");
         let page = page();
