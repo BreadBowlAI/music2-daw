@@ -94,7 +94,12 @@ fn expanded(topic: &str) -> String {
 
 /// Pages `m2 docs` makes from code rather than the committed copy, and the agents' page, which
 /// names this m2.
-const MADE: &[&str] = &["commands", "routes"];
+const MADE: &[&str] = &[
+    "commands",
+    "routes",
+    // AGENT-36.
+    "sound-reference",
+];
 
 // AGENT-12: a page made from code that differs from the committed one fails, saying how to make
 // it again.

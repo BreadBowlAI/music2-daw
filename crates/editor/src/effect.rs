@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 use m2_ir::{Ir, Module, Node, Op, split_ref};
 use m2_script::Descriptor;
-use m2_script::component::{PortDesc, PortKind, Spelled};
+use m2_script::component::{Insert, PortDesc, PortKind, Spelled};
 use m2_script::sites::{Arg, Site};
 use m2_session::{Checked, Compiled, Session};
 use m2_song::tx::{Confined, Declared as Ranges, Expect, Range};
@@ -493,7 +493,7 @@ fn put_on(
     let effect = effects(s).into_iter().find(|e| e.component == component).ok_or_else(|| EditError::NotFound(component.to_string()))?;
     let desc = s.catalog().components[component].clone();
     let text = text_of(s, &span.file).to_string();
-    let (args, ctors) = insert_args(&desc, &s.accepted().compiled.units);
+    let (args, ctors) = insert_args(&desc, &[], &s.accepted().compiled.units);
     let mut imports = vec![];
     if let Some(i) = import_insertion(&text, &effect.module, &effect.name) {
         imports.push(i);
@@ -641,17 +641,25 @@ pub(crate) fn insert_text(v: &Spelled, units: &[m2_script::UnitCtor]) -> (String
 
 /// The arguments adding effect `d` writes after the audio (D11): positional when its insert's
 /// slots are its first positional ones in order, else an options object in the insert's order;
-/// and the unit constructors that text needs imported.
-fn insert_args(d: &Descriptor, units: &[m2_script::UnitCtor]) -> (String, Vec<String>) {
-    let values: Vec<(&str, String, Option<String>)> = d
-        .editor
-        .insert
-        .iter()
-        .map(|i| {
-            let (v, ctor) = insert_text(&i.value, units);
-            (i.slot.as_str(), v, ctor)
-        })
-        .collect();
+/// and the unit constructors that text needs imported. A sound's `values` (AGENT-37) take the
+/// place of the insert's for the slots they set, and the others follow, each as a new call writes
+/// it ([`crate::tracks::values_text`]: a choice by its option's name, a switch true or false).
+fn insert_args(d: &Descriptor, values: &[Insert], units: &[m2_script::UnitCtor]) -> (String, Vec<String>) {
+    let sound = |v: &Insert| -> (String, Option<String>) {
+        let said =
+            d.control(&v.slot).and_then(|c| c.unit).filter(|u| !u.is_number()).and_then(|u| crate::kind::said(Some(u), v.value.value));
+        match said {
+            Some(said) => (said.to_string(), None),
+            None => insert_text(&v.value, units),
+        }
+    };
+    let written = |i: &Insert| match values.iter().find(|v| v.slot == i.slot) {
+        Some(v) => sound(v),
+        None => insert_text(&i.value, units),
+    };
+    let others = values.iter().filter(|v| !d.editor.insert.iter().any(|i| i.slot == v.slot)).map(|v| (v.slot.as_str(), sound(v)));
+    let values: Vec<(&str, String, Option<String>)> =
+        d.editor.insert.iter().map(|i| (i.slot.as_str(), written(i))).chain(others).map(|(slot, (v, ctor))| (slot, v, ctor)).collect();
     let positional = values.len() <= d.positional.len() && values.iter().zip(&d.positional).all(|(v, p)| v.0 == p);
     let text = match () {
         _ if values.is_empty() => String::new(),
@@ -680,7 +688,7 @@ pub fn effects(s: &Session) -> Vec<EffectInfo> {
                 module: export.module.clone(),
                 description: d.editor.description.clone(),
                 category: d.editor.category.clone().unwrap_or_default(),
-                insert: insert_args(d, &s.accepted().compiled.units).0,
+                insert: insert_args(d, &[], &s.accepted().compiled.units).0,
                 pack: crate::packs::from(s, &d.id),
                 notes: d.is_note_effect(),
             };
@@ -819,6 +827,27 @@ pub fn add_effect(s: &mut Session, at: u64, call: &str, component: &str) -> Resu
     if component.starts_with("clap:") {
         return crate::plugins::add_effect(s, at, call, component);
     }
+    add_valued(s, at, call, component, &[])
+}
+
+/// Put sound `sound`'s effect (or note effect) where [`add_effect`] puts it, with the sound's values
+/// in place of its insert's, then its others (AGENT-37): one Tx. An instrument's sound is refused,
+/// saying how it goes.
+pub fn add_sound(s: &mut Session, at: u64, call: &str, sound: &crate::presets::Found) -> Result<Edited, EditError> {
+    let d = &sound.descriptor;
+    if d.is_instrument() {
+        return Err(EditError::Missing(format!(
+            "{} is a sound of {}: add it on a track of its own with m2 add-track <song> {}.",
+            sound.preset.name,
+            sound.of(),
+            sound.id
+        )));
+    }
+    add_valued(s, at, call, &d.id, &sound.values())
+}
+
+/// [`add_effect`] of a component, writing `values` in place of its insert's ([`insert_args`]).
+fn add_valued(s: &mut Session, at: u64, call: &str, component: &str, values: &[Insert]) -> Result<Edited, EditError> {
     ready(s)?;
     let effect = effects(s).into_iter().find(|e| e.component == component).ok_or_else(|| EditError::NotFound(component.to_string()))?;
     let desc = s.catalog().components[component].clone();
@@ -838,7 +867,7 @@ pub fn add_effect(s: &mut Session, at: u64, call: &str, component: &str) -> Resu
     }
     let span = if effect.notes { notes_of(s, &site, &effect.label)? } else { Span::of(&site) };
     let text = s.accepted().snapshot.files.get(Path::new(&span.file)).ok_or_else(|| EditError::NotFound(span.file.clone()))?.clone();
-    let (args, ctors) = insert_args(&desc, &s.accepted().compiled.units);
+    let (args, ctors) = insert_args(&desc, values, &s.accepted().compiled.units);
     let mut imports = vec![];
     if let Some(i) = import_insertion(&text, &effect.module, &effect.name) {
         imports.push(i);

@@ -51,7 +51,9 @@ m2 bounce /tmp/m2-resample keys-again --track keys              # render the key
 
 An id names a file, a call in it and an argument. `song.ts#2/0.hats.pan` means: in `song.ts`, call number 2 (here the mixer), its first argument (`0`), and `hats.pan` inside that. A control the call leaves out is named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`.
 
-Calls are counted in the order they are written in the file, and a unit such as `db(…)` is a call too. So a number written inside one is its call's first argument: in `hats: { in: hats.out, db: db(-6) }` the level is `song.ts#3/0`, not `song.ts#2/0.hats.db`. `m2 controls` gives such an id no name, only its value, its line and its text (`song.ts#3/0`, `-6 db`, `song.ts:15`): read that line of the file, or find the value in `m2 graph`, which names it under its call (`hats.db -6`). When two have the same value, `m2 set … --expect <value>` makes sure you turn the one you mean.
+Calls are counted in the order they are written in the file, and a unit such as `db(…)` is a call too. So a number written inside one is its call's first argument: in `hats: { in: hats.out, db: db(-6) }` the level is `song.ts#3/0`, not `song.ts#2/0.hats.db`. So each line of `m2 controls` also names its knob as `m2 graph` does, by its track or bus (`song` for the song's own code), its call and its label: `song.ts#3/0  -6 db  song › mixer › hats.db  song.ts:15`. `m2 set` takes the id, never the name. When two have the same value, `m2 set … --expect <value>` makes sure you turn the one you mean.
+
+[Sound reference](sound-reference.md) gives every knob of music2's instruments and effects: its name, its unit, its default and its range.
 
 `m2 controls` shows a choice by its place in the list, counted from 0 (`tracks/hats.ts#1/1.drum  5 choice` is `"hats"`, the sixth). `m2 graph` shows its name and the whole list, and `m2 set` takes the name: `m2 set . 'tracks/hats.ts#1/1.drum' "open hat"`.
 

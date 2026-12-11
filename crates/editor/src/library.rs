@@ -28,6 +28,7 @@ use crate::presets;
 
 pub mod kit;
 pub mod preview;
+pub mod reference;
 pub mod samples;
 
 /// What an item is. The order is the order of the panel's groups, and of kinds in a ranking.

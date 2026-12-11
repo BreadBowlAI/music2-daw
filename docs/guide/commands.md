@@ -88,7 +88,7 @@ The graph the canvas shows: calls, their knobs and settings, connections. Each c
 m2 controls <project>
 ```
 
-Every number written in the project that the graph can edit, with its id, and every declared control a call leaves out (inherited: its default). An id names a file, a call in it and an argument: `song.ts#2/0.hats.pan` is, in `song.ts`, call number 2 (the mixer), its first argument (`0`), and `hats.pan` inside that. A control the call leaves out is named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`. A game value, `value("danger", 0)` in the code, is named by its name (`danger`), and `m2 set` writes every call of it.
+Every number written in the project that the graph can edit, with its id, and every declared control a call leaves out (inherited: its default); each named as `m2 graph` names it, by its track or bus, its call and its label (`song › mixer › hats.db`). An id names a file, a call in it and an argument: `song.ts#2/0.hats.pan` is, in `song.ts`, call number 2 (the mixer), its first argument (`0`), and `hats.pan` inside that. A control the call leaves out is named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`. A game value, `value("danger", 0)` in the code, is named by its name (`danger`), and `m2 set` writes every call of it.
 
 ## m2 set
 
@@ -120,7 +120,7 @@ Show a track, named by its key, as `<name>`: its `track()` call's name, verified
 m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID] [--stinger]
 ```
 
-Add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`): its file in `tracks/`, its import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in `layout.json`, verified. It is what + Track does. `--name "Lead Vox"` names it, `--key` gives its key, `--after kick` puts it below that track. `--stinger` makes it a stinger track, declared with `stinger()`: its clips play only when a game calls `stinger()` ([Sound and music for a web game](games.md#stingers)).
+Add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`), or one of its sounds by the id `m2 search` prints for it (`sound:std/@m2/keys:epiano/Soft`), the sound's values written in its call: its file in `tracks/`, its import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in `layout.json`, verified. It is what + Track does, and ⌘F for a sound. [Sound reference](sound-reference.md) lists each of music2's instruments with its knobs and its sounds. `--name "Lead Vox"` names it, `--key` gives its key, `--after kick` puts it below that track. `--stinger` makes it a stinger track, declared with `stinger()`: its clips play only when a game calls `stinger()` ([Sound and music for a web game](games.md#stingers)).
 
 ## m2 add-kit
 
@@ -260,7 +260,7 @@ The effects packages offer, by id (`@m2/effects:delay`), and the calls they can 
 m2 add-effect <project> <call> <effect>
 ```
 
-Wrap a call's audio in an effect, or the notes a call plays in a note effect (it goes before the call), named by its component id (`@m2/effects:delay`) or its export (`@m2/effects.delay`), verified.
+Wrap a call's audio in an effect, or the notes a call plays in a note effect (it goes before the call), named by its component id (`@m2/effects:delay`) or its export (`@m2/effects.delay`), or one of its sounds by the id `m2 search` prints for it (`sound:std/@m2/effects:delay/Slapback`), with the sound's values, verified. [Sound reference](sound-reference.md) lists each of music2's effects with its knobs and its sounds.
 
 ## m2 remove-effect
 
@@ -496,7 +496,7 @@ Send one route's request to the open app, as an agent (by `--as`): song changes 
 m2 search [<words…>] [--kind <kind>] [--json]
 ```
 
-Find what can be added to a song: instruments, sounds (presets), effects, samples and plugins, best first, with the search ⌘F asks in the app. One line each: its name, its kind, what it is and where it is from, and its id, which adding it names. With the app open it asks the app, whose list has the open song's own instruments and the plugins it has listed; with the app closed it searches music2's sounds, the packs you installed, your presets and your sample folders itself. Every word must match. `--kind` is `instrument`, `sound`, `effect`, `note-effect`, `sample` or `plugin`; the same words typed in the search filter too, and so do `loop`, `one-shot`, a tempo (`90 bpm`) and a key (`Am`, `F#`), which only samples carry (a tempo within 2 bpm, a key or its relative). `--json` prints each item with all it knows: its `kind`, `id`, `label`, `category`, `description`, `tags`, `package`, `component` (what `m2 add-effect` or a new track takes), and a sound's `preset`. After what you have come the library's items of packs you haven't got (when a registry is set), each marked `library`, its id `library:<id>`, with `library`: its pack, version, licence and the bytes `m2 pack get` fetches; the search runs on this computer and sends nothing. [Finding sounds](finding-sounds.md) says more.
+Find what can be added to a song: instruments, sounds (presets), effects, samples and plugins, best first, with the search ⌘F asks in the app. One line each: its name, its kind, what it is and where it is from, and its id, which adding it names: `m2 add-track` takes an instrument's or its sound's, `m2 add-effect` an effect's or its sound's. With the app open it asks the app, whose list has the open song's own instruments and the plugins it has listed; with the app closed it searches music2's sounds, the packs you installed, your presets and your sample folders itself. Every word must match. `--kind` is `instrument`, `sound`, `effect`, `note-effect`, `sample` or `plugin`; the same words typed in the search filter too, and so do `loop`, `one-shot`, a tempo (`90 bpm`) and a key (`Am`, `F#`), which only samples carry (a tempo within 2 bpm, a key or its relative). `--json` prints each item with all it knows: its `kind`, `id`, `label`, `category`, `description`, `tags`, `package`, `component` (what `m2 add-effect` or a new track takes), and a sound's `preset`. [Sound reference](sound-reference.md) gives each of music2's own with every knob, and each sound's values. After what you have come the library's items of packs you haven't got (when a registry is set), each marked `library`, its id `library:<id>`, with `library`: its pack, version, licence and the bytes `m2 pack get` fetches; the search runs on this computer and sends nothing. [Finding sounds](finding-sounds.md) says more.
 
 ## m2 docs
 
@@ -504,7 +504,7 @@ Find what can be added to a song: instruments, sounds (presets), effects, sample
 m2 docs [<page> | all]
 ```
 
-The guide, built into this `m2`: its pages, or one page as Markdown, or all of them. It needs no song and no app. A link to another page, such as `window.md`, is `m2 docs window`. `m2 docs commands` and `m2 docs routes` are made from the code when asked. `m2 docs agents` is the `AGENTS.md` a new song gets from this `m2`, naming it: `m2 docs agents > AGENTS.md` gives a song made before them its own.
+The guide, built into this `m2`: its pages, or one page as Markdown, or all of them. It needs no song and no app. A link to another page, such as `window.md`, is `m2 docs window`. `m2 docs commands` and `m2 docs routes` are made from the code when asked, and `m2 docs sound-reference` from the std and the packs this `m2` comes with. `m2 docs agents` is the `AGENTS.md` a new song gets from this `m2`, naming it: `m2 docs agents > AGENTS.md` gives a song made before them its own.
 
 ## m2 agents
 

@@ -26,8 +26,8 @@ pub const SITE: &str = "https://breadbowlai.github.io/music2-daw/";
 pub fn docs(args: &[String]) -> ExitCode {
     let out = match args.get(1..).unwrap_or_default() {
         // The list is m2's own words (AGENT-26); a page is the guide as written.
-        [] => crate::npx::said(&list()).into_owned(),
-        [all] if all == "all" => PAGES.iter().map(text).collect::<Vec<_>>().join("\n"),
+        [] => Ok(crate::npx::said(&list()).into_owned()),
+        [all] if all == "all" => PAGES.iter().map(text).collect::<Result<Vec<_>, _>>().map(|pages| pages.join("\n")),
         [topic] => match PAGES.iter().find(|p| p.topic == topic.trim_end_matches(".md")) {
             Some(p) => text(p),
             None => {
@@ -37,19 +37,32 @@ pub fn docs(args: &[String]) -> ExitCode {
         },
         _ => unreachable!("its usage takes one page at most (AGENT-13)"),
     };
-    say(&out)
+    match out {
+        Ok(out) => say(&out),
+        // A page made from the packages' code that can't be made now (AGENT-36).
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// The page as `m2 docs` prints it: those made from code are made now, from this `m2`'s own
-/// tables, not the committed copies; the agents page names this `m2`.
-fn text(p: &Page) -> String {
-    match p.topic {
+/// tables, not the committed copies; the agents page names this `m2`. Why one made from the
+/// packages' code can't be.
+fn text(p: &Page) -> Result<String, String> {
+    Ok(match p.topic {
         "commands" => crate::commands::page(),
         "routes" => crate::call::page(),
+        // AGENT-36: from the std and the packs this m2 comes with (PACK-15).
+        "sound-reference" => {
+            let own = m2_editor::library::reference::own(&m2_server::resources::std_dir(), &m2_server::resources::packs_dir());
+            m2_editor::library::reference::page(&own).map_err(|why| format!("the sound reference can't be made: {why}"))?
+        }
         // As a song this m2 makes gets it: its m2 line names this m2 (FMT-23).
         "agents" => m2_server::project::agents_text(m2_server::resources::m2_program().as_ref()),
         _ => p.text.to_string(),
-    }
+    })
 }
 
 /// The pages, part by part.
