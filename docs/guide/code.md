@@ -195,6 +195,8 @@ A choice and a switch aren't numbers. A choice is written by one of its names (`
 
 ## The SDK (`@m2/core`)
 
+Every function and type below, and every block of std, with its arguments: [Song code reference](sdk-reference.md).
+
 | Name | What it is |
 |---|---|
 | `track(key, { name }?, fn)` | a track: `fn` gets `{ key, lane, time }` and returns its sound, or an object of named outputs such as `{ out, env }`. `name` is its label; code never sees it |

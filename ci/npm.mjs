@@ -145,7 +145,7 @@ music2 is MIT OR Apache-2.0 (\`LICENSE-MIT\`, \`LICENSE-APACHE\`). \`THIRD-PARTY
 
 /** The guide's pages @music2/web carries in its docs/ (WEB-37): a game's, and those music2's block
  * names (AGENT-16). */
-export const DOCS = ["games", "web-page", "code", "sounds", "commands"];
+export const DOCS = ["games", "web-page", "web-reference", "code", "sounds", "commands"];
 
 /** @music2/web's docs/, made in `into` for `version` (WEB-37): each of DOCS as the site's Markdown,
  * its links to pages it doesn't carry made the site's, the pictures they show, and llms.txt. */

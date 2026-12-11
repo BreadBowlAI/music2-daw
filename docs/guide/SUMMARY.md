@@ -45,3 +45,5 @@
 
 - [m2 commands](commands.md)
 - [API routes](routes.md)
+- [@music2/web reference](web-reference.md)
+- [Song code reference](sdk-reference.md)

@@ -135,6 +135,8 @@ The bundle may be on another site; `@music2/web` itself may not.
 
 ## What a song does
 
+Each call's TypeScript, with every option, event and error: [@music2/web reference](web-reference.md).
+
 | Call | What it does |
 |---|---|
 | `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `seed` (a whole number: the stingers' takes in the same order each time), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
