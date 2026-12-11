@@ -25,7 +25,7 @@ the song is open, you see each change an agent makes land, and you can take it b
 |---|---|---|
 | Getting started | you, if you are new to music2, or to making music | [Install and run music2](install.md), then [Your first song](first-song.md) |
 | The manual | musicians: everything the app does | [What you can do](what-you-can-do.md) |
-| Working on a song as an agent | AI agents, and the scripts people write | [Working on a music2 song](agents.md) |
+| Working on a song as an agent | AI agents, and the scripts people write | [music2 for agents](for-agents.md): which page fits the task |
 | Reference | agents and scripts: every command and every route | [m2 commands](commands.md), [API routes](routes.md) |
 
 ## This guide in the terminal

@@ -105,6 +105,7 @@ Other ways to run it (the UI with hot reload, the app and packages built yoursel
 | Use the app | [The guide](docs/guide/welcome.md) |
 | Learn the music words | [Music basics](docs/guide/music-basics.md) |
 | Write songs as code | [How a song is written](docs/guide/code.md) and [Song as a program](docs/song-as-program.md) |
+| Use music2 as an AI agent: make a song, help with one, or add sound to a game | [music2 for agents](docs/guide/for-agents.md) |
 | Drive the app from a script or an agent | [Working on a music2 song](templates/song-agents.md) (every new song gets it as its `AGENTS.md`) and [the local API](docs/guide/api.md) |
 | Know where the project is going | [Goals](docs/goals.md) |
 | See what is missing | [What music2 can't do yet](docs/gaps.md) |

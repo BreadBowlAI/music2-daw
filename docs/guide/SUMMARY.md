@@ -33,6 +33,7 @@
 
 # Working on a song as an agent
 
+- [music2 for agents](for-agents.md)
 - [Working on a music2 song](agents.md)
 - [How your changes reach the song](changes.md)
 - [Listening](listening.md)

@@ -151,7 +151,7 @@ export function site(dir, guideDir = GUIDE) {
   const intro = {
     summary:
       "music2 is a music studio where a song is a small TypeScript program: an app, `m2` (its command line, for agents) and `@music2/web` (its songs in a web page or a game). This is its guide, each page as Markdown.",
-    more: `An agent working on a song starts with [Working on a music2 song](${SITE}agents.md); a game's coding agent with [Sound and music for a web game](${SITE}games.md). \`m2 docs <page>\` prints any page, matched to the \`m2\` you have.`,
+    more: `An agent starts with [music2 for agents](${SITE}for-agents.md): which page fits its task, and how to get \`m2\`. One working on a song reads [Working on a music2 song](${SITE}agents.md); a game's coding agent, [Sound and music for a web game](${SITE}games.md). \`m2 docs <page>\` prints any page, matched to the \`m2\` you have.`,
   };
   fs.writeFileSync(path.join(dir, "llms.txt"), index(pages, { href: (t) => `${SITE}${t}.md`, intro }));
   const out = pages.filter((p) => !fs.existsSync(path.join(dir, `${p.topic}.md`))).map((p) => `${p.topic}.md: the page ${p.title} has no Markdown here`);
