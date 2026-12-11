@@ -39,7 +39,7 @@ Below, `.` is this song's folder.
 | `m2 search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
 | `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…) |
 | `m2 add-kit . "808 kit"` | add a drum kit: a Drums bus and a Drum track for each drum (`808 kit`, `909 kit`, `Basic kit`) |
-| `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect before an instrument (`@m2/notes`: the Arpeggiator, Chord, Note echo, Lock to key): `synth.pluck(arp(lane.notes("chords")))` changes its notes as they play, never shown in the roll. A part the musician should see and edit is notes written into a clip (`m2 clips`) |
+| `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument. A note effect (the Arpeggiator, Chord, Note echo, Lock to key) changes the notes as they play, `synth.pluck(arp(lane.notes("chords")))`, never shown in the roll: a part the musician should see and edit is notes written into a clip (`m2 clips`) |
 | `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips |
 | `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON" |
 | `m2 versions . add <clip> <name> -` | propose an idea for a clip's notes as a version that waits in the clip (rule 8) |

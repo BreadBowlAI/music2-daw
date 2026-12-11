@@ -31,7 +31,7 @@
 |---|---|
 | the Mac app | `/Applications/music2.app/Contents/MacOS/m2` |
 | the Linux `.deb` | `/usr/bin/m2`, so plain `m2` |
-| the Linux AppImage | `bin/m2` in `m2-<version>-linux-x86_64.tar.gz`, from the same Releases page |
+| the Linux AppImage | `m2-<version>-linux-x86_64/bin/m2`, unpacked from `m2-<version>-linux-x86_64.tar.gz` on the same Releases page |
 | a game with `@music2/web` installed | `npx @music2/web`, typed where this guide says `m2`, in the game's folder |
 | music2's source, built | `target/release/m2` |
 

@@ -32,7 +32,7 @@ license: MIT OR Apache-2.0
 |---|---|
 | the Mac app | `/Applications/music2.app/Contents/MacOS/m2` |
 | the Linux `.deb` | `/usr/bin/m2`, so plain `m2` |
-| the Linux AppImage | `bin/m2` in `m2-<version>-linux-x86_64.tar.gz`, from the same release |
+| the Linux AppImage | `m2-<version>-linux-x86_64/bin/m2`, unpacked from `m2-<version>-linux-x86_64.tar.gz` of the same release |
 | a game with `@music2/web` installed | `npx @music2/web`, typed where this page says `m2`, in the game's folder |
 
 `m2 --version` says which one you have. If music2 isn't installed, ask the musician to install it:
