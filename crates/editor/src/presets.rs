@@ -194,6 +194,85 @@ pub fn read(dir: &Path, sound: &str, name: &str) -> Result<Preset, String> {
     Preset::parse(&text)
 }
 
+/// A sound by its library id (AGENT-37): what it is for, as the session's build describes it, and
+/// its preset.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// Its id as `m2 search` prints it: `sound:std/@m2/keys:epiano/Soft`.
+    pub id: String,
+    pub descriptor: Arc<Descriptor>,
+    pub preset: Preset,
+}
+
+impl Found {
+    /// Its values as a new call writes them (a kit's track's, KIT-5): each control of its component
+    /// the preset sets, in the order the component declares them, in base units, a choice by its
+    /// place, a switch 1 or 0. One for a control the component hasn't got is left out, as [`load`]
+    /// leaves it.
+    pub fn values(&self) -> Vec<m2_script::component::Insert> {
+        use m2_script::component::{Insert, Spelled};
+        let d = &self.descriptor;
+        d.controls
+            .iter()
+            .filter(|c| c.each.is_none())
+            .filter_map(|c| {
+                self.preset
+                    .values
+                    .get(&c.name)
+                    .map(|&v| Insert { slot: c.name.clone(), value: Spelled { value: v, spelled: None, written: v } })
+            })
+            .collect()
+    }
+
+    /// What it is for, in words: "an instrument, Electric Piano".
+    pub fn of(&self) -> String {
+        let d = &self.descriptor;
+        let kind = match (d.is_instrument(), d.is_note_effect()) {
+            (true, _) => "an instrument",
+            (false, true) => "a note effect",
+            _ => "an effect",
+        };
+        format!("{kind}, {}", d.label)
+    }
+}
+
+/// The sound with library id `id` (`sound:<from>/<component>/<name>`, as `m2 search` prints it,
+/// LIB-1), for a component the session's build describes: a package's own (`from` `std`) read
+/// from its package's folder as the session has it (PACK-11), yours from your Presets folder
+/// `yours`. Why not, in words that say what to give instead: a plugin's sound, whose state no call
+/// writes, among them.
+pub fn by_id(s: &Session, id: &str, yours: Option<&Path>) -> Result<Found, EditError> {
+    let none = || EditError::Missing(format!("There is no sound {id}: m2 search --kind sound lists them."));
+    let rest = id.strip_prefix("sound:").ok_or_else(none)?;
+    let (from, rest) = rest.split_once('/').ok_or_else(none)?;
+    let (component, name) = rest.rsplit_once('/').ok_or_else(none)?;
+    if component.starts_with("clap:") {
+        return Err(EditError::Missing(format!(
+            "A plugin's sound can't be added from m2 yet: add the plugin with m2 add-track or m2 add-effect ({component}), \
+             then load {name} on its card in the app."
+        )));
+    }
+    let d = s.catalog().components.get(component).cloned().ok_or_else(none)?;
+    let dir = match from {
+        "std" => package_dir(s, component).and_then(|dir| factory(&dir, component)),
+        "yours" => yours.map(|y| y.join(folder(component))),
+        _ => None,
+    }
+    .ok_or_else(none)?;
+    let listed = list(&dir, component);
+    let Some(found) = listed.iter().find(|l| l.name == name) else {
+        let names: Vec<String> = listed.iter().map(|l| l.name.clone()).collect();
+        let whose = if from == "yours" { "your sounds for it are" } else { "its sounds are" };
+        return Err(EditError::Missing(match names.is_empty() {
+            true => format!("{} has no sound {name}: m2 search --kind sound lists them.", d.label),
+            false => format!("{} has no sound {name}: {whose} {}.", d.label, crate::listed(&names)),
+        }));
+    };
+    let text = std::fs::read_to_string(&found.file).map_err(|e| EditError::Io(format!("{name} couldn't be read: {e}")))?;
+    let preset = Preset::parse(&text).map_err(EditError::Missing)?;
+    Ok(Found { id: id.to_string(), descriptor: d, preset })
+}
+
 /// Why a preset wasn't stored.
 #[derive(Debug, PartialEq)]
 pub enum NotStored {

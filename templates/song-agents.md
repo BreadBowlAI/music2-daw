@@ -33,11 +33,11 @@ Below, `.` is this song's folder.
 | Command | What it does |
 |---|---|
 | `m2 check .` | build the song, and say what is wrong |
-| `m2 controls .` | every knob, with its id. A level written `db(…)` shows no name, and a choice its number: `m2 graph` names both. A write can renumber the ids after it in its file: list them again |
+| `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write can renumber the ids after it in its file: list them again |
 | `m2 set . <id> <value>` | turn one knob |
 | `m2 tempo . 80`, `m2 key . A minor` | set the tempo, or the song's key (`m2 key . none` takes it out) |
 | `m2 search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
-| `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…) |
+| `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…), or a sound with its values, by the id `m2 search` prints (`sound:std/@m2/keys:epiano/Soft`). Every knob and sound of music2's own, with its unit and range: `m2 docs sound-reference` |
 | `m2 add-kit . "808 kit"` | add a drum kit: a Drums bus and a Drum track for each drum (`808 kit`, `909 kit`, `Basic kit`) |
 | `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument |
 | `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips |

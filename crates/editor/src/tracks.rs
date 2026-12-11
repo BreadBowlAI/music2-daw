@@ -658,6 +658,38 @@ pub fn add_stinger(
     Ok(add_tracks(s, &[one], after, None)?.remove(0))
 }
 
+/// [`add`] (or [`add_stinger`]) of sound `sound`'s instrument, with the sound's values written in
+/// its call (AGENT-37): one Tx, as a kit's track writes its values (KIT-5). A sound of an effect or
+/// a note effect is refused, saying how it goes.
+pub fn add_sound(
+    s: &mut Session,
+    sound: &crate::presets::Found,
+    label: Option<&str>,
+    key: Option<&str>,
+    after: Option<&str>,
+    stinger: bool,
+) -> Result<Made, EditError> {
+    let d = &sound.descriptor;
+    if !d.is_instrument() {
+        let place = if d.is_note_effect() { "before a call that plays notes" } else { "after a call" };
+        return Err(EditError::Missing(format!(
+            "{} is a sound of {}: add it {place} with m2 add-effect <song> <call> {}.",
+            sound.preset.name,
+            sound.of(),
+            sound.id
+        )));
+    }
+    let one = NewTrack {
+        play: Play::Instrument(d.id.clone()),
+        label: label.map(str::to_string),
+        key: key.map(str::to_string),
+        values: sound.values(),
+        stinger,
+        ..NewTrack::default()
+    };
+    Ok(add_tracks(s, &[one], after, None)?.remove(0))
+}
+
 /// Why a stinger track can't play a plugin (GAME-45).
 pub const STINGER_PLUGIN: &str =
     "A stinger plays in a web page, which can't load plugins: give an instrument, such as @m2/synths:synth-pluck.";

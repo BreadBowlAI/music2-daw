@@ -97,4 +97,5 @@ npx @music2/web agents                                   # adds music2's part to
 | `node_modules/@music2/web/docs/` | a game's docs, matched to the package it installed |
 | `m2 <command> --help`, [m2 commands](commands.md) | every command |
 | [The local API](api.md), [API routes](routes.md) | the app's API, and every route |
+| `m2 docs sound-reference`, [Sound reference](sound-reference.md) | every instrument, effect and sound of music2's own: each knob's unit, default and range, and each sound's values |
 | [What music2 can't do yet](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md) | what's missing, so you don't look for it |

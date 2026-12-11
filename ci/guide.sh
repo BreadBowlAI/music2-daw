@@ -1,5 +1,5 @@
 #!/bin/bash
-# ci/guide.sh: the guide (docs/guide/) as a website, and the two pages made from code.
+# ci/guide.sh: the guide (docs/guide/) as a website, and the pages made from code.
 #
 #   ci/guide.sh check   the link check (ci/links.mjs), then the site, built by mdBook into
 #                       target/guide, with each page's Markdown and llms.txt beside it (ci/llms.mjs,
@@ -10,6 +10,7 @@
 #                       m2 docs commands and m2 docs routes (a debug m2, built here, run with a
 #                       scratch HOME, M2_AUDIO=none and M2_MIDI=none). apps/m2/tests/docs.rs fails
 #                       when the committed pages differ from what m2 makes.
+#                       docs/guide/sound-reference.md too, from m2 docs sound-reference (AGENT-36).
 #   ci/guide.sh serve   a preview at http://localhost:3000 while you write (mdbook serve), rebuilt
 #                       at each save.
 #
@@ -54,7 +55,7 @@ case $1 in
     cargo build --locked -p m2 || exit 1
     bin=${CARGO_TARGET_DIR:-target}/debug/m2
     home=$(mktemp -d "${TMPDIR:-/tmp}/m2-guide-home.XXXXXX") || exit 2
-    for page in commands routes; do
+    for page in commands routes sound-reference; do
       if ! env HOME="$home" M2_AUDIO=none M2_MIDI=none "$bin" docs $page > "docs/guide/$page.md.part"; then
         rm -f "docs/guide/$page.md.part"
         rm -rf "$home"

@@ -85,3 +85,5 @@ The browser's search field (⌥⌘B shows it) asks the same search: its rows kee
 ## From the terminal
 
 `m2 search <words>` asks the same search: through the app when it is open, else by itself, from music2's sounds, the packs you installed, your presets and your sample folders. `--kind effect` finds only effects; `--json` prints every item with all it knows. See [m2 commands](commands.md).
+
+The id it prints adds the item: `m2 add-track <song> <id>` for an instrument or its sound, `m2 add-effect <song> <call> <id>` for an effect or its sound. A sound comes with its values written in the new call, as one undo step: `m2 add-track . sound:std/@m2/keys:epiano/Soft`. [Sound reference](sound-reference.md) lists every instrument and effect of music2's own, with every knob and each sound's values.

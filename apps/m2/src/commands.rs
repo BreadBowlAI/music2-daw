@@ -173,7 +173,8 @@ pub const COMMANDS: &[Command] = &[
         also: &[],
         usage: "m2 controls <project>",
         words: "every number written in the project that the graph can edit, with its id, and every declared control \
-                a call leaves out (inherited: its default)",
+                a call leaves out (inherited: its default); each named as `m2 graph` names it, by its track or bus, \
+                its call and its label (`song › mixer › hats.db`)",
         more: "An id names a file, a call in it and an argument: `song.ts#2/0.hats.pan` is, in `song.ts`, call number \
                2 (the mixer), its first argument (`0`), and `hats.pan` inside that. A control the call leaves out is \
                named by its call and `@` with the control's name: `tracks/hats.ts#1/@decay`. A game value, \
@@ -209,10 +210,12 @@ pub const COMMANDS: &[Command] = &[
         name: "add-track",
         also: &[],
         usage: "m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID] [--stinger]",
-        words: "add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`): its file in `tracks/`, its \
-                import and mixer channel in `song.ts`, an empty notes lane, and its place and colour in \
-                `layout.json`, verified",
-        more: "It is what + Track does. `--name \"Lead Vox\"` names it, `--key` gives its key, `--after kick` puts it \
+        words: "add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`), or one of its sounds by \
+                the id `m2 search` prints for it (`sound:std/@m2/keys:epiano/Soft`), the sound's values written in its \
+                call: its file in `tracks/`, its import and mixer channel in `song.ts`, an empty notes lane, and its \
+                place and colour in `layout.json`, verified",
+        more: "It is what + Track does, and ⌘F for a sound. [Sound reference](sound-reference.md) lists each of music2's \
+               instruments with its knobs and its sounds. `--name \"Lead Vox\"` names it, `--key` gives its key, `--after kick` puts it \
                below that track. `--stinger` makes it a stinger track, declared with `stinger()`: its clips play only when \
                a game calls `stinger()` ([Sound and music for a web game](games.md#stingers)).",
     },
@@ -366,8 +369,9 @@ pub const COMMANDS: &[Command] = &[
         also: &[],
         usage: "m2 add-effect <project> <call> <effect>",
         words: "wrap a call's audio in an effect, or the notes a call plays in a note effect (it goes before the call), named \
-                by its component id (`@m2/effects:delay`) or its export (`@m2/effects.delay`), verified",
-        more: "",
+                by its component id (`@m2/effects:delay`) or its export (`@m2/effects.delay`), or one of its sounds by the \
+                id `m2 search` prints for it (`sound:std/@m2/effects:delay/Slapback`), with the sound's values, verified",
+        more: "[Sound reference](sound-reference.md) lists each of music2's effects with its knobs and its sounds.",
     },
     Command {
         name: "remove-effect",
@@ -676,7 +680,8 @@ pub const COMMANDS: &[Command] = &[
         usage: "m2 search [<words…>] [--kind <kind>] [--json]",
         words: "find what can be added to a song: instruments, sounds (presets), effects, samples and plugins, best \
                 first, with the search ⌘F asks in the app. One line each: its name, its kind, what it is and where \
-                it is from, and its id, which adding it names",
+                it is from, and its id, which adding it names: `m2 add-track` takes an instrument's or its sound's, \
+                `m2 add-effect` an effect's or its sound's",
         more: "With the app open it asks the app, whose list has the open song's own instruments and the plugins it \
                has listed; with the app closed it searches music2's sounds, the packs you installed, your presets and \
                your sample folders itself. Every word must \
@@ -684,7 +689,8 @@ pub const COMMANDS: &[Command] = &[
                the search filter too, and so do `loop`, `one-shot`, a tempo (`90 bpm`) and a key (`Am`, `F#`), \
                which only samples carry (a tempo within 2 bpm, a key or its relative). `--json` prints each item with all it knows: its `kind`, `id`, `label`, \
                `category`, `description`, `tags`, `package`, `component` (what `m2 add-effect` or a new track \
-               takes), and a sound's `preset`. After what you have come the library's items of packs you haven't got \
+               takes), and a sound's `preset`. [Sound reference](sound-reference.md) gives each of music2's own with \
+               every knob, and each sound's values. After what you have come the library's items of packs you haven't got \
                (when a registry is set), each marked `library`, its id `library:<id>`, with `library`: its pack, \
                version, licence and the bytes `m2 pack get` fetches; the search runs on this computer and sends \
                nothing. [Finding sounds](finding-sounds.md) says more.",
@@ -696,7 +702,8 @@ pub const COMMANDS: &[Command] = &[
         words: "the guide, built into this `m2`: its pages, or one page as Markdown, or all of them. It needs no \
                 song and no app",
         more: "A link to another page, such as `window.md`, is `m2 docs window`. `m2 docs commands` and \
-               `m2 docs routes` are made from the code when asked. `m2 docs agents` is the `AGENTS.md` a new song \
+               `m2 docs routes` are made from the code when asked, and `m2 docs sound-reference` from the std and the \
+               packs this `m2` comes with. `m2 docs agents` is the `AGENTS.md` a new song \
                gets from this `m2`, naming it: `m2 docs agents > AGENTS.md` gives a song made before them its own.",
     },
     Command {

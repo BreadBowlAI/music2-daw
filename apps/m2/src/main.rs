@@ -842,14 +842,33 @@ fn run(args: Vec<String>) -> Result<()> {
         Some("controls") => {
             let s = reader(Path::new(&arg(1)?))?;
             println!("revision {}", s.accepted().number);
-            for c in s.controls() {
+            // Each knob as `m2 graph` names it (AGENT-38): its module (the track or bus whose it
+            // is, `song` for the song's own code), its call and its label; the first card's that
+            // shows it, for a value several read.
+            let view = s.view();
+            let mut names: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+            for m in &view.modules {
+                for n in &m.nodes {
+                    for k in &n.knobs {
+                        names.entry(k.id.as_str()).or_insert_with(|| format!("{} › {} › {}", m.key, n.label, k.label));
+                    }
+                }
+            }
+            let controls = s.controls();
+            // One no card shows (none should) by what it feeds, as its card would name it.
+            let named = |c: &m2_editor::controls::Control| {
+                names.get(c.id.as_str()).cloned().or_else(|| c.declared.first().map(|d| format!("{} › {}", d.component, d.label)))
+            };
+            let width = controls.iter().map(|c| named(c).map_or(1, |n| n.chars().count())).max().unwrap_or(0);
+            for c in &controls {
                 let unit = c.unit.map_or("number".to_string(), |u| u.name().to_string());
                 let uses = if c.uses > 1 { format!("  ({} uses)", c.uses) } else { String::new() };
                 // A control the call leaves out plays its declared default; setting it writes it in.
                 let written = if c.written { format!("`{}`", c.literal) } else { "inherited (the default)".to_string() };
                 // A game value is named by its name, which a game sets it by (GAME-5).
                 let game = if c.game.is_some() { "  (a game value)" } else { "" };
-                println!("{:34} {:>10} {:10} {}:{} {written}{uses}{game}", c.id, c.value, unit, c.file, c.line);
+                let name = named(c).unwrap_or_else(|| "—".to_string());
+                println!("{:34} {:>10} {:10} {name:width$}  {}:{} {written}{uses}{game}", c.id, c.value, unit, c.file, c.line);
             }
         }
         Some("set") => {
@@ -921,6 +940,18 @@ fn run(args: Vec<String>) -> Result<()> {
                 bail!("{}", m2_editor::tracks::STINGER_PLUGIN);
             }
             let mut s = session(Path::new(&arg(1)?))?;
+            let (name, key, after) = (flag(&args, "--name"), flag(&args, "--key"), flag(&args, "--after"));
+            // A sound by its id, as `m2 search` prints it (AGENT-37): its instrument with its values.
+            if wanted.starts_with("sound:") {
+                let sound = m2_editor::presets::by_id(&s, &wanted, m2_os::dirs::presets().as_deref()).map_err(|e| anyhow!("{e}"))?;
+                let made = m2_editor::tracks::add_sound(&mut s, &sound, name.as_deref(), key.as_deref(), after.as_deref(), stinger)
+                    .map_err(|e| anyhow!("{e}"))?;
+                println!(
+                    "added {} ({}, its sound {}), ID {}, in {} (revision {})",
+                    made.label, sound.descriptor.label, sound.preset.name, made.module, made.edited.file, made.edited.revision
+                );
+                return Ok(());
+            }
             // By ComponentId (`@m2/synths:synth-pluck`) or by its export (`synth.pluck`, `@m2/synths.synth.pluck`).
             let list = s.instruments();
             let inst = list
@@ -930,7 +961,6 @@ fn run(args: Vec<String>) -> Result<()> {
                     let names: Vec<String> = list.iter().map(|i| format!("{} ({})", i.component, i.label)).collect();
                     anyhow!("no instrument `{wanted}`: the instruments are {}", names.join(", "))
                 })?;
-            let (name, key, after) = (flag(&args, "--name"), flag(&args, "--key"), flag(&args, "--after"));
             let made = match stinger {
                 true => m2_editor::tracks::add_stinger(&mut s, &inst.component, name.as_deref(), key.as_deref(), after.as_deref()),
                 false => s.add_track(&inst.component, name.as_deref(), key.as_deref(), after.as_deref()),
@@ -1234,18 +1264,25 @@ fn run(args: Vec<String>) -> Result<()> {
                 "add-effect" => {
                     // By its ComponentId (`@m2/effects:delay`), or by where it is exported (`@m2/effects.delay`).
                     let effect = arg(3)?;
-                    let by_export = || {
-                        let (module, name) = effect.rsplit_once('.')?;
-                        s.effects().into_iter().find(|e| e.module == module && e.name == name).map(|e| e.component)
-                    };
-                    let component = if effect.contains(':') {
-                        effect.clone()
+                    // Or a sound of one by its id, as `m2 search` prints it (AGENT-37): with its values.
+                    if effect.starts_with("sound:") {
+                        let sound =
+                            m2_editor::presets::by_id(&s, &effect, m2_os::dirs::presets().as_deref()).map_err(|e| anyhow!("{e}"))?;
+                        m2_editor::effect::add_sound(&mut s, at, &arg(2)?, &sound)
                     } else {
-                        by_export().context(
-                            "name the effect by its id (@m2/effects:delay) or its export (@m2/effects.delay); `m2 effects` lists them",
-                        )?
-                    };
-                    s.add_effect(at, &arg(2)?, &component)
+                        let by_export = || {
+                            let (module, name) = effect.rsplit_once('.')?;
+                            s.effects().into_iter().find(|e| e.module == module && e.name == name).map(|e| e.component)
+                        };
+                        let component = if effect.contains(':') {
+                            effect.clone()
+                        } else {
+                            by_export().context(
+                                "name the effect by its id (@m2/effects:delay) or its export (@m2/effects.delay); `m2 effects` lists them",
+                            )?
+                        };
+                        s.add_effect(at, &arg(2)?, &component)
+                    }
                 }
                 _ => s.remove_effect(at, &arg(2)?),
             }
