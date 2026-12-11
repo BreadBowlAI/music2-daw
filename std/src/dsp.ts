@@ -13,15 +13,22 @@ function freq(x: Signal): Value {
 // A frequency knob shows hertz; a pitch written in semitones (`semis(60)`) shows as a pitch.
 const FREQ = control.hz(440).range(20, 20000).log().accepts("semitones", 0, 127);
 
+/**
+ * The oscillators: a wave at `freq`, a frequency (`hz(220)`) or a pitch in semitones, such as a
+ * note's `pitch`, which they make a frequency. 440 Hz unless given.
+ */
 export const osc = {
+  /** A sine wave: the purest tone, with no overtones. */
   sine: component(
     { id: "sine", label: "Sine", signature: signature<(freq?: Value) => Audio>(), controls: { freq: FREQ }, output: port.audio(), positional: ["freq"] },
     ({ freq: f }: Params) => kernel("std:sine", { freq: freq(f) }),
   ),
+  /** A sawtooth wave: bright and buzzy, every overtone in it, the synth's classic to filter. */
   saw: component(
     { id: "saw", label: "Saw", signature: signature<(freq?: Value) => Audio>(), controls: { freq: FREQ }, output: port.audio(), positional: ["freq"] },
     ({ freq: f }: Params) => kernel("std:saw", { freq: freq(f) }),
   ),
+  /** A square wave, hollow, its odd overtones in it; a `width` away from 0.5 makes a thinner pulse. */
   square: component(
     {
       id: "square",
@@ -35,6 +42,7 @@ export const osc = {
     },
     ({ freq: f, width }: Params) => kernel("std:square", { freq: freq(f), width }),
   ),
+  /** A triangle wave: soft, between a sine and a square. */
   tri: component(
     { id: "tri", label: "Tri", signature: signature<(freq?: Value) => Audio>(), controls: { freq: FREQ }, output: port.audio(), positional: ["freq"] },
     ({ freq: f }: Params) => kernel("std:tri", { freq: freq(f) }),
@@ -97,8 +105,12 @@ export const follow = component(
 const CUTOFF = control.hz(1000).range(20, 20000).log().smooth();
 const Q = control.scalar(0.707).range(0.3, 20).log().smooth();
 
-/** State-variable filter. */
+/**
+ * The state-variable filter, by its outputs: the same filters as std/filter's, for a voice of your
+ * own, without a card's picture. `q` is its resonance: 0.707 is flat, higher rings at the cutoff.
+ */
 export const svf = {
+  /** Darker: removes the highs above `cutoff`. */
   lowpass: component(
     {
       id: "svf-lowpass",
@@ -111,6 +123,7 @@ export const svf = {
     },
     (x: Audio, { cutoff, q }: Params) => kernel("std:svf", { in: x, cutoff, q }).port("lp"),
   ),
+  /** Keeps only a band around `cutoff`; a higher `q` makes it narrower. */
   bandpass: component(
     {
       id: "svf-bandpass",
@@ -123,6 +136,7 @@ export const svf = {
     },
     (x: Audio, { cutoff, q }: Params) => kernel("std:svf", { in: x, cutoff, q }).port("bp"),
   ),
+  /** Thinner: removes the lows below `cutoff`. */
   highpass: component(
     {
       id: "svf-highpass",
@@ -185,7 +199,16 @@ export const pan = component(
 // ---------------------------------------------------------------- voices
 
 /** What a voice plays: the note's pitch (in semitones, the pitch wheel in it), gate and velocity, and the mod wheel, as `poly` gives them. */
-export type Voice = { pitch: Control<"semitones">; gate: Control<"unit01">; velocity: Control<"unit01">; modWheel: Control<"unit01"> };
+export type Voice = {
+  /** The note's pitch, in semitones (60 is middle C), sliding as `glide` says. */
+  pitch: Control<"semitones">;
+  /** 1 while a note is held, 0 once all are let go: what an envelope follows. */
+  gate: Control<"unit01">;
+  /** How hard the note was played, 0 to 1. */
+  velocity: Control<"unit01">;
+  /** The lane's mod wheel, 0 to 1. */
+  modWheel: Control<"unit01">;
+};
 
 /**
  * Play `voice` one note at a time: `poly` in `"legato"` mode, without retriggering. The

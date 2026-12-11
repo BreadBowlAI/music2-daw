@@ -1,5 +1,5 @@
 #!/bin/bash
-# ci/guide.sh: the guide (docs/guide/) as a website, and the two pages made from code.
+# ci/guide.sh: the guide (docs/guide/) as a website, and the pages made from code.
 #
 #   ci/guide.sh check   the link check (ci/links.mjs), then the site, built by mdBook into
 #                       target/guide, with each page's Markdown, llms.txt and llms-full.txt beside
@@ -11,6 +11,9 @@
 #                       m2 docs commands and m2 docs routes (a debug m2, built here, run with a
 #                       scratch HOME, M2_AUDIO=none and M2_MIDI=none). apps/m2/tests/docs.rs fails
 #                       when the committed pages differ from what m2 makes.
+#                       Then docs/guide/web-reference.md and docs/guide/sdk-reference.md, from the
+#                       TypeScript (ci/reference.mjs, AGENT-39 and AGENT-40; it needs web/node_modules:
+#                       the web build). ci/pr.sh quick's "reference" row fails when they differ.
 #   ci/guide.sh serve   a preview at http://localhost:3000 while you write (mdbook serve), rebuilt
 #                       at each save.
 #
@@ -65,7 +68,9 @@ case $1 in
       mv "docs/guide/$page.md.part" "docs/guide/$page.md" || exit 1
       echo "wrote docs/guide/$page.md"
     done
-    rm -rf "$home" ;;
+    rm -rf "$home"
+    # The reference pages, from the TypeScript (AGENT-39, AGENT-40).
+    node ci/reference.mjs gen || exit 1 ;;
   serve)
     mdbook_path || exit 1
     exec mdbook serve docs ;;

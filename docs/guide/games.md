@@ -1213,4 +1213,4 @@ npm install
 npx vite
 ```
 
-[A song in your web page](web-page.md) tells every call of `@music2/web`, and [m2 commands](commands.md) every command of `m2`.
+[A song in your web page](web-page.md) tells every call of `@music2/web`, [@music2/web reference](web-reference.md) each one's TypeScript, options, events and errors, and [m2 commands](commands.md) every command of `m2`.

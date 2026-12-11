@@ -1,22 +1,43 @@
-// @m2/core: the TypeScript half of the music2 core.
+// @m2/core: the TypeScript half of the music2 core, the SDK a song's code and a pack's import.
 //
 // Running a song builds a graph; nothing here makes sound. Each function records
 // nodes into the module being built, and `__build` returns the IR as JSON for the
 // Rust checker, which is what actually enforces kinds and units. The types below
 // exist so editors can help.
 
+/**
+ * The units a number of the graph can be in (PKG-10): `hz`, `db`, `gain` (a plain multiplier),
+ * `semitones`, `seconds`, `beats` (quarter notes), `unit01` (0 to 1), `bipolar` (-1 to 1), `scalar`
+ * (no unit, such as a filter's q) and `bpm`. A unit's functions write a number in it (`hz(440)`,
+ * `ms(30)`): `Spelling` names them.
+ */
 export type Unit = "hz" | "db" | "gain" | "semitones" | "seconds" | "beats" | "unit01" | "bipolar" | "scalar" | "bpm";
 
-export type AudioKind = { readonly audio: true };
-export type ControlKind<U extends Unit = Unit> = { readonly control: U };
-export type EventsKind = { readonly events: "note" };
+/** What an audio signal carries, for types only. */
+export type AudioKind = {
+  /** Marks it audio. */
+  readonly audio: true;
+};
+/** What a control signal carries, for types only: its unit. */
+export type ControlKind<U extends Unit = Unit> = {
+  /** Its unit. */
+  readonly control: U;
+};
+/** What a signal of notes carries, for types only. */
+export type EventsKind = {
+  /** Marks it notes. */
+  readonly events: "note";
+};
 
-/** A signal: one output of a node in the graph being built. */
+/**
+ * A signal: one output of a node in the graph being built. It isn't a JavaScript number: `x * 2`
+ * throws, saying to use the graph's own sums, `scale(x, 2)` and `add(x, y)` from std/math.
+ */
 export class Signal<K = unknown> {
   declare readonly __kind?: K;
   /** @internal */
   constructor(
-    readonly ref: string,
+    /** @internal */ readonly ref: string,
     /** @internal */ readonly scope: Scope,
     /** The unit, when known here (lanes, constants, note fields). */
     readonly unit?: Unit,
@@ -35,15 +56,25 @@ function notANumber(what: string): string {
   return `${what} is part of the sound graph, not a JavaScript number. Use graph operations such as scale(x, 2) or add(x, y) from std/math instead of arithmetic`;
 }
 
+/** Sound: an oscillator's, an instrument's, a track's `out`. Mono or stereo. */
 export type Audio = Signal<AudioKind>;
+/** A number that changes while the song plays, in unit `U`: a knob, a lane, an envelope (`Control<"hz">`). */
 export type Control<U extends Unit = Unit> = Signal<ControlKind<U>>;
+/** Notes: a notes lane's (`lane.notes("hits")`), which an instrument or `poly` plays. */
 export type Events = Signal<EventsKind>;
+/** A control from 0 to 1, as `lane.mask()` gives: 1 where something is on, 0 where it is off. */
 export type Mask = Control<"unit01">;
 
 /** What a choice's signal carries, for types only: its options, in place order (CARD-13). */
-export type ChoiceKind<O extends readonly string[] = readonly string[]> = { readonly choice: Readonly<O> };
+export type ChoiceKind<O extends readonly string[] = readonly string[]> = {
+  /** Its options, in place order. */
+  readonly choice: Readonly<O>;
+};
 /** What a switch's signal carries, for types only. */
-export type SwitchKind = { readonly switch: true };
+export type SwitchKind = {
+  /** Marks it a switch. */
+  readonly switch: true;
+};
 
 declare const STEPS: unique symbol;
 
@@ -55,7 +86,10 @@ export type Choice<O extends readonly string[] = readonly string[]> = Signal<Cho
 /** A switch's signal (CARD-11): 1 for on, 0 for off. Only a switch takes it. */
 export type Switch = Signal<SwitchKind> & { readonly [STEPS]: SwitchKind };
 /** What the song's key's signal carries, for types only (VOX-12). */
-export type KeysetKind = { readonly keyset: true };
+export type KeysetKind = {
+  /** Marks it the song's key. */
+  readonly keyset: true;
+};
 /**
  * The song's key as a signal, `time.key` (VOX-12): a set of notes, a whole number whose bit n is on
  * when pitch class n (0 is C, 1 is C♯, … 11 is B) is in the key; 4095, every note, with no key.
@@ -65,6 +99,7 @@ export type Keyset = Signal<KeysetKind> & { readonly [STEPS]: KeysetKind };
 
 /** A kernel instance. As a signal it is its `out` port; `.port(name)` gives the others. */
 export class KernelNode<K = unknown> extends Signal<K> {
+  /** Its output port `name`, as a signal: `kernel("std:svf", { in: x }).port("lp")`. */
   port<P = unknown>(name: string): Signal<P> {
     return new Signal<P>(`${this.ref}.${name}`, this.scope);
   }
@@ -90,8 +125,10 @@ const writings = new WeakMap<Quantity, [Spelling, number]>();
  * into the graph, never into JavaScript, so every use of it stays editable.
  */
 export class Quantity<U extends Unit = Unit> {
+  /** @internal Song code makes one with a unit's function, such as `hz(440)`. */
   constructor(
     value: number,
+    /** Its unit, as the IR names it: `ms(30)`'s is `seconds`. */
     readonly unit: U,
     /** @internal The call that wrote it, so the editor can find the number. */
     readonly site?: number,
@@ -173,17 +210,29 @@ const unitFn = <S extends Spelling>(name: S) => {
   };
 };
 
+/** A frequency, in hertz: `hz(440)`, the A above middle C. */
 export const hz = unitFn("hz");
+/** A frequency, in kilohertz: `khz(2.5)` is 2500 Hz. */
 export const khz = unitFn("khz");
+/** A level, in decibels: `db(-6)`. 0 dB leaves a sound as it is; -96 dB or lower is silence. */
 export const db = unitFn("db");
+/** A gain, as a plain multiplier: `linear(0.5)` is half the amplitude, about -6 dB. */
 export const linear = unitFn("linear");
+/** Semitones: `semis(12)` is an octave up. A pitch in semitones is a MIDI note: `semis(60)` is middle C. */
 export const semis = unitFn("semis");
+/** A time, in seconds: `secs(0.3)`. */
 export const secs = unitFn("secs");
+/** A time, in milliseconds: `ms(30)` is 0.03 seconds. */
 export const ms = unitFn("ms");
+/** A length in beats, quarter notes: `beats(0.5)` is an eighth note. */
 export const beats = unitFn("beats");
+/** A fraction from 0 to 1: `frac(0.5)`, a mix halfway. */
 export const frac = unitFn("frac");
+/** A value from -1 to 1, as a pan: `bipolar(-0.3)` is a little to the left. */
 export const bipolar = unitFn("bipolar");
+/** A number with no unit, such as a filter's q: `scalar(2)`. */
 export const scalar = unitFn("scalar");
+/** A tempo, in beats per minute: `bpm(120)`. */
 export const bpm = unitFn("bpm");
 
 /** The unit table as the build emits it (PKG-11): every spelling, its unit and scale, and the canonical one per unit. */
@@ -205,12 +254,19 @@ export type Value<K = unknown> = (Signal<K> & { readonly [STEPS]?: never }) | nu
  * first): what a round robin for each key turns on (1.9.0).
  */
 export type Note = {
+  /** Its pitch, in semitones (60 is middle C), the lane's pitch wheel in it: give it to an oscillator, which makes it a frequency. */
   pitch: Control<"semitones">;
+  /** 1 while the note is held, 0 once it is let go: what an envelope (`adsr`) follows. */
   gate: Control<"unit01">;
+  /** How hard it was played, 0 to 1. */
   velocity: Control<"unit01">;
+  /** Kept for MPE's pressure, a key pressed harder while held: 0 today. */
   pressure: Control<"unit01">;
+  /** Kept for MPE's timbre, a finger moved along the key: 0 today. */
   timbre: Control<"unit01">;
+  /** The lane's mod wheel, 0 to 1, the same for every voice: from a MIDI keyboard played live. */
   modWheel: Control<"unit01">;
+  /** How many notes have started on its key in its lane, this one included (1 for the key's first): what a round robin for each key turns on. */
   keyCount: Audio;
 };
 
@@ -332,7 +388,12 @@ function ref(v: Value | Signal, what: string): string {
  * `assets`, the files in the project's `assets/` it reads, by name, and `values`, numbers. Changing
  * either makes the kernel new, as a new sample does.
  */
-export type KernelSettings = { assets?: readonly string[]; values?: readonly number[] };
+export type KernelSettings = {
+  /** The files it reads, by name: in the song's `assets/` (`"kick.wav"`), or a pack's own, from `file()`. */
+  assets?: readonly string[];
+  /** Numbers, each finite: what they mean is the kernel's. */
+  values?: readonly number[];
+};
 
 /**
  * An instance of a package kernel, e.g. `kernel("std:svf", { in: x, cutoff: hz(800) })`.
@@ -579,24 +640,27 @@ export function plugin(id: string, inputs: { key?: string; [port: string]: Value
 }
 
 /**
- * How `poly` gives notes voices (RENDER-16). Each is today's way when left out.
- * - `voices`: how many notes sound at once (16). Not with `"mono"` or `"legato"`, which have one.
- * - `mode`: `"poly"`, a voice for each note; `"mono"`, one note at a time, each starting again,
- *   sliding from the last over `glide`; `"legato"`, one note at a time, where a note played while
- *   another is held slides to it over `glide` without starting again. In both, when the note
- *   sounding ends while older ones are held, the newest of them sounds again.
- * - `retrigger`: a voice given a new note starts fresh (`true`), or carries on with its gate
- *   falling for one sample, so envelopes start again from where they are (`false`).
- * - `steal`: when every voice is busy, the note stops the `"oldest"`, the `"quietest"`, or
- *   `"none"` (the new note isn't played).
- * - `glide`: the slide's time, in seconds (`ms(70)`), read where a slide starts: a knob turns it
- *   without a rebuild. Nothing in `"poly"` mode.
+ * How `poly` gives notes voices (RENDER-16). Each is today's way when left out. A mistake (an
+ * option it hasn't, `voices` with `"mono"`, a `glide` that isn't a time) fails the build, in words.
  */
 export type PolyOptions = {
+  /** How many notes sound at once: 16 unless given, 1 to 128. Not with `"mono"` or `"legato"`, which have one. */
   voices?: number;
+  /**
+   * `"poly"` (unless given), a voice for each note; `"mono"`, one note at a time, each starting
+   * again, sliding from the last over `glide`; `"legato"`, one note at a time, where a note played
+   * while another is held slides to it over `glide` without starting again. In both, when the note
+   * sounding ends while older ones are held, the newest of them sounds again.
+   */
   mode?: "poly" | "mono" | "legato";
+  /**
+   * A voice given a new note starts fresh (`true`, unless given), or carries on with its gate
+   * falling for one sample, so envelopes start again from where they are (`false`).
+   */
   retrigger?: boolean;
+  /** When every voice is busy, the note stops the `"oldest"` (unless given), the `"quietest"`, or `"none"` (the new note isn't played). */
   steal?: "oldest" | "quietest" | "none";
+  /** The slide's time, in seconds (`ms(70)`), read where a slide starts: a knob turns it without a rebuild. Nothing in `"poly"` mode. */
   glide?: Value;
 };
 
@@ -691,6 +755,7 @@ export function poly(notes: Events, voice: (note: Note) => Audio, opts: PolyOpti
 
 /** A signal read one block late, which is the only way to close a loop. Call `.set()` with its input. */
 export class Feedback<K = unknown> extends Signal<K> {
+  /** Give the loop its input, once: what it reads one block late. A second `set` fails the build. */
   set(input: Signal<K>): void {
     const node = this.scope.nodes.find((n) => n.id === this.ref);
     if (!node) throw new Error("feedback: node not found");
@@ -701,6 +766,11 @@ export class Feedback<K = unknown> extends Signal<K> {
 
 const feedbacks: { node: () => IrNode | undefined; module: string }[] = [];
 
+/**
+ * A loop: a signal read one block late (`Feedback`), the only way a sound reads its own output.
+ * `kind` is what it carries, `"audio<1>"`, `"audio<2>"` or a control's `"control<hz>"`; give it
+ * its input with `.set(x)` once `x` is made. One never given its input fails the build.
+ */
 export function feedback<K = unknown>(kind: "audio<1>" | "audio<2>" | `control<${Unit}>`): Feedback<K> {
   const site = takeSite(arguments);
   const scope = need("feedback");
@@ -1189,18 +1259,21 @@ type PortOptions = {
   label?: string;
 };
 
-/** Declare an input or the output. */
+/** Declare an input or the output: `port.audio()`, `port.control("unit01")`, `port.notes()`, `port.any()`. */
 export const port = {
+  /** Audio: `port.audio()`; `port.audio({ sidechain: true })` for an input that only listens, a compressor's key. */
   audio(o: PortOptions = {}): PortDecl<Audio> {
     return new PortDecl({ kind: "audio", sidechain: o.sidechain === true, many: false, optional: false, label: o.label });
   },
+  /** A control, in `unit` when given: `port.control("unit01")`, an envelope's gate. */
   control<U extends Unit = Unit>(unit?: U, o: PortOptions = {}): PortDecl<Control<U>> {
     return new PortDecl({ kind: "control", unit, sidechain: o.sidechain === true, many: false, optional: false, label: o.label });
   },
-  /** Notes; another track's, listened to (`{ sidechain: true }`): the hits that cut a Drum (KIT-27). */
+  /** Notes, what an instrument plays: `port.notes()`. Another track's, listened to (`{ sidechain: true }`): the hits that cut a Drum (KIT-27). */
   notes(o: PortOptions = {}): PortDecl<Events> {
     return new PortDecl({ kind: "notes", sidechain: o.sidechain === true, many: false, optional: false, label: o.label });
   },
+  /** Any kind, which the signal a call gives decides: std's math helpers take audio or a control so. */
   any(o: PortOptions = {}): PortDecl<Signal> {
     return new PortDecl({ kind: "any", sidechain: o.sidechain === true, many: false, optional: false, label: o.label });
   },
@@ -1243,13 +1316,21 @@ export class SettingDecl<T = unknown, R extends boolean = boolean> extends Label
  * goes to (`to: "drums"`). Any of them takes a label, as a control does: `setting.int(-1).label("sub octave")` (CARD-34).
  */
 export const setting = {
+  /** A file's name in the song's `assets/` (`"kick.wav"`), or a pack's own file, from `file()`; with `d`, the one a call that leaves it out gets. */
   asset: ((d?: string) => new SettingDecl({ kind: "asset", default: d })) as { (): SettingDecl<string, true>; (d: string): SettingDecl<string, false> },
+  /** MIDI notes to files in `assets/`, `{ 36: "kick.wav", 38: "snare.wav" }`: `d`, or empty, unless given. */
   keymap: (d: Readonly<Record<number, string>> = {}) => new SettingDecl<Readonly<Record<number, string>>, false>({ kind: "keymap", default: { ...d } }),
+  /** A list of regions (`Region`), each a recording with the notes, velocities and turn it plays on (PKG-15): empty unless given. */
   regions: () => new SettingDecl<readonly Region[], false>({ kind: "regions", default: [] }),
+  /** A string that follows the key rule (ID-1), such as the bus channel a mixer channel goes to (`to: "drums"`). */
   key: ((d?: string) => new SettingDecl({ kind: "key", default: d })) as { (): SettingDecl<string, true>; (d: string): SettingDecl<string, false> },
+  /** A number: `setting.number(1)`, a noise's seed. */
   number: ((d?: number) => new SettingDecl({ kind: "number", default: d })) as { (): SettingDecl<number, true>; (d: number): SettingDecl<number, false> },
+  /** A whole number: `setting.int(8)`, a sampler's voices. */
   int: ((d?: number) => new SettingDecl({ kind: "int", default: d })) as { (): SettingDecl<number, true>; (d: number): SettingDecl<number, false> },
+  /** `true` or `false`: `setting.bool(false)`. */
   bool: ((d?: boolean) => new SettingDecl({ kind: "bool", default: d })) as { (): SettingDecl<boolean, true>; (d: boolean): SettingDecl<boolean, false> },
+  /** One of `options`, by its name: `setting.choice(["oneshot", "gate"], "oneshot")`. */
   choice: ((options: readonly string[], d?: string) => new SettingDecl({ kind: "choice", options: [...options], default: d })) as {
     <const T extends string>(options: readonly T[]): SettingDecl<T, true>;
     <const T extends string>(options: readonly T[], d: T): SettingDecl<T, false>;
@@ -1327,9 +1408,11 @@ export class ViewDecl<V extends ViewNeeds = ViewNeeds> {
  * (CARD-96, CARD-91).
  */
 export const view = {
+  /** A keyboard of which notes play which file, of the setting `regions` names: a `regions` or `keymap` setting of this sound. */
   keys<const K extends string>(regions: K): ViewDecl<{ regions: [K, "regions"] }> {
     return new ViewDecl({ kind: "keys", names: { regions: [regions, "regions"] } });
   },
+  /** The sound's wave as it plays, as a scope draws it. */
   scope(): ViewDecl<{}> {
     return new ViewDecl({ kind: "scope", names: {} });
   },
@@ -1364,7 +1447,10 @@ type AxisSpec = { scale: "lin" | "log" | "time"; unit: Unit; lo: number; hi: num
  * An axis's options (CARD-60, from 2.5): `bare`, drawn with no grid and no numbers, for a picture
  * whose shapes say their own words (a keyboard's keys, a pattern's notes).
  */
-export type AxisOptions = { readonly bare?: boolean };
+export type AxisOptions = {
+  /** Drawn with no grid and no numbers: the picture's shapes say their own words. */
+  readonly bare?: boolean;
+};
 /** An axis as the descriptor carries it: `bare` only when it is. */
 type CheckedAxis = { scale: AxisSpec["scale"]; unit: Unit; lo: number; hi: number; bare?: true };
 
@@ -1383,12 +1469,15 @@ export class Axis<U extends Unit = Unit> {
  * with `{ bare: true }` (2.5): drawn bare, with no grid and no numbers.
  */
 export const axis = {
+  /** A straight axis in `unit`, from `lo` to `hi`: `axis.lin("db", -24, 24)`. */
   lin<const U extends Unit>(unit: U, lo: number, hi: number, options?: AxisOptions): Axis<U> {
     return new Axis({ scale: "lin", unit, lo, hi, options });
   },
+  /** A log axis in `unit`, from `lo` (above 0) to `hi`: `axis.log("hz", 20, 20000)`. */
   log<const U extends Unit>(unit: U, lo: number, hi: number, options?: AxisOptions): Axis<U> {
     return new Axis({ scale: "log", unit, lo, hi, options });
   },
+  /** Time, from 0 to `seconds`: `axis.time(2)`. */
   time(seconds: number, options?: AxisOptions): Axis<"seconds"> {
     return new Axis({ scale: "time", unit: "seconds", lo: 0, hi: seconds, options });
   },
@@ -1414,34 +1503,46 @@ export class Live {
  * `live.playhead("beat")`, `live.scope("out")`.
  */
 export const live = {
+  /** The sound's frequencies at the call's input (`"in"`) or output (`"out"`), as it plays. */
   spectrum(at: "in" | "out", o?: { tone?: Tone }): Live {
     return new Live({ kind: "spectrum", at, ...(o?.tone !== undefined ? { tone: o.tone } : {}) });
   },
+  /** A dot at the sound's level at its input or output, riding the line `on` names (`p.line(…, { name })`). */
   level(at: "in" | "out", o?: { on?: string }): Live {
     return new Live({ kind: "level", at, ...(o?.on !== undefined ? { on: o.on } : {}) });
   },
+  /** A bar of the meter `name` the sound's kernel sends: std's compress, limit and duck send `reduction`. */
   meter(name: string): Live {
     return new Live({ kind: "meter", name });
   },
+  /** A level's or a meter's last seconds, across a time axis: `live.history(live.meter("reduction"))`. */
   history(of: Live, o?: { tone?: Tone }): Live {
     return new Live({ kind: "history", of, ...(o?.tone !== undefined ? { tone: o.tone } : {}) });
   },
+  /** A line at the song's beat in the bar (`"beat"`), or at a meter's value, by its name. */
   playhead(from: string): Live {
     return new Live({ kind: "playhead", from });
   },
+  /** The sound's wave at its input or output, as a scope draws it. */
   scope(at: "in" | "out"): Live {
     return new Live({ kind: "scope", at });
   },
 };
 
 /** A shape `p` made (CARD-61). */
-export type Shape = { readonly kind: string };
+export type Shape = {
+  /** What it is, as music2 draws it: a draw only gives back what `p` made. */
+  readonly kind: string;
+};
 
 /** A `moves` entry that moves its value as its knob's drag does, not on the axis (CARD-61). */
 export class KnobMove<N extends string = string> {
   declare readonly [PHANTOM]?: N;
   /** @internal */
-  constructor(readonly name: N) {}
+  constructor(
+    /** The control it moves, by its name. */
+    readonly name: N,
+  ) {}
 }
 
 /** For a dot's `moves`: `{ y: knob("ratio") }` moves the ratio as its knob's drag does (CARD-61). */
@@ -1512,7 +1613,10 @@ export interface Painter<D = any, X extends Unit = Unit, Y extends Unit = Unit> 
 }
 
 /** What a picture's words read besides its values (CARD-87): the song's sample rate, as the draw's `p.rate`. */
-export type Heard = { readonly rate: number };
+export type Heard = {
+  /** The song's sample rate, in Hz: 48000 where no song plays (`m2 pack check`). */
+  readonly rate: number;
+};
 
 /** What a control plays, for types only: a number, a choice's name, or a switch's true or false. */
 type PlayedOf<K> = [K] extends [Unit] ? number : [K] extends [ChoiceKind<infer O>] ? O[number] : [K] extends [SwitchKind] ? boolean : never;
@@ -1527,7 +1631,9 @@ export type Played<D = any> = {
 
 /** A picture's code (CARD-60): its draw and its words, typed by the descriptor (CARD-62). */
 export type PictureCode<D = any, X extends Unit = Unit, Y extends Unit = Unit> = {
+  /** The picture's shapes at the values that play (`v`), each made with `p`. */
   draw: (v: Played<D>, p: Painter<D, X, Y>) => readonly Shape[];
+  /** The picture in one sentence, 1 to 400 characters on one line, at the same values. */
   words: (v: Played<D>, p: Heard) => string;
 };
 /** The pictures of `D`, by name. */
@@ -1850,6 +1956,7 @@ export type Descriptor = {
   controls?: Record<string, ControlDecl<boolean> | EachDecl<any>>;
   /** Build-time values: changing one rebuilds. */
   settings?: Record<string, SettingDecl<any, boolean>>;
+  /** What a call gives: `port.audio()`, `port.control("unit01")`, `port.notes()` or `port.any()`. */
   output?: PortDecl<any, false, false>;
   /** Slots written in order after the inputs it doesn't name: `["cutoff", "q"]` makes `lowpass(x, 1000)`. */
   positional?: readonly string[];
@@ -1885,9 +1992,18 @@ export type Descriptor = {
 };
 
 /** A kit a drum names (KIT-3): its tracks, and its bus's fader in dB (0 when left out). */
-export type Kit = { readonly db?: number | Quantity<"db">; readonly tracks: readonly KitTrack[] };
+export type Kit = {
+  /** Its bus's fader, in dB: 0 when left out. */
+  readonly db?: number | Quantity<"db">;
+  /** The tracks a new kit makes, in order. */
+  readonly tracks: readonly KitTrack[];
+};
 /** One track of a kit (KIT-3): its name, and values of the instrument's controls, as a call takes them. */
-export type KitTrack = { readonly name: string; readonly [control: string]: string | number | boolean | Quantity };
+export type KitTrack = {
+  /** The new track's name. */
+  readonly name: string;
+  readonly [control: string]: string | number | boolean | Quantity;
+};
 
 /** What a component's body receives after its inputs: a signal per control, a value per setting. */
 export type Params = { readonly [name: string]: any };
@@ -2158,7 +2274,14 @@ type PathsDesc = { readonly controls: readonly string[] };
 type Old<D> = D extends { readonly id: unknown } ? false : D extends PathsDesc ? true : false;
 
 /**
- * Declare a component (PKG-1). The old form, `component({ controls: ["1.cutoff"] }, fn)`,
+ * Declare a component (PKG-1): a function of the graph with knobs, as every block of std is.
+ * `desc`, its `Descriptor`, says its id, inputs, controls, settings, output, `positional` slots and
+ * what the editor offers; `body` builds it, given the call's inputs in order and then its
+ * `Params`, a signal for each control and a value for each setting; `pictures`, each picture's
+ * code by its name, when `editor.views` declares one (CARD-60). It gives the call, typed from the
+ * descriptor so the editor checks each one: its inputs, then its `positional` slots, then, when it
+ * takes one, an options object naming any control or setting (`lowpass(x, 1000)`,
+ * `lowpass(x, { q: 2 })`). The old form, `component({ controls: ["1.cutoff"] }, fn)`,
  * still works: it names the argument paths whose numbers are knobs, and gives editors less.
  * One signature, not two overloads: so a mistake in a descriptor's views or groups is marked
  * where it is written, by every TypeScript the editor may run (CARD-13).
@@ -3330,6 +3453,7 @@ export const time: Time = Object.freeze({
 export type Ctx = {
   /** The module's key: `song`, or the track's key. Code never sees a label (ID-10). */
   key: string;
+  /** Its lanes on the timeline, each declared by its key: a lane's data is `data/<track>/<lane>.json`. */
   lane: {
     /** Notes from the timeline. */
     notes(key: string, opts?: LaneOptions): Events;
@@ -3524,9 +3648,10 @@ const fed = new Map<string, Place>();
 /**
  * A track: a module with lanes on the timeline, named by its key (ID-4):
  * `track("lead-vox", { name: "Lead Vox" }, fn)`, or `track("kick", fn)` to show the key.
- * The key files the track's data and must be unique in the project (ID-5). Return a
- * signal (its `out`) or an object of named exports. Other modules read exports as
- * `track.exportName`.
+ * The key files the track's data and must be unique in the project (ID-5). `fn` gets the
+ * track's `Ctx`, `({ lane, time }) => …`, and returns a signal (its `out`) or an object of
+ * named exports (`{ out, env }`). A track's file default-exports the call, and other modules
+ * read its exports as `track.exportName`: `song.ts`'s mixer reads `kick.out`.
  */
 export function track<E extends Exports>(key: string, fn: TrackFn<E>): Handle<E>;
 export function track<E extends Exports>(key: string, opts: TrackOptions, fn: TrackFn<E>): Handle<E>;
@@ -3625,7 +3750,11 @@ export function feed(b: object, x: Audio): void {
   fed.set(k, here);
 }
 
-/** The root module: whatever it returns is the song's output. */
+/**
+ * The root module, the key `song`: `song.ts`'s default export, `export default song(() =>
+ * master(mixer({ … })))`. `fn` gets its `Ctx`, as a track's does; whatever it returns is the
+ * song's output, what you hear.
+ */
 export function song(fn: (ctx: Ctx) => Audio): { [TRACK]: "song"; fn: (ctx: Ctx) => Audio; src?: string } {
   return { [TRACK]: "song", fn, src: callsite() };
 }

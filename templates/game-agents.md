@@ -101,6 +101,7 @@ folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated pa
 |---|---|
 | `node_modules/@music2/web/docs/games.md` | start here: a game's sound, every call with an example, std's blocks, hosting, every refusal with its fix |
 | `node_modules/@music2/web/docs/web-page.md` | every call of `@music2/web` |
+| `node_modules/@music2/web/docs/web-reference.md` | each call's TypeScript, options, events and errors |
 | `node_modules/@music2/web/docs/code.md` | how a song is written: tracks, the mix, notes, units |
 | `node_modules/@music2/web/docs/sounds.md` | the instruments and effects music2 has |
 | `node_modules/@music2/web/docs/commands.md` | every `m2` command |

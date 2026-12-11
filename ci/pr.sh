@@ -37,7 +37,10 @@
 #                               AGENT-17, AGENT-34), and of the Agent Skill, skills/music2/, with the
 #                               skill itself (ci/skill-test.mjs, AGENT-35)
 #   ci/pr.sh quick              lint's checks, then the cases of the gates rule, the pool's models,
-#                               the web typecheck and build, the kernels' workspace (tests, clippy:
+#                               the web typecheck and build, the reference pages made from the
+#                               TypeScript and their generator's cases (ci/reference.mjs check,
+#                               ci/reference-test.mjs: AGENT-39, AGENT-40, with the web build's
+#                               TypeScript), the kernels' workspace (tests, clippy:
 #                               std's and music2's own packs'), every kernel module music2 ships
 #                               rebuilt to the committed bytes (std/build.sh --check, ABI-10), and
 #                               that check's own cases (ci/wasm-test.sh)
@@ -421,6 +424,7 @@ case $STEP in
     check "gates rule" gates-rule.log ci/gates-auto-test.sh
     check "pool models" pool-models.log models
     check "web build" web.log web
+    check reference reference.log sh -c 'node --test ci/reference-test.mjs && node ci/reference.mjs check'
     check "std kernels" kernels.log sh -c 'cd std/kernels-src && cargo test --locked --release --workspace && cargo clippy --locked --workspace --all-targets -- -D warnings'
     check wasm wasm.log std/build.sh --check
     check "wasm cases" wasm-test.log ci/wasm-test.sh ;;
