@@ -53,6 +53,8 @@ m2 render . ../rainy-day.wav                # the whole song as a WAV, outside i
 
 - `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
   screen: **Open Project Folder…**.
+- The starter is in A minor at 116 BPM, 8 bars, with six tracks: `kick`, `clap`, `hats`, `bass`,
+  `chords` (a pad) and `hook` (a plucked tune). Change what's there, or start empty.
 - `--template empty` starts with no tracks. `--example first-song` copies an example to read.
 - Now read the song's own `AGENTS.md`: the commands for tracks, notes, drums, effects and the mix,
   and the rules. Each change you make with `m2` is one undo step for the musician.
@@ -63,12 +65,16 @@ In the game's folder:
 
 ```bash
 npm install @music2/web
-npx @music2/web new audio/music                          # the music: a short song that plays
-npx @music2/web new audio/sounds --template game-sounds  # the sound effects: one track each
 npx @music2/web agents                                   # adds music2's part to the game's AGENTS.md
+npx @music2/web new audio/music                          # the music: a short song that plays
+npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one track each: jump, coin…
 ```
 
-- Then read `node_modules/@music2/web/docs/games.md` before you write code for sound. What you know
+- Then the game's code: the Vite plugin in `vite.config.ts` (`plugins: [music2()]`, from
+  `@music2/web/vite`), each song imported with `?music2`, `gameAudio({ music, sounds })`, `start()`
+  on a click, and `audio.play("jump")`.
+
+- Read `node_modules/@music2/web/docs/games.md` (there once it's installed) before you write that code. What you know
   of Howler, Tone.js or three.js audio is wrong here.
 - A whole small three.js game to copy from: `node_modules/@music2/web/examples/three-game/`.
 - `m2` from npm runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). The game

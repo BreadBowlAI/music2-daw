@@ -54,5 +54,5 @@ A gap's number stays the same everywhere, in the full list and here.
 
 | You may look for | What music2 has today | Gap |
 |---|---|---|
-| `m2` commands to change a track's instrument or its id, with the app closed | With the app open, `m2 call` reaches each one ([The local API](api.md)) | #37 |
+| `m2` commands to change a track's instrument or its id, with the app closed | With the app open, `m2 call` reaches each one ([The local API](api.md)). With it closed: add a track with the new instrument (`m2 add-track`), move the clips onto it (`m2 clips`), then delete the old track, and add its effects again: they go with it | #37 |
 | A JSON Schema of the API, or an MCP server | `m2 routes --json`: every route, its words and an example body | #38 |
