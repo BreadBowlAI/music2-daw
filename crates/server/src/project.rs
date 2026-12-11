@@ -26,6 +26,10 @@ pub const SONG_AGENTS: &str = include_str!("../../../templates/song-agents.md");
 pub const GAME_SONG_AGENTS: &str = include_str!("../../../templates/game-song-agents.md");
 /// The start of the one line of [`SONG_AGENTS`] that names the `m2` to use.
 pub const M2_LINE: &str = "m2 for this song: ";
+/// That line, for a song the launcher's `m2` made outside a game (FMT-23, AGENT-22): `npx
+/// @music2/web` runs wherever it is typed, and `npx m2` is another package.
+const NPX_LINE: &str = "m2 for this song: `npx @music2/web`, the m2 from npm: type `npx @music2/web` where this page says `m2` \
+                        (never `npx m2`, an unrelated package)";
 /// A new song's `CLAUDE.md`: Claude Code reads it, and imports the file named after `@`.
 const CLAUDE_MD: &str = "@AGENTS.md\n";
 /// The template a new song starts from unless another is asked for.
@@ -512,7 +516,7 @@ fn copy_tree(from: &Path, to: &Path, top: bool) -> Result<()> {
 /// each unless the copy brought its own.
 fn for_agents(dir: &Path) -> Result<()> {
     if !dir.join("AGENTS.md").exists() {
-        std::fs::write(dir.join("AGENTS.md"), agents_text(resources::m2_program().as_ref())).context("writing AGENTS.md")?;
+        std::fs::write(dir.join("AGENTS.md"), agents_for(dir)).context("writing AGENTS.md")?;
     }
     if !dir.join("CLAUDE.md").exists() {
         std::fs::write(dir.join("CLAUDE.md"), CLAUDE_MD).context("writing CLAUDE.md")?;
@@ -520,12 +524,22 @@ fn for_agents(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The `AGENTS.md` this `m2` gives a song in the folder `dir` (FMT-23, AGENT-22): whether `dir` is
+/// in a game decides only for the launcher's `m2`. `m2 docs agents` asks it of the folder it runs in.
+pub fn agents_for(dir: &Path) -> String {
+    let m2 = resources::m2_program();
+    let game = m2 == Some(resources::M2::Npx) && crate::agents::game_of(dir).is_some();
+    agents_text(m2.as_ref(), game)
+}
+
 /// [`SONG_AGENTS`] with its m2 line naming `m2`; as it is when there's none to name (FMT-23). A
-/// game's `m2`, started as `npx @music2/web`, gives [`GAME_SONG_AGENTS`] as it is (AGENT-22).
-pub fn agents_text(m2: Option<&resources::M2>) -> String {
+/// game's `m2`, started as `npx @music2/web`, gives [`GAME_SONG_AGENTS`] as it is for a song in a
+/// `game` (AGENT-22); outside one, the song's page names it so on its m2 line.
+pub fn agents_text(m2: Option<&resources::M2>, game: bool) -> String {
     let named = match m2 {
         None => return SONG_AGENTS.to_string(),
-        Some(resources::M2::Npx) => return GAME_SONG_AGENTS.to_string(),
+        Some(resources::M2::Npx) if game => return GAME_SONG_AGENTS.to_string(),
+        Some(resources::M2::Npx) => NPX_LINE.to_string(),
         Some(resources::M2::At(at)) => format!("{M2_LINE}`{}`", at.display()),
         Some(resources::M2::Unbuilt { at, tree }) => {
             format!(
@@ -969,19 +983,24 @@ mod tests {
     fn agents_md_names_the_m2_found_on_its_one_line() {
         let lines = |t: &str| t.lines().filter(|l| l.starts_with(M2_LINE)).map(String::from).collect::<Vec<_>>();
         assert_eq!(lines(SONG_AGENTS).len(), 1, "templates/song-agents.md has one line that starts {M2_LINE:?}");
-        assert_eq!(agents_text(None), SONG_AGENTS);
-        let at = agents_text(Some(&resources::M2::At("/Applications/music2.app/Contents/MacOS/m2".into())));
+        // A game only changes the launcher's page (AGENT-22).
+        for game in [false, true] {
+            assert_eq!(agents_text(None, game), SONG_AGENTS);
+        }
+        let app = resources::M2::At("/Applications/music2.app/Contents/MacOS/m2".into());
+        let at = agents_text(Some(&app), false);
+        assert_eq!(agents_text(Some(&app), true), at);
         assert_eq!(lines(&at), ["m2 for this song: `/Applications/music2.app/Contents/MacOS/m2`"]);
         let unbuilt = resources::M2::Unbuilt { at: "/src/music2/target/release/m2".into(), tree: "/src/music2".into() };
         assert_eq!(
-            lines(&agents_text(Some(&unbuilt))),
+            lines(&agents_text(Some(&unbuilt), false)),
             [
                 "m2 for this song: `/src/music2/target/release/m2`, once it is built: `cargo build --locked --release -p m2 --target-dir target` in `/src/music2`"
             ]
         );
-        // A game's m2, started as `npx @music2/web` (WEB-31): its song gets the game's page as it is
-        // (AGENT-22), whose one m2 line names it so, not by its path in node_modules.
-        let npx = agents_text(Some(&resources::M2::Npx));
+        // A game's m2, started as `npx @music2/web` (WEB-31): its song in a game gets the game's page
+        // as it is (AGENT-22), whose one m2 line names it so, not by its path in node_modules.
+        let npx = agents_text(Some(&resources::M2::Npx), true);
         assert_eq!(npx, GAME_SONG_AGENTS);
         assert_eq!(
             lines(&npx),
@@ -989,10 +1008,39 @@ mod tests {
                 "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it"
             ]
         );
+        // Outside a game, the song's own page, its line naming npx @music2/web, with no game's folder.
+        let alone = agents_text(Some(&resources::M2::Npx), false);
+        assert_eq!(lines(&alone), [NPX_LINE]);
         // Only that line changes.
         let other = |t: &str| t.lines().filter(|l| !l.starts_with(M2_LINE)).map(String::from).collect::<Vec<_>>();
         assert_eq!(other(&at), other(SONG_AGENTS));
-        assert!(at.ends_with('\n'));
+        assert_eq!(other(&alone), other(SONG_AGENTS));
+        assert!(at.ends_with('\n') && alone.ends_with('\n'));
+    }
+
+    // AGENT-22: a folder is in a game when it, or one above it, has a package.json that names
+    // @music2/web among its dependencies of any kind; one that names it elsewhere, or doesn't read,
+    // is no game's. The folder need not be there yet.
+    #[test]
+    fn a_game_is_a_package_json_that_names_music2_web() {
+        let t = Temp::new();
+        let package = |dir: &str, json: &str| {
+            std::fs::create_dir_all(t.0.join(dir)).unwrap();
+            std::fs::write(t.0.join(dir).join("package.json"), json).unwrap();
+        };
+        for kind in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+            package(kind, &format!(r#"{{ "{kind}": {{ "@music2/web": "^0.5.0" }} }}"#));
+            assert_eq!(crate::agents::game_of(&t.0.join(kind).join("audio/music")), Some(t.0.join(kind)), "{kind}");
+        }
+        package("named", r#"{ "name": "@music2/web", "scripts": { "@music2/web": "vite" } }"#);
+        package("broken", r#"{ "dependencies": { "@music2/web": "#);
+        package("outer", r#"{ "dependencies": { "@music2/web": "0.5.0" } }"#);
+        package("outer/inner", r#"{ "dependencies": { "vite": "6" } }"#);
+        for dir in ["named/song", "broken/song", "nowhere"] {
+            assert_eq!(crate::agents::game_of(&t.0.join(dir)), None, "{dir}");
+        }
+        // A package inside a game is in it: npx finds @music2/web above.
+        assert_eq!(crate::agents::game_of(&t.0.join("outer/inner/song")), Some(t.0.join("outer")));
     }
 
     // FMT-23: a new song, from a template or an example, gets AGENTS.md naming this computer's m2,
@@ -1000,7 +1048,7 @@ mod tests {
     #[test]
     fn a_new_song_gets_agents_md_and_claude_md() {
         let t = Temp::new();
-        let want = agents_text(resources::m2_program().as_ref());
+        let want = agents_text(resources::m2_program().as_ref(), false);
         for (name, from) in [("From template", template("starter")), ("From example", Source::Example("first-song".into()).dir().unwrap())]
         {
             let dir = create(&t.0, name, &from).unwrap();

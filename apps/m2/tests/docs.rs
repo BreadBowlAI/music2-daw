@@ -144,11 +144,15 @@ fn each_page_prints_as_its_markdown_with_includes_filled_in() {
 
 /// templates/song-agents.md as a song made by this m2 gets it: its m2 line naming this m2.
 fn agents_md() -> String {
-    let template = std::fs::read_to_string(root().join("templates/song-agents.md")).unwrap();
     let me = Path::new(env!("CARGO_BIN_EXE_m2")).canonicalize().unwrap();
-    let line = format!("m2 for this song: `{}`", me.display());
-    let lines: Vec<&str> = template.lines().map(|l| if l.starts_with("m2 for this song: ") { line.as_str() } else { l }).collect();
-    assert!(lines.contains(&line.as_str()), "templates/song-agents.md has no m2 line");
+    agents_with(&format!("m2 for this song: `{}`", me.display()))
+}
+
+/// templates/song-agents.md with `line` as its m2 line.
+fn agents_with(line: &str) -> String {
+    let template = std::fs::read_to_string(root().join("templates/song-agents.md")).unwrap();
+    let lines: Vec<&str> = template.lines().map(|l| if l.starts_with("m2 for this song: ") { line } else { l }).collect();
+    assert!(lines.contains(&line), "templates/song-agents.md has no m2 line");
     lines.join("\n") + "\n"
 }
 
@@ -174,7 +178,7 @@ fn m2_new_gives_the_song_agents_md_and_claude_md() {
 
 // FMT-23: an `m2` started by @music2/web's launcher (`npx @music2/web`), which says so in its environment
 // (WEB-31), names `npx @music2/web` in a new song's AGENTS.md, not its path inside node_modules, which a
-// reinstall moves. Only the m2 line differs; another launcher's word is no launcher's.
+// reinstall moves. Another launcher's word is no launcher's.
 #[test]
 fn m2_new_from_the_launcher_names_npx_m2() {
     let home = Home::new("npx");
@@ -192,17 +196,43 @@ fn m2_new_from_the_launcher_names_npx_m2() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         std::fs::read_to_string(song.join("AGENTS.md")).unwrap()
     };
-    // AGENT-22: a song made in a game gets the game's page, as it is, which names npx @music2/web
-    // on its one m2 line; `m2 docs agents` prints the same.
-    let npx = made("npm", "from-npm");
+    let printed = |launcher: &str, at: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_m2"))
+            .env("HOME", &home.0)
+            .env("M2_LAUNCHER", launcher)
+            .current_dir(at)
+            .args(["docs", "agents"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // A game: a folder whose package.json names @music2/web, here among its devDependencies.
+    let package = |dir: &str, json: &str| {
+        std::fs::create_dir_all(home.0.join(dir)).unwrap();
+        std::fs::write(home.0.join(dir).join("package.json"), json).unwrap();
+    };
+    package("game", r#"{ "name": "game", "private": true, "devDependencies": { "vite": "^6.0.0", "@music2/web": "^0.5.0" } }"#);
+    // AGENT-22: a song made in a game, in a folder inside it, gets the game's page, as it is, which
+    // names npx @music2/web on its one m2 line; `m2 docs agents` in the game's folders prints the same.
+    let npx = made("npm", "game/audio/music");
     let game = std::fs::read_to_string(root().join("templates/game-song-agents.md")).unwrap();
     assert_eq!(npx, game);
     let line = "m2 for this song: `npx @music2/web`, the m2 that @music2/web installed: type `npx @music2/web` where this page says `m2`, in the game's folder or a folder inside it";
     assert_eq!(npx.lines().filter(|l| l.starts_with("m2 for this song: ")).collect::<Vec<_>>(), [line]);
-    let printed =
-        Command::new(env!("CARGO_BIN_EXE_m2")).env("HOME", &home.0).env("M2_LAUNCHER", "npm").args(["docs", "agents"]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&printed.stdout), game);
+    assert_eq!(printed("npm", &home.0.join("game")), game);
+    assert_eq!(printed("npm", &home.0.join("game/audio/music")), game);
+    // The launcher alone isn't a game: a song made where no package.json names @music2/web gets
+    // FMT-23's page, its m2 line naming npx @music2/web, and so does `m2 docs agents` run there.
+    package("site", r#"{ "name": "site", "dependencies": { "music2-web-fan": "1.0.0" }, "description": "not @music2/web" }"#);
+    let song_page = agents_with(
+        "m2 for this song: `npx @music2/web`, the m2 from npm: type `npx @music2/web` where this page says `m2` (never `npx m2`, an unrelated package)",
+    );
+    assert_eq!(made("npm", "from-npm"), song_page, "outside any game");
+    assert_eq!(made("npm", "site/music"), song_page, "under a package.json that doesn't name @music2/web");
+    assert_eq!(printed("npm", &home.0), song_page);
+    // Only from the launcher: this m2, run directly in a game, names itself as it always did.
     assert_eq!(made("yarn", "from-yarn"), agents_md());
+    assert_eq!(made("yarn", "game/audio/sounds"), agents_md());
 }
 
 // AGENT-12: an unknown page is said, exit 1; a command m2 doesn't know is refused, exit 2. Neither
