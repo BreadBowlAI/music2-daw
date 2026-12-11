@@ -407,7 +407,7 @@ addEventListener("keydown", async (e) => {
 | `volume` | 0 to 1, times the take's own level from the bank's mixer. 1 unless given |
 | `vary` | 0 to 1: a random spread of pitch and volume, new for each play. 0.05 is a little. 0 unless given |
 | `at` | where the sound comes from in 3D: a three.js mesh (followed while it plays) or `{ x, y, z }` ([below](#3d-with-threejs)). A `THREE.Vector3` is an `{ x, y, z }`, read again each frame too: give a copy, `enemy.position.clone()`, for a sound that stays where the enemy was |
-| `max` | the most copies of this sound at once: 8 unless given. One more stops the oldest |
+| `max` | the most copies of this sound at once: 8 unless given. One more stops the oldest. Many plays in one frame sound as one copy at `max: 1` |
 | `refDistance`, `rolloffFactor`, `maxDistance`, `distanceModel` | with `at`: how this sound gets quieter with distance, over `gameAudio`'s ([below](#how-loud-with-distance)) |
 
 - It plays at once: the browser starts it at its next block, about 3 ms, plus the device's own delay.
