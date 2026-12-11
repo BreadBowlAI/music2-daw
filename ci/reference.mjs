@@ -184,11 +184,11 @@ function readModule(m, ts, root, program, checker, missing) {
   const r = reader(ts, checker, sf, root, missing, m);
   const entries = [];
   const reexports = [];
-  let defaults = [];
+  const defaults = [];
   const statements = [...sf.statements];
-  // An ambient module (`declare module "*?music2"`) is one entry, whole.
   for (let i = 0; i < statements.length; i++) {
     const s = statements[i];
+    // An ambient module (`declare module "*?music2"`) is one entry, whole.
     if (ts.isModuleDeclaration(s) && ts.isStringLiteral(s.name)) {
       entries.push(r.ambient(s));
       continue;
@@ -248,7 +248,7 @@ function readModule(m, ts, root, program, checker, missing) {
   return { name: m.name, file: m.file, intro: r.intro(), groups, reexports };
 }
 
-/** Whether statement `s` is exported (`export …`, or inside an ambient module). */
+/** Whether statement `s` is exported (`export …`). */
 function exported(ts, s) {
   return (ts.getCombinedModifierFlags(ts.isVariableStatement(s) ? s.declarationList.declarations[0] : s) & ts.ModifierFlags.Export) !== 0 ||
     (s.modifiers ?? []).some((x) => x.kind === ts.SyntaxKind.ExportKeyword);
