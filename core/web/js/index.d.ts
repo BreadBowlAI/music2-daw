@@ -1,8 +1,9 @@
-// In short: the types of @music2/web (index.mjs), written by hand (WEB-9 to WEB-15, GAME-20 to
-// GAME-25, GAME-80 to GAME-85). A music2 song in a web page: open a song's web bundle, play, stop,
-// seek, loop, set a knob, render, and hear what happened; feeds, an agent playing a track live
-// (`song.feed`, `song.feeds`); and a game's whole audio, its music and its sound effects
-// (`gameAudio`), loaded from any address, level by level (`audio.load`).
+// In short: a music2 song in a web page: open a song's web bundle, play, stop, seek, loop, set a
+// knob, render, and hear what happened; feeds, an agent playing a track live (`song.feed`,
+// `song.feeds`); and a game's whole audio, its music and its sound effects (`gameAudio`), loaded
+// from any address, level by level (`audio.load`). These are index.mjs's types, written by hand
+// (WEB-9 to WEB-15, GAME-20 to GAME-25, GAME-80 to GAME-85); docs/guide/web-reference.md is made
+// from them and their doc comments (AGENT-39).
 
 /**
  * Open the song whose web bundle (what `m2 export <song> --web <folder>` writes) is at `url`, a
@@ -13,6 +14,7 @@
  */
 export function open(url: string, options?: OpenOptions): Promise<Song>;
 
+/** What `open` takes besides the address, each left out as its words say. */
 export interface OpenOptions {
   /** "sha256-…" of m2web.json, as `m2 export --web` prints it. */
   integrity?: string;
@@ -35,7 +37,13 @@ export interface OpenOptions {
   seed?: number;
 }
 
+/**
+ * A song, opened: what `open` resolves to, and a game's music (`audio.music`, a level's `music`).
+ * `set`, `seek`, `loop`, `to` and `stinger` throw a refusal at once, in words; the calls that give
+ * a promise reject. Every call after `close()` is refused: "This song is closed."
+ */
 export interface Song {
+  /** The song's name, as its `music2.toml` says it. */
   readonly name: string;
   /** Hz: the rate the song renders at. A context at another rate plays it, converted. */
   readonly sampleRate: number;
@@ -46,6 +54,8 @@ export interface Song {
   readonly beats: number;
   /** How many bars that is, as the app counts them. */
   readonly bars: number;
+  /** Its tracks: each one's key, label and lanes, the notes lane a feed opens on, and whether it is
+   * a stinger track. */
   readonly tracks: Track[];
   /** What `set` takes. A control's `value` is the one set last. */
   readonly controls: Control[];
@@ -63,10 +73,14 @@ export interface Song {
    * switch doesn't mute the song. While the song plays, a context the system interrupts (a call) is
    * resumed at the next click, key or tap, or when the page is shown again. */
   play(): Promise<void>;
+  /** Stop where the song is: what sounds rings out, as in the app, and a stinger that plays stops.
+   * A `play()` still waiting for the player's tap is taken back, and plays nothing. */
   stop(): void;
-  /** Go to `beat` (quarter notes from the start), playing or not. */
+  /** Go to `beat` (quarter notes from the start), playing or not. Throws in words for a beat that
+   * isn't a number of 0 or more: "seek takes a beat: a number, 0 or more, not -1." */
   seek(beat: number): void;
-  /** Loop from `start` to `end`, in beats; null for none. */
+  /** Loop from `start` to `end`, in beats; null for none. Throws in words for a range that isn't
+   * two beats of 0 or more, `start` before `end`. */
   loop(range: { start: number; end: number } | null): void;
   /** Change a control (a number the song plays, in its unit), heard at the next block. A game value
    * (`value("danger", 0)` in the song's code) is set by its name: with `over`, in seconds, it glides
@@ -93,6 +107,10 @@ export interface Song {
    * reach it: it is the song as the bundle has it. Rejects in ABI-7's words when a stranger's sound
    * takes too long (5 s), and the song plays on (WEB-15). */
   render(range?: { from?: number; seconds?: number }): Promise<Rendered>;
+  /** Each state the song tells (a `State`): each transport command as the engine applied it, a
+   * move that landed, the song's end, and, while it plays, where it is heard, every 100 ms of song.
+   * Each `on` gives back a function that stops telling `f`, and throws in words for an event a
+   * song doesn't tell: "A song tells "state", "fault", "beat", "bar" and "part", not "beats"." */
   on(event: "state", f: (s: State) => void): () => void;
   /** Each sound that stopped while the song plays; and each sound of a stranger's pack the page
    * stopped as it took too long (WEB-15: the song goes on from where it was, without that sound,
@@ -116,9 +134,13 @@ export interface Song {
   close(): Promise<void>;
 }
 
+/** One track of the song, as its bundle lists it. */
 export interface Track {
+  /** Its key, as the song's code names it (`bass`): what `feed` and `stinger` take. */
   key: string;
+  /** Its name as the app shows it (`Bass`): its key when the code gives it none. */
   label: string;
+  /** Its lanes: each one's key and its kind, "notes", "control", "choice", "switch" or "audio". */
   lanes: { key: string; kind: string }[];
   /** The notes lane a feed opens on, when it isn't told one; null for none. */
   feed: string | null;
@@ -128,32 +150,47 @@ export interface Track {
 
 /** A part of the song (GAME-10): a marker's name, and its beats. */
 export interface Part {
+  /** Its name, as its marker says it: what `to` takes. */
   name: string;
+  /** The beat it starts on: its marker's. */
   start: number;
+  /** The beat it ends on: the next marker's, or the end of the last bar that plays. */
   end: number;
 }
 
+/** A knob of the song, a number it plays, as `m2 controls` lists it: what `set` takes. */
 export interface Control {
   /** "tracks/bass.ts#3/0": the file, the call, the argument. A game value's is its name: "danger". */
   id: string;
+  /** What its component calls it (`cutoff`), or a game value's name; null when no component
+   * declares it (a number written straight into a kernel's input). */
   label: string | null;
+  /** Its unit, as `@m2/core` names it ("hz", "db", "seconds"…); null for a plain number. */
   unit: string | null;
+  /** The number it plays now: the song's, or the one `set` gave it last. */
   value: number;
   /** What a knob shows: a hint, not a limit. */
   range: [number, number] | null;
+  /** Whether its knob turns on a log scale. */
   log: boolean;
+  /** The number its component declares for it when a call leaves it out; null when it has none. */
   default: number | null;
 }
 
+/** Where the song is and what it does, as `on("state")` tells it. */
 export interface State {
   /** What it tells: a command the engine applied, the song's end, or where it is heard (every
    * 100 ms of song while it plays). */
   why: "play" | "stop" | "seek" | "loop" | "to" | "moved" | "ended" | "time";
+  /** Whether it plays. */
   playing: boolean;
   /** The song's beat (quarter notes from the start), its bar (1 the first) and its seconds. */
   beat: number;
+  /** The bar `beat` is in, counted from 1. */
   bar: number;
+  /** Where it is, in seconds from the song's start. */
   seconds: number;
+  /** The loop, in beats; null for none. */
   loop: { start: number; end: number } | null;
   /** The part `beat` is in, by its name; null in none (GAME-10). */
   part: string | null;
@@ -165,15 +202,19 @@ export interface State {
   isolated: boolean;
 }
 
+/** A sound that stopped, as `on("fault")` tells it. */
 export interface Fault {
   /** A code of music2's diagnostics table: "sound.stopped", "sound.too-slow", "asset.unreadable"… */
   code: string;
+  /** What happened, in words: which sound, on which track, from which pack, and what plays now. */
   words: string;
 }
 
+/** What `render` resolves to: the file `m2 render` writes, and its samples. */
 export interface Rendered {
-  /** The file's samples, from -1 to 1, a channel each. */
+  /** The left channel's samples, from -1 to 1. */
   left: Float32Array;
+  /** The right channel's samples, from -1 to 1. */
   right: Float32Array;
   /** The file: a 24-bit stereo WAV. */
   wav(): Blob;
@@ -183,6 +224,7 @@ export interface Rendered {
 export interface Note {
   /** 0 to 127 (60 is middle C), or a name: "A1", "C#4". played() gives numbers. */
   pitch: number | string;
+  /** Where it starts, in song beats: from the song's start, not a clip's. */
   start: number;
   /** In beats, above 0. */
   length: number;
@@ -192,51 +234,83 @@ export interface Note {
 
 /** A feed's state, as feed/1 says it (docs/guide/feed-protocol.md): the app's fields. */
 export interface FeedState {
+  /** Always "feed". */
   t: "feed";
+  /** The feed's name: its track's key. */
   feed: string;
+  /** The track, the same as `feed`. */
   track: string;
+  /** The notes lane it plays. */
   lane: string;
+  /** The name of whoever opened it or put last; null when no writer is named. */
   writer: string | null;
   /** open, closed, low, empty or jump; absent from status() and the state told every quarter
    * second while playing. */
   why?: "open" | "closed" | "low" | "empty" | "jump";
+  /** Whether the song plays. */
   playing: boolean;
+  /** Where it plays, in beats. */
   playhead: number;
+  /** The first beat a put can still change. */
   lock: number;
+  /** The end of the written stretch the playhead is in; the playhead itself when it is in none.
+   * Write the next bars from here. */
   written_to: number;
+  /** How much is written ahead of the playhead. Inside a loop, what is written from the loop's
+   * start counts too, up to one time round. */
   buffer: { beats: number; bars: number; seconds: number };
+  /** The low mark the feed was opened with, in bars. */
   low_bars: number;
+  /** The low mark the buffer is judged by: `low_bars`, but never more than the loop's length while
+   * the loop is on. */
   low_mark: { beats: number; bars: number };
+  /** How many notes the feed holds. */
   notes: number;
+  /** How many times the playhead reached `written_to` while playing. */
   empties: number;
+  /** How many notes, in all, came after the lock and were left out. */
   late: number;
+  /** Whether its notes reach the sound now. */
   heard: boolean;
+  /** Only when `heard` is false because the notes are too dense for the tempo: why, in words. */
   silent?: string;
 }
 
 /** A put's answer, as feed/1 says it. */
 export interface PutAnswer {
+  /** Always true: a put that is refused rejects instead. */
   ok: true;
+  /** How many of its notes the feed took. */
   taken: number;
+  /** How many it left out, as they start before the lock (or would replace a note that sounds). */
   late: number;
+  /** The lock when the put landed. */
   lock: number;
+  /** Written to, after the put: write the next bars from here. */
   written_to: number;
+  /** The playhead when the put landed. */
   playhead: number;
+  /** Whether the feed's notes reach the sound now. */
   heard: boolean;
 }
 
 /** One feed, opened by the page (WEB-14). Each call refuses as the relay does, rejecting with
  * feed/1's words. */
 export interface Feed {
+  /** The track it plays, by its key. */
   readonly track: string;
-  /** The notes from beat `from` to before `to` are these (FEED-4). */
+  /** The notes from beat `from` to before `to` are these (FEED-4): an empty list, or none, is a
+   * rest there. */
   put(from: number, to: number, notes?: Note[]): Promise<PutAnswer>;
   /** Its state now; once closed, the state it closed with. */
   status(): FeedState;
-  /** `f` hears each state told with that `why`, or every state told ("state"). */
+  /** `f` hears each state told with that `why`, or every state told ("state"). Gives back a
+   * function that stops telling `f`. Throws in words for another `why`: "A feed tells "low",
+   * "empty", "jump", "closed" and "state", not "high"." */
   on(why: "low" | "empty" | "jump" | "closed" | "state", f: (s: FeedState) => void): () => void;
   /** What played on it, as Keep would keep it in the app (FEED-7), for the page to keep. */
   played(): Note[];
+  /** Close it: its notes end at once. Resolves with the state it closed with. */
   close(): Promise<FeedState>;
 }
 
@@ -265,6 +339,8 @@ export interface Relay {
  */
 export function gameAudio(options?: GameAudioOptions): Promise<GameAudio>;
 
+/** What `gameAudio` takes, each left out as its words say: the game's own level, and how
+ * everything plays. */
 export interface GameAudioOptions {
   /** The address of the music's web bundle (`m2 export --web`). */
   music?: string;
@@ -306,6 +382,8 @@ export interface GameAudioOptions {
 /** Web Audio's distance models: with "inverse", a sound at twice refDistance is half as loud. */
 export type DistanceModel = "inverse" | "linear" | "exponential";
 
+/** A game's whole audio, as `gameAudio` resolves it. Every call after `close()` is refused: "This
+ * game's audio is closed." */
 export interface GameAudio {
   /**
    * Load more, in the background: a **level**, its items loaded together and freed together
@@ -382,6 +460,7 @@ export interface LoadItems {
   files?: Files;
 }
 
+/** What `load` takes besides the items, each left out as its words say. */
 export interface LoadOptions {
   /** Told how far the loading is, by bytes, for a loading bar (GAME-83). */
   progress?: (p: Loading) => void;
@@ -407,6 +486,7 @@ export interface Loading {
   /** The bytes expected so far: each item's size once known (an item not known yet counted as the
    * mean of those known). */
   total: number;
+  /** Each item being loaded: its state, its bytes, and why it failed. */
   items: LoadItem[];
 }
 
@@ -414,11 +494,13 @@ export interface Loading {
 export interface LoadItem {
   /** The sound's name for a file; "music" or "sounds" for a bundle. */
   name: string;
+  /** What it is: a song ("music"), a sound bank ("sounds") or a plain audio file ("file"). */
   kind: "music" | "sounds" | "file";
   /** As the game gave it. */
   address: string;
   /** "preparing": its bytes are in, and a song is built, a bank's takes baked, a file decoded. */
   state: "waiting" | "downloading" | "preparing" | "ready" | "failed";
+  /** The bytes come so far. */
   done: number;
   /** Its size once known; 0 until then. */
   total: number;
@@ -429,6 +511,7 @@ export interface LoadItem {
 /** What a level's ready() rejects with: the failed item's words (or, for several, each, a line
  * each), and the items that failed. */
 export interface LoadError extends Error {
+  /** The items that failed, each with its `error`. */
   failed: LoadItem[];
 }
 
@@ -470,6 +553,7 @@ export interface Volume {
   muted: boolean;
 }
 
+/** What `play` takes besides the sound's name, each left out as its words say. */
 export interface PlayOptions {
   /** Semitones up (or down, below 0), by playing it faster, as a tape: 0 unless given. */
   pitch?: number;
@@ -494,9 +578,13 @@ export interface PlayOptions {
   maxDistance?: number;
 }
 
+/** A point in your scene, in its own units, as three.js's Vector3 has it: where a sound comes from. */
 export interface Position {
+  /** Its x, in your scene's units. */
   x: number;
+  /** Its y: up, in a three.js scene. */
   y: number;
+  /** Its z. */
   z: number;
 }
 
