@@ -51,7 +51,7 @@ pub fn page(packages: &[(String, PathBuf)]) -> Result<String, String> {
         anchors.take(a.trim_start_matches('#').trim());
     }
     anchors.take("Units");
-    let mut sources = Files::new(packages);
+    let mut files = Files::new(packages);
     for (kind, title, one) in [
         (Kind::Instrument, "Instruments", "Instrument"),
         (Kind::Effect, "Effects", "Effect"),
@@ -76,7 +76,7 @@ pub fn page(packages: &[(String, PathBuf)]) -> Result<String, String> {
             let exports = catalog.exports.get(&i.id).map(Vec::as_slice).unwrap_or_default();
             let export = exports.iter().find(|e| !e.name.contains('.')).or_else(|| exports.first());
             let sounds: Vec<&Item> = items.iter().filter(|s| s.kind == Kind::Sound && s.component == i.id).collect();
-            sections += &section(i, d, export, &sounds, &mut sources, &mut units);
+            sections += &section(i, d, export, &sounds, &mut files, &mut units);
         }
         parts += &index;
         parts += &sections;
@@ -103,7 +103,7 @@ from the `m2` you have; in music2's repo, `ci/guide.sh gen` writes it again.
 |---|---|
 | add an instrument, on a track of its own | `m2 add-track <song> <id>`, such as `m2 add-track . @m2/keys:epiano` |
 | add one with a sound's values | `m2 add-track <song> <sound's id>`, such as `m2 add-track . sound:std/@m2/keys:epiano/Soft` |
-| add an effect after a call, or a note effect before it | `m2 add-effect <song> <call> <id>`, or a sound's id, such as `m2 add-effect . tracks/keys.ts#1 sound:std/@m2/effects:reverb/Big hall`. `m2 controls <song>` names the calls |
+| add an effect after a call, or a note effect before it | `m2 add-effect <song> <call> <id>`, or a sound's id, such as `m2 add-effect . tracks/keys.ts#1 'sound:std/@m2/effects:reverb/Big hall'` (in quotes for its space). `m2 controls <song>` names the calls |
 | turn a knob | `m2 set <song> <knob's id> <value>`, the value in the knob's unit. `m2 controls <song>` lists each knob's id: `tracks/keys.ts#1/1.bark` for one the call writes, `tracks/keys.ts#1/@bark` for one it leaves out, which plays its default |
 | turn a choice or a switch | `m2 set` takes an option's name (`reed`), or `true` or `false` |
 | change a setting | as a knob: `m2 set <song> tracks/keys.ts#1/@voices 8` |
@@ -149,7 +149,7 @@ fn section(
     d: &Descriptor,
     export: Option<&m2_script::component::Export>,
     sounds: &[&Item],
-    sources: &mut Files,
+    files: &mut Files,
     units: &mut Vec<String>,
 ) -> String {
     let mut out = format!("\n### {}\n\n{}\n\n", i.label, sentence(&i.description));
@@ -189,7 +189,7 @@ fn section(
         let _ = writeln!(out, "- Takes: {}.", inputs.join("; "));
     }
     // Each knob, with the line its code says of it.
-    let said = sources.comments(d);
+    let said = files.comments(d);
     out += "\n| Knob | Label | Unit | Default | Range or choices | What it does |\n|---|---|---|---|---|---|\n";
     for c in &d.controls {
         match &c.each {
@@ -219,7 +219,7 @@ fn section(
     if !sounds.is_empty() {
         out += "\n| Sound | Its id | What it sets |\n|---|---|---|\n";
         for s in sounds {
-            let set = sources.preset(&d.id, &s.label).map_or_else(|| "—".to_string(), |p| values_said(d, &p));
+            let set = files.preset(&d.id, &s.label).map_or_else(|| "—".to_string(), |p| values_said(d, &p));
             let _ = writeln!(out, "| {} | `{}` | {} |", cell(&s.label), s.id, cell(&set));
         }
     }

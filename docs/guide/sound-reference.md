@@ -12,7 +12,7 @@
 |---|---|
 | add an instrument, on a track of its own | `m2 add-track <song> <id>`, such as `m2 add-track . @m2/keys:epiano` |
 | add one with a sound's values | `m2 add-track <song> <sound's id>`, such as `m2 add-track . sound:std/@m2/keys:epiano/Soft` |
-| add an effect after a call, or a note effect before it | `m2 add-effect <song> <call> <id>`, or a sound's id, such as `m2 add-effect . tracks/keys.ts#1 sound:std/@m2/effects:reverb/Big hall`. `m2 controls <song>` names the calls |
+| add an effect after a call, or a note effect before it | `m2 add-effect <song> <call> <id>`, or a sound's id, such as `m2 add-effect . tracks/keys.ts#1 'sound:std/@m2/effects:reverb/Big hall'` (in quotes for its space). `m2 controls <song>` names the calls |
 | turn a knob | `m2 set <song> <knob's id> <value>`, the value in the knob's unit. `m2 controls <song>` lists each knob's id: `tracks/keys.ts#1/1.bark` for one the call writes, `tracks/keys.ts#1/@bark` for one it leaves out, which plays its default |
 | turn a choice or a switch | `m2 set` takes an option's name (`reed`), or `true` or `false` |
 | change a setting | as a knob: `m2 set <song> tracks/keys.ts#1/@voices 8` |
