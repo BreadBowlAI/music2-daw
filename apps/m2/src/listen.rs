@@ -60,7 +60,7 @@ pub fn game_value(word: &str) -> Result<(String, f64)> {
     let read = word.split_once('=').and_then(|(n, v)| Some((n.trim(), v.trim().parse::<f64>().ok().filter(|v| v.is_finite())?)));
     match read {
         Some((name, v)) if !name.is_empty() => Ok((name.to_string(), v)),
-        _ => bail!("--value takes <name>=<number>, such as danger=1: not {word}."),
+        _ => Err(crate::words::untaken(format!("--value takes <name>=<number>, such as danger=1: not {word}."))),
     }
 }
 
@@ -157,10 +157,12 @@ fn stinger(rev: &Revision, track: &str, take: Option<&str>) -> Result<(listen::S
         None => 1,
         Some(word) => match word.parse::<usize>() {
             Ok(k) if (1..=n).contains(&k) => k,
-            _ => {
+            // A word that isn't a number isn't taken (AGENT-41); one past the takes is the song's answer.
+            got => {
                 let all: Vec<String> = (1..=n).map(|k| k.to_string()).collect();
                 let s = if n == 1 { "" } else { "s" };
-                bail!("{track} has {n} take{s}: give --take {}, not {word}.", either(&all));
+                let words = format!("{track} has {n} take{s}: give --take {}, not {word}.", either(&all));
+                return Err(if got.is_err() { crate::words::untaken(words) } else { anyhow::anyhow!(words) });
             }
         },
     };
@@ -178,7 +180,9 @@ fn move_to(rev: &Revision, word: &str) -> Result<listen::Move> {
         "beat" => At::Beat,
         "bar" => At::Bar,
         "end" => At::End,
-        other => bail!("--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not {other}."),
+        other => {
+            return Err(crate::words::untaken(format!("--to takes <part>@<at>, such as boss@bar: at is now, beat, bar or end, not {other}.")));
+        }
     };
     let marks = m2_editor::markers::on_disk(&rev.project.dir);
     let parts = m2_editor::markers::parts(&marks, &rev.project.arrangement, rev.compiled.data.end());
@@ -642,9 +646,12 @@ fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) ->
                 Some((a, b)) => (bar(a), bar(b)),
                 None => (bar(text), bar(text)),
             };
-            let (Some(a), Some(b)) = (a, b) else { bail!("--bars counts from 1: --bars 9-16 or --bars 9, not {text}") };
+            // Words that aren't bars aren't taken (AGENT-41); bars past the end are the song's answer.
+            let (Some(a), Some(b)) = (a, b) else {
+                return Err(crate::words::untaken(format!("--bars counts from 1: --bars 9-16 or --bars 9, not {text}")));
+            };
             if b < a {
-                bail!("--bars {text} ends before it starts");
+                return Err(crate::words::untaken(format!("--bars {text} ends before it starts")));
             }
             if b > count {
                 let one = if count == 1 { "bar" } else { "bars" };

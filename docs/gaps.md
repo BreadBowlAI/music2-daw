@@ -514,7 +514,6 @@ Each line is one small gap, without a number.
 - **A plugin's sound isn't added by its id from `m2`** (AGENT-37): `m2 add-track` refuses it in words, as its state needs a file written in the same change.
 - **`m2 controls` names two calls of one component on a track alike** (AGENT-38: `song › duck › depth` twice; the line number tells them apart), and a choice still shows its number.
 - **The packs' own functions have no code reference** (AGENT-40): `sdk-reference.md` covers `@m2/core` and std; `drums.drum`, the synths and the other packs' calls have only their knobs, on the sound reference.
-- **A word `m2 clips` refuses exits 1, though a song's `AGENTS.md` says a word `m2` didn't take exits 2** (the second cold test of the docs for agents, 2026-12-11: a bare clip id, "write track/lane:id").
 - **`m2 --help` has no short list of commands**: each gets its paragraph, so an agent reading its head misses the later ones (`m2 docs commands` lists them all).
 - **Which writes renumber the knob ids after them isn't said**: setting a knob that shows "(the default)" writes new code, and the ids after it in its file move.
 - **The starter's master lets its peak reach -0.7 dBTP**, over the -1 dBTP `listening.md` advises: its `ceiling` could be -1.5, which changes the template's render.

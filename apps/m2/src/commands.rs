@@ -50,7 +50,9 @@ from.
 `m2` alone, `m2 help` or `m2 --help` prints this, and `m2 --version` (or `-V`) which `m2` this is. \
 `m2 <command> --help` prints that command's part. A command `m2` doesn't know is refused, with exit status 2. So is a word a command \
 doesn't take, before anything is read or written, and `m2` says which: a flag it hasn't got, a flag without its value, \
-a word too many or too few. A word that starts with `-` is a flag, unless it is a number (`-6`), has a space in it, \
+a word too many or too few. So is a word it reads and can't take as what its place names, with nothing written: a clip \
+that isn't `track/lane:id` or `track/lane@place`, bars that aren't bars, a number that isn't one. A word that reads but \
+finds nothing in the song (no clip there) exits 1, as every other failure. A word that starts with `-` is a flag, unless it is a number (`-6`), has a space in it, \
 or is `-` alone: standard input, where the usage says `| -`. A flag's value is the next word, unless that is a flag; \
 a `<text>` is the next word whatever it is. Flags can go anywhere after the command, but `--as` and `--why` go last. \
 `m2 docs` prints the guide, built into this `m2`.";
