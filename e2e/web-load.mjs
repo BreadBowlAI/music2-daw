@@ -261,7 +261,11 @@ try {
       }
       terminate() {
         const w = globalThis.workers.find((x) => x.worker === this);
-        if (w) w.ended = true;
+        if (w) {
+          w.ended = true;
+          // Who ended it, said when a count is off: the player's close() or its watchdog (WEB-15).
+          w.by = (new Error().stack ?? "").split("\n").slice(1, 4).map((l) => l.trim().replace(/^at /, "").split(/[ @(]/)[0] || "?").join(" < ");
+        }
         return super.terminate();
       }
     };
@@ -724,7 +728,8 @@ try {
     // Heard first, so they fade (GAME-24: a copy not heard yet stops at once); the Workers counted
     // after, as one another level let go may end meanwhile.
     await globalThis.later(a.context, 0.02);
-    const workers = globalThis.workers.filter((w) => !w.ended).length;
+    const alive = globalThis.workers.filter((w) => !w.ended);
+    const made = globalThis.workers.length;
     const n = globalThis.calls.stop.length;
     const back = l.free();
     const promise = back instanceof Promise;
@@ -743,7 +748,9 @@ try {
       warned: [...globalThis.warned],
       music: await globalThis.rejected(m.play()),
       gone: l.music,
-      workers: workers - globalThis.workers.filter((w) => !w.ended).length,
+      workers: alive.filter((w) => w.ended).length,
+      by: alive.filter((w) => w.ended).map((w) => w.by),
+      made: globalThis.workers.length - made,
       ready: await globalThis.rejected(l.ready()),
       retry: globalThis.said(() => l.retry()),
       again: await globalThis.rejected(l.free()),
@@ -756,7 +763,7 @@ try {
   check(
     freed.play === "no refusal" && freed.sources === 0 && JSON.stringify(freed.warned) === JSON.stringify(["music2: boom plays nothing: its level was freed. Load it again to play it."]) &&
       freed.music === "This song is closed." && freed.gone === null && freed.workers === 1,
-    `a freed sound plays nothing, saying why (${JSON.stringify(freed.warned)}); its song is closed ("${freed.music}"), level.music null, and its Worker ended (${freed.workers})`,
+    `a freed sound plays nothing, saying why (${JSON.stringify(freed.warned)}); its song is closed ("${freed.music}"), level.music null, and its Worker ended (${freed.workers}, by ${JSON.stringify(freed.by)}; ${freed.made} made meanwhile)`,
   );
   check(freed.ready === "This level is freed." && freed.retry === "This level is freed." && freed.again === "no refusal", `after free(), ready() and retry() say so, and free() again does nothing: ${JSON.stringify({ ready: freed.ready, retry: freed.retry, again: freed.again })}`);
 
