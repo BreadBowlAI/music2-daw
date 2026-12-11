@@ -150,6 +150,11 @@ try {
         await new Promise((r) => setTimeout(r, 10));
       }
     };
+    // `s` seconds of `context`'s own time, which needn't keep the wall clock's pace (WEB-21).
+    globalThis.later = (context, s) => {
+      const end = context.currentTime + s;
+      return globalThis.until(() => context.currentTime >= end, 30000);
+    };
     globalThis.tap = (a) => a[Symbol.for("@music2/web tap")];
     globalThis.said = (f) => {
       try {
@@ -408,8 +413,9 @@ try {
     `vary 0.1 moves each play's speed and gain by the generator's next numbers, the same each run of one seed: ${JSON.stringify(drawn[0].varied)}`,
   );
 
-  // GAME-24: max holds; one more stops the oldest, faded out over 5 ms.
-  const held = await ev(() => {
+  // GAME-24: max holds; one more stops the oldest: at once while nothing of it is heard (the
+  // context's time still its start's), else faded out over 5 ms.
+  const held = await ev(async () => {
     const a = globalThis.audio;
     globalThis.calls.stop.length = 0;
     const sources = [];
@@ -420,18 +426,32 @@ try {
       sources.push(list.at(-1).source);
       most.push(list.length);
     }
+    const began = (x) => globalThis.calls.start.find((s) => s.source === x).now;
+    const unheard = (s) => s.now <= began(s.source);
+    // At once: at the time stop() read, or before. Faded: at the next 5 ms, from the time play()
+    // read: at most a block before the stop's own reading.
+    const once = (s) => s.args.length === 1 && s.args[0] <= s.now;
+    const fade = (s) => s.args.length === 1 && Math.abs(s.args[0] - s.now - 0.005) <= 128 / a.context.sampleRate;
     const stops = globalThis.calls.stop.filter((s) => sources.includes(s.source));
+    const right = stops.every((s) => (unheard(s) ? once(s) : fade(s)));
+    const left = globalThis.tap(a).playing("hit").map((v) => sources.indexOf(v.source));
+    // Heard: once the context's time has moved, one more play stops the oldest left, faded.
+    await globalThis.later(a.context, 0.01);
+    const n = globalThis.calls.stop.length;
+    a.play("hit", { max: 3 });
+    const heard = globalThis.calls.stop.slice(n).filter((s) => sources.includes(s.source));
     return {
       most: Math.max(...most),
       stopped: stops.map((s) => sources.indexOf(s.source)),
-      // At the next 5 ms, from the time play() read: at most a block before the stop's own reading.
-      fades: stops.every((s) => s.args.length === 1 && Math.abs(s.args[0] - s.now - 0.005) <= 128 / a.context.sampleRate),
-      left: globalThis.tap(a).playing("hit").map((v) => sources.indexOf(v.source)),
+      right,
+      unheard: stops.filter(unheard).length,
+      left,
+      heard: heard.map((s) => ({ copy: sources.indexOf(s.source), fade: fade(s) })),
     };
   });
   check(
-    held.most === 3 && JSON.stringify(held.stopped) === "[0,1,2,3,4,5,6,7,8]" && held.fades && JSON.stringify(held.left) === "[9,10,11]",
-    `max 3 holds: 12 plays of the hit stop the oldest 9, in order, each faded over 5 ms; the newest 3 play (${JSON.stringify(held)})`,
+    held.most === 3 && JSON.stringify(held.stopped) === "[0,1,2,3,4,5,6,7,8]" && held.right && JSON.stringify(held.left) === "[9,10,11]" && JSON.stringify(held.heard) === '[{"copy":9,"fade":true}]',
+    `max 3 holds: 12 plays of the hit in one go stop the oldest 9, in order, each at once while nothing of it is heard (${held.unheard} of them), else faded over 5 ms; the newest 3 play; once heard, the oldest left fades over 5 ms (${JSON.stringify(held)})`,
   );
 
   // GAME-25: a sound at a moving object, and the listener on a moving camera, followed each

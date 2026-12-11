@@ -213,16 +213,21 @@ function audio({ context, made, hidden, seed, far, gains, open, engine, cache, l
     if (i >= 0) list.splice(i, 1);
     moving.delete(v);
   };
-  /** A copy stopped: faded out over 5 ms, then let go (GAME-24). */
+  /** A copy stopped: faded out over 5 ms, then let go; at once while nothing of it is heard, the
+   * context's time still its start's, so a burst of plays in one frame isn't heard as all its
+   * copies summed (GAME-24). */
   const stop = (v) => {
     if (v.stopped) return;
     v.stopped = true;
     gone(v);
     const t = context.currentTime;
-    v.amp.gain.setValueAtTime(v.amp.gain.value, t);
-    v.amp.gain.linearRampToValueAtTime(0, t + FADE);
+    const heard = t > v.began;
+    if (heard) {
+      v.amp.gain.setValueAtTime(v.amp.gain.value, t);
+      v.amp.gain.linearRampToValueAtTime(0, t + FADE);
+    }
     try {
-      v.source.stop(t + FADE);
+      v.source.stop(heard ? t + FADE : t);
     } catch {
       // It ended already.
     }
@@ -368,7 +373,7 @@ function audio({ context, made, hidden, seed, far, gains, open, engine, cache, l
       const list = playing.get(name) ?? [];
       playing.set(name, list);
       while (list.length >= max) stop(list[0]);
-      const v = { name, take: k, source, amp, panner, at, rate, gain, stopped: false };
+      const v = { name, take: k, source, amp, panner, at, rate, gain, stopped: false, began: context.currentTime };
       list.push(v);
       source.onended = () => {
         gone(v);

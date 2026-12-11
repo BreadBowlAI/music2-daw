@@ -15,6 +15,8 @@
 //     bytes, its fraction only growing, 1 only once all is ready;
 //   - a plain file plays as a bank's take: the takes drawn from the game's one generator seeded 7,
 //     exactly; pitch, volume and 3D on its nodes, into the sound effects' gain, and heard there;
+//     12 plays at max 1 in one go heard as one copy (GAME-24); each wait for sound by the
+//     context's clock (WEB-21);
 //   - without CORS: the file fails in words with the fix, the other file of the level loads and
 //     plays, `play()` of the failed one plays nothing and says why once, a name never asked for
 //     throws;
@@ -716,10 +718,13 @@ try {
     const a = globalThis.audio;
     const l = globalThis.l1;
     const m = l.music;
-    const workers = globalThis.workers.filter((w) => !w.ended).length;
     a.play("boom");
     a.play("jump");
     const copies = [...globalThis.tap(a).playing("boom"), ...globalThis.tap(a).playing("jump")];
+    // Heard first, so they fade (GAME-24: a copy not heard yet stops at once); the Workers counted
+    // after, as one another level let go may end meanwhile.
+    await globalThis.later(a.context, 0.02);
+    const workers = globalThis.workers.filter((w) => !w.ended).length;
     const n = globalThis.calls.stop.length;
     const back = l.free();
     const promise = back instanceof Promise;
