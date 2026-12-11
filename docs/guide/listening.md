@@ -4,6 +4,8 @@
 - An agent can't hear the song, so `m2 listen` measures it: loudness, peaks, octave bands, stereo and masking.
 - It renders in a program of its own, at background priority, and writes nothing into the song.
 - Say its numbers as numbers, then ask the musician to listen.
+- A song meant for streaming aims at about −14 LUFS, its true peak at −1 dBTP or under: [How loud a song should be](#how-loud-a-song-should-be).
+- A track more than about 20 dB under the mix before the master is hardly heard: [Will a track be heard?](#will-a-track-be-heard)
 
 An agent can't hear the song, so `m2 listen` measures it. It renders the bars on its own, in a program of its own, never through the app's playback: at background priority (on a Mac the efficiency cores, which playback doesn't use; on Linux the lowest class there is, which gives a core to playback at once), its plugins in a program of their own at background priority too, and one at a time on the computer (a second waits for the first). With the app open it reads the song's saved files, as `m2 render` does. It asks the app only for what it needs, its loop (without `--bars`) and your mute and solo (with `--as-heard`), and waits 5 seconds at most: when the app doesn't answer, it reads the ones the song keeps in `.music2/` and says so (`app`). When a plugin's window changed its sound and it isn't saved yet, it names it (`unsaved_plugins`): the listen hears its saved state. It writes nothing into the song, and refuses a flag it doesn't know, or a picture in the song, before it renders anything.
 
@@ -23,3 +25,36 @@ An agent can't hear the song, so `m2 listen` measures it. It renders the bars on
 m2 listen ~/Music/music2/song --bars 9-16 --json | jq '.mix.lufs, .masking'
 m2 listen ~/Music/music2/song --bars 9-16 --with brighter-hats.json --json | jq .difference
 ```
+
+## How loud a song should be
+
+The first line, `mix`, says how loud the song is, and its true peak:
+
+```text
+mix          -12.9 LUFS, short-term max -12.7; true peak -0.7 dBTP; crest 12.6 dB; …
+```
+
+| Measure | Aim for | Why |
+|---|---|---|
+| Loudness, in LUFS (loudness as ears hear it): the first number | about −14 LUFS, for a song meant for streaming | streaming services play songs at about −14 LUFS: a louder song is turned down there, so being louder wins nothing |
+| True peak, in dBTP (the loudest point, between samples too; 0 is the most a file can hold) | −1 dBTP or under | over 0 the song can distort when it's played; the MP3 or AAC a streaming service makes of it can raise its peaks a little, so leave 1 dB |
+
+- Measure the whole song: `m2 listen .` with no `--bars` (with the app open, its loop when one is on), or the WAV you rendered, `m2 listen ../song.wav`.
+- The master's `db` moves the whole song up or down. `m2 controls .` lists it, and the master's `ceiling`: in the starter, `song.ts#1/@db` and `song.ts#1/@ceiling`.
+- The master's limiter keeps every sample under its `ceiling`, −1 dB unless set, but a true peak, between samples, can read a little over it, such as −0.7 dBTP. Set the ceiling to −1.5 (`m2 set . 'song.ts#1/@ceiling' -1.5`) and measure again.
+- Turning the master's `db` up pushes the song into its limiter, which flattens the peaks: a few dB too far, and the drums lose their punch. Measure after each change.
+- A game's music has its own target, against the game's sound effects: [How loud: the music against the sound effects](games.md#how-loud-the-music-against-the-sound-effects).
+
+## Will a track be heard?
+
+`m2 listen` gives each track's loudness as it goes into the mix: its "as heard", in LUFS, after its channel's level and pan, before the master. Beside the mix, the line `before the master` is the mix at that same place: every track as heard, summed. Compare the two. The master (its level, its limiter, a compressor on the whole mix such as the starter's) comes after both and moves them alike, so it doesn't change the gap; the `mix` line is after it, so a track compared with that is off by whatever the master does. A rule of thumb from mixing, not a measure of anyone's hearing:
+
+| A track's "as heard", against the mix before the master | What a listener hears |
+|---|---|
+| within about 10 dB | plainly: it changes the music |
+| 10 to 20 dB under | a detail, heard by someone listening for it |
+| more than about 20 dB under | little or nothing, unless it plays where nothing else does: compare its octave bands with the mix's, and see the masking lines |
+
+- Say the line before the master reads −14 LUFS. A track at −20 as heard is plainly heard; at −30, a detail; at −40, little or nothing, unless it is the only sound that high or that low (hats often are).
+- A track that should be heard and isn't: turn its level in the mixer up (`m2 controls .`), or turn down a track that masks it in its band.
+- `--tracks kick,bass` measures those alone, every other track silent: the two mix lines are then theirs.

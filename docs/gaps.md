@@ -4,6 +4,7 @@
 - This page lists what music2 still needs to be a studio a pop producer would love, as full as Logic or Ableton, while it stays small. What it does today is in the guide: [What you can do](guide/what-you-can-do.md).
 - The big gaps come in four tiers, the most needed first: [Must have for a pop producer](#must-have-for-a-pop-producer), [What Ableton and Logic users expect](#what-ableton-and-logic-users-expect), [Getting it to people](#getting-it-to-people) and [Polish](#polish). Small loose ends come after them, by area.
 - Each big gap has a number (#18, #24, …), which stays the same everywhere and is never used again. New gaps take the next free number (50 and up).
+- The guide's [What music2 can't do yet](guide/missing.md), which `m2 docs missing` prints, names in plain words the gaps a musician or an agent looks for most, with what to use today. Close a gap it names, and change that page too: `ci/links.mjs` fails on a number there that isn't a row of a table here.
 - Size: **small** is one focused change; **medium** touches the window, the server and the core; **large** is new engine work.
 - "Old app?" says whether the old version of music2 had it: **Yes**, **No** or **Partly**.
 

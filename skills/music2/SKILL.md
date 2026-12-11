@@ -1,0 +1,130 @@
+---
+name: music2
+description: "Make or change music and sound with music2, a music studio where a song is a folder that is a small TypeScript program, worked on from outside with its command line, m2. Use it when asked to make a song or a beat; to write or change a part (chords, a tune, a bass line, drums); to add instruments or effects, balance a mix, measure how loud a song is, or render it to a WAV; when a folder holds a music2 song (a music2.toml file) or the task names m2 or music2; and when asked for music or sound effects for a web page or a web game (Vite, three.js) with @music2/web. It says which page of music2's guide fits the task, how to get m2, the loop (change, m2 check, m2 listen, render) and the rules."
+license: MIT OR Apache-2.0
+---
+
+# music2
+
+**In short**
+- music2 is a music studio where a song is a folder, and the folder is a small TypeScript program:
+  code says how it sounds, data files say what plays.
+- You work on a song from outside, with `m2`, its command line. You can't hear: `m2 listen`
+  measures, and the musician listens.
+- Find your task below, and read the one page it names. `m2 docs <page>` prints any page of the
+  guide, matched to the `m2` you have.
+
+## Which task is yours?
+
+| You are asked to | Read first |
+|---|---|
+| help with a song: a part, drums, an effect, the mix | the song's own `AGENTS.md` (every folder with a `music2.toml` has one): the `m2` to use, its commands, its rules |
+| make a new song | [Make a song](#make-a-song) below, then the new song's `AGENTS.md` |
+| add music or sound effects to a web game | [A web game](#a-web-game) below |
+| play a song in a web page that isn't a game | `m2 docs web-page` |
+| change music2 itself: fix a bug, add a feature | `AGENTS.md` at the top of [music2's repo](https://github.com/BreadBowlAI/music2-daw), not this skill |
+
+## Get m2
+
+`m2` comes with every download of music2. It works on a song with the app open or closed.
+
+| Where music2 is | Its `m2` |
+|---|---|
+| the Mac app | `/Applications/music2.app/Contents/MacOS/m2` |
+| the Linux `.deb` | `/usr/bin/m2`, so plain `m2` |
+| the Linux AppImage | `m2-<version>-linux-x86_64/bin/m2`, unpacked from `m2-<version>-linux-x86_64.tar.gz` of the same release |
+| a game with `@music2/web` installed | `npx @music2/web`, typed where this page says `m2`, in the game's folder |
+
+`m2 --version` says which one you have. If music2 isn't installed, ask the musician to install it:
+[Install and run music2](https://breadbowlai.github.io/music2-daw/install.html).
+
+## Make a song
+
+```bash
+m2 new ~/Music/music2/rainy-day             # a new song: the starter beat, with its AGENTS.md
+cd ~/Music/music2/rainy-day
+m2 tempo . 80 --as agent --why "slower and calmer"
+```
+
+- `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
+  screen: **Open Project Folder…**.
+- `--template empty` starts with no tracks.
+- Now read the song's own `AGENTS.md`: the commands for tracks, notes, drums, effects and the mix.
+
+## The loop
+
+Every change, the same steps:
+
+1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
+   song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
+2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
+3. **Listen**: `m2 listen .` measures loudness, peaks, octave bands and masking (`--bars 9-16` for
+   some bars). Say its numbers as numbers.
+4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
+
+What the numbers mean, how loud to aim (about −14 LUFS for a song meant for streaming), and when a
+track is heard in the mix: `m2 docs listening`.
+
+## The rules that matter most
+
+1. Change a song only with `m2`, never by editing its files yourself. Never touch its `.music2/`
+   folder or `music2.lock`.
+2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
+3. Run `m2 check .` after every change, and fix what it says.
+4. You can't hear. Say what `m2 listen` measured as numbers, then ask the musician to listen.
+5. Explain each change in plain words: the musician may be new to music.
+6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
+   notes that play.
+7. Playing, recording, mute and solo, and what the window shows are the musician's. Ask.
+8. Exit status 3: the musician is busy with that part, so wait and try again. Exit status 2: `m2`
+   didn't take a word, and says how to call the command.
+9. After a change, fix what it made wrong in the song's comments (`song.ts`, a track's file): a
+   tempo, a track's name, a part that's gone.
+10. Before you look long for something, check it exists: `m2 docs missing` lists what music2 can't
+    do yet (there's no acoustic piano, for one).
+
+## A web game
+
+In the game's folder, the one with `package.json`:
+
+```bash
+npm install @music2/web
+npx @music2/web new audio/music                          # the music: a short song that plays
+npx @music2/web new audio/sounds --template game-sounds  # the sound effects: one track each
+npx @music2/web agents                                   # adds music2's part to the game's AGENTS.md
+```
+
+- Then read `node_modules/@music2/web/docs/games.md` before you write code for sound. What you know
+  of Howler, Tone.js or three.js audio is wrong here.
+- A whole small three.js game to copy from: `node_modules/@music2/web/examples/three-game/`.
+- Each song has its own `AGENTS.md`. Change it with `npx @music2/web`, and run
+  `npx @music2/web check audio/music` after each change.
+- `m2` from npm runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). The game
+  itself plays in every browser.
+
+## Everything else: m2 docs
+
+`m2 docs` lists the guide's pages, and `m2 docs <page>` prints one. Online, each page is Markdown,
+listed in [llms.txt](https://breadbowlai.github.io/music2-daw/llms.txt), and the whole guide is one
+file, [llms-full.txt](https://breadbowlai.github.io/music2-daw/llms-full.txt).
+
+| Page | What it says |
+|---|---|
+| `m2 docs for-agents` | the start page for agents: each task, and where everything is |
+| `m2 docs agents` | a song's `AGENTS.md`: the commands you'll use most, and the rules |
+| `m2 docs commands` | every command; `m2 <command> --help` says how to call one |
+| `m2 docs api` | the app's API, and clip gestures as JSON: notes, chords, a drum's steps |
+| `m2 docs code` | how a song is written: tracks, the mix, buses and sends |
+| `m2 docs sounds` | the instruments and effects, and their knobs |
+| `m2 docs listening` | what `m2 listen` measures, how loud to aim, when a track is heard |
+| `m2 docs changes` | how a change reaches the song, with the app open or closed |
+| `m2 docs versions` | ideas for a part, offered as versions |
+| `m2 docs games` | music and sound effects for a web game |
+| `m2 docs missing` | what music2 can't do yet |
+
+## Install this skill
+
+- `npx skills add BreadBowlAI/music2-daw`, or
+- copy the folder `skills/music2/` of [music2's repo](https://github.com/BreadBowlAI/music2-daw)
+  into a project's `.claude/skills/` or `.agents/skills/`, or into `~/.claude/skills/` for every
+  project.

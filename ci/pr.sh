@@ -33,7 +33,9 @@
 #                               (ci/npm-licenses-test.sh), of m2's launcher from npm and its
 #                               packages' fields and docs (ci/npm-test.mjs, WEB-30, WEB-31 and
 #                               WEB-37), of the Vite plugin's hooks (ci/vite-test.mjs, WEB-33 to
-#                               WEB-36), and of the guide's llms.txt (ci/llms-test.mjs, AGENT-17)
+#                               WEB-36), of the guide's llms.txt and llms-full.txt (ci/llms-test.mjs,
+#                               AGENT-17, AGENT-34), and of the Agent Skill, skills/music2/, with the
+#                               skill itself (ci/skill-test.mjs, AGENT-35)
 #   ci/pr.sh quick              lint's checks, then the cases of the gates rule, the pool's models,
 #                               the web typecheck and build, the kernels' workspace (tests, clippy:
 #                               std's and music2's own packs'), every kernel module music2 ships
@@ -371,6 +373,7 @@ lint() {
   check "npm launcher" npm-test.log node --test ci/npm-test.mjs
   check "vite plugin" vite-test.log node --test ci/vite-test.mjs
   check "llms.txt" llms-test.log node --test ci/llms-test.mjs
+  check skill skill-test.log node --test ci/skill-test.mjs
 }
 # models: the pool's models, in release, and their lint (the same commands as ci/check.sh's step
 # 6b). m2-pool needs only m2-os and libc, so this builds in seconds, with no system library.

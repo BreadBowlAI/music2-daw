@@ -275,25 +275,56 @@ test("@music2/web carries CHANGELOG.md, its first part this version's (WEB-37)",
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("the docs it carries: each page a game needs, as the site's Markdown, and llms.txt; every link good", () => {
+test("the docs it carries: each page a game needs, as the site's Markdown, llms.txt and llms-full.txt; every link good", () => {
   const dir = packageOf();
   assert.deepEqual(shipped(dir, web.version), []);
-  assert.deepEqual(fs.readdirSync(path.join(dir, "docs")).sort(), [...DOCS.map((t) => `${t}.md`), "llms.txt"].sort());
+  // listening.md since track agent-formats: the games guide sends a game's agent there (WEB-37).
+  assert.ok(DOCS.includes("listening"), "@music2/web carries listening.md");
+  assert.deepEqual(fs.readdirSync(path.join(dir, "docs")).sort(), [...DOCS.map((t) => `${t}.md`), "llms.txt", "llms-full.txt"].sort());
   const llms = fs.readFileSync(path.join(dir, "docs/llms.txt"), "utf8");
   assert.match(llms, new RegExp(`^# music2\n\n> The docs of @music2/web ${web.version.replace(/\./g, "\\.")}: `));
   for (const t of DOCS) assert.match(llms, new RegExp(`\\]\\(${t}\\.md\\)`), `llms.txt links ${t}.md`);
+  assert.ok(llms.includes("](llms-full.txt)"), "llms.txt names llms-full.txt");
   // A link to a page it doesn't carry is the site's.
   const page = fs.readFileSync(path.join(dir, "docs/web-page.md"), "utf8");
   assert.ok(page.includes("](https://breadbowlai.github.io/music2-daw/songs.html#export-for-a-web-page)"), "web-page.md's link to songs.md");
+});
+
+test("llms-full.txt: the pages it carries in one file, in SUMMARY.md's order; a link to one of them its file beside it, any other the site's (AGENT-34)", () => {
+  const dir = packageOf();
+  const full = fs.readFileSync(path.join(dir, "docs/llms-full.txt"), "utf8");
+  assert.match(full, new RegExp(`^# music2\n\n> The docs of @music2/web ${web.version.replace(/\./g, "\\.")}: `));
+  const order = fs.readFileSync(path.join(ROOT, "docs/guide/SUMMARY.md"), "utf8").match(/\]\([^)]+\.md\)/g).map((l) => l.slice(2, -4));
+  assert.deepEqual(
+    [...full.matchAll(/^<!-- page: (\S+) -->$/gm)].map((m) => m[1]),
+    order.filter((t) => DOCS.includes(t)).map((t) => `${t}.md`),
+  );
+  // games.md's link to listening.md stays beside it, matched to this version; one to songs.md is the site's.
+  assert.match(full, /\]\(listening\.md#[\w-]+\)/, "a link to listening.md, a page it carries");
+  assert.ok(full.includes("](https://breadbowlai.github.io/music2-daw/songs.html#export-for-a-web-page)"), "a link to songs.md, the site's");
+  assert.ok(!/\]\(#/.test(full), "a heading of a page is named with its page's file: games.md#…");
+  assert.deepEqual(shipped(dir, web.version), []);
+  fs.rmSync(path.join(dir, "docs/llms-full.txt"));
+  assert.ok(shipped(dir, web.version).includes("there's no docs/llms-full.txt"), shipped(dir, web.version).join("\n"));
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a page missing, a link to no file and an anchor that isn't a heading are each said", () => {
   const dir = packageOf();
   fs.rmSync(path.join(dir, "docs/code.md"));
   fs.appendFileSync(path.join(dir, "docs/games.md"), "\n[gone](gone.md) [here](#not-a-heading)\n");
+  fs.appendFileSync(path.join(dir, "docs/llms-full.txt"), "\n[far](games.md#not-there-either)\n");
   fs.mkdirSync(path.join(dir, "examples/three-game/node_modules"));
   const said = shipped(dir, web.version).join("\n");
-  for (const words of ["there's no docs/code.md", "docs/games.md", "gone.md: there's no gone.md here", "#not-a-heading: games.md has no heading #not-a-heading", "examples/three-game/node_modules is in it"]) {
+  for (const words of [
+    "there's no docs/code.md",
+    "docs/games.md",
+    "gone.md: there's no gone.md here",
+    "#not-a-heading: games.md has no heading #not-a-heading",
+    "docs/llms-full.txt:",
+    "games.md#not-there-either: games.md has no heading #not-there-either",
+    "examples/three-game/node_modules is in it",
+  ]) {
     assert.ok(said.includes(words), `${words}:\n${said}`);
   }
 });
@@ -307,6 +338,14 @@ test("every path music2's block names under node_modules/@music2/web/ is in the 
     assert.ok(fs.existsSync(path.join(dir, p)), `the package has ${p}`);
     assert.ok(web.files.some((f) => f === p || (f.endsWith("/") && p.startsWith(f))), `files covers ${p}`);
   }
+});
+
+test("every path a game's song's AGENTS.md names under node_modules/@music2/web/ is in the package (AGENT-22)", () => {
+  const page = fs.readFileSync(path.join(ROOT, "templates/game-song-agents.md"), "utf8");
+  const paths = blockPaths(page);
+  for (const p of ["docs/games.md", "docs/listening.md"]) assert.ok(paths.includes(p), `the page names ${p}: ${paths}`);
+  const dir = packageOf();
+  for (const p of paths) assert.ok(fs.existsSync(path.join(dir, p)), `the package has ${p}`);
 });
 
 test("the example game asks for @music2/web at its own version, so a copy installs the one it was written for", () => {

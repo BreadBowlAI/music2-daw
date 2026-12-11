@@ -39,5 +39,6 @@ no network. `m2 docs <page>` prints one page: a link to `window.md` is `m2 docs 
 music2 is open source. To build it, run its checks and send a change, read
 [CONTRIBUTING.md](https://github.com/BreadBowlAI/music2-daw/blob/main/CONTRIBUTING.md). The rules every
 part is built to are in [the contract](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/architecture.md).
-What music2 can't do yet is in [the gap list](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md),
-and where it is going in [the goals](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/goals.md).
+What music2 can't do yet is in [the gap list](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md)
+(what people look for most: [What music2 can't do yet](missing.md)), and where it is going in
+[the goals](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/goals.md).
