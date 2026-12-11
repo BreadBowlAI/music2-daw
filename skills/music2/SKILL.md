@@ -116,6 +116,7 @@ file, [llms-full.txt](https://breadbowlai.github.io/music2-daw/llms-full.txt).
 | `m2 docs api` | the app's API, and clip gestures as JSON: notes, chords, a drum's steps |
 | `m2 docs code` | how a song is written: tracks, the mix, buses and sends |
 | `m2 docs sounds` | the instruments and effects, and their knobs |
+| `m2 docs sound-reference` | every instrument, effect and sound: each knob's unit, default and range |
 | `m2 docs sdk-reference` | every function a song's code calls, with its arguments |
 | `m2 docs web-reference` | every call of `@music2/web`, with its options, events and errors |
 | `m2 docs listening` | what `m2 listen` measures, how loud to aim, when a track is heard |
