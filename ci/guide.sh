@@ -2,8 +2,9 @@
 # ci/guide.sh: the guide (docs/guide/) as a website, and the two pages made from code.
 #
 #   ci/guide.sh check   the link check (ci/links.mjs), then the site, built by mdBook into
-#                       target/guide, with each page's Markdown and llms.txt beside it (ci/llms.mjs,
-#                       AGENT-17), every link of them checked. Any warning or error mdBook prints
+#                       target/guide, with each page's Markdown, llms.txt and llms-full.txt beside
+#                       it (ci/llms.mjs, AGENT-17, AGENT-34), every link of them checked. Any
+#                       warning or error mdBook prints
 #                       fails it. ci/pr.sh's docs and lint steps run it, and
 #                       .github/workflows/pages.yml publishes what it builds.
 #   ci/guide.sh gen     writes docs/guide/commands.md and docs/guide/routes.md again, from
@@ -47,7 +48,7 @@ case $1 in
       exit 1
     fi
     rm -f "$log"
-    # Each page's Markdown, and llms.txt, for agents (AGENT-17).
+    # Each page's Markdown, llms.txt and llms-full.txt, for agents (AGENT-17, AGENT-34).
     node ci/llms.mjs site target/guide || exit 1
     echo "the site is in target/guide ($(find target/guide -name '*.html' | wc -l | tr -d ' ') pages, with mdBook's own)" ;;
   gen)

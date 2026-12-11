@@ -9,7 +9,9 @@
   it back.
 - Find your task in the first table, and read the one page it names.
 - `m2 docs <page>` prints any page of this guide, matched to the `m2` you have. Online, each page is
-  also Markdown, listed in `https://breadbowlai.github.io/music2-daw/llms.txt`.
+  also Markdown, listed in `https://breadbowlai.github.io/music2-daw/llms.txt`, and the whole guide
+  is one file, `https://breadbowlai.github.io/music2-daw/llms-full.txt`.
+- music2's Agent Skill sends an agent here whenever it is asked for music: [install it](#install-the-skill).
 
 ## Which task is yours?
 
@@ -94,7 +96,21 @@ npx @music2/web agents                                   # adds music2's part to
 |---|---|
 | `m2 docs`, `m2 docs <page>` | this guide, built into `m2`, so it matches your version |
 | `https://breadbowlai.github.io/music2-daw/llms.txt` | the guide online: each page's Markdown, listed for agents |
-| `node_modules/@music2/web/docs/` | a game's docs, matched to the package it installed |
+| `https://breadbowlai.github.io/music2-daw/llms-full.txt` | the whole guide in one file, to read or search at once |
+| `node_modules/@music2/web/docs/` | a game's docs, matched to the package it installed, with their own `llms.txt` and `llms-full.txt` |
 | `m2 <command> --help`, [m2 commands](commands.md) | every command |
 | [The local API](api.md), [API routes](routes.md) | the app's API, and every route |
-| [What music2 can't do yet](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md) | what's missing, so you don't look for it |
+| `m2 docs missing`, [What music2 can't do yet](missing.md) | what's missing, so you don't look for it. Every gap, in detail: [the full list](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md) |
+| `skills/music2/` in [music2's repo](https://github.com/BreadBowlAI/music2-daw/tree/main/skills/music2) | music2's Agent Skill: [Install the skill](#install-the-skill) |
+
+## Install the skill
+
+An Agent Skill is a folder an agent reads when a task fits it: Claude Code, Codex, Cursor and Gemini
+CLI load one by its description. music2's, `skills/music2/`, tells an agent asked for music or sound
+which page to read, how to get `m2`, the loop (change, `m2 check`, `m2 listen`, render) and the rules.
+
+| To install it | Do |
+|---|---|
+| with the `skills` tool | `npx skills add BreadBowlAI/music2-daw`, in the project's folder |
+| by hand, for one project | copy `skills/music2/` from music2's repo into the project's `.claude/skills/` (Claude Code) or `.agents/skills/` |
+| by hand, for every project | copy it into `~/.claude/skills/` |

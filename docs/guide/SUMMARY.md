@@ -12,6 +12,7 @@
 # The manual
 
 - [What you can do](what-you-can-do.md)
+- [What music2 can't do yet](missing.md)
 - [The window](window.md)
 - [Sections: copy a chorus](sections.md)
 - [Versions: try ideas in one clip](versions.md)

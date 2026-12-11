@@ -10,7 +10,8 @@
 //     of that Markdown file (GitHub's ids, which mdBook makes the same for plain headings);
 //   - every https://github.com/BreadBowlAI/music2-daw/blob/main/<path> (or /tree/main/) names a
 //     path that is there, and its #anchor a heading too;
-//   - every https://breadbowlai.github.io/music2-daw/<page>.html names a page of the guide;
+//   - every https://breadbowlai.github.io/music2-daw/<page>.html names a page of the guide (or
+//     <page>.md, its Markdown, or llms.txt or llms-full.txt, which ci/llms.mjs makes there);
 //   - no link uses an address from before the repo moved (see OLD);
 //   - the site's address is the same in apps/m2/src/docs.rs (what m2 docs prints) and in
 //     docs/book.toml's site-url;
@@ -19,7 +20,11 @@
 //     and then **In short**, a page links out of the
 //     guide only by full URL, and each {{#include}} names a file that is there;
 //   - templates/song-agents.md (every new song's AGENTS.md) has no relative link and is 80 lines
-//     at most.
+//     at most;
+//   - a file of an Agent Skill (skills/<name>/) links out of its skill's folder only by full URL,
+//     as a skill is copied alone (AGENT-35);
+//   - each gap the guide's page docs/guide/missing.md names (#39) is a numbered gap of
+//     docs/gaps.md, a row of its tables: a gap closed there is taken off the page too.
 // Code blocks and code spans are skipped. It never fetches a web page: the answer is the same on
 // any machine, any day. Prints one line per problem, file:line first, then a total. Exit 0 when
 // there is none, 1 when there are some, 2 when it couldn't start.
@@ -106,7 +111,9 @@ if (known.has(`${GUIDE}SUMMARY.md`)) {
     for (const m of withoutCode(l).matchAll(/\]\(([^)\s]+)\)/g)) summary.push({ page: m[1], line: i + 1 });
   });
 }
-const sitePages = new Set(summary.map((s) => s.page.replace(/\.md$/, ".html")));
+// The site's files: each page's HTML and its Markdown, and the two indexes ci/llms.mjs makes.
+const sitePages = new Set([...summary.flatMap((s) => [s.page.replace(/\.md$/, ".html"), s.page]), "llms.txt", "llms-full.txt"]);
+const SKILLS = "skills/";
 
 for (const file of [...markdown, ...forms]) {
   const inGuide = file.startsWith(GUIDE);
@@ -123,7 +130,7 @@ for (const file of [...markdown, ...forms]) {
         if (page !== "" && page !== "index.html" && !sitePages.has(page)) {
           say(file, n, `${link}: the guide has no page ${page} (docs/guide/SUMMARY.md)`);
         } else if (anchor && page !== "" && page !== "index.html") {
-          const md = `${GUIDE}${page.replace(/\.html$/, ".md")}`;
+          const md = `${GUIDE}${page.replace(/\.(html|md)$/, ".md")}`;
           if (known.has(md) && !anchors(md).has(anchor)) say(file, n, `${link}: ${md} has no heading #${anchor}`);
         }
         continue;
@@ -155,6 +162,12 @@ for (const file of [...markdown, ...forms]) {
       }
       if (inGuide && !target.startsWith(GUIDE)) {
         say(file, n, `${link}: a guide page links out of docs/guide/ only by full URL (${REPO}blob/main/${target}), as the site holds the guide alone`);
+        continue;
+      }
+      // A skill's own folder: skills/<name>/.
+      const skill = file.startsWith(SKILLS) ? file.split("/").slice(0, 2).join("/") + "/" : null;
+      if (skill && !target.startsWith(skill)) {
+        say(file, n, `${link}: a skill links out of its folder (${skill}) only by full URL, as it is copied alone (AGENT-35)`);
         continue;
       }
       checkTarget(file, n, target, anchor ?? null, link);
@@ -210,6 +223,19 @@ function expanded(page) {
 if (known.has(AGENTS)) {
   const lines = fs.readFileSync(path.join(ROOT, AGENTS), "utf8").replace(/\n$/, "").split("\n");
   if (lines.length > AGENTS_MAX) say(AGENTS, AGENTS_MAX + 1, `${lines.length} lines: every new song gets this page, so it is ${AGENTS_MAX} lines at most`);
+}
+
+// The guide's short list of what music2 can't do yet names only gaps open in the full list: a
+// row `| 39 | …` of one of docs/gaps.md's tables.
+const MISSING = `${GUIDE}missing.md`;
+const GAPS = "docs/gaps.md";
+if (known.has(MISSING) && known.has(GAPS)) {
+  const open = new Set([...fs.readFileSync(path.join(ROOT, GAPS), "utf8").matchAll(/^\| (\d+) \|/gm)].map((m) => m[1]));
+  text(MISSING).forEach((line, i) => {
+    for (const m of withoutCode(line).matchAll(/(?<![\w#&])#(\d+)\b/g)) {
+      if (!open.has(m[1])) say(MISSING, i + 1, `#${m[1]}: ${GAPS} has no open gap #${m[1]} (a row of its tables): take it off this page, or say what replaced it`);
+    }
+  });
 }
 
 // The site's address in the two other places that write it: what m2 docs prints, and the path
