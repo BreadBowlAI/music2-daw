@@ -7,7 +7,7 @@
 //       is (bin/m2, lib/music2/, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt), with
 //       <needs> (what m2 needs to run, in words) in its README; and @music2/web's own: core/web's
 //       files, with <engine.wasm> as js/engine.wasm, the same licences and notices, and docs/, the
-//       guide's pages a game needs and their llms.txt, made from docs/guide/ (WEB-37). Each by
+//       guide's pages a game needs, llms.txt and llms-full.txt, from docs/guide/ (WEB-37). Each by
 //       `npm pack` into <out>, and each must hold exactly the files put in it
 //   node ci/npm.mjs check <out>
 //       the tarballs in <out>: each one's files and fields, and @music2/web's docs, example game
@@ -34,7 +34,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { PLATFORMS, here, named, packageFor } from "../core/web/bin/launch.mjs";
-import { guide, index, localize, markdown, problems } from "./llms.mjs";
+import { guide, index, localize, markdown, problems, whole } from "./llms.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(ROOT, "core/web");
@@ -143,12 +143,14 @@ music2 is MIT OR Apache-2.0 (\`LICENSE-MIT\`, \`LICENSE-APACHE\`). \`THIRD-PARTY
 `;
 }
 
-/** The guide's pages @music2/web carries in its docs/ (WEB-37): a game's, and those music2's block
- * names (AGENT-16). */
-export const DOCS = ["games", "web-page", "code", "sounds", "commands"];
+/** The guide's pages @music2/web carries in its docs/ (WEB-37): a game's, those music2's block
+ * names (AGENT-16), and listening.md, where the games guide sends a game's agent for when a track
+ * is heard. */
+export const DOCS = ["games", "web-page", "web-reference", "code", "sounds", "listening", "commands"];
 
 /** @music2/web's docs/, made in `into` for `version` (WEB-37): each of DOCS as the site's Markdown,
- * its links to pages it doesn't carry made the site's, the pictures they show, and llms.txt. */
+ * its links to pages it doesn't carry made the site's, the pictures they show, llms.txt, and
+ * llms-full.txt, the same pages in one file (AGENT-34). */
 export function docs(into, version) {
   fs.mkdirSync(into, { recursive: true });
   const pages = guide().filter((p) => DOCS.includes(p.topic));
@@ -158,11 +160,20 @@ export function docs(into, version) {
     fs.writeFileSync(path.join(into, `${p.topic}.md`), text);
     for (const m of text.matchAll(/\]\((images\/[^)\s#]+)\)/g)) copy(path.join(ROOT, "docs/guide", m[1]), path.join(into, m[1]));
   }
+  const summary = `The docs of @music2/web ${version}: music and sound effects for a web game, made as music2 songs in the game's repo and played live. music2 is a music studio where a song is a small TypeScript program.`;
   const intro = {
-    summary: `The docs of @music2/web ${version}: music and sound effects for a web game, made as music2 songs in the game's repo and played live. music2 is a music studio where a song is a small TypeScript program.`,
-    more: "Start with games.md. Every other page of music2's guide, matched to this version, is in the m2 this package installs: `npx @music2/web docs <page>` prints one, and `npx @music2/web docs` lists them. A whole small three.js game to copy from is in ../examples/three-game/.",
+    summary,
+    more: "Start with games.md. The pages below, in one file: [llms-full.txt](llms-full.txt). Every other page of music2's guide, matched to this version, is in the m2 this package installs: `npx @music2/web docs <page>` prints one, and `npx @music2/web docs` lists them. A whole small three.js game to copy from is in ../examples/three-game/.",
   };
   fs.writeFileSync(path.join(into, "llms.txt"), index(pages, { href: (t) => `${t}.md`, intro }));
+  // In one file, a link to a page here, or to a picture, still names its file beside it, as the
+  // pages' own links do: this version's, not the site's (AGENT-34).
+  const here = (at) => at.startsWith("images/") || DOCS.includes(at.replace(/\.md(#.*)?$/, ""));
+  const fullIntro = {
+    summary,
+    more: "Each page of [llms.txt](llms.txt) follows, in its order, after a line `<!-- page: <its file> -->`. A link to one of them names its file beside this one (games.md); any other, the guide's website. `npx @music2/web docs <page>` prints every other page.",
+  };
+  fs.writeFileSync(path.join(into, "llms-full.txt"), whole(pages, { intro: fullIntro, keep: here }));
 }
 
 /** What is wrong with the docs, example game, README and changelog of the package at `root`, at
@@ -171,7 +182,7 @@ export function docs(into, version) {
 export function shipped(root, version) {
   const out = [];
   const docsDir = path.join(root, "docs");
-  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "README.md", "CHANGELOG.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml", ...IPHONE]) {
+  for (const f of [...DOCS.map((t) => `docs/${t}.md`), "docs/llms.txt", "docs/llms-full.txt", "README.md", "CHANGELOG.md", "examples/three-game/package.json", "examples/three-game/audio/music/music2.toml", "examples/three-game/audio/sounds/music2.toml", ...IPHONE]) {
     if (!fs.existsSync(path.join(root, f))) out.push(`there's no ${f}`);
   }
   // What changed, version by version, newest first: its first part this version's.

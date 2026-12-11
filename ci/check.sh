@@ -3,7 +3,8 @@
 #
 # In short: run it in the repo with no arguments. It builds everything, runs every Rust test,
 # clippy, the web engine's crates for wasm32, the pool's models, the runtime without its CLAP host
-# and with the web's kernel host, the web build, every browser suite, std's checks and the offline
+# and with the web's kernel host, the web build, the guide's reference pages made from the
+# TypeScript, every browser suite, std's checks and the offline
 # renders (by m2, and by the web engine in Node), and every check of the
 # PR tier besides (ci/pr.sh lint: rustfmt, actionlint, zizmor, licences, the CI scripts' own cases;
 # RustSec's advisories; the nightly list), so it passes only where every tier would; on a Mac it
@@ -523,6 +524,15 @@ if quiet web.log sh -c 'cd web && npm ci --no-audit --no-fund && npm run build';
   record "web build" PASS ""
 else
   record "web build" FAIL "see web.log"
+fi
+
+# 2b. The reference pages made from the TypeScript, read with the web build's (AGENT-39, AGENT-40):
+#     their generator's cases, then that each committed page is what the code makes now.
+begin reference "seconds"
+if quiet reference.log sh -c 'node --test ci/reference-test.mjs && node ci/reference.mjs check'; then
+  record reference PASS "$(tail -1 "$OUT/reference.log" | cut -c1-100)"
+else
+  record reference FAIL "$(grep -m1 -E "isn't|needs a doc comment|would show|^not ok" "$OUT/reference.log" | cut -c1-120)"
 fi
 
 # 3. Everything: the desktop app, m2, the headless server and every test binary.

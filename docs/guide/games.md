@@ -631,13 +631,7 @@ export default song(() => {
 });
 ```
 
-**Will the player hear a layer?** `npx @music2/web listen` gives each track's loudness as it goes into the mix: its "as heard", in LUFS, after its channel's level and pan, before the master. Beside it, the line `before the master` is the mix at that same place: every track as heard, summed. Compare the two. The master (its level, its limiter, a compressor on the whole mix such as the starter's) comes after both and moves them alike, so it doesn't change the gap; the `mix` line is after it, so a track compared with that is off by whatever the master does. A rule of thumb from mixing, not a measure of anyone's hearing:
-
-| The layer's "as heard", against the mix before the master | What a player hears |
-|---|---|
-| within about 10 dB | plainly: it changes the music |
-| 10 to 20 dB under | a detail, heard by someone listening for it |
-| more than about 20 dB under | little or nothing, unless it plays where nothing else does: compare its octave bands with the mix's, and see `listen`'s masking lines |
+**Will the player hear a layer?** Measure it with the layer's game value up (`npx @music2/web listen audio/music --bars 1-8 --value danger=1`), and compare the layer's "as heard" with the line `before the master`, never with the `mix` line: how far under that line a track can sit and still be heard is the rule of thumb in [Will a track be heard?](listening.md#will-a-track-be-heard), the same for a game's music as for any song.
 
 - The mix's own loudness may not rise as a layer comes in: a compressor on the whole mix, such as the starter's, holds it level. Judge the layer by its own line, and by the bands it fills.
 - `--tracks drums` measures the layer alone, every other track silent: the two mix lines are then the layer's own, through the master.
@@ -1219,4 +1213,4 @@ npm install
 npx vite
 ```
 
-[A song in your web page](web-page.md) tells every call of `@music2/web`, and [m2 commands](commands.md) every command of `m2`.
+[A song in your web page](web-page.md) tells every call of `@music2/web`, [@music2/web reference](web-reference.md) each one's TypeScript, options, events and errors, and [m2 commands](commands.md) every command of `m2`.

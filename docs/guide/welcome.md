@@ -25,7 +25,7 @@ the song is open, you see each change an agent makes land, and you can take it b
 |---|---|---|
 | Getting started | you, if you are new to music2, or to making music | [Install and run music2](install.md), then [Your first song](first-song.md) |
 | The manual | musicians: everything the app does | [What you can do](what-you-can-do.md) |
-| Working on a song as an agent | AI agents, and the scripts people write | [Working on a music2 song](agents.md) |
+| Working on a song as an agent | AI agents, and the scripts people write | [music2 for agents](for-agents.md): which page fits the task |
 | Reference | agents and scripts: every command and every route | [m2 commands](commands.md), [API routes](routes.md) |
 
 ## This guide in the terminal
@@ -39,5 +39,6 @@ no network. `m2 docs <page>` prints one page: a link to `window.md` is `m2 docs 
 music2 is open source. To build it, run its checks and send a change, read
 [CONTRIBUTING.md](https://github.com/BreadBowlAI/music2-daw/blob/main/CONTRIBUTING.md). The rules every
 part is built to are in [the contract](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/architecture.md).
-What music2 can't do yet is in [the gap list](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md),
-and where it is going in [the goals](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/goals.md).
+What music2 can't do yet is in [the gap list](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/gaps.md)
+(what people look for most: [What music2 can't do yet](missing.md)), and where it is going in
+[the goals](https://github.com/BreadBowlAI/music2-daw/blob/main/docs/goals.md).

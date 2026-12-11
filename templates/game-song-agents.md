@@ -46,7 +46,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web markers .` | the markers, which name the parts; `add <name> <bar>` puts one on a bar line, `remove <name>` takes one away |
 | `npx @music2/web edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `npx @music2/web write . <file> -` | write a whole file, from standard input |
-| `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking |
+| `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. When a track is heard in the mix: `node_modules/@music2/web/docs/listening.md` |
 | `npx @music2/web listen . --bars 1-8 --value danger=1` | measure it with a game value set as the game sets it; nothing is written |
 | `npx @music2/web listen . --bars 3-4 --stinger win` | measure a stinger's take played over those bars, as the game plays it |
 | `npx @music2/web listen . --bars 3-10 --to boss@bar` | measure a move to a part, as the game's `to()` makes it, asked just after bar 3 starts |
@@ -54,7 +54,8 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web undo .` | take back your newest change |
 
 `npx @music2/web docs commands` lists every command; `npx @music2/web <command> --help` says how to
-call one. Buses and sends are written in the code: `npx @music2/web docs code`.
+call one. Buses and sends are written in the code: `npx @music2/web docs code`. What music2 can't do
+yet: `npx @music2/web docs missing`.
 
 `m2 point`, `m2 focus`, `m2 watch`, `m2 feed` and `m2 call` work only while the music2 app has the song
 open: here they say "music2 doesn't have this song open". You don't need them.
@@ -74,3 +75,7 @@ open: here they say "music2 doesn't have this song open". You don't need them.
    `stinger()`: the games guide). The song decides how they sound.
 6. Explain each change in plain words: the person may be new to music.
 7. Exit status 2 means `m2` didn't take a word: it says which, and how to call the command.
+8. A change's words end `(revision 2, …)`: the song's versions since it was opened. Each command
+   opens the song afresh, so it says revision 2 every time. Nothing to act on.
+9. After a change, fix code comments it made wrong (`song.ts`, a track's file): a tempo, a sound's
+   name.

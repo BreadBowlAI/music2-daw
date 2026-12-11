@@ -12,6 +12,7 @@
 # The manual
 
 - [What you can do](what-you-can-do.md)
+- [What music2 can't do yet](missing.md)
 - [The window](window.md)
 - [Sections: copy a chorus](sections.md)
 - [Versions: try ideas in one clip](versions.md)
@@ -33,6 +34,7 @@
 
 # Working on a song as an agent
 
+- [music2 for agents](for-agents.md)
 - [Working on a music2 song](agents.md)
 - [How your changes reach the song](changes.md)
 - [Listening](listening.md)
@@ -44,3 +46,6 @@
 
 - [m2 commands](commands.md)
 - [API routes](routes.md)
+- [Sound reference](sound-reference.md)
+- [@music2/web reference](web-reference.md)
+- [Song code reference](sdk-reference.md)

@@ -33,20 +33,20 @@ Below, `.` is this song's folder.
 | Command | What it does |
 |---|---|
 | `m2 check .` | build the song, and say what is wrong |
-| `m2 controls .` | every knob, with its id. A level written `db(…)` shows no name, and a choice its number: `m2 graph` names both. A write can renumber the ids after it in its file: list them again |
+| `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write can renumber the ids after it in its file: list them again |
 | `m2 set . <id> <value>` | turn one knob |
 | `m2 tempo . 80`, `m2 key . A minor` | set the tempo, or the song's key (`m2 key . none` takes it out) |
 | `m2 search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
-| `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…) |
+| `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…), or a sound with its values, by the id `m2 search` prints (`sound:std/@m2/keys:epiano/Soft`). Every knob and sound of music2's own, with its unit and range: `m2 docs sound-reference` |
 | `m2 add-kit . "808 kit"` | add a drum kit: a Drums bus and a Drum track for each drum (`808 kit`, `909 kit`, `Basic kit`) |
-| `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument |
-| `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips |
+| `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument. A note effect (the Arpeggiator, Chord, Note echo, Lock to key) changes the notes as they play, `synth.pluck(arp(lane.notes("chords")))`, never shown in the roll: a part the musician should see and edit is notes written into a clip (`m2 clips`). `<call>` is where the sound is made, as `m2 controls` names it without its knob: `tracks/keys.ts#1` |
+| `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips. A clip is `track/lane@9.1.1`, the clip that starts at bar 9 (or `track/lane:id`) |
 | `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON" |
 | `m2 versions . add <clip> <name> -` | propose an idea for a clip's notes as a version that waits in the clip (rule 8) |
 | `m2 sections . duplicate 9-16 --to 25` | copy, move, empty, insert or delete whole bars on every track |
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `m2 write . <file> -` | write a whole file, from standard input |
-| `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking |
+| `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. How loud to aim, and when a track is heard: `m2 docs listening` |
 | `m2 render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `m2 undo .` | take back your own newest change, with the app open or closed |
 | `m2 focus .` ¹, `m2 point . bars:9-16 "<words>"` ¹ | what the musician looks at now; show them where to listen |
@@ -58,11 +58,7 @@ open". With the app closed, tell the musician in words where to listen, and use 
 
 `m2 docs commands` lists every command; `m2 <command> --help` says how to call one. Buses and sends
 are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder> --example first-song`
-(or `sounds`, `arp`, `sampler`, `resample`, `with-plugins`).
-
-A note effect (`@m2/notes`: the Arpeggiator, Chord, Note echo, Lock to key) goes before an instrument and
-changes its notes as they play: `synth.pluck(arp(lane.notes("chords")))`. Its notes never show in
-the roll. A part the musician should see and edit is notes written into a clip (`m2 clips`).
+(or `sounds`, `arp`, `sampler`, `resample`, `with-plugins`). What music2 can't do yet: `m2 docs missing`.
 
 ## Rules
 
@@ -78,3 +74,6 @@ the roll. A part the musician should see and edit is notes written into a clip (
 7. Playing, recording, mute and solo while listening, and the view are the musician's. Ask.
 8. Proposing ideas: asked for ideas for a part, add each as a version of the clip (`m2 versions`), never
    over the notes that play. Which one plays, and which is kept, is the musician's: `m2 docs versions`.
+9. A write's words end `(revision 2, …)`: the song's versions since it was opened. With the app
+   closed, each command opens it afresh, so it says revision 2 every time. Nothing to act on.
+10. After a change, fix code comments it made wrong (`song.ts`, a track's file): a tempo, a track's name.
