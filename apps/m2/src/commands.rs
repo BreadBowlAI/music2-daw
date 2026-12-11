@@ -12,6 +12,8 @@ pub struct Command {
     pub name: &'static str,
     /// Other words that run it (`build` for `check`).
     pub also: &'static [&'static str],
+    /// What it does in a few words: its line in the short list that starts the usage (AGENT-42).
+    pub short: &'static str,
     /// How it is called: one form a line, each starting `m2 `, and the grammar its words are read
     /// against (AGENT-13): its place words, then its flags, `[…]` around what can be left out.
     pub usage: &'static str,
@@ -76,6 +78,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "new",
         also: &[],
+        short: "make a new song from a template or an example",
         usage: "m2 new <folder> [--template ID | --example ID]",
         words: "make a new song in exactly `<folder>` from a template (`starter`, the default, `empty`, or `game-sounds`, \
                 a game's sound effects) or a copy of an example (`--example first-song`). A folder that is there, in any capitals, is refused",
@@ -86,6 +89,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "check",
         also: &["build"],
+        short: "build the song and say what is wrong",
         usage: "m2 check <project> [--json]",
         words: "run the TypeScript, check the graph and the data, and print a summary; `--json` prints the compiled \
                 graph instead. `m2 build` is the same",
@@ -95,6 +99,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "render",
         also: &[],
+        short: "render the song, or part of it, to a WAV",
         usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…]",
         words: "render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls \
                 silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the \
@@ -111,6 +116,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "export",
         also: &[],
+        short: "write the song as a web bundle, for a web page",
         usage: "m2 export <project> --web <folder>",
         words: "write a web bundle into a new, empty `<folder>` outside the song: what a web page needs to play the song \
                 (its compiled graph, its data files as they are, the samples it plays, and std's and music2's own packs' \
@@ -123,6 +129,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "listen",
         also: &[],
+        short: "measure how the song sounds: loudness, peaks, bands",
         usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
         words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
@@ -145,6 +152,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "kernels",
         also: &[],
+        short: "list every kernel, its ports and its meters",
         usage: "m2 kernels [--json]",
         words: "list every kernel and its typed ports, and the meters it gives: std's, and those of the packs music2 comes with",
         more: "",
@@ -152,6 +160,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "bounce",
         also: &[],
+        short: "render a track, or the song, to a WAV in assets/",
         usage: "m2 bounce <project> <asset-name> [--track KEY] [--export out] [--from S] [--seconds N] [--place track.lane@beat | --in-place] [--threads N]",
         words: "render a track, named by its key (or the whole song), to a new `assets/<asset-name>.wav` (never over \
                 one that exists), optionally placing it as a clip on an audio lane (both by key)",
@@ -163,6 +172,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "graph",
         also: &[],
+        short: "the sound graph: its calls, knobs and connections",
         usage: "m2 graph <project> [--json]",
         words: "the graph the canvas shows: calls, their knobs and settings, connections",
         more: "Each call prints its code on one line (`code:`), as the card's code line shows it. A card whose sound \
@@ -173,6 +183,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "controls",
         also: &[],
+        short: "every knob of the song, with its id",
         usage: "m2 controls <project>",
         words: "every number written in the project that the graph can edit, with its id, and every declared control \
                 a call leaves out (inherited: its default); each named as `m2 graph` names it, by its track or bus, \
@@ -185,6 +196,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "set",
         also: &[],
+        short: "turn one knob, or a setting, by its id",
         usage: "m2 set <project> <control> <value> [--expect V]",
         words: "change one, verified by the compiler (values in the control's units); `--expect` refuses unless it \
                 is V now",
@@ -195,6 +207,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "automate",
         also: &[],
+        short: "move a knob's value into a new automation lane",
         usage: "m2 automate <project> <control>",
         words: "make a control's value the fallback of a new, empty control lane, read where the value was, verified \
                 to sound the same",
@@ -203,6 +216,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "label",
         also: &[],
+        short: "show a track under another name",
         usage: "m2 label <project> <track> <name>",
         words: "show a track, named by its key, as `<name>`: its `track()` call's name, verified to change nothing \
                 that plays (its key as `<name>` takes the name out)",
@@ -211,6 +225,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "add-track",
         also: &[],
+        short: "add a track playing an instrument or a sound",
         usage: "m2 add-track <project> <instrument> [--name N] [--key ID] [--after ID] [--stinger]",
         words: "add a track playing an instrument (`@m2/synths:synth-pluck`, or `synth.pluck`), or one of its sounds by \
                 the id `m2 search` prints for it (`sound:std/@m2/keys:epiano/Soft`), the sound's values written in its \
@@ -224,6 +239,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "add-kit",
         also: &[],
+        short: "add a drum kit: a Drums bus and a track per drum",
         usage: "m2 add-kit <project> <kit> [--after ID]",
         words: "add a drum kit by its name (`808 kit`, `909 kit`, `Basic kit`): a Drums bus, and the kit's tracks, each \
                 a Drum playing its drum from an empty lane of its own and going to the bus; one edit that undo takes \
@@ -235,6 +251,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "make-kit",
         also: &[],
+        short: "turn a drum machine's track into a drum kit",
         usage: "m2 make-kit <project> <track>",
         words: "make a track that plays the drum machine a drum kit: the track becomes the kit's bus, keeping its \
                 name, channel and effects, and each sound its notes use gets a Drum track of its own going to it, \
@@ -246,6 +263,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "import",
         also: &[],
+        short: "bring WAV or FLAC files into the song",
         usage: "m2 import <project> <file.wav|file.flac>… [--track ID] [--at BAR]",
         words: "bring WAV or FLAC files into `assets/` (a copy, or the same bytes already there; a taken name numbered; \
                 a FLAC as the WAV of its samples, with a note of what it was made from) and \
@@ -257,6 +275,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "add-sample",
         also: &[],
+        short: "add a sample from the library",
         usage: "m2 add-sample <project> <sample id> [--track ID] [--at BAR]",
         words: "add a sample from the library (its id, from `m2 search --kind sample`): its file copied into \
                 `assets/` with a note beside it of where it came from (a pack's name, version, author and \
@@ -269,6 +288,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "duplicate-track",
         also: &[],
+        short: "copy a track with its clips and its channel",
         usage: "m2 duplicate-track <project> <track>",
         words: "copy a track, named by its key: its code, its clips (with new ids), its plugin states and its mixer \
                 channel, verified",
@@ -277,6 +297,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "delete-track",
         also: &[],
+        short: "take a track out, or several",
         usage: "m2 delete-track <project> <track>… [--cascade]",
         words: "take a track out, or several: its file, its imports, its channel, its data and its layout; `--cascade` also takes \
                 it out of effects that read it (a duck's sidechain), which are otherwise listed and nothing is changed. \
@@ -288,6 +309,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "markers",
         also: &[],
+        short: "list, add or remove the markers that name parts",
         usage: "m2 markers <project> add <name> <bar>\nm2 markers <project> remove <name>\nm2 markers <project>",
         words: "`add` puts a marker on the first beat of bar `<bar>` (counted from 1), `remove` takes the one so named away, \
                 and alone it lists the song's markers, each with its bar and the bars of its part. Each change is in `layout.json`, whose other \
@@ -298,6 +320,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "layout",
         also: &[],
+        short: "reorder or recolour tracks in layout.json",
         usage: "m2 layout <project> order <IDs…>\nm2 layout <project> colour|color <ID> <colour>\nm2 layout <project> reset",
         words: "reorder or recolour tracks in `layout.json` (no revision), or write the default layout over one that \
                 doesn't read; the colours are rose, teal, amber, indigo, green, plum, olive, blue, coral, cyan, violet \
@@ -307,6 +330,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "tempo",
         also: &[],
+        short: "set the song's tempo, or a tempo change",
         usage: "m2 tempo <project> <bpm> [--at <bar>]",
         words: "set the song's tempo (20 to 999 BPM) in `data/arrangement.json`, or with `--at` a tempo change from \
                 bar N (counted from 1), verified",
@@ -315,6 +339,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "meter",
         also: &[],
+        short: "set the time signature, or a change of it",
         usage: "m2 meter <project> <n/d> [--at <bar>]",
         words: "set the song's time signature (`7/8`: 1 to 64 beats of a 1, 2, 4, 8, 16 or 32 note), or with `--at` a \
                 change from bar N, verified",
@@ -323,6 +348,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "key",
         also: &[],
+        short: "set the song's key, or take it out",
         usage: "m2 key <project> <root> [<scale>]",
         words: "set the song's key in `data/arrangement.json` (`A minor`: a root, C to B with # or b, and a scale), \
                 or take it out with `none` alone, verified",
@@ -333,6 +359,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "title",
         also: &[],
+        short: "give the song another name",
         usage: "m2 title <project> <name>",
         words: "call the song `<name>`: its name in `music2.toml` (the folder keeps its own)",
         more: "",
@@ -340,6 +367,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "cables",
         also: &[],
+        short: "the signals a cable can start from, and where to",
         usage: "m2 cables <project>",
         words: "named signals a cable can start from, and the inputs cables reach",
         more: "",
@@ -347,6 +375,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "connect",
         also: &[],
+        short: "wire a signal into a control",
         usage: "m2 connect <project> <signal> <control>",
         words: "write a signal's name in place of a control's value, verified",
         more: "",
@@ -354,6 +383,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "disconnect",
         also: &[],
+        short: "take a cable out of a control",
         usage: "m2 disconnect <project> <input>",
         words: "write the input's declared default in place of the name, verified",
         more: "",
@@ -361,6 +391,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "effects",
         also: &[],
+        short: "the effects there are, and where they can go",
         usage: "m2 effects <project>",
         words: "the effects packages offer, by id (`@m2/effects:delay`), and the calls they can go after; a note effect's row \
                 says `note-effect`, and it goes before a call that plays notes",
@@ -369,6 +400,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "add-effect",
         also: &[],
+        short: "add an effect after a sound, or a note effect",
         usage: "m2 add-effect <project> <call> <effect>",
         words: "wrap a call's audio in an effect, or the notes a call plays in a note effect (it goes before the call), named \
                 by its component id (`@m2/effects:delay`) or its export (`@m2/effects.delay`), or one of its sounds by the \
@@ -378,6 +410,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "remove-effect",
         also: &[],
+        short: "take an effect out",
         usage: "m2 remove-effect <project> <call>",
         words: "take an effect out, leaving what it was applied to, verified",
         more: "",
@@ -385,6 +418,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "relink",
         also: &[],
+        short: "move data no lane reads to where it is read now",
         usage: "m2 relink <project> <from> <to>",
         words: "move data no lane or plugin reads (left behind when a key was renamed in code) to where it is read \
                 now, verified: a lane file (`data/kick/hits.json data/kicks/hits.json`), a track's folder \
@@ -394,6 +428,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "delete-data",
         also: &[],
+        short: "delete data or a sample nothing reads",
         usage: "m2 delete-data <project> <path>",
         words: "delete data nothing reads: a lane file, a folder, a plugin's state, or a sample in `assets/` (with its note), \
                 such as one a deleted track left behind",
@@ -402,6 +437,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "fix",
         also: &[],
+        short: "apply a fix a problem offers",
         usage: "m2 fix <project> <path> <fix>",
         words: "apply a fix a problem offers (`assign-clip-ids`, `repin-asset`, …)",
         more: "`finish-tx` and `discard-tx` finish or put back an edit that was cut off (its path is \
@@ -410,6 +446,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "upgrade",
         also: &[],
+        short: "move a song made for an older music2 to this one",
         usage: "m2 upgrade <project> [--check]",
         words: "move a song made for an older music2 to this one in one step: its `@m2/core`, std and packs lines and its \
                 lock, its imports of what moved into the packs, the single drums as the Drum with their knobs converted, and \
@@ -425,6 +462,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "tx",
         also: &[],
+        short: "check or commit an edit written as Tx JSON",
         usage: "m2 tx <project> <tx.json | -> [--check] [--seen HASH]",
         words: "a verified edit as Tx JSON: `--check` prints its delta, the delta's hash and the diagnostics, writing \
                 nothing; without it, it is committed (with `--seen`, only while its delta has that hash) and the \
@@ -434,6 +472,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "plugins",
         also: &[],
+        short: "list installed CLAP plugins, or one's ports",
         usage: "m2 plugins [clap:<id>]",
         words: "list installed CLAP plugins, or one plugin's ports",
         more: "",
@@ -441,6 +480,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "pack",
         also: &[],
+        short: "make, check and install packs",
         usage: "m2 pack new <folder> --name @owner/name\nm2 pack import-sfz <file.sfz> <folder> --name @owner/name [--label L] \
                 [--category C] [--license L]\nm2 pack check <folder>\nm2 pack build <folder>\nm2 pack install <folder>\n\
                 m2 pack get <@owner/name>[@<version>]\nm2 pack get [<project>]\nm2 pack list\nm2 pack remove @owner/name <version>\n\
@@ -465,6 +505,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "registry",
         also: &[],
+        short: "the pack registry: check it, list your pack",
         usage: "m2 registry check <registry> [--base <registry>] [--author <github-login>]\nm2 registry add <registry> <pack-folder> \
                 --source <url>\nm2 registry pending <registry> --out <bucket> [--from <bucket>]\nm2 registry build <registry> \
                 --sources <folder> --out <bucket> [--from <bucket>] [--made <time>] [--to-delete <file>]",
@@ -485,6 +526,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "plugin-state",
         also: &[],
+        short: "save a plugin's default state into the song",
         usage: "m2 plugin-state <project> <track>/<key> clap:<id>",
         words: "save a plugin's default state to `data/<track>/<key>.state`, with the `.state.json` sidecar that says \
                 which plugin wrote it, as one edit (replacing a state that is there, which undo puts back)",
@@ -493,6 +535,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "mute-in-song",
         also: &[],
+        short: "mute or unmute tracks in every render",
         usage: "m2 mute-in-song <project> <track>… on|off",
         words: "mute tracks, named by their keys, in the song (every render and export), or unmute them: their \
                 `track()` calls' `muted` option, as one edit that undo takes back",
@@ -501,6 +544,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "clips",
         also: &[],
+        short: "make, move, split, join or delete clips",
         usage: "m2 clips <project> create <track>/<lane> --at <place> [--length B] [--beats]\n\
                 m2 clips <project> move <clip>… [--by B] [--to <track>/<lane>] [--copy] [--beats]\n\
                 m2 clips <project> resize <clip> --start <place> --length B [--beats]\n\
@@ -524,6 +568,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "versions",
         also: &[],
+        short: "a notes clip's versions: list, add, play, keep",
         usage: "m2 versions <project> list [<clip>] [--json]\n\
                 m2 versions <project> add <clip> <name> <notes.json | ->\n\
                 m2 versions <project> play|star|unstar|remove <clip> <name>\n\
@@ -542,6 +587,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "sections",
         also: &[],
+        short: "copy, move or delete whole bars on every track",
         usage: "m2 sections <project> duplicate <bars> [--to <bar>]\n\
                 m2 sections <project> move <bars> --to <bar>\n\
                 m2 sections <project> delete <bars>\n\
@@ -559,6 +605,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "unautomate",
         also: &[],
+        short: "take a knob's automation out",
         usage: "m2 unautomate <project> <track>/<lane> [--at <place>] [--beats]",
         words: "take a knob's automation out: what the lane plays at the place (else its fallback) is written back \
                 where the lane is read, and the lane file goes, as one edit that undo takes back",
@@ -567,6 +614,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "edit",
         also: &[],
+        short: "replace text in one file of the song",
         usage: "m2 edit <project> <file> --old <text> --new <text> [--all]",
         words: "replace text found once in a file of the song (every time, with `--all`), as one edit: how an agent \
                 changes a file while the app has the song open. While the song's code doesn't build, it fixes a code \
@@ -577,6 +625,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "write",
         also: &[],
+        short: "write a whole text file of the song",
         usage: "m2 write <project> <file> [<from> | -]",
         words: "write a whole text file of the song (from a file, or standard input), as one edit; while the code \
                 doesn't build, as `m2 edit`",
@@ -585,6 +634,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "undo",
         also: &[],
+        short: "take back your own newest change",
         usage: "m2 undo <project>",
         words: "take back your own newest change (by `--as`): never the musician's, nor another agent's",
         more: "In the open app while it has the song open; with it closed, from the undo history kept with the song, \
@@ -593,6 +643,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "focus",
         also: &[],
+        short: "what the musician looks at in the open app",
         usage: "m2 focus <project>",
         words: "what the musician looks at in the open app, as JSON: the view, the selected track, clips and notes, \
                 the knob last touched, the bars shown, the code's file and line, where playback is",
@@ -606,6 +657,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "watch",
         also: &[],
+        short: "follow each change in the open app as it lands",
         usage: "m2 watch <project> [--meters]",
         words: "follow the open app: each change, undo, toast, focus, pointer and transport change as one JSON object \
                 a line, `t` first, until the app quits (then `closed`); meters too with `--meters`",
@@ -622,6 +674,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "feed",
         also: &[],
+        short: "play a track live in the open app",
         usage: "m2 feed <project> open <track> [--low <bars>]\n\
                 m2 feed <project> put <track> <from> <to> <notes.json | ->\n\
                 m2 feed <project> status [--json]\n\
@@ -645,6 +698,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "point",
         also: &[],
+        short: "show the musician a place in the open app",
         usage: "m2 point <project> <target> [<words>]\nm2 point <project> --clear",
         words: "show a note in the open app at `track:bass`, `clip:bass/notes:<id>`, `lane:bass/cutoff`, `knob:<id>` \
                 or `bars:9-16` (by `--as`); it never moves the musician's view: they press play. `--clear` takes it \
@@ -656,6 +710,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "routes",
         also: &[],
+        short: "every route of the app's API",
         usage: "m2 routes [--json]",
         words: "every route of the app's API, from its one table: the ones for agents first, each with what it does, \
                 whether it writes and an example body; the musician's own (play, record, the view…) last",
@@ -666,6 +721,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "call",
         also: &[],
+        short: "send one route's request to the open app",
         usage: "m2 call <project> <path> [<json> | -] [--method M]",
         words: "send one route's request to the open app, as an agent (by `--as`): song changes with no command of \
                 their own (an effect's bypass, markers, the song's key) and every read. The song's session is filled \
@@ -679,6 +735,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "search",
         also: &[],
+        short: "find instruments, sounds, effects and samples",
         usage: "m2 search [<words…>] [--kind <kind>] [--json]",
         words: "find what can be added to a song: instruments, sounds (presets), effects, samples and plugins, best \
                 first, with the search ⌘F asks in the app. One line each: its name, its kind, what it is and where \
@@ -700,6 +757,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "docs",
         also: &[],
+        short: "print the guide built into this m2",
         usage: "m2 docs [<page> | all]",
         words: "the guide, built into this `m2`: its pages, or one page as Markdown, or all of them. It needs no \
                 song and no app",
@@ -711,6 +769,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "agents",
         also: &[],
+        short: "write music2's block into a game's AGENTS.md",
         usage: "m2 agents [<folder>]",
         words: "write music2's block into a game's `AGENTS.md`, between the lines `<!-- BEGIN:music2 -->` and \
                 `<!-- END:music2 -->`: what a coding agent needs to know of `@music2/web`, and where its docs are in \
@@ -724,6 +783,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "check-address",
         also: &[],
+        short: "ask a server what a web page gets from it",
         usage: "m2 check-address <url> --from <address>",
         words: "ask the server at `<url>` what a web page at `--from` (the game's address) gets when `@music2/web` \
                 loads a file from it: whether the page may read it (CORS), and the rule to add when not, for R2, S3 \
@@ -753,7 +813,13 @@ pub fn find(word: &str) -> Option<&'static Command> {
 
 /// `m2`'s usage: the title, each command's forms and words, then the notes, wrapped to 100 columns.
 pub fn usage() -> String {
-    let mut out = format!("{TITLE}\n\nUSAGE:\n");
+    // Every command first, a line each, so an agent reading its head sees them all (AGENT-42).
+    let mut out = format!("{TITLE}\n\nCOMMANDS:\n");
+    let width = COMMANDS.iter().map(|c| c.name.len()).max().unwrap_or(0) + 2;
+    for c in COMMANDS {
+        out += &format!("  {:<width$}{}\n", c.name, c.short);
+    }
+    out += "\nUSAGE:\n";
     for c in COMMANDS {
         out += &entry(c);
     }
@@ -794,8 +860,15 @@ pub fn page() -> String {
          - This page is made from `m2`'s own table, so `m2 docs commands` prints it as that `m2` has it.\n\n\
          From source, `cargo build --locked --release -p m2` builds `m2` as `target/release/m2`; in `music2.app` it is \
          `music2.app/Contents/MacOS/m2`, and from the Linux `.deb` `/usr/bin/m2`. In the examples below it is called `m2`. `<project>` is a song's folder.\n\n\
-         ## How every command behaves\n\n",
+         ## Every command\n\n\
+         | Command | What it does |\n\
+         |---|---|\n",
     );
+    // The short list the usage starts with (AGENT-42), each a link to its part.
+    for c in COMMANDS {
+        out += &format!("| [`m2 {}`](#m2-{}) | {} |\n", c.name, c.name, c.short);
+    }
+    out += "\n## How every command behaves\n\n";
     out += NOTES;
     out += "\n";
     for c in COMMANDS {
@@ -953,6 +1026,34 @@ mod tests {
         let gone: Vec<&str> = GONE.iter().map(|(_, f)| f.split(' ').next().unwrap()).chain(TESTS.iter().copied()).collect();
         let hidden: Vec<_> = read.iter().filter(|f| !shown.contains(f.as_str()) && !gone.contains(&f.as_str())).collect();
         assert!(hidden.is_empty(), "m2 reads {hidden:?}, which no usage line in apps/m2/src/commands.rs shows");
+    }
+
+    // AGENT-42: the usage starts, after its first line, with a short list of every command, in the
+    // table's order: one line each, its name, then what it does in a few words, within 100 columns,
+    // before any command's part. The guide's page starts with the same list, each a link.
+    #[test]
+    fn the_usage_starts_with_a_short_list_of_every_command() {
+        let u = usage();
+        let lines: Vec<&str> = u.lines().collect();
+        assert_eq!(lines[..3], [TITLE, "", "COMMANDS:"], "{u}");
+        let list = &lines[3..3 + COMMANDS.len()];
+        for (c, line) in COMMANDS.iter().zip(list) {
+            let (name, what) = line.trim_start().split_once(' ').unwrap_or_else(|| panic!("no words for {}: {line:?}", c.name));
+            assert!(line.starts_with("  ") && name == c.name, "the list is the table's order: {line:?} for {}", c.name);
+            let what = what.trim_start();
+            assert!(what.split(' ').count() >= 3 && !what.ends_with('.'), "{}'s line says what it does in a few words: {what:?}", c.name);
+            assert!(line.chars().count() <= WIDTH, "{} columns: {line}", line.chars().count());
+            // Its words start in one column, so the list reads as one.
+            assert_eq!(line.len() - what.len(), list[0].len() - list[0].trim_start().split_once(' ').unwrap().1.trim_start().len(), "{line}");
+        }
+        assert_eq!(lines[3 + COMMANDS.len()..5 + COMMANDS.len()], ["", "USAGE:"], "each command's part follows");
+        let page = page();
+        let first = page.find("\n## m2 ").unwrap();
+        for c in COMMANDS {
+            let row = format!("| [`m2 {}`](#m2-{}) | ", c.name, c.name);
+            let at = page.find(&row).unwrap_or_else(|| panic!("commands.md has no row {row}"));
+            assert!(at < first, "the list comes first on the page");
+        }
     }
 
     #[test]
