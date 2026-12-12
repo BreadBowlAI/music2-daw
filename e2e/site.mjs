@@ -1,0 +1,279 @@
+// The website (track `site`; SITE-1 to SITE-6): the front page and the guide under docs/, built
+// from the tree as a release builds it from npm. @music2/web is installed in a scratch folder as
+// npm would (core/web's files, the engine module as js/engine.wasm), and `ci/site.sh build` makes
+// the site with it and the m2 this checkout built. It is served under /music2-daw/ as GitHub
+// Pages serves it (a folder's index.html; 404.html, with status 404, for what isn't there), and:
+//   - the front page: its title, description, canonical address and card (Open Graph and
+//     Twitter, the card a 1200 by 630 PNG); every link and file it names is there; its fonts are
+//     its own; no request leaves the site;
+//   - its demo (SITE-4): the songs load in the background; Play starts the sound from a click (the
+//     browser's own rule), its context running and its time moving in the explore part; the hunter
+//     held near sets danger and moves the music to its fight part, held far moves it back; a coin
+//     plays its sound, and the last coin the stinger win; each call is the page's own;
+//   - at 390 pixels wide, as a phone, the front page, the guide and 404.html don't scroll sideways;
+//   - the guide's start page: no error, the site's fonts, a link back to the front page;
+//   - an old address (games.html#…) forwards to docs/games.html with its #heading, and links there
+//     with no script; llms.txt is at the root; a missing page is 404.html, status 404;
+//   - no error on any page or in its Workers.
+//
+//   node e2e/site.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import puppeteer from "puppeteer-core";
+import { ids } from "../ci/mdlib.mjs";
+import { real } from "./chrome.mjs";
+import { installWeb } from "./vitelib.mjs";
+import { REPO, check, counts } from "./weblib.mjs";
+
+const [ROOT, HOME, CLI, ENGINE] = process.argv.slice(2);
+if (!fs.existsSync(ENGINE ?? "")) {
+  check(false, `the engine module is at ${ENGINE}: build it with cargo build --locked --release --target wasm32-unknown-unknown -p m2-web`);
+  process.exit(1);
+}
+const HERE = path.join(ROOT, "site");
+const OUT = path.join(HERE, "out");
+fs.rmSync(HERE, { recursive: true, force: true });
+fs.mkdirSync(HERE, { recursive: true });
+const { HOME: SITE_HOME } = await import("../ci/llms.mjs");
+const BASE = new URL(SITE_HOME).pathname; // "/music2-daw/"
+
+// ------------------------------------------------------------------------------------------ build
+const web = installWeb(HERE, ENGINE);
+const t0 = Date.now();
+const built = spawnSync("bash", [path.join(REPO, "ci/site.sh"), "build", OUT, CLI, web], {
+  cwd: REPO,
+  env: { ...process.env, HOME },
+  encoding: "utf8",
+  maxBuffer: 64 << 20,
+});
+const said = `${built.stdout ?? ""}${built.stderr ?? ""}`;
+fs.writeFileSync(path.join(HERE, "build.log"), said);
+check(built.status === 0 && /every link and file there/.test(said), `ci/site.sh build makes the site, every link and file of its pages there, in ${((Date.now() - t0) / 1000).toFixed(0)} s (${built.status === 0 ? said.trim().split("\n").at(-1) : `exit ${built.status}: ${said.trim().split("\n").slice(-6).join(" | ")}`})`);
+if (built.status !== 0) {
+  console.log(`\n${counts().pass} passed, ${counts().fail} failed`);
+  process.exit(1);
+}
+
+// ------------------------------------------------------------------------------------------ serve
+const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".xml": "application/xml", ".wav": "audio/wav", ".webp": "image/webp" };
+/** The built site at BASE, as GitHub Pages serves it: a folder's index.html, and 404.html with
+ * status 404 for anything that isn't there. */
+const server = http.createServer((req, res) => {
+  const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  const notFound = () => res.writeHead(404, { "Content-Type": TYPES[".html"] }).end(fs.readFileSync(path.join(OUT, "404.html")));
+  if (!url.startsWith(BASE) || url.split("/").includes("..")) return notFound();
+  let file = path.join(OUT, url.slice(BASE.length));
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
+    if (!url.endsWith("/")) return res.writeHead(301, { Location: `${url}/` }).end();
+    file = path.join(file, "index.html");
+  }
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return notFound();
+  const body = fs.readFileSync(file);
+  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream", "Content-Length": body.length });
+  res.end(body);
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const AT = `${ORIGIN}${BASE}`;
+
+const browser = await puppeteer.launch({ executablePath: real, args: ["--no-sandbox", "--autoplay-policy=user-gesture-required"] });
+const errors = [];
+const outside = [];
+/** A page whose errors (and its Workers') go to `errors`, and each request that leaves the site to
+ * `outside`. */
+async function page({ phone = false } = {}) {
+  const p = await browser.newPage();
+  if (phone) await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  else await p.setViewport({ width: 1440, height: 900 });
+  p.on("console", (m) => m.type() === "error" && errors.push(`${p.url()}: ${m.text()}`));
+  p.on("pageerror", (e) => errors.push(`${p.url()}: ${e}`));
+  p.on("workercreated", (w) => w.on("console", (m) => m.type() === "error" && errors.push(`Worker: ${m.text()}`)));
+  p.on("request", (r) => {
+    const u = r.url();
+    if (!u.startsWith(ORIGIN) && !u.startsWith("data:") && !u.startsWith("blob:")) outside.push(u);
+  });
+  return p;
+}
+/** Each link and file of the page's own site that `p` names, and the status each answers. */
+async function named(p) {
+  const urls = await p.evaluate(() =>
+    [...document.querySelectorAll("a[href], link[href], script[src], img[src], source[src]")]
+      .map((e) => e.href || e.src)
+      .filter((u) => u.startsWith(location.origin))
+      .map((u) => u.split("#")[0]),
+  );
+  const out = [];
+  for (const u of [...new Set(urls)]) out.push({ u, status: (await fetch(u)).status });
+  return out;
+}
+const sideways = (p) => p.evaluate(() => ({ wide: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), view: window.innerWidth }));
+const until = async (f, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await f()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return f();
+};
+
+try {
+  // ------------------------------------------------------------------------------- the front page
+  const front = await page();
+  await front.goto(AT, { waitUntil: "load" });
+  const meta = await front.evaluate(() => {
+    const m = (sel) => document.querySelector(sel)?.getAttribute("content") ?? null;
+    return {
+      title: document.title,
+      description: m('meta[name="description"]'),
+      canonical: document.querySelector('link[rel="canonical"]')?.href ?? null,
+      ogTitle: m('meta[property="og:title"]'),
+      ogImage: m('meta[property="og:image"]'),
+      ogUrl: m('meta[property="og:url"]'),
+      twitter: m('meta[name="twitter:card"]'),
+      twitterImage: m('meta[name="twitter:image"]'),
+      icon: document.querySelector('link[rel="icon"]')?.href ?? null,
+    };
+  });
+  const card = `${SITE_HOME}assets/card.png`;
+  check(
+    /music2/.test(meta.title) && (meta.description ?? "").length >= 50 && meta.canonical === SITE_HOME && meta.ogUrl === SITE_HOME && meta.ogTitle && meta.ogImage === card && meta.twitter === "summary_large_image" && meta.twitterImage === card && meta.icon,
+    `the front page has its title, description, canonical address and card (${JSON.stringify(meta)})`,
+  );
+  const png = fs.readFileSync(path.join(OUT, "assets/card.png"));
+  check(png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630, `the card is a 1200 by 630 PNG (${png.readUInt32BE(16)} by ${png.readUInt32BE(20)})`);
+  const frontFiles = await named(front);
+  const missing = frontFiles.filter((f) => f.status !== 200);
+  check(frontFiles.length >= 10 && missing.length === 0, `every link and file of the front page is there: ${frontFiles.length}${missing.length ? `, missing ${missing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
+  const fonts = await front.evaluate(async () => {
+    await document.fonts.ready;
+    return ["Bricolage Grotesque", "Atkinson Hyperlegible Next", "Atkinson Hyperlegible Mono"].map((f) => document.fonts.check(`16px "${f}"`) && [...document.fonts].some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded"));
+  });
+  check(fonts.every(Boolean), `its three typefaces load from the site itself (${fonts})`);
+
+  // --------------------------------------------------------------------------------- the demo
+  const loaded = await front.waitForFunction(() => globalThis.demo?.audio, { timeout: 60_000 }).then(
+    () => "",
+    (e) => `not in 60 s (${e.message}): ${errors.join(" | ")}`,
+  );
+  // Nothing plays before Play: the page makes no call, and the music tells no playing state.
+  const before = await front.evaluate(async () => {
+    const d = globalThis.demo;
+    d.states = [];
+    d.audio.music.on("state", (s) => d.states.push(s));
+    d.hold(400);
+    await new Promise((r) => setTimeout(r, 600));
+    return { calls: d.calls.length, playing: d.states.filter((s) => s.playing).length, sounds: d.audio.sounds, parts: d.audio.music.parts.map((p) => p.name), button: document.querySelector("#play")?.textContent.trim() };
+  }).catch((e) => ({ error: String(e) }));
+  check(!loaded && before.calls === 0 && before.playing === 0 && JSON.stringify(before.sounds) === JSON.stringify(["coin", "explosion", "hit", "jump"]) && JSON.stringify(before.parts) === JSON.stringify(["explore", "fight"]), `the demo's songs load in the background, and nothing plays before Play (${before.calls} calls, ${before.playing} playing states in 0.6 s): its sounds ${before.sounds}, its parts ${before.parts}, Play says "${before.button}"${loaded ? `: ${loaded}` : ""}`);
+  if (loaded) throw new Error(loaded);
+  await front.click("#play");
+  const playing = await front.evaluate(async () => {
+    const d = globalThis.demo;
+    const until = async (f, ms) => {
+      const end = performance.now() + ms;
+      while (!f() && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    await until(() => d.states.filter((s) => s.why === "time").length >= 5, 20_000);
+    const times = d.states.filter((s) => s.why === "time").map((s) => s.beat);
+    return { running: d.audio.context.state, times, part: d.states.at(-1)?.part, calls: d.calls.slice() };
+  });
+  const moving = playing.times.length >= 5 && playing.times.every((b, i) => i === 0 || b > playing.times[i - 1]);
+  check(playing.running === "running" && moving && playing.part === "explore" && playing.calls.some((c) => c.startsWith("audio.music.play(")), `Play starts the sound from a click: the context ${playing.running}, ${playing.times.length} time states to beat ${playing.times.at(-1)?.toFixed(2)}, in its explore part (${playing.calls.at(-1)})`);
+
+  const near = await front.evaluate(async () => {
+    const d = globalThis.demo;
+    const until = async (f, ms) => {
+      const end = performance.now() + ms;
+      while (!f() && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    const danger = () => d.audio.music.controls.find((c) => c.id === "danger")?.value;
+    d.hold(60);
+    await until(() => danger() > 0.7, 5000);
+    const set = danger();
+    const fight = await until(() => d.states.some((s) => s.why === "moved" && s.part === "fight"), 10_000);
+    const landed = d.states.find((s) => s.why === "moved" && s.part === "fight");
+    d.hold(400);
+    const back = await until(() => d.states.some((s) => s.why === "moved" && s.part === "explore"), 10_000);
+    await until(() => danger() === 0, 5000);
+    return { set, fight: fight && { beat: landed.beat, loop: landed.loop }, back, calm: danger(), calls: d.calls.slice() };
+  });
+  check(near.set > 0.7 && near.calls.some((c) => /^audio\.music\.set\("danger", 0\.[7-9]\d*/.test(c)), `the hunter near: the page sets danger (${near.set?.toFixed(2)}), and shows the call`);
+  check(near.fight?.loop?.start === 16 && near.fight.loop.end === 32 && near.calls.includes('audio.music.to("fight", { at: "bar" })'), `the music moves to its fight part, on its marker, looping it (${JSON.stringify(near.fight)})`);
+  check(near.back && near.calm === 0 && near.calls.includes('audio.music.to("explore", { at: "bar" })'), `the hunter far: danger ${near.calm}, and the music moves back to explore`);
+
+  const coins = await front.evaluate(async () => {
+    const d = globalThis.demo;
+    const n = d.coins();
+    const from = d.calls.length;
+    for (let i = 0; i < n; i++) {
+      d.take(i);
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    return { n, calls: d.calls.slice(from), played: d.played.slice() };
+  });
+  const coinCalls = coins.calls.filter((c) => c === 'audio.play("coin")').length;
+  check(coins.n >= 3 && coinCalls === coins.n && coins.played.filter((x) => x === "coin").length === coins.n, `each coin plays the coin sound (${coins.n} coins, ${coinCalls} calls)`);
+  check(coins.calls.includes('audio.music.stinger("win", { at: "bar" })') && coins.calls.includes('audio.play("explosion")'), `the last coin plays the stinger win and the explosion (${coins.calls.slice(-3).join("; ")})`);
+  check(outside.length === 0, `no request leaves the site${outside.length ? `: ${outside.slice(0, 5).join(", ")}` : ""}`);
+  await front.close();
+
+  // ---------------------------------------------------------------------------- as a phone
+  for (const [name, url] of [["the front page", AT], ["the guide's start page", `${AT}docs/`], ["404.html", `${AT}docs/no-such-page.html`]]) {
+    const p = await page({ phone: true });
+    await p.goto(url, { waitUntil: "load" });
+    await new Promise((r) => setTimeout(r, 300));
+    const w = await sideways(p);
+    check(w.wide <= w.view, `${name} at 390 pixels wide scrolls only down (${w.wide} wide in ${w.view})`);
+    await p.close();
+  }
+
+  // ---------------------------------------------------------------------------- the guide
+  const guide = await page();
+  await guide.goto(`${AT}docs/`, { waitUntil: "load" });
+  const docs = await guide.evaluate(async () => {
+    await document.fonts.ready;
+    const home = [...document.querySelectorAll("a[href]")].find((a) => a.href === new URL("..", location.href).href);
+    return { title: document.title, home: Boolean(home), font: getComputedStyle(document.body).fontFamily };
+  });
+  check(docs.home && /Atkinson Hyperlegible Next/.test(docs.font), `the guide's start page has the site's font and a link back to the front page (${docs.title}; ${docs.font})`);
+  const guideFiles = await named(guide);
+  const guideMissing = guideFiles.filter((f) => f.status !== 200);
+  check(guideMissing.length === 0, `every link and file of the guide's start page is there: ${guideFiles.length}${guideMissing.length ? `, missing ${guideMissing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
+  await guide.close();
+
+  // ---------------------------------------------------------------------- old addresses, 404
+  const heading = [...ids(fs.readFileSync(path.join(REPO, "docs/guide/games.md"), "utf8").split("\n"))][1];
+  const old = await page();
+  await old.goto(`${AT}games.html#${heading}`, { waitUntil: "load" });
+  const went = await until(async () => old.url() === `${AT}docs/games.html#${heading}`, 5000);
+  check(went, `an old address, games.html#${heading}, forwards to docs/games.html#${heading} (${old.url()})`);
+  await old.close();
+  const stub = fs.readFileSync(path.join(OUT, "games.html"), "utf8");
+  check(/<a href="docs\/games\.html">/.test(stub) && /http-equiv="refresh"/.test(stub), "and it links there, and refreshes there, with no script");
+  const llms = await fetch(`${AT}llms.txt`);
+  const llmsText = await llms.text();
+  check(llms.status === 200 && llmsText === fs.readFileSync(path.join(OUT, "docs/llms.txt"), "utf8") && llmsText.includes(`${SITE_HOME}docs/games.md`), `llms.txt is at the site's root, the guide's own, naming its pages under docs/`);
+  const lost = await fetch(`${AT}no/such/page`);
+  const lostText = await lost.text();
+  const four = await page();
+  await four.goto(`${AT}no/such/page`, { waitUntil: "load" });
+  const fourFiles = await named(four);
+  await four.close();
+  check(lost.status === 404 && /music2/.test(lostText) && fourFiles.length > 0 && fourFiles.every((f) => f.status === 200), `a missing page is 404.html, status ${lost.status}, its links and files there from any depth (${fourFiles.length})`);
+
+  // A missing page is a 404 the browser itself reports: that one line isn't the page's error.
+  const bad = errors.filter((e) => !/no\/such\/page|no-such-page/.test(e) || !/status of 404/.test(e));
+  check(bad.length === 0, `no error on any page or in its Workers${bad.length ? `: ${bad.slice(0, 5).join(" | ")}` : ""}`);
+} finally {
+  await browser.close();
+  server.close();
+  server.closeAllConnections();
+}
+const { pass, fail } = counts();
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
