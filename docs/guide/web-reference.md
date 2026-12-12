@@ -10,7 +10,7 @@ A page imports what it calls from `@music2/web` (`import { gameAudio } from "@mu
 
 ## Contents
 
-- [@music2/web](#music2web): [`open()`](#open), [`OpenOptions`](#openoptions), [`Song`](#song), [`Track`](#track), [`Part`](#part), [`Control`](#control), [`State`](#state), [`Fault`](#fault), [`Rendered`](#rendered), [`Note`](#note), [`FeedState`](#feedstate), [`PutAnswer`](#putanswer), [`Feed`](#feed), [`Relay`](#relay), [`gameAudio()`](#gameaudio), [`GameAudioOptions`](#gameaudiooptions), [`DistanceModel`](#distancemodel), [`GameAudio`](#gameaudio-1), [`Files`](#files), [`FileAddress`](#fileaddress), [`LoadItems`](#loaditems), [`LoadOptions`](#loadoptions), [`Loading`](#loading), [`LoadItem`](#loaditem), [`LoadError`](#loaderror), [`Level`](#level), [`Volume`](#volume), [`PlayOptions`](#playoptions), [`Position`](#position), [`Played`](#played)
+- [@music2/web](#music2web): [`open()`](#open), [`OpenOptions`](#openoptions), [`engineFiles()`](#enginefiles), [`EngineFiles`](#enginefiles-1), [`Song`](#song), [`Track`](#track), [`Part`](#part), [`Control`](#control), [`State`](#state), [`Fault`](#fault), [`Rendered`](#rendered), [`Note`](#note), [`FeedState`](#feedstate), [`PutAnswer`](#putanswer), [`Feed`](#feed), [`Relay`](#relay), [`gameAudio()`](#gameaudio), [`GameAudioOptions`](#gameaudiooptions), [`DistanceModel`](#distancemodel), [`GameAudio`](#gameaudio-1), [`Files`](#files), [`FileAddress`](#fileaddress), [`LoadItems`](#loaditems), [`LoadOptions`](#loadoptions), [`Loading`](#loading), [`LoadItem`](#loaditem), [`LoadError`](#loaderror), [`Level`](#level), [`Volume`](#volume), [`PlayOptions`](#playoptions), [`Position`](#position), [`Played`](#played)
 - [@music2/web/vite](#music2webvite): [`Music2Options`](#music2options), [`music2()`](#music2)
 - [@music2/web/client](#music2webclient): [`*?music2`](#music2-1)
 
@@ -97,6 +97,38 @@ seed?: number;
 ```
 
 A whole number: the stingers' takes are drawn in the same order each time (GAME-14). Without it, the browser's random numbers.
+
+### engineFiles()
+
+```ts
+function engineFiles(where: string | URL | EngineFiles | null): void;
+```
+
+Say where @music2/web's engine is (WEB-48): its `engine.wasm`, and its Worker, `worker.mjs`, with the modules that imports. Call it before `open` or `gameAudio` when the build tool doesn't carry those files (esbuild, Rollup), or the page loads the package from another site (a CDN). `where` is the folder they are in, as `npx @music2/web copy-engine <folder>` copies them (`"/music2-web/"`), read from the page's address; or each file's own address; or null, the package's own again (beside its script, where Vite, webpack, Parcel and Next.js put them). It holds for every Worker started after it. A Worker on another site starts from a Blob of the page's own, as browsers start a Worker only from their own site; that site must allow CORS. Throws in words for anything else. A Worker that doesn't start rejects `open` and `gameAudio` with words that give the fix: "The engine's Worker didn't start: the build tool left out its file. …"
+
+### EngineFiles
+
+```ts
+interface EngineFiles
+```
+
+Each of the engine's files by its own address, for `engineFiles`; one left out is the package's own.
+
+#### EngineFiles.engine
+
+```ts
+engine?: string | URL;
+```
+
+The engine module, `engine.wasm`.
+
+#### EngineFiles.worker
+
+```ts
+worker?: string | URL;
+```
+
+The engine's Worker, `worker.mjs`; the modules it imports must be beside it.
 
 ### Song
 

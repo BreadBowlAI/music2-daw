@@ -5,6 +5,7 @@
 // game; and a play of it in a page, from a click.
 //
 //   const vite = await viteOf()                 Vite's API, or null (then `(cd web && npm ci)`)
+//   installWeb(game, engine)                    @music2/web in <game>/node_modules (web-bundlers too)
 //   const game = makeGame(root, cli, engine)    the game's folder
 //   const built = await buildGame(vite, game)   { dist, worker, engine, worklets } or { error }
 //   const host = await hostGame(dist)           { url, stop }: the built game at /plain/ (no COOP,
@@ -25,11 +26,10 @@ export async function viteOf() {
   return fs.existsSync(at) ? import(pathToFileURL(at).href) : null;
 }
 
-/** The game, as a developer would have it, in `<root>/game`: its folder. */
-export function makeGame(root, cli, engine) {
-  const dir = bundles(cli, root, ["templates/starter"]);
-  const game = path.join(root, "game");
-  fs.rmSync(game, { recursive: true, force: true });
+/** @music2/web installed in `<game>/node_modules`, as npm would: its package.json, and the files it
+ * lists that a page or the launcher reads (js/, bin/), the engine module as js/engine.wasm. The
+ * installed package's folder. */
+export function installWeb(game, engine) {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, "core/web/package.json"), "utf8"));
   const installed = path.join(game, "node_modules", ...pkg.name.split("/"));
   fs.mkdirSync(installed, { recursive: true });
@@ -41,6 +41,15 @@ export function makeGame(root, cli, engine) {
     fs.mkdirSync(path.dirname(path.join(installed, file)), { recursive: true });
     fs.copyFileSync(file === "js/engine.wasm" ? engine : path.join(REPO, "core/web", file), path.join(installed, file));
   }
+  return installed;
+}
+
+/** The game, as a developer would have it, in `<root>/game`: its folder. */
+export function makeGame(root, cli, engine) {
+  const dir = bundles(cli, root, ["templates/starter"]);
+  const game = path.join(root, "game");
+  fs.rmSync(game, { recursive: true, force: true });
+  installWeb(game, engine);
   fs.writeFileSync(path.join(game, "package.json"), JSON.stringify({ name: "game", private: true, type: "module" }, null, 2));
   fs.writeFileSync(
     path.join(game, "index.html"),

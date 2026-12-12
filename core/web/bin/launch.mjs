@@ -2,10 +2,14 @@
 // one of its optionalDependencies (WEB-30), and runs its bin/m2 with the arguments as given, and
 // M2_LAUNCHER=npm in its environment; m2's exit status and the signals sent to the launcher pass
 // through. When it can't, it says why in
-// plain words, the fix first, and exits 1. Node's own modules only.
+// plain words, the fix first, and exits 1. Node's own modules only. One command is its own, with
+// no m2: `copy-engine <folder>`, which copies the engine's files into a site (WEB-49).
 //
 //   main(args, { execve })   run m2 with `args`; `execve` false runs it as a child even where
 //                            Node has process.execve (the tests try both ways)
+//   copyEngine(args)         `copy-engine`'s words after it: the exit status, having said what it did
+//   engineFiles(js)          the engine's files in the package's folder `js`: engine.wasm, then
+//                            worker.mjs and each module it imports, and theirs
 //   find()                   this computer's m2: { bin }, or { words } why there is none (the
 //                            Vite plugin runs it too: ../js/vite.mjs)
 //   PLATFORMS                the platform packages: their names, and what npm reads (os, cpu, libc)
@@ -157,7 +161,86 @@ export function find() {
   return { bin: path.join(dir, "bin", "m2") };
 }
 
+/** WEB-49: the engine's files, by their names in the package's folder `js`: engine.wasm, then
+ * worker.mjs and each module it imports by `./<name>.mjs`, and theirs, read from their imports. */
+export function engineFiles(js) {
+  const reached = new Set();
+  const visit = (f) => {
+    if (reached.has(f)) return;
+    reached.add(f);
+    const text = fs.readFileSync(path.join(js, f), "utf8");
+    for (const m of text.matchAll(/^\s*import\s[^;]*?from\s+"\.\/([\w-]+\.mjs)"\s*;/gm)) visit(m[1]);
+    for (const m of text.matchAll(/^\s*import\s+"\.\/([\w-]+\.mjs)"\s*;/gm)) visit(m[1]);
+  };
+  visit("worker.mjs");
+  return ["engine.wasm", ...[...reached].sort((a, b) => (a === "worker.mjs" ? -1 : b === "worker.mjs" ? 1 : a.localeCompare(b)))];
+}
+
+const COPY_USAGE = `usage: npx @music2/web copy-engine <folder>
+
+Copies @music2/web's engine into <folder> (made if it isn't there): engine.wasm, and its Worker,
+worker.mjs, with the modules it imports. For a build tool that doesn't carry them (esbuild, Rollup),
+or a site that serves them itself. Then, before open() or gameAudio(), tell the page where they are:
+engineFiles("<the folder's address on your site>"). Copy them again after each update of
+@music2/web: the page's script and its engine must be one version.
+`;
+
+/** The site's address of `folder`, when its path says it: the part after a folder a site is served
+ * from (public, dist, static, www, build, out), as "/<rest>/"; else null. */
+function siteAddress(folder) {
+  const parts = folder.split(/[\\/]+/).filter((p) => p && p !== ".");
+  const top = parts.findLastIndex((p) => ["public", "dist", "static", "www", "build", "out"].includes(p));
+  return top < 0 ? null : `/${parts.slice(top + 1).map((p) => `${p}/`).join("")}`;
+}
+
+/** WEB-49: `npx @music2/web copy-engine <folder>`, with `args` the words after copy-engine: the
+ * engine's files copied into <folder>, said, and the exit status (0; 1 when it couldn't; 2 for
+ * words it doesn't take). */
+export function copyEngine(args) {
+  if (args.length === 1 && ["--help", "-h", "help"].includes(args[0])) {
+    process.stdout.write(COPY_USAGE);
+    return 0;
+  }
+  if (args.length !== 1 || args[0].startsWith("-")) {
+    process.stderr.write(`Name the folder to copy the engine into, such as public/music2-web: npx @music2/web copy-engine <folder>.\n`);
+    return 2;
+  }
+  const [folder] = args;
+  if (fs.existsSync(folder) && !fs.statSync(folder).isDirectory()) {
+    process.stderr.write(`${folder} is a file: name a folder to copy the engine into.\n`);
+    return 1;
+  }
+  const js = fileURLToPath(new URL("../js/", import.meta.url));
+  const version = JSON.parse(fs.readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
+  let bytes = 0;
+  let files;
+  try {
+    files = engineFiles(js);
+    fs.mkdirSync(folder, { recursive: true });
+    for (const f of files) {
+      fs.copyFileSync(path.join(js, f), path.join(folder, f));
+      bytes += fs.statSync(path.join(folder, f)).size;
+    }
+  } catch (e) {
+    process.stderr.write(`Couldn't copy @music2/web's engine into ${folder}: ${e.message}\n`);
+    return 1;
+  }
+  const at = siteAddress(folder);
+  process.stdout.write(
+    `copied @music2/web ${version}'s engine into ${folder}: ${files.join(", ")} (${(bytes / 1e6).toFixed(1)} MB)\n` +
+      `Before open() or gameAudio(), tell the page where they are: engineFiles("${at ?? "<the folder's address on your site>"}")` +
+      `${at ? `, if ${folder.split(/[\\/]/).filter(Boolean).slice(0, -at.split("/").filter(Boolean).length).join("/") || "."} is your site's top` : ""}.\n` +
+      "Copy them again after each update of @music2/web: the page's script and its engine must be one version.\n",
+  );
+  return 0;
+}
+
 export function main(args, { execve = typeof process.execve === "function" } = {}) {
+  // WEB-49: the launcher's own command, which needs no m2.
+  if (args[0] === "copy-engine") {
+    process.exitCode = copyEngine(args.slice(1));
+    return;
+  }
   const found = find();
   if (found.words) return refuse(found.words);
   run(found.bin, args, execve);

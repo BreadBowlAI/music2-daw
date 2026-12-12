@@ -19,7 +19,7 @@
 //              web     no server: the suite serves the web engine itself (web-renders, web-net, web-player,
 //                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play,
 //                      web-vite-plugin, web-values, web-parts, web-sfx, web-sfx-bake, web-game,
-//                      web-load)
+//                      web-load, web-bundlers)
 //                                                      node suite <root> <home> <m2 cli> <engine>
 //   --repo <dir>   the checkout examples/first-song is copied from (the <root>/proj of every kind),
 //                  passed on as E2E_REPO to the suites that copy an example themselves (live3b:
@@ -275,6 +275,8 @@ export const SUITES = [
   ["web-game", "web", { expect: 22, s: 20 }],
   // Track game-load: a game's sound from anywhere (GAME-80 to GAME-85): plain WAV and MP3 files, a song and a sound bank from another origin, with CORS and without; the bar by bytes from a slow server; each failure in words while the rest load; retry, abort and free; a name one per game. Track dogfood-5: gameAudio() with nothing, load() before start(), ready("music"), a sound bank that failed, a bundle's CORS words.
   ["web-load", "web", { expect: 48, s: 15 }],
+  // Track any-bundler: @music2/web in a page built by Next.js, webpack, Parcel, Rollup and esbuild, and by none (from another site, as a CDN serves it): each plays from a click, isolated and not; Rollup's, esbuild's and the CDN's through engineFiles, the engine copied by npx @music2/web copy-engine; esbuild's without it fails in words; the guide's table of tools says what is tried (WEB-16, WEB-48, WEB-49, WEB-51, WEB-53).
+  ["web-bundlers", "web", { expect: 23, s: 30 }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).

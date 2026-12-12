@@ -245,6 +245,72 @@ test("a signal sent to the launcher reaches m2, and the launcher ends by it", as
   }
 });
 
+/** A scratch project with @music2/web installed as npm installs it, its js/ too (a stand-in for the
+ * engine module, js/engine.wasm), and no package of m2: its folder. */
+function withJs() {
+  const dir = project();
+  const w = path.join(dir, "node_modules/@music2/web");
+  for (const f of web.files.filter((f) => f.startsWith("js/"))) {
+    fs.mkdirSync(path.dirname(path.join(w, f)), { recursive: true });
+    if (f === "js/engine.wasm") fs.writeFileSync(path.join(w, f), Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 1, 2, 3]));
+    else fs.copyFileSync(path.join(WEB, f), path.join(w, f));
+  }
+  return dir;
+}
+
+/** Each module `file` (in folder `js`) imports by `./<name>.mjs`. */
+const importsOf = (js, file) => [...fs.readFileSync(path.join(js, file), "utf8").matchAll(/^\s*import\s[^;]*?from\s+"\.\/([\w-]+\.mjs)"\s*;/gm)].map((m) => m[1]);
+
+test("copy-engine copies the engine and its Worker with every module the Worker needs, and nothing else (WEB-49)", () => {
+  for (const execve of [true, false]) {
+    const dir = withJs();
+    const r = launch(dir, ["copy-engine", "public/music2-web"], { execve });
+    assert.equal(r.status, 0, r.stderr);
+    const to = path.join(dir, "public/music2-web");
+    const got = fs.readdirSync(to).sort();
+    assert.ok(got.includes("engine.wasm") && got.includes("worker.mjs"), `the engine and its Worker: ${got}`);
+    // Closed: each module copied imports only modules copied. And each is needed: reached from the Worker.
+    const reached = new Set();
+    const visit = (f) => !reached.has(f) && (reached.add(f), importsOf(to, f).forEach(visit));
+    visit("worker.mjs");
+    for (const f of got.filter((f) => f.endsWith(".mjs"))) for (const i of importsOf(to, f)) assert.ok(got.includes(i), `${f} imports ${i}, which was copied`);
+    assert.deepEqual(got, ["engine.wasm", ...[...reached].sort()].sort(), "nothing but the engine and what the Worker reaches");
+    assert.ok(!got.includes("index.mjs") && !got.includes("player.mjs"), "not the page's own modules");
+    for (const f of got) assert.ok(fs.readFileSync(path.join(to, f)).equals(fs.readFileSync(path.join(dir, "node_modules/@music2/web/js", f))), `${f} as the package has it`);
+    assert.match(r.stdout, /copied @music2\/web \S+'s engine into public\/music2-web: engine\.wasm, worker\.mjs/);
+    assert.match(r.stdout, /engineFiles\("\/music2-web\/"\)/, "it says the call, with the folder's address when it can tell it");
+  }
+});
+
+test("copy-engine runs without a package of m2, and changes no other file of the folder (WEB-49)", () => {
+  const dir = withJs();
+  fs.mkdirSync(path.join(dir, "dist"));
+  fs.writeFileSync(path.join(dir, "dist/worker.mjs"), "old");
+  fs.writeFileSync(path.join(dir, "dist/mine.js"), "mine");
+  const r = launch(dir, ["copy-engine", "dist"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, "dist/mine.js"), "utf8"), "mine");
+  assert.notEqual(fs.readFileSync(path.join(dir, "dist/worker.mjs"), "utf8"), "old", "an older copy replaced");
+});
+
+test("copy-engine refuses in words, copying nothing: no folder, two, a file; --help says how (WEB-49)", () => {
+  const dir = withJs();
+  const usage = "Name the folder to copy the engine into, such as public/music2-web: npx @music2/web copy-engine <folder>.";
+  for (const args of [["copy-engine"], ["copy-engine", "a", "b"], ["copy-engine", "--to", "a"]]) {
+    const r = launch(dir, args);
+    assert.equal(r.status, 2, JSON.stringify(args));
+    assert.equal(r.stderr.split("\n")[0], usage, JSON.stringify(args));
+  }
+  fs.writeFileSync(path.join(dir, "taken"), "");
+  const f = launch(dir, ["copy-engine", "taken"]);
+  assert.equal(f.status, 1);
+  assert.equal(f.stderr.trim(), "taken is a file: name a folder to copy the engine into.");
+  assert.ok(!fs.existsSync(path.join(dir, "a")) && !fs.existsSync(path.join(dir, "b")), "nothing made");
+  const h = launch(dir, ["copy-engine", "--help"]);
+  assert.equal(h.status, 0);
+  assert.match(h.stdout, /^usage: npx @music2\/web copy-engine <folder>\n/);
+});
+
 /** @music2/web laid out in a scratch folder as `ci/npm.mjs pack` lays it out, from the source tree:
  * each file of `files` that core/web holds (not the engine, the licences: a release's), and docs/
  * made. Its folder. */
