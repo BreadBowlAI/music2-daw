@@ -421,6 +421,10 @@ async function check(out) {
   const home = fresh("home");
   const e = env(home);
   const game = installed("game", [web.file, cli.file], e);
+  // As `npm install @music2/web` leaves a game: its package.json names @music2/web, which makes the
+  // folder a game (AGENT-22). --no-save kept the tarballs' paths out of it; the line goes in after.
+  const manifest = path.join(game, "package.json");
+  fs.writeFileSync(manifest, `${JSON.stringify({ ...json(manifest), dependencies: { "@music2/web": `^${version}` } }, null, 2)}\n`);
   const v = npx(game, e, ["--version"]);
   if (v.status !== 0 || v.stdout.trim() !== `m2 ${version}`) fail(`npx @music2/web --version said "${v.stdout.trim()}" (${v.status}), not "m2 ${version}":\n${v.stderr}`);
   say(`npx @music2/web --version: ${v.stdout.trim()}`);
