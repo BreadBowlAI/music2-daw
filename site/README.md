@@ -9,9 +9,9 @@
 |---|---|
 | `index.html` | the front page; `{{HOME}}`, the site's address, is filled in when the site is built |
 | `404.html` | the page for any address that isn't there; `{{BASE}}`, the site's path, is its `<base>` |
-| `assets/site.css` | the look: the studio's greys, its ink blue and its clip colours, light only |
+| `assets/site.css` | the look: monochrome, white or black as the system is set, the system's own face |
 | `assets/demo.mjs` | the demo: a small game that steers the example game's music and sound bank with `@music2/web` |
-| `assets/fonts/` | Bricolage Grotesque, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono (Latin), each with its SIL Open Font License |
+| `assets/fonts/` | Inter (variable), the font the app ships, with its SIL Open Font License: for devices without SF Pro |
 | `assets/img/` | the favicon and icon (the app's), and the studio's picture |
 | `assets/card.png` | the card a link to the site shows (1200 by 630) |
 | `tools/card.mjs` | draws `assets/card.png` from `tools/card.html`: `node site/tools/card.mjs` |

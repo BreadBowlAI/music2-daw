@@ -328,8 +328,14 @@ function again() {
 }
 
 // ---------------------------------------------------------------------------- drawing
-const css = getComputedStyle(document.documentElement);
-const C = Object.fromEntries(["stage", "stage-raise", "stage-line", "stage-ink", "stage-muted", "you", "hunter", "coin"].map((k) => [k, css.getPropertyValue(`--${k}`).trim()]));
+// The page's own colours, light or dark as the system is set: read again when it changes.
+const C = {};
+function colours() {
+  const css = getComputedStyle(document.documentElement);
+  for (const k of ["bg", "fg", "fg-2", "line"]) C[k] = css.getPropertyValue(`--${k}`).trim();
+}
+colours();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", colours);
 
 function fit() {
   const r = canvas.getBoundingClientRect();
@@ -350,14 +356,26 @@ function beatNow() {
   return beat;
 }
 
+const ring = (x, y, r, width) => {
+  g.lineWidth = width;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.stroke();
+};
+const dot = (x, y, r) => {
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fill();
+};
+
 function draw(t) {
   fit();
-  g.fillStyle = C.stage;
+  g.fillStyle = C.bg;
   g.fillRect(0, 0, W, H);
-  // The floor: a grid of bar lines, brighter as the danger grows.
-  g.strokeStyle = C["stage-line"];
+  // The floor: a faint grid, a little clearer as the danger grows.
+  g.strokeStyle = C.line;
   g.lineWidth = 1;
-  g.globalAlpha = 0.55 + danger * 0.45;
+  g.globalAlpha = 0.45 + danger * 0.4;
   g.beginPath();
   for (let x = 40; x < W; x += 40) {
     g.moveTo(x, 0);
@@ -372,63 +390,46 @@ function draw(t) {
 
   const beat = sound ? beatNow() : null;
   const pulse = beat === null || reduced ? 0 : 1 - (beat % 1);
-  // Coins.
+  // Coins: small grey rings.
+  g.strokeStyle = C["fg-2"];
   for (const c of coins) {
     if (c.taken) continue;
-    const bob = reduced ? 0 : Math.sin(t / 300 + c.x) * 2;
-    g.fillStyle = C.coin;
-    g.beginPath();
-    g.arc(c.x, c.y + bob, 9, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = C.stage;
-    g.lineWidth = 2;
-    g.beginPath();
-    g.arc(c.x, c.y + bob, 4.5, 0, Math.PI * 2);
-    g.stroke();
+    const bob = reduced ? 0 : Math.sin(t / 320 + c.x) * 1.5;
+    ring(c.x, c.y + bob, 6.5, 1.5);
   }
   // The danger around you.
+  g.strokeStyle = C.fg;
   if (danger > 0) {
-    g.strokeStyle = C.hunter;
-    g.globalAlpha = danger * 0.7;
-    g.lineWidth = 2;
-    g.beginPath();
-    g.arc(you.x, you.y, 26 + (1 - danger) * 60, 0, Math.PI * 2);
-    g.stroke();
+    g.globalAlpha = danger * 0.45;
+    ring(you.x, you.y, 24 + (1 - danger) * 60, 1);
     g.globalAlpha = 1;
   }
-  // You, on the beat.
-  g.fillStyle = C.you;
-  g.globalAlpha = 0.18;
-  g.beginPath();
-  g.arc(you.x, you.y, 22 + pulse * 6, 0, Math.PI * 2);
-  g.fill();
+  // You: a dot, which breathes on the beat.
+  g.fillStyle = C.fg;
+  g.globalAlpha = 0.07;
+  dot(you.x, you.y, 18 + pulse * 6);
   g.globalAlpha = 1;
-  g.beginPath();
-  g.arc(you.x, you.y, 12, 0, Math.PI * 2);
-  g.fill();
-  // The hunter.
+  dot(you.x, you.y, 9);
+  // The hunter: a ring.
   if (hunter.shown || hunter.flash > 0) {
-    g.fillStyle = C.hunter;
     g.globalAlpha = hunter.shown ? 1 : hunter.flash;
-    g.beginPath();
-    g.arc(hunter.x, hunter.y, 12 + hunter.flash * 14, 0, Math.PI * 2);
-    g.fill();
+    ring(hunter.x, hunter.y, 11 + hunter.flash * 16, 1.75);
     g.globalAlpha = 1;
   }
   if (won > 0) {
-    g.fillStyle = C["stage-ink"];
-    g.font = '800 44px "Bricolage Grotesque", system-ui, sans-serif';
+    g.fillStyle = C.fg;
+    g.font = '300 40px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif';
     g.textAlign = "center";
-    g.fillText("You win", W / 2, H / 2 + 14);
+    g.fillText("You win.", W / 2, H / 2 + 12);
   }
 
-  // The song's tracks under the game: each as loud as its track plays, the playhead on its beat.
+// The song's tracks under the game: each as loud as its track plays, the playhead on its beat.
   const level = { pad: 0.55 + 0.45 * danger, bass: 0.5 + 0.5 * danger, drums: danger * danger };
   const inFight = (song?.part ?? part) === "fight";
   for (const c of clips) {
     const kind = c.classList[1];
     const inThisPart = c.style.gridColumn.startsWith("5") === inFight;
-    c.style.opacity = (sound ? (inThisPart ? 0.2 + 0.8 * level[kind] : 0.14) : 0.32).toFixed(2);
+    c.style.opacity = (sound ? (inThisPart ? 0.15 + 0.85 * level[kind] : 0.08) : 0.18).toFixed(2);
   }
   marks.forEach((m, i) => m.classList.toggle("on", sound && (i === 1) === inFight));
   // The song is 8 bars, 32 beats: the lanes draw all of it.
