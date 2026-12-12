@@ -73,17 +73,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          # What is published reads no cache: the one package it installs comes from npm itself.
+          package-manager-cache: false
       # The release's own @music2/web from npm, and its m2 for Linux (SITE-5): the front page's demo
-      # is what `npm install` gives. No install scripts run.
+      # is what `npm install` gives. ci/site.sh release installs it, running no install scripts.
       - name: Build the site
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           if [ -f ci/site.sh ]; then
-            pkg=$RUNNER_TEMP/music2-web
-            mkdir -p "$pkg"
-            npm install --prefix "$pkg" --no-audit --no-fund --ignore-scripts "@music2/web@${TAG#v}"
-            ci/site.sh build target/site "$pkg/node_modules/@music2/cli-linux-x64-gnu/bin/m2" "$pkg/node_modules/@music2/web"
+            ci/site.sh release target/site "${TAG#v}"
           else
             ci/guide.sh check
             mv target/guide target/site

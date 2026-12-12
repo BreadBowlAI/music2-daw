@@ -295,6 +295,7 @@ figcaption { color: var(--muted); font-size: var(--t-s); }
   .demo { padding: 12px; border-radius: 14px; margin-inline: calc(-1 * min(8px, var(--gutter))); }
   .lane, .ruler { grid-template-columns: 40px minmax(0, 1fr); gap: 6px; }
   .prompt { padding: 20px; }
+  .prompt-text { font-size: 0.94rem; }
   .foot nav { margin-left: 0; }
 }
 
