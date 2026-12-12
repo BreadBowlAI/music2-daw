@@ -5,6 +5,14 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.5.2
+
+Nothing in your game's code needs to change.
+
+- **Any build tool, or none.** Vite, Next.js, webpack and Parcel carry the engine by themselves (Parcel now finds the package by its `main`). For esbuild, Rollup or a CDN, copy the engine with `npx @music2/web copy-engine <folder>` and say where it is with `engineFiles("<its address>")`, before `open()` or `gameAudio()`. `docs/web-page.md` has a table of each tool.
+- **`m2 export --watch`** makes a song's bundle again after each change to the song: for a page whose build tool has no music2 plugin.
+- **A Worker that doesn't start says why**, and how to fix it, where it said `[object Event]`.
+
 ## 0.5.1
 
 Nothing in your game's code needs to change.

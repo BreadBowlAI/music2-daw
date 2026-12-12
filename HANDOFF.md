@@ -5,10 +5,13 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
-- **The website is the latest release's guide** (AGENT-45, since 2026-12-12): main's guide named `engineFiles`, which
-  0.5.1 on npm hasn't got. Publishing a release puts its guide on the site by itself. Until 0.5.2, the site shows
-  0.5.1's, so track any-bundler's pages (any build tool, `copy-engine`, `m2 export --watch`) wait for it. A release
-  moves the guide's `@music2/web@<version>` pins with the version (`ci/links.mjs` checks them).
+- **0.5.2 (2026-12-12)**: `@music2/web` with any build tool or none (track any-bundler: `engineFiles`, `npx @music2/web
+  copy-engine`, the `web-bundlers` suite), `m2 export --watch`, and quicker CI (PLAT-6). Notes:
+  [docs/releases/0.5.2.md](docs/releases/0.5.2.md). npm's trusted publishers are set and published 0.5.1, so they no
+  longer expire: the tag's `npm` job publishes the three packages once approved.
+- **The website is the latest release's guide** (AGENT-45, since 2026-12-12): main's guide had named `engineFiles`,
+  which 0.5.1 on npm hasn't got. Publishing a release puts its guide on the site by itself. A release moves the guide's
+  `@music2/web@<version>` pins with the version (`ci/links.mjs` checks them).
 - **0.5.1 (2026-12-12)**: the docs for agents (#216), the five `m2` loose ends of track `loose-ends` (AGENT-41 to
   AGENT-44) and a fix for a burst of one sound (GAME-24: a copy `max` stops before it is heard plays nothing; found
   as web-load-firefox's failure on GitHub's Mac, where Firefox's stand-in sound device also runs 3.5 times slower
@@ -528,7 +531,7 @@ Seen, not fixed. Linux timings are information only (PLAT-1): the gates are judg
 | G11 tx-data, 5,000 files in assets/ | p95 6.8 ms past its 5 ms | once, at load 4–10 while other tracks built (track `br`); the rerun passed at 1.6 ms |
 | G5 and G7a through the server | p95 past its bound | twice, at high load while other tracks built; alone they pass at about 111 ms |
 | `taste` | the Bass header's click didn't select it within 30 s | once, three suites at once beside other agents |
-| `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. The check now says who ended each (close or WEB-15's watchdog) |
+| `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. Once on the server too (`web-load-web`, release 0.5.2's check, 2026-12-12: both by `close`); the retry passed. The check now says who ended each (close or WEB-15's watchdog) |
 | `web-life-webkit` | "a click elsewhere on the page then starts it": its time states didn't move on | once (2026-12-12, track `guide-release`, which touched no code it runs), four suites at once on the server; the retry passed |
 | `live3b` | "its release writes db(-32) into song.ts" | once, at load 45–74, before step 7 |
 | `s5-knobs` | page detached after a double-click on a knob at its default | from before the platform step |

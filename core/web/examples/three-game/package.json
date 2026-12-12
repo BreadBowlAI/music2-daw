@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@music2/web": "^0.5.1",
+    "@music2/web": "^0.5.2",
     "three": "^0.187.0"
   },
   "devDependencies": {
