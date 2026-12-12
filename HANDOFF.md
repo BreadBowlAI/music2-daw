@@ -531,7 +531,7 @@ Seen, not fixed. Linux timings are information only (PLAT-1): the gates are judg
 | G11 tx-data, 5,000 files in assets/ | p95 6.8 ms past its 5 ms | once, at load 4–10 while other tracks built (track `br`); the rerun passed at 1.6 ms |
 | G5 and G7a through the server | p95 past its bound | twice, at high load while other tracks built; alone they pass at about 111 ms |
 | `taste` | the Bass header's click didn't select it within 30 s | once, three suites at once beside other agents |
-| `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. The check now says who ended each (close or WEB-15's watchdog) |
+| `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. Once on the server too (`web-load-web`, release 0.5.2's check, 2026-12-12: both by `close`); the retry passed. The check now says who ended each (close or WEB-15's watchdog) |
 | `web-life-webkit` | "a click elsewhere on the page then starts it": its time states didn't move on | once (2026-12-12, track `guide-release`, which touched no code it runs), four suites at once on the server; the retry passed |
 | `live3b` | "its release writes db(-32) into song.ts" | once, at load 45–74, before step 7 |
 | `s5-knobs` | page detached after a double-click on a knob at its default | from before the platform step |
