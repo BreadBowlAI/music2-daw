@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>A page with no build tool</title>
+  </head>
+  <body>
+    <button id="go">Play</button>
+    <!-- @music2/web from another site, as a CDN serves an npm package: web-bundlers puts that
+         site's address of the package's js/ folder where CDN is. -->
+    <script type="module">
+      import { engineFiles, open } from "CDN/index.mjs";
+      import { start } from "./play.js";
+
+      engineFiles("CDN/");
+      start(open);
+    </script>
+  </body>
+</html>

@@ -141,9 +141,11 @@ fixes it), so no suite needed `serial`. Run 1 shared the machine with another tr
 
 ### Tiers and parts (`--tier`, `--shard`)
 
-In short: every pull request runs the PR tier, `all --tier pr` (124 of the 151 runs), split over CI
-machines with `--shard`. The other 27 runs are tagged `tier: "nightly"` in `run.mjs`, each with
-why, and run every night with all the rest (`ci/check.sh --nightly`: `all`, one at a time).
+In short: the merge queue runs the PR tier, `all --tier pr` (125 of the 152 runs), split over CI
+machines with `--shard`; so does a pull request whose own run is whole (PLAT-6). The other 27 runs
+are tagged `tier: "nightly"` in `run.mjs`, each with why, and run every night with all the rest
+(`ci/check.sh --nightly`: `all`, one at a time). A run that names `paths` (`web-bundlers`) runs in
+CI only when the change touches one of them (`--changed`, below).
 
 - `--tier pr` keeps the runs with no tag; `--tier nightly` only the tagged ones. Without `--tier`,
   `all` is every run, as `ci/check.sh` wants.
@@ -177,6 +179,14 @@ for i in 1 2; do node e2e/run.mjs all --tier pr --shard $i/2 --list; done | sort
   workflow's Mac job sets it; everywhere else they run. The tag says nothing of the run's tier.
   Tagged now: `st-record-fix`, `s8-meters-fix` (both nightly), `nx-click-fix`, `dress2a-strip-fix`
   and `sidechain-dip-fix` (PR tier). The Rust tests of the same kind are in `ci/sleeps-tests.txt`.
+- `--changed <file>` (WEB-52) is the change a run is for, the paths it touches, one a line. A run
+  whose entry in `SUITES` names `paths` (the repo's files whose change can break it, a folder's
+  ending in `/`) is left out unless the change touches one, and said at the start and at the end
+  (`left out: web-bundlers-web: the change touches none of core/web/, …`), as `PART` runs are.
+  `ci/pr.sh suites` passes it: CI's `changes` job writes the change (`changed=`, a JSON list) and
+  the suites jobs hand it on as `M2_CHANGED`, so every part leaves out the same runs (a CI job never reads git: with no `M2_CHANGED` nothing is left out); by hand, it is git's since `main`. Without it nothing
+  is left out: every night and `ci/check.sh` run them all. `run.mjs` refuses a `paths` that names a
+  file the repo hasn't got. Now: `web-bundlers-web`, which builds a page with five build tools.
 
 The nightly runs and why:
 
@@ -493,6 +503,7 @@ certificate `openssl` makes for the Mac's address, and only on a private address
 | `web-load` | webkit | 47 | the same file in WebKit (GAME-80 to GAME-85): the MP3 decoded by WebKitGTK's GStreamer (its `mpg123` plugin, in Ubuntu's `gstreamer1.0-plugins-good`) |
 | `web-vite` | web | 12 | a game built by Vite 8 (WEB-16; track `web-ground`): a scratch game with `@music2/web` in its `node_modules` and the starter's bundle in `public/`, built by `vite build` (the Worker and `engine.wasm` carried, no worklet file) and served, isolated and not, and served by the dev server: each plays from a click, its time states move on, and the Worker's first 2 s are the render's bits; underruns printed, not judged |
 | `web-vite-play` | web | 6 | nightly, speed: the same built game plays 10 s from a click with no underrun, isolated and not |
+| `web-bundlers` | web | 23 | `@music2/web` in a page built by each build tool, and by none (WEB-16, WEB-48, WEB-49, WEB-51, WEB-53; track `any-bundler`), with the tools `e2e/package.json` pins: Next.js (`next build`, an App Router page whose client component imports the package, Turbopack, `e2e/node_modules` linked into the page's folder), webpack 5 and Parcel 2 with no setting; Rollup (`@rollup/plugin-node-resolve`) and esbuild (`bundle`, ESM) with `npx @music2/web copy-engine dist/music2-web`, the installed launcher copying exactly `engine.wasm`, `worker.mjs` and the modules it imports, and `engineFiles("./music2-web/")`; a plain page that imports the package from another site serving it with CORS as a CDN does, `engineFiles` naming that site's folder (its Worker started from a Blob); each built minified and served without COOP and COEP and with them, each plays from a click from beat 0, its time states move on, and the Worker's first 2 s are the render's bits; esbuild's page without `engineFiles` fails in words that give the fix; `engineFiles` refuses nine wrong `where`s in words, keeping what it had, takes a `URL`, a folder without its `/` and `{ engine, worker }` or either; a Worker it names that isn't there, and the package's own on another site, fail in WEB-48's words; the guide's table of build tools says web-bundlers tries exactly these six; no error on a page or in its Workers. In the PR tier only when the change touches its `paths` (WEB-52); about 30 s |
 | `web-vite-plugin` | web | 23 | a game that imports its songs with `@music2/web/vite` (WEB-33 to WEB-36; track `vite-plugin`): a scratch game whose `vite.config.js` adds the plugin from its `node_modules` and whose TypeScript imports `templates/starter` and the `bank` fixture with `?music2`, both given to `gameAudio`; tsc types the import with `@music2/web/client` (a string, not a number; unknown without it) and the plugin in a `vite.config.ts`; the dev server gives each import `/@music2/<name>-<the manifest's hash>/`, serves every file as `m2 export` writes it with its type, plays both from a click, reloads the page by itself with a new bundle when the starter's code changes, shows `m2`'s own words with the file, line and column in Vite's error overlay when it breaks (no reload), and reloads with the old bundle when mended; `vite build` with base `/` and `./` puts each song's files under one hashed folder of `assets/`, and the built game served as it is (from `/deep/game/` for `./`) plays both; a song that doesn't build fails the build in `m2`'s words |
 
 Known failures at 933f4de: none confirmed. `node run.mjs all` passed every suite with the counts

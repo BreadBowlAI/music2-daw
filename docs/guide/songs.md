@@ -39,6 +39,8 @@
 m2 export ~/Music/music2/"My song" --web ~/Desktop/my-song-web
 ```
 
+Add `--watch` and it exports the song again each time you save a change to it, until Ctrl-C stops it: beside a web page's dev server, reload the page to hear the change ([Make the bundle again as the song changes](web-page.md#make-the-bundle-again-as-the-song-changes)).
+
 | What it writes | What it is |
 |---|---|
 | `m2web.json` | the list of every other file, with its size and hash (a fingerprint of its bytes), and what the song is: name, sample rate, length, tracks |

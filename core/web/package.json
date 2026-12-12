@@ -9,6 +9,8 @@
     "directory": "core/web"
   },
   "type": "module",
+  "main": "./js/index.mjs",
+  "types": "./js/index.d.ts",
   "exports": {
     ".": {
       "types": "./js/index.d.ts",

@@ -45,6 +45,8 @@ With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, besid
 
 On GitHub Pages a game lives at `/<repo>/`: set `base: "./"` in `vite.config.ts`. The games guide's Hosting has a whole workflow that builds and publishes it.
 
+Not Vite? Any build tool works: export each song into your public folder (`npx @music2/web export audio/music --web public/audio/music --watch`) and give `gameAudio` its address (`{ music: "/audio/music/" }`). Next.js, webpack and Parcel carry the engine themselves; with esbuild or Rollup, `npx @music2/web copy-engine public/music2-web` and `engineFiles("/music2-web/")`. The games guide's "Any build tool" says more.
+
 ## Docs
 
 They come with the package, matched to its version:

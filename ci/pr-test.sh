@@ -11,8 +11,9 @@
 # M2_NO_PLUGINS, with M2_LATE_SLEEPS, with a step that failed, and that its "passed only on a
 # retry" is ci/pr.sh's lists, not words in a step's output. Third, ci/pr.sh changes: whether it says a change
 # touches a Cargo.lock or deny.toml (deps=true), so the pull request checks RustSec's advisories
-# too; and whether a run is the whole tier (full=true) or a pull request's light one (PLAT-6).
-# Each case runs the real script in a small git repo
+# too; whether a run is the whole tier (full=true) or a pull request's light one (PLAT-6); and which
+# files it touches (changed=, WEB-52), which ci/pr.sh suites hands e2e/run.mjs, and which runs
+# run.mjs then leaves out for their paths. Each case runs the real script in a small git repo
 # made in a temporary folder, with stand-ins for everything else: cargo, npm, node and the browser
 # for ci/pr.sh, ci/pr.sh itself for ci/check.sh. Nothing is built and no browser opens.
 #
@@ -28,7 +29,7 @@ trap 'rm -rf "$TMP"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
   GIT_CEILING_DIRECTORIES GIT_CONFIG_GLOBAL GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT \
   GITHUB_ACTIONS GITHUB_OUTPUT GITHUB_STEP_SUMMARY CLAP_PATH M2_NO_PLUGINS M2_LATE_SLEEPS M2_PR_JOBS M2_CHECK_JOBS \
-  CARGO_TARGET_DIR E2E_CHROME M2_PR_OUT M2_CHECK_OUT
+  CARGO_TARGET_DIR E2E_CHROME M2_PR_OUT M2_CHECK_OUT M2_CHANGED
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/config XDG_CACHE_HOME=$TMP/cache GIT_CONFIG_NOSYSTEM=1 \
   GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@example.invalid GIT_COMMITTER_NAME=check \
   GIT_COMMITTER_EMAIL=check@example.invalid
@@ -57,6 +58,13 @@ printf '#!/bin/sh\nexit 0\n' > "$TMP/chrome"
 cat > "$TMP/bin/node" << 'EOF'
 #!/bin/sh
 shift
+# With $NODE_ARGS set, the run's arguments (one a line) go there, and the file --changed names after
+# them, between the lines "changed:" and "end:" (WEB-52).
+if [ "$1" = all ] && [ -n "${NODE_ARGS:-}" ]; then
+  printf '%s\n' "$@" >> "$NODE_ARGS"
+  prev=
+  for a in "$@"; do if [ "$prev" = --changed ]; then { echo changed:; cat "$a"; echo end:; } >> "$NODE_ARGS"; fi; prev=$a; done
+fi
 if [ "$1" = all ]; then printf '%b' "$FAKE_ALL"; exit "$FAKE_ALL_EXIT"; fi
 exit "$FAKE_ONE_EXIT"
 EOF
@@ -133,6 +141,35 @@ suites_case "a run was PART, and another failed, then passed alone" FAIL "s4-met
 suites_case "run.mjs stopped, naming no run" FAIL "run.mjs stopped" 'Error: something broke\n' 1 0 ""
 suites_case "run.mjs crashed" FAIL "run.mjs stopped" 'Aborted\n' 134 0 ""
 suites_case "exit 0, but no total line" FAIL "run.mjs stopped" 'time: 0.1 min\n' 0 0 ""
+
+# handed_case <name> <want: the files run.mjs got with --changed, |-joined, or "none"> <M2_CHANGED,
+#   or "unset"> [--all]: ci/pr.sh suites hands run.mjs the change (WEB-52): M2_CHANGED's list (CI's
+#   changes job's), none when it is empty (it couldn't say); unset, the change git says since main
+#   by hand, but never in a CI job, whose checkout is shallow (GITHUB_ACTIONS); with --all (the
+#   nightly), none. In the repo $IN (the suites fixture, on main, unless given), as a CI job when
+#   $GHA is set.
+handed_case() {
+  n=$((n + 1))
+  out=$TMP/suites-out-$n
+  : > "$TMP/node-args-$n"
+  (cd "${IN:-$TMP/suites}" && if [ "$3" = unset ]; then unset M2_CHANGED; else M2_CHANGED=$3 && export M2_CHANGED; fi &&
+    if [ -n "${GHA:-}" ]; then GITHUB_ACTIONS=true && export GITHUB_ACTIONS; fi &&
+    env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" E2E_CHROME="$TMP/chrome" M2_PR_OUT="$out" NODE_ARGS="$TMP/node-args-$n" \
+    FAKE_ALL="$TOTAL" FAKE_ALL_EXIT=0 FAKE_ONE_EXIT=0 ci/pr.sh suites ${4:-}) > "$TMP/suites-$n.log" 2>&1 < /dev/null
+  got=$(awk '/^changed:$/ { on = 1; next } /^end:$/ { if (on) exit } on' "$TMP/node-args-$n" | paste -sd'|' -)
+  if ! grep -qx -- --changed "$TMP/node-args-$n"; then got=none; fi
+  if [ "$got" = "$2" ]; then result "suites hands the change: $1" 1 "$got"; else result "suites hands the change: $1" 0 "wanted $2, got $got"; fi
+}
+handed_case "M2_CHANGED's list" 'core/web/js/a.mjs|docs/a b.md' '["core/web/js/a.mjs","docs/a b.md"]'
+handed_case "M2_CHANGED empty: it couldn't say" none ''
+handed_case "no M2_CHANGED, nothing changed since main" none unset
+handed_case "--all: every run, the nightly's" none '["core/web/js/a.mjs"]' --all
+# A branch with a change since main: git's by hand; in a CI job with no M2_CHANGED, none (decided
+# once, by the changes job, for every part: a part that read git could deal the runs differently).
+cp -R "$TMP/suites" "$TMP/suites-branch" && (cd "$TMP/suites-branch" && git checkout -q -b topic && mkdir -p core/web &&
+  echo a > core/web/a.mjs && git add -A && git commit -qm web) || exit 2
+IN=$TMP/suites-branch handed_case "no M2_CHANGED, by hand on a branch: git's change since main" 'core/web/a.mjs' unset
+IN=$TMP/suites-branch GHA=1 handed_case "no M2_CHANGED in a CI job: none, every run runs" none unset
 
 # ci/pr.sh rust (part 2 of 2: no own-main tests) on nextest's made-up log: its flaky file names
 # each FLAKY test once, as ci/check.sh's own list does ("test <binary> <name>"), with or without
@@ -340,6 +377,74 @@ full_case "the merge queue's Rust change: whole" true merge_group main "f=core/a
 full_case "a push to main: whole" true push main "f=core/a.rs && $edit"
 full_case "a run by hand: whole" true workflow_dispatch main "f=core/a.rs && $edit"
 full_case "no event named (your own machine): whole" true - main "f=core/a.rs && $edit"
+
+# changed_case <name> <want: the line changed=…> <base> <commands that make the change>: the change
+#   ci/pr.sh changes gives e2e/run.mjs's paths (WEB-52), as a JSON list; nothing when it can't say.
+changed_case() {
+  n=$((n + 1))
+  d=$TMP/changes-$n
+  cp -R "$TMP/changes" "$d" || exit 2
+  if ! (cd "$d" && git checkout -q -b topic && eval "$4") > "$TMP/setup.log" 2>&1; then
+    result "changed: $1" 0 "setting it up failed: $(head -1 "$TMP/setup.log")"
+    return
+  fi
+  said=$(cd "$d" && env GITHUB_OUTPUT="$d/out" ci/pr.sh changes "$3" 2>&1 < /dev/null)
+  got=$(printf '%s\n' "$said" | grep '^changed=')
+  out=$(grep '^changed=' "$d/out" 2> /dev/null)
+  if [ "$got" = "$2" ] && [ "$out" = "$2" ]; then
+    result "changed: $1" 1 "$got"
+  else
+    result "changed: $1" 0 "wanted \"$2\" said and in GITHUB_OUTPUT, got \"$got\" and \"$out\""
+  fi
+}
+changed_case "one file" 'changed=["core/a.rs"]' main "f=core/a.rs && $edit"
+changed_case "two, a new folder's too" 'changed=["docs/a.md","tools/x/b.txt"]' main "mkdir -p tools/x && echo a > tools/x/b.txt && echo two >> docs/a.md && git add -A && git commit -qm two"
+changed_case "a name with a space" 'changed=["docs/a b.md"]' main "echo a > 'docs/a b.md' && git add -A && git commit -qm space"
+changed_case "a name JSON would need to escape: can't say" 'changed=' main "echo a > 'docs/a\"b.md' && git add -A && git commit -qm quote"
+changed_case "nothing changed (a push to main): can't say" 'changed=' main ":"
+changed_case "a change not yet committed: can't say" 'changed=' main "echo two >> core/a.rs"
+changed_case "a base git doesn't know: can't say" 'changed=' no-such-branch "f=core/a.rs && $edit"
+
+# The runs e2e/run.mjs leaves out for their paths (WEB-52), the real one with --list: a suite that
+# names paths (web-bundlers) runs when the change touches one, is left out when it touches none,
+# and runs with no --changed.
+listed() { node "$HERE/../e2e/run.mjs" all --tier pr --list "$@" 2> "$TMP/list-err.log"; }
+gate_case() {
+  n=$((n + 1))
+  printf '%s' "$3" > "$TMP/changed-$n.txt"
+  if [ "$3" = none ]; then got=$(listed); else got=$(listed --changed "$TMP/changed-$n.txt"); fi
+  st=$?
+  case $st:$(printf '%s\n' "$got" | grep -cx 'web-bundlers-web'):$(printf '%s\n' "$got" | grep -cx 'web-vite-web') in
+    "0:$2:1") result "run.mjs paths: $1" 1 "web-bundlers-web listed: $2" ;;
+    *) result "run.mjs paths: $1" 0 "wanted exit 0, web-bundlers-web listed $2 times and web-vite-web once, got exit $st: $(head -3 "$TMP/list-err.log")" ;;
+  esac
+}
+gate_case "a change to core/web/" 1 'core/web/js/player.mjs
+docs/a.md'
+gate_case "a change to its own suite" 1 "e2e/web-bundlers.mjs"
+gate_case "a change to its fixtures" 1 "e2e/fixtures/web-bundlers/play.js"
+gate_case "a change to e2e's package.json" 1 "e2e/package.json"
+gate_case "a change elsewhere: left out" 0 'core/runtime/src/lib.rs
+e2e/web-vite.mjs'
+gate_case "a file whose name only starts as its folder's: left out" 0 "core/webby/a.rs"
+gate_case "an empty change: left out" 0 ""
+gate_case "no --changed: every run" 1 none
+n=$((n + 1))
+printf 'core/runtime/src/lib.rs\n' > "$TMP/changed-elsewhere.txt"
+listed --changed "$TMP/changed-elsewhere.txt" > /dev/null
+if grep -q -- "--changed: web-bundlers-web left out, as the change touches none of its paths" "$TMP/list-err.log" &&
+   grep -q "^  left out: web-bundlers-web: the change touches none of core/web/, " "$TMP/list-err.log"; then
+  result "run.mjs paths: --list says what it left out, and why" 1 "$(head -1 "$TMP/list-err.log")"
+else
+  result "run.mjs paths: --list says what it left out, and why" 0 "it said: $(head -2 "$TMP/list-err.log")"
+fi
+n=$((n + 1))
+if ! node "$HERE/../e2e/run.mjs" all --list --changed "$TMP/no-such-file" > /dev/null 2>&1 &&
+   ! node "$HERE/../e2e/run.mjs" web-vite --changed "$TMP/changed-1.txt" > /dev/null 2>&1; then
+  result "run.mjs paths: --changed with no such file, or with one suite, is refused" 1 "exit 2"
+else
+  result "run.mjs paths: --changed with no such file, or with one suite, is refused" 0 "it was taken"
+fi
 
 # A stand-in for ci/pr.sh, for ci/check.sh --pr: it prints the file $FAKE/<step> (its rows) and
 # exits with $FAKE/<step>.exit (default 0), then its last line as ci/pr.sh's; $FAKE/<step>.flaky,

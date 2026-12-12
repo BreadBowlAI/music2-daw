@@ -38,6 +38,30 @@ export interface OpenOptions {
 }
 
 /**
+ * Say where @music2/web's engine is (WEB-48): its `engine.wasm`, and its Worker, `worker.mjs`,
+ * with the modules that imports. Call it before `open` or `gameAudio` when the build tool doesn't
+ * carry those files (esbuild, Rollup), or the page loads the package from another site (a CDN).
+ * `where` is the folder they are in, as `npx @music2/web copy-engine <folder>` copies them
+ * (`"/music2-web/"`), read from the page's address; or each file's own address; or null, the
+ * package's own again (beside its script, where Vite, webpack, Parcel and Next.js put them). It
+ * holds for every Worker started after it. A Worker on another site starts from a Blob of the
+ * page's own, as browsers start a Worker only from their own site; that site must allow CORS.
+ * Throws in words for anything else. A Worker that doesn't start rejects `open` and `gameAudio`
+ * with words that give the fix: "The engine's Worker didn't start: the build tool left out its
+ * file. …"
+ */
+export function engineFiles(where: string | URL | EngineFiles | null): void;
+
+/** Each of the engine's files by its own address, for `engineFiles`; one left out is the
+ * package's own. */
+export interface EngineFiles {
+  /** The engine module, `engine.wasm`. */
+  engine?: string | URL;
+  /** The engine's Worker, `worker.mjs`; the modules it imports must be beside it. */
+  worker?: string | URL;
+}
+
+/**
  * A song, opened: what `open` resolves to, and a game's music (`audio.music`, a level's `music`).
  * `set`, `seek`, `loop`, `to` and `stinger` throw a refusal at once, in words; the calls that give
  * a promise reject. Every call after `close()` is refused: "This song is closed."

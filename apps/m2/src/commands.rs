@@ -118,14 +118,33 @@ pub const COMMANDS: &[Command] = &[
         name: "export",
         also: &[],
         short: "write the song as a web bundle, for a web page",
-        usage: "m2 export <project> --web <folder>",
+        usage: "m2 export <project> --web <folder> [--watch]",
         words: "write a web bundle into a new, empty `<folder>` outside the song: what a web page needs to play the song \
                 (its compiled graph, its data files as they are, the samples it plays, and std's and music2's own packs' \
                 kernels it plays), with `m2web.json`, a list of every file's size and hash. It prints that file's own hash, \
                 for a page's `integrity`, and each sample's licence, since anyone who opens the page can download them. A \
-                song with a plugin, or with a pack that isn't std or music2's own, is refused",
+                song with a plugin, or with a pack that isn't std or music2's own, is refused. `--watch` exports it again \
+                after each change to the song, until Ctrl-C stops it: for a page whose build tool has no music2 plugin",
         more: "No song code goes in: a page plays the song, it doesn't edit it. The same song exports to the same files \
-               on any computer. [New songs, the songs folder and export](songs.md#export-for-a-web-page) says more.",
+               on any computer. With `--watch`, `<folder>` may also hold a bundle from before, which it replaces; each \
+               bundle is written beside it, then takes its place whole, so a page never reads half of one. A song that \
+               doesn't export says why and keeps the last bundle that did; save the fix, and it exports again. Its \
+               `integrity` changes with each export, so a page that is given one needs it again. [New songs, the songs \
+               folder and export](songs.md#export-for-a-web-page) says more.",
+    },
+    Command {
+        name: "copy-engine",
+        also: &[],
+        short: "copy @music2/web's engine into a site, for esbuild, Rollup or a CDN",
+        usage: "m2 copy-engine <folder>",
+        words: "copy `@music2/web`'s engine into `<folder>` (made if it isn't there): `engine.wasm`, and its Worker, \
+                `worker.mjs`, with the modules it imports, and nothing else. For a build tool that doesn't carry them \
+                (esbuild, Rollup), or a site that serves them itself. Then, before `open()` or `gameAudio()`, the page \
+                says where they are: `engineFiles(\"<the folder's address>\")`",
+        more: "It copies from the `@music2/web` that npm installed, so it runs as `npx @music2/web copy-engine <folder>` \
+               in a project that installed it, and needs no `m2` of this computer: `m2` itself, from the app, has no \
+               engine to copy. Run it again after each update of `@music2/web`: the page's script and its engine must \
+               be one version. [A song in your web page](web-page.md#copy-the-engine-enginefiles) says more.",
     },
     Command {
         name: "listen",

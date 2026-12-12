@@ -78,13 +78,56 @@
 // Its own files (WEB-16): the Worker by the literal `new Worker(new URL("./worker.mjs",
 // import.meta.url), { type: "module" })`, written in place, which bundlers find and carry with its
 // imports; the worklet from a Blob of `worklet`'s own source, which comes in this module's graph,
-// so no bundler has to find a worklet file.
+// so no bundler has to find a worklet file. Where a build tool doesn't carry them (esbuild,
+// Rollup), or the package is on another site, the page says where they are (WEB-48):
+//
+//   placeFiles({ engine, worker })            each an absolute address, or null: the package's own
+//   engineAt(own)                             the engine module's address: the page's, else `own`
+//
+// A Worker that doesn't start, or fails before it answers once, fails everything awaited in words
+// that give the fix (WEB-48).
 import { MARK } from "./engine.mjs";
 import { Ring, ring } from "./ring.mjs";
 import { worklet } from "./worklet.mjs";
 
 /** How often the watchdog looks, in ms: ABI-6's tick. */
 const LOOK = 10;
+
+/** WEB-48: the engine's files where the page said they are (index.mjs's `engineFiles`), each an
+ * absolute address, or null: the package's own, beside this module. */
+const given = { engine: null, worker: null };
+
+/** WEB-48: where the engine's files are, for every Worker started from now on. */
+export function placeFiles({ engine = null, worker = null } = {}) {
+  given.engine = engine;
+  given.worker = worker;
+}
+
+/** The engine module's address: where the page said, else `own` (index.mjs's literal, WEB-16). */
+export const engineAt = (own) => given.engine ?? own;
+
+/** WEB-48: a Worker of the engine at `at`, an address the page gave, and the Blob's address it was
+ * started from, or null. On another site than the page's it starts from a Blob of the page's own
+ * whose one line imports it: browsers start a Worker only from their own site, and a module Worker
+ * may import from another (with CORS). */
+function startAt(at) {
+  const here = globalThis.location?.origin;
+  if (!here || here === "null" || new URL(at).origin === here) return { w: new Worker(at, { type: "module" }), blob: null };
+  const blob = URL.createObjectURL(new Blob([`import ${JSON.stringify(at)};\n`], { type: "text/javascript" }));
+  return { w: new Worker(blob, { type: "module" }), blob };
+}
+
+/** WEB-48: the words for a Worker that didn't start: from `at`, the address the page gave, or the
+ * package's own (null); `why`, the browser's words, when it gave any; `away`, whether the browser
+ * refused it for being on another site (a SecurityError as it was made). */
+function didntStart(at, why, away = false) {
+  const said = typeof why === "string" && why ? ` (${why})` : "";
+  if (at) return new Error(`The engine's Worker didn't start from ${at}, where engineFiles says it is${said}: copy @music2/web's engine there with npx @music2/web copy-engine <folder>, and serve its .mjs files as text/javascript.`);
+  if (away) return new Error(`The engine's Worker didn't start: it is on another site than the page${said}, and a browser starts a Worker only from the page's own. Call engineFiles("<the address of @music2/web's js/ folder>") before open() or gameAudio(): the Worker then starts from the page's site.`);
+  return new Error(
+    `The engine's Worker didn't start: the build tool left out its file${said}. esbuild and Rollup don't carry it: copy @music2/web's engine into your site with npx @music2/web copy-engine <folder>, then call engineFiles("<that folder's address>") before open() or gameAudio().`,
+  );
+}
 
 /** Each context's worklet module, added once for every song that plays through it: a worklet's
  * scope registers a processor's name only once (Firefox says so in the page's console). */
@@ -127,11 +170,28 @@ export async function player({ engine }) {
       m.clear();
     }
   };
-  /** A new Worker, which every message goes to from now on. */
+  /** A new Worker, which every message goes to from now on: the package's own (WEB-16's literal),
+   * or where the page said it is (WEB-48). */
   const spawn = () => {
-    const w = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+    const at = given.worker;
+    let w;
+    let blob = null;
+    try {
+      if (at) ({ w, blob } = startAt(at));
+      else w = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+    } catch (e) {
+      throw didntStart(at, e?.message, e?.name === "SecurityError");
+    }
+    /** Whether it has answered once: an error before then is one of starting (WEB-48). */
+    let heard = false;
+    const started = () => {
+      heard = true;
+      if (blob) URL.revokeObjectURL(blob);
+      blob = null;
+    };
     w.onmessage = ({ data }) => {
       if (w !== worker) return;
+      if (!heard) started();
       if (data.event) {
         for (const f of listeners) f(data);
         return;
@@ -145,7 +205,12 @@ export async function player({ engine }) {
       if (data.error) to.reject(new Error(data.error));
       else to.resolve(data);
     };
-    w.onerror = (e) => w === worker && fail(new Error(`The engine's Worker stopped: ${e.message ?? e}`));
+    w.onerror = (e) => {
+      if (w !== worker) return;
+      const starting = !heard;
+      if (starting) started();
+      fail(starting ? didntStart(at, e.message) : new Error(`The engine's Worker stopped: ${e.message ?? e}`));
+    };
     if (marks) marks.fill(0);
     [worker, broke, sent] = [w, null, []];
   };

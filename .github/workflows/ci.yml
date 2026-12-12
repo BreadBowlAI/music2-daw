@@ -68,6 +68,7 @@ jobs:
       docs_only: ${{ steps.rule.outputs.docs_only }}
       deps: ${{ steps.rule.outputs.deps }}
       full: ${{ steps.rule.outputs.full }}
+      changed: ${{ steps.rule.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -358,6 +359,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/3' }}
       - run: ci/pr.sh suites "${{ matrix.part }}"
         timeout-minutes: 20
+        env:
+          # The files the change touches (empty when changes couldn't say): a run whose paths it
+          # touches none of is left out, and said (e2e/run.mjs, WEB-52).
+          M2_CHANGED: ${{ needs.changes.outputs.changed }}
       - if: ${{ !cancelled() && matrix.part == '1/3' }}
         run: ci/pr.sh renders
       - if: ${{ failure() || cancelled() }}

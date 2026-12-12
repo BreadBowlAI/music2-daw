@@ -21,6 +21,11 @@
 //   button.onclick = () => audio.start();
 //   audio.play("jump");
 //
+// A build tool that doesn't carry the engine's files (esbuild, Rollup), or a page that loads this
+// package from another site, says where they are first (WEB-48; player.mjs):
+//
+//   engineFiles("/music2-web/");            // what `npx @music2/web copy-engine public/music2-web` copied
+//
 // It plays through a context at the device's own rate, the Worker converting the song's to it
 // (WEB-17); starts sound from a click, a key or a tap's end, and called outside one waits for the
 // player's next (WEB-10); plays through an iPhone's silent switch (WEB-18); and pauses while the
@@ -29,7 +34,7 @@ import { DOING } from "./engine.mjs";
 import { feedsOf } from "./feeds.mjs";
 import { game } from "./game.mjs";
 import { follow, gesture, session, waits } from "./life.mjs";
-import { player } from "./player.mjs";
+import { engineAt, placeFiles, player } from "./player.mjs";
 import { mulberry32, take } from "./random.mjs";
 
 /** What the suites reach a song's engine by (music2's own, not the API). */
@@ -69,7 +74,42 @@ function lacking() {
 /** A game's whole audio (GAME-20, game.mjs): one context, the music, and a sound bank's sound
  * effects, baked as it loads and played at once. */
 export function gameAudio(options) {
-  return game(options, { open: opening, engine: ENGINE });
+  return game(options, { open: opening, engine: engineAt(ENGINE) });
+}
+
+/** WEB-48: where @music2/web's engine is, for a build tool that doesn't carry its files (esbuild,
+ * Rollup) or a page that loads the package from another site: the folder they were copied into
+ * (`npx @music2/web copy-engine <folder>`), `{ engine, worker }`, each file's own address, or null
+ * for the package's own. For every Worker started after it. */
+export function engineFiles(where) {
+  placeFiles(filesOf(where));
+}
+
+/** `where`, as engineFiles takes it, as `{ engine, worker }`: each an absolute address, read from
+ * the page's as open's is, or null (the package's own). Refused in words. */
+function filesOf(where) {
+  if (where === null) return { engine: null, worker: null };
+  const words = () => {
+    const was = typeof where === "object" && !(where instanceof URL) ? JSON.stringify(where) : shown(where instanceof URL ? where.href : where);
+    return fail(`engineFiles takes the address of the folder you copied @music2/web's engine into (npx @music2/web copy-engine <folder>), such as "/music2-web/", or { engine, worker }: not ${was}.`);
+  };
+  const address = (x) => {
+    if (!(x instanceof URL) && !(typeof x === "string" && x.trim())) throw words();
+    try {
+      return new URL(String(x), globalThis.location?.href);
+    } catch {
+      throw words();
+    }
+  };
+  if (typeof where === "string" || where instanceof URL) {
+    const folder = address(where);
+    if (!folder.pathname.endsWith("/")) folder.pathname += "/";
+    return { engine: new URL("engine.wasm", folder).href, worker: new URL("worker.mjs", folder).href };
+  }
+  const keys = where && typeof where === "object" ? Object.keys(where) : [];
+  if (!keys.length || keys.some((k) => k !== "engine" && k !== "worker")) throw words();
+  const one = (x) => (x === undefined ? null : address(x).href);
+  return { engine: one(where.engine), worker: one(where.worker) };
 }
 
 /** The song at `url`, a web bundle's folder, opened and ready to play. */
@@ -85,7 +125,7 @@ async function opening(url, { integrity, maxBytes, cache, context, signal, progr
   // GAME-14: what a stinger's take is drawn from.
   if (seed !== undefined && !Number.isSafeInteger(seed)) throw fail(`seed takes a whole number, such as 1: not ${shown(seed)}.`);
   if (signal?.aborted) throw fail("Opening the song was stopped.");
-  const p = await player({ engine: ENGINE });
+  const p = await player({ engine: engineAt(ENGINE) });
   try {
     await p.open(url, { integrity, maxBytes, cache, signal, progress });
   } catch (e) {
@@ -141,7 +181,7 @@ function song(p, given, hidden, seed, output) {
   // A stinger track says so (GAME-13); no other track has the field.
   const tracks = m.tracks.map(({ key, label, lanes, feed, stinger }) => ({ key, label, lanes, feed, ...(stinger === true ? { stinger } : {}) }));
   // WEB-14: the song's feeds, on this thread.
-  const feeds = feedsOf({ player: p, engine: ENGINE, tracks, ring: RING / 48000 });
+  const feeds = feedsOf({ player: p, engine: engineAt(ENGINE), tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
   // the loop sent, and the boxes left out.
   const sets = new Map();

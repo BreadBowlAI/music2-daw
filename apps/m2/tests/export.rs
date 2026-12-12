@@ -5,8 +5,11 @@
 mod app;
 
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
 
 use app::{Temp, copy, said};
 use serde_json::Value;
@@ -455,4 +458,175 @@ fn the_markers_are_the_manifests_parts() {
     let manifest: Value = serde_json::from_slice(&std::fs::read(t.0.join("plain-web/m2web.json")).unwrap()).unwrap();
     assert_eq!(manifest["parts"], serde_json::json!([]), "no markers, no parts");
     assert!(manifest["tracks"].as_array().unwrap().iter().all(|t| t.get("stinger").is_none()));
+}
+
+/// `m2 export … --watch`, started: the process, and every line it prints, standard output's and
+/// standard error's, as it comes.
+fn watching(song: &Path, out: &Path) -> (Child, Receiver<String>) {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_m2"));
+    c.args(["export", song.to_str().unwrap(), "--web", out.to_str().unwrap(), "--watch"])
+        .env("HOME", m2_song::pack::test_home())
+        .env("M2_AUDIO", "none")
+        .env("M2_MIDI", "none")
+        .env("M2_REGISTRY", "none")
+        .env_remove("M2_AS");
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for pipe in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+    }
+    (child, rx)
+}
+
+/// The lines `rx` gives until one says `what`; fails, with what came, after 120 s or once the
+/// program has ended without saying it.
+fn until(rx: &Receiver<String>, what: &str) -> Vec<String> {
+    let mut got = vec![];
+    while let Ok(l) = rx.recv_timeout(Duration::from_secs(120)) {
+        let done = l.contains(what);
+        got.push(l);
+        if done {
+            return got;
+        }
+    }
+    panic!("nothing said `{what}`: {got:?}");
+}
+
+/// The bundle in `dir` is whole: its manifest names every other file there, each its size.
+fn whole(dir: &Path) -> bool {
+    let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("m2web.json")).unwrap()).unwrap();
+    let listed: BTreeMap<String, u64> = manifest["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["path"].as_str().unwrap().to_string(), f["size"].as_u64().unwrap()))
+        .collect();
+    let mut there = files(dir);
+    there.remove("m2web.json");
+    there.len() == listed.len() && there.iter().all(|(p, b)| listed.get(p) == Some(&(b.len() as u64)))
+}
+
+// WEB-50: `m2 export --watch` exports, then again after each change to the song, each bundle whole
+// and in the folder's place, nothing left beside it; a song that doesn't build says m2's words and
+// keeps the last bundle; mended, it exports again. A file put in the folder meanwhile is never
+// replaced. Started again on the bundle it wrote, it goes on; a folder holding something else, or
+// inside the song, is refused before anything is written.
+#[test]
+fn export_watch_exports_again_after_each_change() {
+    let t = Temp::new("export-watch");
+    let song = t.0.join("starter");
+    starter(&song);
+    let site = t.0.join("site");
+    let out = site.join("music");
+    let manifest = || std::fs::read(out.join("m2web.json")).unwrap();
+    let code = std::fs::read_to_string(song.join("song.ts")).unwrap();
+    assert!(code.contains("hook: { in: hook.out, db: db(4) },"), "the starter's hook line");
+    let (mut child, rx) = watching(&song, &out);
+    let first = until(&rx, "exported");
+    assert!(first[0].starts_with("watching "), "it says what it watches first: {first:?}");
+    until(&rx, "integrity sha256-");
+    assert!(whole(&out));
+    let a = manifest();
+
+    // A change: the hook 3 dB quieter.
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(1) },")).unwrap();
+    until(&rx, "exported");
+    until(&rx, "integrity sha256-");
+    let b = manifest();
+    assert_ne!(a, b, "a new bundle");
+    assert!(whole(&out));
+    let beside: Vec<String> = std::fs::read_dir(&site).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(beside, ["music"], "nothing left beside the folder");
+
+    // Broken: m2's words, and the last bundle stays.
+    std::fs::write(
+        song.join("song.ts"),
+        code.replace("hook: { in: hook.out, db: db(4) },", "hook: { in: hook.out, db: db(4) }, oops: nope.out,"),
+    )
+    .unwrap();
+    let words = until(&rx, "didn't export");
+    let last = words.last().unwrap();
+    assert_eq!(
+        last,
+        &format!(
+            "The song didn't export, so {} keeps the last bundle that did. Fix the song and save it: it exports again.",
+            out.display()
+        )
+    );
+    assert!(words.iter().any(|l| l.starts_with("error: ") && l.contains("song.ts")), "m2's words, naming the file: {words:?}");
+    assert_eq!(manifest(), b, "the last bundle that did");
+    assert!(whole(&out));
+
+    // Mended (2 dB): it exports again.
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(2) },")).unwrap();
+    until(&rx, "exported");
+    until(&rx, "integrity sha256-");
+    let c = manifest();
+    assert!(c != a && c != b, "the mended song's bundle");
+
+    // A file of the page's own put in the folder meanwhile: never replaced, and said; the bundle
+    // stays as it was. Taken out again, the next change exports.
+    std::fs::write(out.join("mine.txt"), "mine").unwrap();
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(3) },")).unwrap();
+    let words = until(&rx, "leaves it as it is");
+    assert_eq!(
+        words.last().unwrap(),
+        &format!(
+            "{} now holds files that aren't the bundle's, so --watch leaves it as it is. Take them out, or stop it and export to a new folder.",
+            out.display()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(out.join("mine.txt")).unwrap(), "mine", "the page's own file stays");
+    assert_eq!(manifest(), c, "the bundle as it was");
+    std::fs::remove_file(out.join("mine.txt")).unwrap();
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(2) },")).unwrap();
+    until(&rx, "integrity sha256-");
+    assert_eq!(manifest(), c, "the same song: the same bundle");
+    assert!(whole(&out));
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // Started again on the folder it wrote: it goes on, the same bundle.
+    let (mut again, rx) = watching(&song, &out);
+    until(&rx, "integrity sha256-");
+    assert_eq!(manifest(), c);
+    again.kill().unwrap();
+    again.wait().unwrap();
+
+    // Anything else in the folder, or a folder inside the song: refused, nothing written.
+    let full = t.0.join("full");
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("index.html"), "<p>mine</p>").unwrap();
+    let s = song.to_str().unwrap();
+    let said = refused(m2(&["export", s, "--web", full.to_str().unwrap(), "--watch"]));
+    assert!(said.contains("Export to a new, empty folder outside the song."), "{said}");
+    assert_eq!(files(&full).len(), 1, "what was there stays, alone");
+    std::fs::copy(song.join("song.ts"), out.join("extra.ts")).unwrap();
+    let said = refused(m2(&["export", s, "--web", out.to_str().unwrap(), "--watch"]));
+    assert!(said.contains("Export to a new, empty folder outside the song."), "a bundle with a file it doesn't list: {said}");
+    let inside = song.join("web");
+    let said = refused(m2(&["export", s, "--web", inside.to_str().unwrap(), "--watch"]));
+    assert!(said.contains("Export to a new, empty folder outside the song."), "{said}");
+    assert!(!inside.exists());
+}
+
+// WEB-49: copy-engine is in m2's one table (AGENT-12), but the launcher runs it: m2 itself, with no
+// npm package beside it, copies nothing and says where it runs.
+#[test]
+fn copy_engine_from_m2_itself_says_it_runs_from_npm() {
+    let t = Temp::new("copy-engine");
+    let to = t.0.join("public/music2-web");
+    let words = refused(m2(&["copy-engine", to.to_str().unwrap()]));
+    assert_eq!(
+        words.trim(),
+        "error: copy-engine copies the engine that comes with @music2/web on npm, which this m2 hasn't got: in a project that installed @music2/web, run npx @music2/web copy-engine <folder>."
+    );
+    assert!(!t.0.join("public").exists(), "nothing made");
+    let help = m2(&["copy-engine", "--help"]);
+    assert!(help.status.success() && said(&help).contains("m2 copy-engine <folder>"), "{}", said(&help));
 }
