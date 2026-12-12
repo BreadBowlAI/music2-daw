@@ -2,7 +2,7 @@
 
 **In short**
 - `@music2/web` gives a web game its music and its sound effects. You write both as music2 songs, folders in the game's own repo, and the game plays them live in the browser.
-- Install it with `npm install @music2/web`, add its Vite plugin, and import each song's folder with `?music2` at the end.
+- Install it with `npm install @music2/web`. It works with any build tool, or none: export each song into the game's public folder and give `gameAudio` its address ([Any build tool](#any-build-tool)). With Vite, its plugin is a shortcut: import each song's folder with `?music2` at the end, and it makes the bundles for you.
 - The music loops by itself, and follows the game: it moves between parts on the beat, a game value brings a layer in, and a stinger plays over it.
 - Sound effects play at once. A sound bank is a song: each track is one sound effect, and each clip on it is one take.
 - In a three.js game, sounds play in 3D: hear from the camera with `ears(camera)`, play from a mesh with `{ at: mesh }`.
@@ -29,7 +29,8 @@
 | layer | a track a game value brings in or takes out: the drums join as danger rises |
 | stinger | a short phrase played over the music from the next beat or bar: a win, a death |
 | listener | where the player hears from in a 3D scene: the camera |
-| web bundle | the folder music2 makes from a song for a page to play; the Vite plugin makes it for you |
+| web bundle | the folder music2 makes from a song for a page to play: `npx @music2/web export`, or the Vite plugin, makes it |
+| build tool | a program that gathers a game's code into a few files for the web: Vite, webpack, Parcel, esbuild; Next.js has its own |
 | level | music, a sound bank and files loaded together and freed together: `audio.load()` |
 | plain file | an audio file music2 didn't make (MP3, M4A, WAV), played as a sound effect |
 | CORS | the rule that a page may read a file from another site only when that site's server says so |
@@ -45,7 +46,7 @@ npx @music2/web --version
 - `@music2/web` is the player, its Vite plugin, and `m2`, music2's command line, for this computer: a Mac with Apple silicon, or Linux on x64. On Windows, use WSL (Linux inside Windows).
 - `npx @music2/web` runs that `m2`: it is the package's one command. Run it in the game's folder, or a folder inside it, after `npm install`: then it needs no network.
 - Write it so, never `npx m2`. npm has an unrelated package called `m2`, which `npx m2` would fetch and run wherever `@music2/web` isn't installed, without asking in a script.
-- Vite 8 is what music2 is tested with.
+- Any build tool works: Vite, Next.js, webpack and Parcel carry its engine by themselves; esbuild and Rollup with one command more ([Any build tool](#any-build-tool)). A browser suite tries each with a tiny page ([the table](web-page.md#build-tools)).
 
 ## Tell your coding agent
 
@@ -102,7 +103,46 @@ A song's folder:
 
 [How a song is written](code.md) says more.
 
+## Any build tool
+
+A game built with any tool, or none, plays its songs in three steps. Vite's plugin does the first two for you ([The Vite plugin](#the-vite-plugin)).
+
+1. **Export each song** into the game's public folder, the one your build tool copies as it is (`public/` for Vite, Next.js and most others). While you work, `--watch` makes the bundle again each time you save a change to the song; run one for each song, beside your dev server, and reload the page to hear a change:
+
+```bash
+npx @music2/web export audio/music --web public/audio/music --watch
+npx @music2/web export audio/sounds --web public/audio/sounds --watch
+```
+
+2. **Give `gameAudio` their addresses**, the folders' on your site:
+
+```ts
+import { gameAudio } from "@music2/web";
+
+const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
+```
+
+3. **Only with esbuild or Rollup**, which don't carry the engine's two files (`engine.wasm`, and its Worker): copy them into the public folder, and say where they are before `gameAudio`. Next.js, webpack and Parcel carry them by themselves, as Vite does.
+
+```bash
+npx @music2/web copy-engine public/music2-web
+```
+
+```ts
+import { engineFiles, gameAudio } from "@music2/web";
+
+engineFiles("/music2-web/"); // where copy-engine put the engine, as the site serves it
+const audio = await gameAudio({ music: "/audio/music/", sounds: "/audio/sounds/" });
+```
+
+- Without `--watch`, `export` writes only into a new, empty folder: for a build on CI, delete the old one first. With `--watch`, it replaces the bundle it made before.
+- `copy-engine` again after each update of `@music2/web`: the game's script and its engine must be one version. In the build script, it never forgets.
+- In React or Next.js, open the audio in an effect, and close it when the component goes; in Next.js, in a client component (`"use client"`): [React and Next.js](web-page.md#react-and-nextjs).
+- Each tool, and what it needs, is in [a table](web-page.md#build-tools), each tried by a browser suite with a tiny page.
+
 ## The Vite plugin
+
+A shortcut for a game built with Vite: it makes each song's bundle as the game builds, from the song's folder, so you never run `export` yourself.
 
 ```ts
 // vite.config.ts
@@ -147,14 +187,6 @@ With TypeScript, add `"@music2/web/client"` to `types` in `tsconfig.json`, besid
 |---|---|
 | `vite` (the dev server) | makes each song's bundle as the page first loads it, and again each time you save a change to the song: the page reloads with the new sound. A song that doesn't build shows `m2`'s words, with the file and line, over the page |
 | `vite build` | puts each song's files in `dist/assets/<name>-<hash>/`. `<hash>` changes whenever the song does, so a host may keep the files for ever |
-
-**Without Vite**, make the bundle yourself, into a new, empty folder your host serves, and give `gameAudio` its address:
-
-```bash
-npx @music2/web export audio/music --web public/audio/music
-```
-
-Then `gameAudio({ music: "/audio/music/" })`: the folder's address on your site. To export again, delete that folder first. [A song in your web page](web-page.md#in-a-game-built-with-vite) says how other bundlers do.
 
 ## Start: gameAudio and start()
 
@@ -1048,7 +1080,7 @@ Netlify and Cloudflare Pages, in a file `_headers` beside the site's files:
 
 ## Hosting
 
-- `vite build` puts the whole game in `dist/`. Put that folder on any static host: itch.io, GitHub Pages, Netlify, Cloudflare Pages, a game portal.
+- `vite build` puts the whole game in `dist/` (another tool in its own folder: Next.js's static export in `out/`, with the songs you exported into `public/`). Put that folder on any static host: itch.io, GitHub Pages, Netlify, Cloudflare Pages, a game portal.
 - **The game's address.** Vite builds a game for the top of a site, `/`, unless its `base` says another. A GitHub Pages project site lives at `https://<user>.github.io/<repo>/`, where such a build finds none of its files, music included. Set `base: "./"`: every file is then found beside the page, at any address, itch.io's too. The plugin follows `base`, so each song's bundle is found the same way.
 
 ```ts
@@ -1062,7 +1094,7 @@ export default defineConfig({ base: "./", plugins: [music2()] });
 - **No special headers are needed.** A page without the two headers for shared memory (COOP and COEP) plays through messages instead, with the same sound. One with them plays through shared memory; both are fine.
 - The page must come over https (or from `localhost`, to test).
 - The browser keeps each file and each baked sound effect by its hash, so a second visit downloads almost nothing and bakes nothing.
-- A strict Content-Security-Policy must allow WebAssembly (`'wasm-unsafe-eval'`), the game's own Workers (`worker-src 'self'`) and `blob:` scripts (`script-src 'self' blob:`).
+- A strict Content-Security-Policy must allow WebAssembly (`'wasm-unsafe-eval'`), the game's own Workers (`worker-src 'self'`, and `blob:` when `engineFiles` names another site) and `blob:` scripts (`script-src 'self' blob:`).
 
 ### Building on CI
 

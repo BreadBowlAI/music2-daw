@@ -8,7 +8,8 @@
 - For a game, [Sound and music for a web game](games.md) shows it all: music that follows the game, sound effects, 3D, and a whole small game to copy.
 - A browser starts sound only at a click, a key press or the end of a quick tap. Call `play()` from one (`click`, `keydown` or `touchend`) and the sound starts at once. Called anywhere else (as the page loads, or from `touchstart`), it waits for the player's next tap, click or key press. Once sound runs on the page, `play()` plays at once from anywhere.
 - It plays at the speakers' own rate, whatever the song's; on a phone it pauses while your page is hidden and comes back after a call ([below](#on-phones-and-in-tabs)).
-- A game built with Vite takes it as it is ([below](#in-a-game-built-with-vite)), and with music2's plugin it imports a song's folder and gets the song's bundle ([With Vite](#with-vite-import-the-song)).
+- It works with any build tool, or none, in three steps: export the song into your site's public folder, give the player its address, and, where the build tool doesn't carry the engine's two files (esbuild, Rollup), copy them with `npx @music2/web copy-engine` and name them with `engineFiles` ([In any page](#in-any-page-three-steps)). Vite, webpack, Parcel and Next.js carry them by themselves: [a table](#build-tools) says what each needs.
+- With Vite, music2's plugin is a shortcut: it imports a song's folder and makes its bundle for you ([With Vite](#with-vite-import-the-song)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
 
 This page is for people who make web pages. The words a page uses:
@@ -38,15 +39,14 @@ cp core/web/js/{index.mjs,index.d.ts,player.mjs,worker.mjs,worklet.mjs,ring.mjs,
 cp target/wasm32-unknown-unknown/release/m2_web.wasm mysite/music2-web/engine.wasm
 ```
 
-Keep the files together: `index.mjs` loads the others from beside itself. They must be on the same site as your page (a browser starts a Worker only from its own site). `index.d.ts` gives your editor the types.
+Keep the files together: `index.mjs` loads the others from beside itself. `index.d.ts` gives your editor the types. Served from another site than your page (a CDN), tell it where they are with `engineFiles` ([below](#copy-the-engine-enginefiles)): a browser starts a Worker only from the page's own site, and `engineFiles` starts it from there.
 
-### In a game built with Vite
+### In any page: three steps
 
-A bundler gathers a game's files into a few. It finds the engine's Worker and `engine.wasm` by themselves, and the engine's part that sends sound to the speakers comes inside the script, so Vite needs no setting for music2.
+`@music2/web` has two files besides its scripts: the engine, `engine.wasm`, and the engine's Worker, `worker.mjs` (with the four small modules it imports). A build tool (a program that gathers your site's code into a few files) must copy both into the built site. Most do it by themselves; where yours doesn't, step 3 does it.
 
-1. `npm install @music2/web`. (Or put the package in your game's `node_modules/@music2/web/` by hand: `core/web/package.json`, and the files its `files` list names, with `m2_web.wasm` as `js/engine.wasm`.)
-2. Export the song into your game's `public/` folder: `npx @music2/web export audio/music --web public/music`. Vite copies that folder as it is. (Or let the plugin do it: [below](#with-vite-import-the-song).)
-3. In your game's code:
+1. **Export the song** into your site's public folder, the one your build tool copies as it is (`public/` for Vite, Next.js and most others): `npx @music2/web export audio/music --web public/music`. Add `--watch` while you work: it makes the bundle again each time you save a change to the song ([below](#make-the-bundle-again-as-the-song-changes)).
+2. **Give the player its address**, in your page's code:
 
 ```js
 import { open } from "@music2/web";
@@ -54,7 +54,87 @@ const song = await open(new URL("./music/", location.href).href);
 startButton.onclick = () => song.play();
 ```
 
-`vite build` and `vite` (the dev server) both play it, tested with Vite 8. webpack 5 and Parcel should find the same files but aren't tried yet. esbuild doesn't carry a Worker: copy the files as in [Get @music2/web](#get-music2web).
+3. **Only if your build tool doesn't carry the engine** (esbuild, Rollup: [the table](#build-tools)): copy it into the public folder, and say where it is, before you open a song:
+
+```bash
+npx @music2/web copy-engine public/music2-web
+```
+
+```js
+import { engineFiles, open } from "@music2/web";
+engineFiles("/music2-web/"); // where copy-engine put the engine, as your site serves it
+```
+
+When the engine is missing, `open()` says so and gives step 3: "The engine's Worker didn't start: the build tool left out its file. …"
+
+### Build tools
+
+Each is tried by a browser suite: a tiny page built with the tool, minified, that plays a song from a click (`web-bundlers`, and `web-vite` for Vite).
+
+<!-- build-tools -->
+| Tool | Tried by | What it needs for music2 |
+|---|---|---|
+| Vite | web-vite, web-vite-plugin | nothing; its plugin is a shortcut that makes each song's bundle ([below](#with-vite-import-the-song)) |
+| Next.js | web-bundlers | nothing: open the song in a client component ([React and Next.js](#react-and-nextjs)) |
+| webpack 5 | web-bundlers | nothing |
+| Parcel 2 | web-bundlers | nothing |
+| Rollup | web-bundlers | `@rollup/plugin-node-resolve` (to find any npm package), then step 3: `copy-engine` and `engineFiles` |
+| esbuild | web-bundlers | `bundle: true` and `format: "esm"`, then step 3: `copy-engine` and `engineFiles` |
+| No build tool | web-bundlers | the package's files on your site, beside each other (nothing), or from a CDN: `engineFiles` with the CDN's address of its `js/` folder |
+| Bun, Rspack, others | no | try it; if `open()` says the Worker didn't start, step 3 |
+
+Tried with Vite 8.3, Next.js 16.4 (Turbopack, its default; its `--webpack` build by hand too), webpack 5.113, Parcel 2.16, Rollup 4.68 and esbuild 0.28.
+
+From a CDN, with no build tool at all, as jsDelivr serves npm packages:
+
+```html
+<script type="module">
+  import { engineFiles, open } from "https://cdn.jsdelivr.net/npm/@music2/web@0.5.1/js/index.mjs";
+  engineFiles("https://cdn.jsdelivr.net/npm/@music2/web@0.5.1/js/");
+</script>
+```
+
+### React and Next.js
+
+**React.** Open the song in an effect, play it from a click, and close it when the component goes. In development, React runs an effect twice on purpose: this closes the first song before it opens the second.
+
+```jsx
+import { open } from "@music2/web";
+import { useEffect, useRef } from "react";
+
+export function Music() {
+  const song = useRef(null);
+  useEffect(() => {
+    const opening = open(new URL("/music/", location.href).href).then((s) => (song.current = s));
+    return () => void opening.then((s) => s.close(), () => {});
+  }, []);
+  return <button onClick={() => song.current?.play()}>Play</button>;
+}
+```
+
+**Next.js.** The same component, with `"use client";` as its first line: a song opens only in the browser, never while Next.js renders a page on the server. Put the bundle in `public/music`. Next.js carries the engine itself, with Turbopack or webpack.
+
+### Copy the engine: engineFiles
+
+`npx @music2/web copy-engine <folder>` copies `engine.wasm`, `worker.mjs` and the modules it imports into `<folder>` (made if it isn't there), and nothing else. It needs no `m2`, so it runs on any computer with Node, Windows too. Run it again after each update of `@music2/web`: your page's script and its engine must be one version. Putting it in your build script does that for you, such as `"build": "npx @music2/web copy-engine dist/music2-web && esbuild src/main.js --bundle --format=esm --outdir=dist"`.
+
+`engineFiles(where)` says where they are, for every song and game opened after it:
+
+| `where` | Means |
+|---|---|
+| `"/music2-web/"` (or a `URL`) | the folder copy-engine filled, as your site serves it; a relative address is read from the page's |
+| `{ engine, worker }` | each file's own address, when your tool renames files; leave one out for the package's own |
+| `null` | the package's own files again, beside its script |
+
+A Worker on another site starts from a small script of the page's own that imports it: that site must allow CORS (jsDelivr and unpkg do). With a strict Content-Security-Policy, allow `blob:` Workers then (`worker-src 'self' blob:`).
+
+### Make the bundle again as the song changes
+
+```bash
+npx @music2/web export audio/music --web public/music --watch
+```
+
+Run it beside your build tool's dev server (`next dev`, `npx webpack serve`, `npx parcel`): each time you save a change to the song, it makes the bundle again, and puts it in place whole; reload the page to hear it. A song that doesn't build says why, with the file and line, and the page keeps the last bundle that did. Ctrl-C stops it. Started again, it replaces the bundle it made before. Don't give `open` an `integrity` while you watch: each export has a new one. With Vite, its plugin does all this and reloads the page itself.
 
 ### With Vite: import the song
 
@@ -108,7 +188,7 @@ The bundle may be on another site; `@music2/web` itself may not.
 
 **Shared memory.** Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, and the engine hands sound to the speakers through shared memory. Without them it uses messages instead. Both play the same sound; `state.isolated` says which. With the two headers, every file from another site needs CORS (or `Cross-Origin-Resource-Policy`), images too. A song that plays a stranger's pack needs the two headers ([below](#when-a-sound-takes-too-long)).
 
-**Content-Security-Policy.** A strict policy may block the engine: it needs `'wasm-unsafe-eval'` to run WebAssembly, `worker-src 'self'`, and `blob:` scripts (`script-src 'self' blob:`), as the part that sends sound to the speakers loads from one. Not tested yet.
+**Content-Security-Policy.** A strict policy may block the engine: it needs `'wasm-unsafe-eval'` to run WebAssembly, `worker-src 'self'` (and `blob:` when `engineFiles` names another site), and `blob:` scripts (`script-src 'self' blob:`), as the part that sends sound to the speakers loads from one. Not tested yet.
 
 ## A page
 
