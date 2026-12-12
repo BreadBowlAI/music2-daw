@@ -5,7 +5,7 @@
 - **The package has two special files:** the engine, `engine.wasm`, and its Worker, `worker.mjs`, which imports four modules of its own. A build tool must carry both into the built site. Vite, webpack 5, Next.js and Parcel do (Parcel once the package names a `main`); Rollup and esbuild don't.
 - **One way that works anywhere:** copy the two files into the site, `npx @music2/web copy-engine public/music2-web`, and tell the page where they are, `engineFiles("/music2-web/")`, before it opens a song. As pdf.js's `workerSrc`, ffmpeg.wasm's `coreURL` and onnxruntime-web's `wasmPaths` do.
 - **A watch command** for setups without the Vite plugin: `npx @music2/web export audio/music --web public/music --watch` makes the bundle again after each change to the song.
-- **One browser suite, `web-bundlers`,** builds a tiny page with each tool and plays a song in it. It runs every night, and on a pull request only when the change touches `core/web/` or the suite's own files.
+- **One browser suite, `web-bundlers`,** builds a tiny page with each tool and plays a song in it. It runs every night, and in the merge queue (or a pull request's whole run) only when the change touches `core/web/` or the suite's own files.
 - **Status:** the owner said yes to the goal and the tools on 2026-12-12; this note is the shape the track builds.
 
 ## Words used here

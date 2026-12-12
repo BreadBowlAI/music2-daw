@@ -141,11 +141,11 @@ fixes it), so no suite needed `serial`. Run 1 shared the machine with another tr
 
 ### Tiers and parts (`--tier`, `--shard`)
 
-In short: every pull request runs the PR tier, `all --tier pr` (125 of the 152 runs), split over CI
-machines with `--shard`. The other 27 runs are tagged `tier: "nightly"` in `run.mjs`, each with
-why, and run every night with all the rest (`ci/check.sh --nightly`: `all`, one at a time). A run
-that names `paths` (`web-bundlers`) runs on a pull request only when the change touches one of them
-(`--changed`, below).
+In short: the merge queue runs the PR tier, `all --tier pr` (125 of the 152 runs), split over CI
+machines with `--shard`; so does a pull request whose own run is whole (PLAT-6). The other 27 runs
+are tagged `tier: "nightly"` in `run.mjs`, each with why, and run every night with all the rest
+(`ci/check.sh --nightly`: `all`, one at a time). A run that names `paths` (`web-bundlers`) runs in
+CI only when the change touches one of them (`--changed`, below).
 
 - `--tier pr` keeps the runs with no tag; `--tier nightly` only the tagged ones. Without `--tier`,
   `all` is every run, as `ci/check.sh` wants.
