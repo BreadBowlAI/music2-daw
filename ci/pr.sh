@@ -16,8 +16,10 @@
 #                               or origin/main) is documentation only (ci/docs-only.sh). Prints the
 #                               verdict, then docs_only=true or docs_only=false, then deps=true when
 #                               it touches a Cargo.lock or deny.toml (or git can't say), else
-#                               deps=false (both also into $GITHUB_OUTPUT when set). Exit 0 either
-#                               way, 2 on a usage error.
+#                               deps=false, then changed=, the files it touches as a JSON list
+#                               (nothing when it can't say), for e2e/run.mjs's paths (WEB-52) (all
+#                               also into $GITHUB_OUTPUT when set). Exit 0 either way, 2 on a usage
+#                               error.
 #   ci/pr.sh docs               the docs job: the link check of every Markdown file and the guide's
 #                               website, built by mdBook (ci/guide.sh check), and the docs rule's
 #                               own cases (ci/docs-only-test.sh)
@@ -77,7 +79,10 @@
 #   ci/pr.sh suites [<i>/<n>]   the browser suites of the PR tier (e2e/run.mjs all --tier pr --shard),
 #                               M2_PR_JOBS at a time (default 2); a run that failed runs once more,
 #                               alone, as in ci/check.sh, and is named if it passes then; a run
-#                               that was PART (passed, but not in full) fails the step
+#                               that was PART (passed, but not in full) fails the step. A run whose
+#                               paths the change touches none of is left out, and said (WEB-52):
+#                               the change is M2_CHANGED (changes' list, as CI hands it on; empty:
+#                               it couldn't say), else git's since main
 #   ci/pr.sh renders            the 26 offline renders, against e2e/renders.sha256: by m2, and by the
 #                               web engine (m2-web built for wasm32) in Node, from the songs' web
 #                               bundles (core/web/renders.sh, PLAT-4)
@@ -164,6 +169,20 @@ SHA=$(git rev-parse --short=12 HEAD) || exit 2
 START=$(date +%s)
 TAB=$(printf '\t')
 
+# change_files <base>: the files the change since git merge-base HEAD <base> touches, one a line
+# (WEB-52); fails when it can't say: a tree that isn't clean, git failing, nothing changed (a push
+# to main), more than 1,000 files, or a name with a quote, a backslash or a control character (git
+# prints it quoted, and a JSON list would have to escape it).
+change_files() {
+  local mb files
+  [ -z "$(git status --porcelain 2> /dev/null)" ] || return 1
+  mb=$(git merge-base HEAD "$1" 2> /dev/null) || return 1
+  files=$(git -c core.quotePath=false diff --no-renames --name-only "$mb" HEAD 2> /dev/null) || return 1
+  [ -n "$files" ] && [ "$(printf '%s\n' "$files" | wc -l)" -le 1000 ] || return 1
+  if printf '%s\n' "$files" | LC_ALL=C grep -q '["\[:cntrl:]]'; then return 1; fi
+  printf '%s\n' "$files"
+}
+
 # changes: no logs, no builds; the first job of ci.yml, so it must be quick and say one thing.
 if [ "$STEP" = changes ]; then
   . ci/docs-only.sh || exit 2
@@ -184,9 +203,14 @@ if [ "$STEP" = changes ]; then
      files=$(git diff --no-renames --name-only "$mb" HEAD 2> /dev/null); then
     if ! printf '%s\n' "$files" | grep -qE '(^|/)Cargo\.lock$|^deny\.toml$'; then deps=false; fi
   fi
+  # changed: those files, a JSON list on one line, for e2e/run.mjs's paths (WEB-52); none when it
+  # can't say, and then no run is left out.
+  changed=
+  if list=$(change_files "$BASE"); then changed=[$(printf '%s\n' "$list" | sed 's/.*/"&"/' | paste -sd, -)]; fi
   echo "docs_only=$d"
   echo "deps=$deps"
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'docs_only=%s\ndeps=%s\n' "$d" "$deps" >> "$GITHUB_OUTPUT"; fi
+  echo "changed=$changed"
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'docs_only=%s\ndeps=%s\nchanged=%s\n' "$d" "$deps" "$changed" >> "$GITHUB_OUTPUT"; fi
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     { echo "### Docs only: $d; a Cargo.lock or deny.toml changed: $deps"; echo; echo '```'; printf '%s\n' "$verdict" | head -30; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   fi
@@ -528,21 +552,37 @@ case $STEP in
       tier="$tier --late-sleeps"
       late_sleeps "$(sleeps_runs) (e2e/run.mjs's sleeps tags)"
     fi
+    # WEB-52: the change, for run.mjs's paths: CI's changes job's list (M2_CHANGED; empty when it
+    # couldn't say), else git's since main, as changes finds it; none with --all (the nightly's).
+    CHANGED=
+    if [ -z "$ALL" ]; then
+      if [ "${M2_CHANGED+set}" = set ]; then
+        case $M2_CHANGED in
+          *\\*) list= ;;
+          \[*\]) list=$(printf '%s' "$M2_CHANGED" | awk '{ s = $0; sub(/^\[/, "", s); sub(/\]$/, "", s); n = split(s, a, /","/); for (i = 1; i <= n; i++) { f = a[i]; sub(/^"/, "", f); sub(/"$/, "", f); if (f != "") print f } }') ;;
+          *) list= ;;
+        esac
+      else
+        if git rev-parse --verify --quiet main^{commit} > /dev/null; then base=main; else base=origin/main; fi
+        list=$(change_files "$base") || list=
+      fi
+      if [ -n "$list" ]; then mkdir -p "$OUT" && printf '%s\n' "$list" > "$OUT/changed.txt" && CHANGED=$OUT/changed.txt; fi
+    fi
     # The web kinds' runs (web-renders, web-net, web-play; in Firefox and WebKit too) load the web engine: built only for a part that has one.
     if plugins && check "web build" web.log web &&
        check build build.log build &&
-       { ! node e2e/run.mjs all $tier --shard "$PART" --list | grep -qE -- '-(web|firefox|webkit)$' ||
+       { ! node e2e/run.mjs all $tier ${CHANGED:+--changed "$CHANGED"} --shard "$PART" --list | grep -qE -- '-(web|firefox|webkit)$' ||
          check "web engine" web-engine.log cargo build --locked --release --target wasm32-unknown-unknown -p m2-web; } &&
        check "e2e npm" e2e-npm.log sh -c 'cd e2e && npm ci --no-audit --no-fund' &&
        { [ -x "$CHROME" ] || check chrome chrome.log sh -c "cd e2e && node_modules/.bin/browsers install chrome-headless-shell@$CHROME_VERSION --path \"\$HOME/.cache/puppeteer\""; } &&
-       { [ -x "$FIREFOX" ] || ! node e2e/run.mjs all $tier --shard "$PART" --list | grep -q -- '-firefox$' ||
+       { [ -x "$FIREFOX" ] || ! node e2e/run.mjs all $tier ${CHANGED:+--changed "$CHANGED"} --shard "$PART" --list | grep -q -- '-firefox$' ||
          check firefox firefox.log sh -c "cd e2e && node_modules/.bin/browsers install firefox@$FIREFOX_VERSION --path \"\$HOME/.cache/puppeteer\""; }; then
       # $tier: no option, or any of "--tier pr", "--no-clap", "--late-sleeps": split into words on purpose.
       t0=$(date +%s)
-      suites all $tier --shard "$PART" --jobs "$JOBS" --out "$OUT/e2e" > "$OUT/e2e.log" 2>&1 < /dev/null
+      suites all $tier ${CHANGED:+--changed "$CHANGED"} --shard "$PART" --jobs "$JOBS" --out "$OUT/e2e" > "$OUT/e2e.log" 2>&1 < /dev/null
       st=$?
       took="$(( $(date +%s) - t0 )) s"
-      grep -E '^(tier|shard|--no-clap|--late-sleeps|[0-9]+/[0-9]+ suites ok|time:)|^  (PART|failed):' "$OUT/e2e.log" | sed 's/^/                       /'
+      grep -E '^(tier|shard|--no-clap|--late-sleeps|--changed|[0-9]+/[0-9]+ suites ok|time:)|^  (PART|failed|left out):' "$OUT/e2e.log" | sed 's/^/                       /'
       # Judged on what run.mjs said, whatever its exit status: every PART line and every failed
       # run, as ci/check.sh does. A run that failed runs once more, alone: if it passes then, it is
       # named (a flake to tag); if it fails again, the step fails. A PART run always fails the step:

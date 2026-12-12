@@ -55,8 +55,16 @@
 //   --late-sleeps  with `all`: leave out the runs tagged `sleeps`, for a machine whose sleeps
 //                  last longer than they ask (GitHub's Mac runner: ci/pr.sh passes it when
 //                  M2_LATE_SLEEPS is set); said at the start. Everywhere else they run
+//   --changed <file>
+//                  with `all`: the change this run is for, the paths it touches, one a line
+//                  (ci/pr.sh suites writes it). A run whose entry in SUITES names `paths` is left
+//                  out unless the change touches one of them: a path it names, or one under a
+//                  folder it names (ending in /). Said at the start, and in the summary as PART runs
+//                  are (WEB-52). Without --changed nothing is left out for its paths: every night,
+//                  and ci/check.sh, run them all
 //   --list         print the runs that would run, one name a line (with --tier, --shard,
-//                  --no-clap and --late-sleeps), and stop: no server, no browser
+//                  --no-clap, --late-sleeps and --changed), and stop: no server, no browser. What
+//                  was chosen, and why, goes to stderr
 //
 // Environment:
 //   M2_HEADLESS  the server: `cargo build -p m2-server --example headless` → target/<profile>/examples/headless
@@ -108,7 +116,9 @@ const E2E = path.dirname(fileURLToPath(import.meta.url));
 // builds by (zoom-bench), and its checks prove only that it measured. `sleeps`, a why: the run needs a sleep to last what it
 // asks (the capture's clock, the meters' tick, are sleeps), so a machine whose sleeps run long
 // fails it with correct code, every time; --late-sleeps leaves it out there, and only there (the
-// Rust tests of this kind: ci/sleeps-tests.txt). It says nothing of the run's tier.
+// Rust tests of this kind: ci/sleeps-tests.txt). It says nothing of the run's tier. `paths`
+// (WEB-52): the files whose change can break the run, paths of the repo, a folder's ending in /:
+// with --changed, a change that touches none of them leaves the run out (it runs every night).
 export const SUITES = [
   ["graph", "proj", { expect: 19, s: 3 }],
   ["cables", "cables", { expect: 15, s: 5 }],
@@ -276,7 +286,7 @@ export const SUITES = [
   // Track game-load: a game's sound from anywhere (GAME-80 to GAME-85): plain WAV and MP3 files, a song and a sound bank from another origin, with CORS and without; the bar by bytes from a slow server; each failure in words while the rest load; retry, abort and free; a name one per game. Track dogfood-5: gameAudio() with nothing, load() before start(), ready("music"), a sound bank that failed, a bundle's CORS words.
   ["web-load", "web", { expect: 48, s: 15 }],
   // Track any-bundler: @music2/web in a page built by Next.js, webpack, Parcel, Rollup and esbuild, and by none (from another site, as a CDN serves it): each plays from a click, isolated and not; Rollup's, esbuild's and the CDN's through engineFiles, the engine copied by npx @music2/web copy-engine; esbuild's without it fails in words; the guide's table of tools says what is tried (WEB-16, WEB-48, WEB-49, WEB-51, WEB-53).
-  ["web-bundlers", "web", { expect: 23, s: 30 }],
+  ["web-bundlers", "web", { expect: 23, s: 30, paths: ["core/web/", "e2e/web-bundlers.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs", "e2e/fixtures/web-bundlers/", "e2e/package.json", "e2e/package-lock.json", "docs/guide/web-page.md"] }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
@@ -299,13 +309,13 @@ const WEB = { web: "chrome", firefox: "firefox", webkit: "webkit" };
 
 function usage(msg) {
   if (msg) console.error(`run.mjs: ${msg}`);
-  console.error("usage: M2_HEADLESS=<bin> node e2e/run.mjs <suite|all> [kind] [--repo DIR] [--out DIR] [--keep] [--quiet] [--jobs N] [--tier pr|nightly] [--shard I/N] [--no-clap] [--late-sleeps] [--list]");
+  console.error("usage: M2_HEADLESS=<bin> node e2e/run.mjs <suite|all> [kind] [--repo DIR] [--out DIR] [--keep] [--quiet] [--jobs N] [--tier pr|nightly] [--shard I/N] [--no-clap] [--late-sleeps] [--changed FILE] [--list]");
   console.error(`suites: ${[...new Set(SUITES.map(([s]) => s))].join(" ")}`);
   process.exit(2);
 }
 
 const argv = process.argv.slice(2);
-const opts = { repo: path.resolve(E2E, ".."), out: null, keep: false, quiet: false, jobs: 1, tier: null, shard: null, list: false, noClap: false, lateSleeps: false };
+const opts = { repo: path.resolve(E2E, ".."), out: null, keep: false, quiet: false, jobs: 1, tier: null, shard: null, list: false, noClap: false, lateSleeps: false, changed: null };
 const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -326,6 +336,10 @@ for (let i = 0; i < argv.length; i++) {
     const m = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(v ?? "");
     if (!m || Number(m[1]) > Number(m[2])) usage("--shard needs i/n, with i from 1 to n");
     opts.shard = [Number(m[1]), Number(m[2])];
+  } else if (a === "--changed" || a.startsWith("--changed=")) {
+    const f = a === "--changed" ? argv[++i] : a.slice("--changed=".length);
+    if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) usage(`--changed needs a file listing the change's paths, one a line: ${f ?? "none"} isn't one`);
+    opts.changed = fs.readFileSync(f, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
   } else if (a === "--list") opts.list = true;
   else if (a === "--no-clap") opts.noClap = true;
   else if (a === "--late-sleeps") opts.lateSleeps = true;
@@ -336,7 +350,7 @@ for (let i = 0; i < argv.length; i++) {
 const [which, kindArg] = pos;
 if (!which) usage();
 if (kindArg && !KINDS.includes(kindArg)) usage(`unknown kind ${kindArg} (${KINDS.join(", ")})`);
-if ((opts.tier || opts.shard || opts.noClap || opts.lateSleeps) && which !== "all") usage("--tier, --shard, --no-clap and --late-sleeps go with all");
+if ((opts.tier || opts.shard || opts.noClap || opts.lateSleeps || opts.changed) && which !== "all") usage("--tier, --shard, --no-clap, --late-sleeps and --changed go with all");
 
 // shard(list, i, n): the i-th of n parts of list, dealt out longest first (by `s`, ties in the
 // list's order) to the part with the least so far (ties: the first), in the list's order.
@@ -357,6 +371,8 @@ function shard(list, i, n) {
 let runs;
 // What --tier and --shard chose, said at the start of the run.
 let chose = "";
+// WEB-52: the runs --changed left out for their paths, said in the summary.
+let gated = [];
 if (which === "all") {
   if (kindArg) usage("all takes no kind");
   runs = SUITES;
@@ -368,6 +384,12 @@ if (which === "all") {
   if (untagged) usage(`SUITES: ${untagged[0]}-${untagged[1]} needs tier: "nightly" and a why`);
   const bare = SUITES.find(([, , o]) => "sleeps" in o && (typeof o.sleeps !== "string" || !o.sleeps));
   if (bare) usage(`SUITES: ${bare[0]}-${bare[1]}'s sleeps must say why`);
+  // A path that isn't there would never be touched, and leave its run out of every pull request.
+  for (const [s, k, o] of SUITES.filter(([, , o]) => "paths" in o)) {
+    if (!Array.isArray(o.paths) || !o.paths.length || o.paths.some((p) => typeof p !== "string" || !p)) usage(`SUITES: ${s}-${k}'s paths must be a list of the repo's paths`);
+    const gone = o.paths.find((p) => !fs.existsSync(path.join(E2E, "..", p)));
+    if (gone) usage(`SUITES: ${s}-${k}'s paths name ${gone}, which isn't in the repo`);
+  }
   if (opts.tier) {
     runs = runs.filter(([, , o]) => (o.tier ?? "pr") === opts.tier);
     chose = `tier ${opts.tier}: ${runs.length} of ${SUITES.length} runs`;
@@ -389,6 +411,13 @@ if (which === "all") {
     runs = runs.filter(([, , o]) => !o.sleeps);
     chose += `${chose ? "; " : ""}--late-sleeps: ${gone.length ? `${gone.join(", ")} left out` : "nothing to leave out"}`;
   }
+  if (opts.changed) {
+    const touched = (paths) => opts.changed.some((f) => paths.some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p)));
+    gated = runs.filter(([, , o]) => o.paths && !touched(o.paths));
+    runs = runs.filter((r) => !gated.includes(r));
+    const names = gated.map(([s, k]) => `${s}-${k}`).join(", ");
+    chose += `${chose ? "; " : ""}--changed: ${gated.length ? `${names} left out, as the change touches none of ${gated.length === 1 ? "its" : "their"} paths (${opts.changed.length} ${opts.changed.length === 1 ? "file" : "files"} changed)` : "nothing left out"}`;
+  }
   if (opts.shard) {
     const [i, n] = opts.shard;
     const of = runs.length;
@@ -406,6 +435,8 @@ if (which === "all") {
 
 if (opts.list) {
   for (const [s, k] of runs) console.log(`${s}-${k ?? "proj"}`);
+  if (chose) console.error(chose);
+  for (const [s, k, o] of gated) console.error(`  left out: ${s}-${k}: the change touches none of ${o.paths.join(", ")}`);
   process.exit(0);
 }
 
@@ -745,5 +776,7 @@ console.log(
 );
 console.log(`time: ${((Date.now() - started) / 60000).toFixed(1)} min, ${opts.jobs === 1 ? "one suite at a time" : `up to ${opts.jobs} suites at once${alone.length ? `, then ${alone.length} alone` : ""}`}`);
 for (const r of part) console.log(`  PART:   ${r.name}: ${r.why.join("; ")}. ${r.logFile}`);
+// WEB-52: neither ok nor failed: not run, for this change. It runs every night.
+for (const [s, k, o] of gated) console.log(`  left out: ${s}-${k}: the change touches none of ${o.paths.join(", ")}; it runs every night`);
 for (const r of failed) console.log(`  failed: ${r.name} (exit ${r.code}) ${r.logFile}`);
 process.exit(failed.length ? 1 : part.length ? 3 : 0);
