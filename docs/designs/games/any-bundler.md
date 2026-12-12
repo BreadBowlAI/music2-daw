@@ -58,7 +58,7 @@
 | esbuild | esbuild's API, `bundle`, ESM, then `copy-engine` | `engineFiles` |
 | no build tool, from a CDN | a plain page on one site importing the package from another, served with CORS as jsDelivr serves it | `engineFiles` with the other site's address |
 
-The tools are in `e2e/package.json`, installed once with the rest; Next.js, which must find its packages in the page's own folder, gets them as hard links. About 40 s in all here.
+The tools are in `e2e/package.json`, installed once with the rest; Next.js, which must find its packages in the page's own folder, gets them as hard links. About 30 s in all here.
 
 **Its tier** (WEB-52): every night, and on a pull request or in the merge queue only when the change touches one of the files its entry's `paths` names: `core/web/`, its own `.mjs`, its fixtures, `e2e/package.json` and `e2e/package-lock.json`. `e2e/run.mjs` takes the change as `--changed <file>`, a list of paths; without it, nothing is left out. `ci/pr.sh changes` already finds the change (as `ci/docs-only.sh` does, from the merge base); it now also writes the list as an output, which the suites jobs pass on (`M2_CHANGED`), and `ci/pr.sh suites` finds it itself when run by hand. A run the gate leaves out is named at the start and at the end, with why, as PART runs are; it counts as neither ok nor failed.
 
