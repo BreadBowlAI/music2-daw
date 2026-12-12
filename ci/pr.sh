@@ -12,12 +12,19 @@
 # changes the repo, opens a screen, plays sound, or touches your ~/Music or ~/.music2: whatever
 # runs music2 gets a scratch HOME.
 #
-#   ci/pr.sh changes [<base>]   whether the change since git merge-base HEAD <base> (default: main,
+#   ci/pr.sh changes [<base> [<event>]]
+#                               whether the change since git merge-base HEAD <base> (default: main,
 #                               or origin/main) is documentation only (ci/docs-only.sh). Prints the
 #                               verdict, then docs_only=true or docs_only=false, then deps=true when
 #                               it touches a Cargo.lock or deny.toml (or git can't say), else
-#                               deps=false (both also into $GITHUB_OUTPUT when set). Exit 0 either
-#                               way, 2 on a usage error.
+#                               deps=false, then full=true when the run is the whole tier, else
+#                               full=false (all three also into $GITHUB_OUTPUT when set). <event> is
+#                               GitHub's event name: only a pull_request's run may be light
+#                               (PLAT-6), and only when its change touches none of how CI runs
+#                               (.github/, ci/, .config/, e2e/run.mjs) nor a lockfile (Cargo.lock,
+#                               package-lock.json), and git can say what it touches; any other
+#                               event, or none, is the whole tier. Exit 0 either way, 2 on a usage
+#                               error.
 #   ci/pr.sh docs               the docs job: the link check of every Markdown file and the guide's
 #                               website, built by mdBook (ci/guide.sh check), and the docs rule's
 #                               own cases (ci/docs-only-test.sh)
@@ -34,8 +41,10 @@
 #                               packages' fields and docs (ci/npm-test.mjs, WEB-30, WEB-31 and
 #                               WEB-37), of the Vite plugin's hooks (ci/vite-test.mjs, WEB-33 to
 #                               WEB-36), of the guide's llms.txt and llms-full.txt (ci/llms-test.mjs,
-#                               AGENT-17, AGENT-34), and of the Agent Skill, skills/music2/, with the
-#                               skill itself (ci/skill-test.mjs, AGENT-35)
+#                               AGENT-17, AGENT-34), of the Agent Skill, skills/music2/, with the
+#                               skill itself (ci/skill-test.mjs, AGENT-35), of ci-ok's verdict and
+#                               its check of the workflow (ci/ci-ok-test.mjs, PLAT-6), and of
+#                               ci/rust-times.mjs, with ci/rust-times.txt (ci/rust-times-test.mjs)
 #   ci/pr.sh quick              lint's checks, then the cases of the gates rule, the pool's models,
 #                               the web typecheck and build, the reference pages made from the
 #                               TypeScript and their generator's cases (ci/reference.mjs check,
@@ -59,10 +68,14 @@
 #                               wasm32-unknown-unknown (PLAT-1): the web engine note's tracks add
 #                               theirs. Their libraries only: their tests run on this machine
 #   ci/pr.sh rust [<i>/<n>] [--archive <file>]
-#                               the Rust tests of the PR tier, part i of n (cargo-nextest's hash
-#                               partitions, so a new test lands in one part and the parts stay even);
-#                               part 1 also runs the three tests that own their main thread
-#                               (main_thread, app_main_thread, frame_rate), which nextest can't list,
+#                               the Rust tests of the PR tier, part i of n: nextest lists them, and
+#                               they are dealt out by their times in ci/rust-times.txt, longest
+#                               first, each to the part with the least time so far, so every test is
+#                               in exactly one part and the parts take about as long (the "time
+#                               split" row says what each part got; a test the file doesn't name
+#                               counts as its default). Part 1 also runs the three tests that own
+#                               their main thread (main_thread, app_main_thread, frame_rate), which
+#                               nextest can't list,
 #                               the runtime's test built without its CLAP host (no_plugins), and
 #                               its test built with the web's kernel host alone (web_host).
 #                               With --archive, the tests rust-build put in <file>, building nothing:
@@ -117,9 +130,10 @@ usage() { sed -n '/^#   ci\/pr.sh changes/,/^#   rust and suites take/p' "$0" | 
 PART=1/1
 ALL=
 BASE=
+EVENT=
 ARCHIVE=
 case $STEP in
-  changes) if [ $# -gt 1 ]; then usage; fi; BASE=${1:-} ;;
+  changes) if [ $# -gt 2 ]; then usage; fi; BASE=${1:-}; EVENT=${2:-} ;;
   docs|toolchain|lint|quick|models|advisories|clippy|wasm32|renders) if [ $# -gt 0 ]; then usage; fi ;;
   rust-build) if [ $# -ne 1 ]; then usage; fi; ARCHIVE=$1 ;;
   rust|suites)
@@ -184,11 +198,23 @@ if [ "$STEP" = changes ]; then
      files=$(git diff --no-renames --name-only "$mb" HEAD 2> /dev/null); then
     if ! printf '%s\n' "$files" | grep -qE '(^|/)Cargo\.lock$|^deny\.toml$'; then deps=false; fi
   fi
+  # full: whether this run is the whole tier (PLAT-6). Only a pull request's run may be light:
+  # when the tree is clean, git can say what its change touches, it touches something, and none of
+  # it is how CI runs (.github/, ci/, .config/, e2e/run.mjs), which no run on your own machine
+  # tries, or a lockfile (Cargo.lock, package-lock.json: most often Dependabot's, which no one ran
+  # the check on). A name git can only print quoted counts as touching them.
+  full=true
+  if [ "$EVENT" = pull_request ] && [ -z "$(git status --porcelain 2> /dev/null)" ] && mb=$(git merge-base HEAD "$BASE" 2> /dev/null) &&
+     files=$(git -c core.quotePath=false diff --no-renames --name-only "$mb" HEAD 2> /dev/null) && [ -n "$files" ]; then
+    if ! printf '%s\n' "$files" | grep -qE '^("|\.github/|ci/|\.config/|e2e/run\.mjs$)|(^|/)(Cargo\.lock|package-lock\.json)$'; then full=false; fi
+  fi
   echo "docs_only=$d"
   echo "deps=$deps"
-  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'docs_only=%s\ndeps=%s\n' "$d" "$deps" >> "$GITHUB_OUTPUT"; fi
+  echo "full=$full"
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'docs_only=%s\ndeps=%s\nfull=%s\n' "$d" "$deps" "$full" >> "$GITHUB_OUTPUT"; fi
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-    { echo "### Docs only: $d; a Cargo.lock or deny.toml changed: $deps"; echo; echo '```'; printf '%s\n' "$verdict" | head -30; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+    if [ $full = true ]; then run="the whole tier"; else run="a pull request's light run (changes, quick, clippy): the merge queue runs the whole tier"; fi
+    { echo "### Docs only: $d; a Cargo.lock or deny.toml changed: $deps; this run: $run"; echo; echo '```'; printf '%s\n' "$verdict" | head -30; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   fi
   exit 0
 fi
@@ -261,6 +287,45 @@ build() { cargo build --locked -p m2-server --example headless -p m2 -p m2-plugi
 # nightly_filter, nightly_list <dir>, sleeps_filter, sleeps_list <dir>: ci/nightly-tests.txt and
 # ci/sleeps-tests.txt as nextest sees them (ci/check.sh judges the lists with the same functions).
 . ci/nightly-list.sh || exit 2
+# split_parts <list> <n>: each test of <list> (nextest's oneline list, "<binary id> <test name>" a
+# line) as "<part> <seconds> <binary id> <test name>", dealt out to n parts by its time in
+# ci/rust-times.txt (one that isn't there counts as the file's default; 1 s without one): longest
+# first (equal times in name order), each to the part with the least time so far (ties: the
+# lowest part). The same list and file give the same parts in every job, and each test is in
+# exactly one. A line that isn't a test nextest can be asked for by name fails it.
+split_parts() {
+  local times=ci/rust-times.txt
+  if [ ! -f "$times" ]; then times=/dev/null; fi
+  awk 'BEGIN { def = 1 }
+       FNR == NR { if ($1 == "default" && NF == 2) def = $2 + 0; else if ($0 !~ /^#/ && NF == 3) t[$1 " " $2] = $3 + 0; next }
+       NF != 2 || $0 ~ /[(),\\]/ { print "not a test nextest can be asked for by name: " $0 > "/dev/stderr"; exit 1 }
+       { k = $1 " " $2; print ((k in t) ? t[k] : def), $1, $2 }' "$times" "$1" |
+    LC_ALL=C sort -k1,1gr -k2,2 -k3,3 |
+    awk -v n="$2" '{ b = 1; for (j = 2; j <= n; j++) if (load[j] < load[b]) b = j; load[b] += $1; print b, $1, $2, $3 }'
+}
+# part_filters <split> <i>: part i's tests of split_parts' lines as nextest filtersets, one a line
+# (each one -E: nextest runs what any of them names), each under 60,000 bytes, as one argument may
+# be at most 128 KiB on Linux; none() when the part has no test.
+part_filters() {
+  awk -v i="$2" '$1 == i { t = "(binary_id(=" $3 ") & test(=" $4 "))"
+                           if (f != "" && length(f) + length(t) > 60000) { print f; f = "" }
+                           f = f (f == "" ? "" : " | ") t }
+                 END { print (f == "" ? "none()" : f) }' "$1"
+}
+# time_split <filter>: rust's part of n (n above 1): the tests <filter> chooses, as nextest lists
+# them, dealt out by split_parts, into $OUT/part-filters (part_filters); prints a line a part, and
+# last a line for the "time split" row.
+time_split() {
+  local i=${PART%/*} n=${PART#*/}
+  nextest_list --message-format oneline -E "$1" > "$OUT/list.txt" || return 1
+  if [ ! -s "$OUT/list.txt" ]; then echo "nextest listed no tests"; return 1; fi
+  split_parts "$OUT/list.txt" "$n" > "$OUT/split.txt" && part_filters "$OUT/split.txt" "$i" > "$OUT/part-filters" || return 1
+  awk -v n="$n" -v i="$i" 'FNR == NR { if ($1 != "default" && $0 !~ /^#/ && NF == 3) known[$1 " " $2] = 1; next }
+       { c[$1]++; s[$1] += $2; all++; if (!(($3 " " $4) in known)) short++ }
+       END { for (j = 1; j <= n; j++) { printf "part %d/%d: %d tests, about %.0f s\n", j, n, c[j], s[j]; e = e (j > 1 ? ", " : "") sprintf("%.0f", s[j]) }
+             printf "part %d/%d: %d of %d tests, about %.0f s of test time (each part: %s s; %d tests at the default time)\n", i, n, c[i], all, s[i], e, short + 0 }' \
+    "$( [ -f ci/rust-times.txt ] && echo ci/rust-times.txt || echo /dev/null )" "$OUT/split.txt"
+}
 # The tests rust's part 1 runs with cargo test, not nextest: the three that own their process's
 # main thread (libtest can't run them, nor nextest list them), no_plugins (the runtime built
 # without its CLAP host) and web_host (with the web's kernel host alone): other features than the
@@ -377,6 +442,8 @@ lint() {
   check "vite plugin" vite-test.log node --test ci/vite-test.mjs
   check "llms.txt" llms-test.log node --test ci/llms-test.mjs
   check skill skill-test.log node --test ci/skill-test.mjs
+  check ci-ok ci-ok-test.log node --test ci/ci-ok-test.mjs
+  check "rust times" rust-times-test.log node --test ci/rust-times-test.mjs
 }
 # models: the pool's models, in release, and their lint (the same commands as ci/check.sh's step
 # 6b). m2-pool needs only m2-os and libc, so this builds in seconds, with no system library.
@@ -479,9 +546,24 @@ case $STEP in
     else
       ready() { check "web build" web.log web && check "build tests" build.log cargo nextest run --locked --workspace --no-run -E "$filter"; }
     fi
-    if tools nextest && plugins && ready; then
+    # choose: what this part runs, as nextest's -E arguments, in chosen: the filter itself when
+    # there is one part, else this part of the time split (time_split, its own row).
+    choose() {
+      chosen=(-E "$filter")
+      if [ "${PART#*/}" -gt 1 ]; then
+        if ! time_split "$filter" > "$OUT/split.log" 2>&1; then
+          row "time split" FAIL "the tests couldn't be split into parts: see split.log"
+          { echo; echo "=== time split: the last 60 lines of $OUT/split.log"; tail -60 "$OUT/split.log"; } >> "$OUT/tails"
+          return 1
+        fi
+        row "time split" PASS "$(tail -1 "$OUT/split.log")"
+        chosen=()
+        while IFS= read -r f; do chosen+=(-E "$f"); done < "$OUT/part-filters"
+      fi
+    }
+    if tools nextest && plugins && ready && choose; then
       ci/cache-left.sh --clear "$OUT/home"
-      check "rust tests" test.log rust_tests --no-tests=warn --partition "hash:$PART" -E "$filter"
+      check "rust tests" test.log rust_tests --no-tests=warn "${chosen[@]}"
       # What nextest said: the counts, and each test that passed only when run again.
       sum=$(grep -E '^ *Summary \[' "$OUT/test.log" | tail -1 | sed 's/^ *//')
       if [ -n "$sum" ]; then echo "                       $sum"; fi

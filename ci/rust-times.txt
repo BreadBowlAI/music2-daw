@@ -1,0 +1,119 @@
+# ci/rust-times.txt: how long each Rust test of the PR tier takes, for ci/pr.sh rust to split the
+# tests into parts of about the same time (CI's rust job runs them in parts, PLAT-6).
+#
+# In short: one line a test that took 5 s or more, "<nextest binary id> <test name> <seconds>";
+# "default <seconds>" is what every other test counts as (their mean). A test missing here, or
+# with a time grown stale, only makes the parts less even: each test still runs in exactly one
+# part. Made by ci/rust-times.mjs from cargo-nextest's JUnit reports, never by hand: when the
+# parts drift apart (their rows in a run's "time split" say each one's estimate), make it again
+# from a run's junit-rust-<n> artifacts.
+# Measured: the PR tier's tests at 2c2459f, by cargo-nextest on 4 CPUs of the Linux server (two cores and their SMT siblings, as GitHub's 4-vCPU runner), 2026-12-12; GitHub's runner takes about 1.5 times as long. 3287 tests, 3921 s in all; 108 took 5 s or more.
+default 0.776
+m2-editor bounce::tests::bounce_in_place_sounds_the_same 11.8
+m2-editor drums::tests::a_one_sound_lane_plays_the_drum_machines_bits_on_a_drum 14.1
+m2-editor drums::tests::the_drum_machine_plays_each_note_as_the_table_says 17.1
+m2-editor effect::tests::every_effect_goes_after_a_sound_and_every_control_it_declares_is_a_knob 16.3
+m2-editor effect::tests::every_effect_goes_on_a_channel_the_mixer_pans 16.3
+m2-editor instrument_pictures_tests::the_drawn_filter_is_the_wavetables_filter 12.7
+m2-editor instrument_pictures_tests::the_drawn_ladder_is_the_polysynths_filter 9.8
+m2-editor instrument_pictures_tests::the_drawn_partials_are_the_fm_synths_sound 5.1
+m2-editor instrument_pictures_tests::the_drawn_tables_are_the_wavetables_sound 8.7
+m2-editor library::tests::previews::a_preview_is_the_same_bits_twice_at_one_loudness 5.4
+m2-editor library::tests::previews::every_std_item_with_a_preview_renders_one 25.9
+m2-editor machine::tests::each_track_of_the_kit_plays_its_notes_as_the_drum_machine_did 6.5
+m2-editor pack_pictures_tests::drives_curve_is_its_sound 26.1
+m2-editor pack_pictures_tests::grains_band_is_where_its_grains_come_from 14.8
+m2-editor pack_pictures_tests::pumps_dip_is_its_sound 6.3
+m2-editor pack_pictures_tests::the_deessers_band_is_what_it_turns_down 15.5
+m2-editor pack_pictures_tests::the_reverbs_tail_is_its_sound 9.1
+m2-editor pack_pictures_tests::the_transient_shapers_hit_is_its_sound 5.1
+m2-editor pack_pictures_tests::the_wideners_field_is_its_sound_for_a_mono_sound 6.2
+m2-editor pack_pictures_tests::the_wideners_field_is_its_sound_for_a_wide_sound 6.1
+m2-editor packs::tests::the_bundled_packs_pass_check 6.8
+m2-editor presets::tests::every_factory_preset_loads 34.2
+m2-editor registry::tests::a_kernel_that_never_returns_is_refused_in_its_limits_words 8.6
+m2-editor registry::tests::a_source_that_isnt_what_is_listed_fails_alone 8.1
+m2-editor registry::tests::a_version_past_its_time_is_refused_and_the_rest_are_built 22.4
+m2-editor std_pictures_tests::the_compressors_transfer_curve_is_its_sound 23.9
+m2-gates::harness an_engine_without_the_arena_fails_the_keep_checks 23.8
+m2-gates::harness heads_replay_engine_fails_the_gates_step_3_exists_for 11.9
+m2-play::bit_identity a_no_op_activation_changes_no_bit 19.8
+m2-play::bit_identity an_activation_with_rebuilt_lane_data_changes_no_bit 24.2
+m2-play::bit_identity buses_give_the_same_bits_on_any_thread_count 14.5
+m2-play::bit_identity copy_taps_change_no_bit 30.2
+m2-play::bit_identity edits_on_engine_threads_match_one_thread 25.8
+m2-play::bit_identity every_tap_on_changes_no_bit 36.1
+m2-play::bit_identity live_is_the_export_on_every_pure_fixture 35.5
+m2-play::bit_identity live_is_the_export_on_p16 19.7
+m2-play::bit_identity no_fixture_gets_a_delay 6.8
+m2-play::bit_identity p16_renders_the_same_bits_on_1_and_4_threads 23.7
+m2-play::bit_identity std_plays_the_export_after_the_engine_sat_stopped 49.3
+m2-play::bit_identity the_mixing_tools_give_the_same_bits_on_1_and_4_threads 5.7
+m2-play::bit_identity the_sampler_example_gives_the_same_bits_on_1_to_7_threads 5.1
+m2-play::churn random_structural_edits_leak_nothing 5.8
+m2-play::live a_loop_keeps_its_tails_for_10_minutes 5.9
+m2-play::values one_write_moves_a_value_every_track_reads 5.3
+m2-play::vocals the_voice_changer_moves_the_notes_and_the_colour_on_their_own 6.4
+m2-runtime tests::fpenv::which_std_kernels_make_subnormals_in_a_five_minute_tail 26.1
+m2-runtime tests::live::activations_while_a_voice_sounds_dont_click 8.8
+m2-runtime tests::live::an_activation_across_a_tempo_change_keeps_the_beat 5.4
+m2-runtime tests::live::keep::a_changed_shape_starts_from_init 5.3
+m2-runtime tests::live::keep::a_replaced_instrument_releases_its_notes 5.8
+m2-runtime tests::live::keep::a_rewired_poly_is_kept_and_releases_its_notes 5.4
+m2-runtime tests::live::keep::a_rewired_poly_lets_the_old_lanes_pedal_up 5.6
+m2-runtime tests::overlay::an_edit_while_muted_keeps_the_track_silent 37.0
+m2-runtime tests::overlay::muted_in_song_silences_an_offline_render 5.5
+m2-runtime tests::taps::copy_taps_are_offline_only 5.0
+m2-script tests::a_build_that_waits_for_a_cpu_is_no_endless_loop 6.6
+m2-script tests::a_starved_endless_loop_is_stopped_by_the_clock 6.2
+m2-server api::answers_tests::every_change_answers_its_revision_step_and_moved 9.2
+m2-server graph::faults::tests::a_preview_of_a_sound_too_slow_stops_and_says_so 5.5
+m2-server graph::faults::tests::a_sound_too_slow_to_get_ready_is_said_once_and_not_tried_again 6.3
+m2-server graph::watch_tests::a_burst_past_the_hint_limit_is_walked_and_never_missed 7.9
+m2-server registry::tests::a_pack_the_open_song_uses_is_offered_nothing_of 9.4
+m2-server registry::tests::a_song_missing_a_locked_pack_gets_it_and_plays 5.8
+m2-server registry::tests::get_installs_the_pack_and_the_song_offers_it 5.7
+m2-server registry::tests::told_the_store_changed_a_song_that_waited_builds 5.1
+m2-server routes_see::tests::an_agents_import_while_comparing_copies_nothing 6.3
+m2-session gate_tests::every_synth_sound_keeps_its_loudness_at_every_shape 28.9
+m2-session gate_tests::fixture_renders_change_only_with_stds_version 18.5
+m2-session gate_tests::one_drum_plays_its_singles_bits_at_their_voices 6.9
+m2-session gate_tests::permuting_any_array_in_a_fixture_renders_the_same_bits 34.2
+m2-session gate_tests::the_mixer_and_master_gains_change_no_bit 34.2
+m2-session gate_tests::the_named_sounds_play_the_bits_they_did 7.1
+m2-session tx::props::an_unrelated_edit_between_check_and_commit_keeps_the_hash 12.9
+m2-session tx::props::commit_with_is_check_then_commit 16.0
+m2-session tx::props::the_inverse_restores_and_check_matches_commit 37.1
+m2-session tx::stage_tests::a_failure_at_any_call_changes_nothing 35.6
+m2-session tx::take_tests::a_settled_batch_reads_only_its_paths_and_takes_in_the_same 8.2
+m2-session::from_bytes the_renders_from_bytes_are_the_renders 14.5
+m2-session::stream_bytes the_streams_from_bytes_are_the_renders 25.9
+m2::clips clip_gestures_from_the_terminal 10.4
+m2::flags a_word_m2_reads_itself_and_cant_take_exits_2 10.8
+m2::forward every_write_command_forwards 21.0
+m2::forward m2_import_while_comparing_copies_nothing 6.4
+m2::game_tools an_asset_nothing_reads_is_deleted_with_its_note 5.5
+m2::game_tools listen_and_render_set_game_values_and_never_write_them 11.1
+m2::game_tools listen_hears_a_move_to_a_part 16.7
+m2::game_tools listen_hears_a_stinger_over_the_music 15.5
+m2::game_tools markers_are_listed_added_and_removed_keeping_the_layout 7.7
+m2::knobs a_write_that_moves_knob_ids_says_so 5.4
+m2::listen a_busy_app_never_holds_up_a_listen 8.0
+m2::listen m2_listen_as_heard_applies_the_listening_mutes_and_says_so 5.1
+m2::listen m2_listen_compares_each_track_with_the_mix_before_the_master 10.6
+m2::listen m2_listen_reports_every_track_and_the_mix 6.8
+m2::listen m2_listen_with_a_tx_writes_nothing 6.5
+m2::listen the_difference_says_a_track_went_silent 7.7
+m2::listen the_starters_true_peak_is_at_most_minus_1_dbtp 8.5
+m2::lock a_write_while_another_process_holds_the_lock_fails_and_changes_nothing 9.0
+m2::pack moving_a_song_to_another_version 9.9
+m2::range a_range_render_says_it_is_approximate_and_never_goes_into_assets 5.5
+m2::recovery an_interrupted_commit_is_said_and_recovered_while_the_code_doesnt_compile 7.6
+m2::registry m2_search_lists_the_librarys_items 5.1
+m2::relink every_command_says_what_a_rename_left_behind_and_relink_puts_it_back 13.1
+m2::sections section_gestures_from_the_terminal 5.5
+m2::threads render_takes_threads_and_says_how_many 5.6
+m2::tracks tracks_are_added_duplicated_deleted_and_laid_out_from_the_terminal 7.8
+m2::upgrade an_upgrade_keeps_the_songs_sound 15.3
+m2::upgrade each_old_song_builds_and_renders_once_upgraded 27.6
+m2::versions the_acts_with_the_app_closed 16.5
