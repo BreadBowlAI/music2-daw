@@ -4,14 +4,15 @@
 // the site with it and the m2 this checkout built. It is served under /music2-daw/ as GitHub
 // Pages serves it (a folder's index.html; 404.html, with status 404, for what isn't there), and:
 //   - the front page: its title, description, canonical address and card (Open Graph and
-//     Twitter, the card a 1200 by 630 PNG); every link and file it names is there; its fonts are
-//     its own; no request leaves the site;
+//     Twitter, the card a 1200 by 630 PNG); every link and file it names is there; its type is the
+//     system's face, and Inter from the site itself where there's none; no request leaves the site;
 //   - its demo (SITE-4): the songs load in the background; Play starts the sound from a click (the
 //     browser's own rule), its context running and its time moving in the explore part; the hunter
 //     held near sets danger and moves the music to its fight part, held far moves it back; a coin
 //     plays its sound, and the last coin the stinger win; each call is the page's own;
 //   - at 390 pixels wide, as a phone, the front page, the guide and 404.html don't scroll sideways;
-//   - the guide's start page: no error, the site's fonts, a link back to the front page;
+//   - the guide's start page: no error, the site's type, a link back to the front page;
+//   - with the system set light the front page and the guide are white, and set dark, black;
 //   - an old address (games.html#…) forwards to docs/games.html with its #heading, and links there
 //     with no script; llms.txt is at the root; a missing page is 404.html, status 404;
 //   - no error on any page or in its Workers.
@@ -148,9 +149,12 @@ try {
   check(frontFiles.length >= 10 && missing.length === 0, `every link and file of the front page is there: ${frontFiles.length}${missing.length ? `, missing ${missing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
   const fonts = await front.evaluate(async () => {
     await document.fonts.ready;
-    return ["Bricolage Grotesque", "Atkinson Hyperlegible Next", "Atkinson Hyperlegible Mono"].map((f) => document.fonts.check(`16px "${f}"`) && [...document.fonts].some((x) => x.family.replace(/"/g, "") === f && x.status === "loaded"));
+    return { faces: [...document.fonts].map((f) => `${f.family.replace(/"/g, "")} ${f.status}`), family: getComputedStyle(document.body).fontFamily };
   });
-  check(fonts.every(Boolean), `its three typefaces load from the site itself (${fonts})`);
+  check(
+    /^-apple-system, BlinkMacSystemFont/.test(fonts.family) && fonts.faces.length > 0 && fonts.faces.every((f) => f.startsWith("Inter ")) && fonts.faces.includes("Inter loaded"),
+    `its type is the system's face, and Inter from the site itself where there's none, as here (${fonts.faces.join(", ")})`,
+  );
 
   // --------------------------------------------------------------------------------- the demo
   const loaded = await front.waitForFunction(() => globalThis.demo?.audio, { timeout: 60_000 }).then(
@@ -240,11 +244,30 @@ try {
     const home = [...document.querySelectorAll("a[href]")].find((a) => a.href === new URL("..", location.href).href);
     return { title: document.title, home: Boolean(home), font: getComputedStyle(document.body).fontFamily };
   });
-  check(docs.home && /Atkinson Hyperlegible Next/.test(docs.font), `the guide's start page has the site's font and a link back to the front page (${docs.title}; ${docs.font})`);
+  check(docs.home && /^-apple-system, BlinkMacSystemFont.*Inter/.test(docs.font), `the guide's start page has the site's type and a link back to the front page (${docs.title}; ${docs.font})`);
   const guideFiles = await named(guide);
   const guideMissing = guideFiles.filter((f) => f.status !== 200);
   check(guideMissing.length === 0, `every link and file of the guide's start page is there: ${guideFiles.length}${guideMissing.length ? `, missing ${guideMissing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
   await guide.close();
+
+  // ------------------------------------------------------------------------- light and dark
+  const grounds = [];
+  for (const scheme of ["light", "dark"]) {
+    for (const url of [AT, `${AT}docs/`]) {
+      const p = await page();
+      await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+      await p.goto(url, { waitUntil: "load" });
+      grounds.push(`${scheme} ${url.endsWith("docs/") ? "guide" : "front"} ${await p.evaluate(() => {
+        const bg = (e) => getComputedStyle(e).backgroundColor;
+        return bg(document.body) === "rgba(0, 0, 0, 0)" ? bg(document.documentElement) : bg(document.body);
+      })}`);
+      await p.close();
+    }
+  }
+  check(
+    JSON.stringify(grounds) === JSON.stringify(["light front rgb(255, 255, 255)", "light guide rgb(255, 255, 255)", "dark front rgb(0, 0, 0)", "dark guide rgb(0, 0, 0)"]),
+    `with the system set light the front page and the guide are white, and set dark, black (${grounds.join("; ")})`,
+  );
 
   // ---------------------------------------------------------------------- old addresses, 404
   const heading = [...ids(fs.readFileSync(path.join(REPO, "docs/guide/games.md"), "utf8").split("\n"))][1];
