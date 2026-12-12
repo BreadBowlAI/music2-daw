@@ -3,7 +3,8 @@
 //! exports again after each change to the song, until stopped: a change is one the app takes in
 //! from outside (WRITE-19's settle rule, `m2_session::watch`), looked for every 100 ms; each bundle
 //! is written into a new folder beside `<folder>`, which then takes its place, so a page never
-//! reads half of one. One that doesn't export says `m2`'s words and keeps the last that did.
+//! reads half of one. One that doesn't export says `m2`'s words and keeps the last that did; a
+//! folder that has come to hold anything but a bundle is left as it is, and said.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,7 +65,14 @@ pub fn watch(dir: &Path, to: &Path) -> Result<()> {
     loop {
         // Looked at before the export reads the song: a change while it exports is one more.
         let (listing, read) = (look(dir), wall());
-        if let Err(e) = into(dir, to, &next, &old) {
+        // Looked at again before each export: a file put in the folder meanwhile is never replaced.
+        if let Err(e) = web::replaceable(dir, to) {
+            eprintln!("error: {e:#}");
+            eprintln!(
+                "{} now holds files that aren't the bundle's, so --watch leaves it as it is. Take them out, or stop it and export to a new folder.",
+                to.display()
+            );
+        } else if let Err(e) = into(dir, to, &next, &old) {
             eprintln!("error: {e:#}");
             if to.join(web::MANIFEST).is_file() {
                 eprintln!(

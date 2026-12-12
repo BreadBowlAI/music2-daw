@@ -513,8 +513,9 @@ fn whole(dir: &Path) -> bool {
 
 // WEB-50: `m2 export --watch` exports, then again after each change to the song, each bundle whole
 // and in the folder's place, nothing left beside it; a song that doesn't build says m2's words and
-// keeps the last bundle; mended, it exports again. Started again on the bundle it wrote, it goes
-// on; a folder holding something else, or inside the song, is refused before anything is written.
+// keeps the last bundle; mended, it exports again. A file put in the folder meanwhile is never
+// replaced. Started again on the bundle it wrote, it goes on; a folder holding something else, or
+// inside the song, is refused before anything is written.
 #[test]
 fn export_watch_exports_again_after_each_change() {
     let t = Temp::new("export-watch");
@@ -567,6 +568,26 @@ fn export_watch_exports_again_after_each_change() {
     until(&rx, "integrity sha256-");
     let c = manifest();
     assert!(c != a && c != b, "the mended song's bundle");
+
+    // A file of the page's own put in the folder meanwhile: never replaced, and said; the bundle
+    // stays as it was. Taken out again, the next change exports.
+    std::fs::write(out.join("mine.txt"), "mine").unwrap();
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(3) },")).unwrap();
+    let words = until(&rx, "leaves it as it is");
+    assert_eq!(
+        words.last().unwrap(),
+        &format!(
+            "{} now holds files that aren't the bundle's, so --watch leaves it as it is. Take them out, or stop it and export to a new folder.",
+            out.display()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(out.join("mine.txt")).unwrap(), "mine", "the page's own file stays");
+    assert_eq!(manifest(), c, "the bundle as it was");
+    std::fs::remove_file(out.join("mine.txt")).unwrap();
+    std::fs::write(song.join("song.ts"), code.replace("db: db(4) },", "db: db(2) },")).unwrap();
+    until(&rx, "integrity sha256-");
+    assert_eq!(manifest(), c, "the same song: the same bundle");
+    assert!(whole(&out));
     child.kill().unwrap();
     child.wait().unwrap();
 
