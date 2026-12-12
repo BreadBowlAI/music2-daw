@@ -50,13 +50,13 @@ Sections, top to bottom, as the mock-up the owner approved:
 5. **Four calls run the whole soundtrack:** `set`, `to`, `stinger`, `play`.
 6. **Get it:** `npm install @music2/web` for a game; the studio for Mac and Linux; Windows next. MIT or Apache-2.0; an alpha.
 
-The look is the studio's ([taste.md](../step8/taste.md)): light grey, one ink blue, the clip colours, light only. Three typefaces, served by the site: Bricolage Grotesque for headings, Atkinson Hyperlegible Next for words (made to be easy to read), and Atkinson Hyperlegible Mono for code, each under the SIL Open Font License.
+The look is the owner's (2026-12-12): "more minimalistic and modern. Thin font like San Francisco … Bright and dark modes, but plain: pure white, pure black, or a darker gray. Really speaks elegance." So: centred, with a lot of space; the system's own face (SF Pro on Apple devices; Inter elsewhere, the font the app ships, served by the site under the SIL Open Font License), big and light for headings; monochrome, white in light and black in dark as the system is set, ink, one grey and hairlines; buttons as pills, the first one ink. The demo is monochrome too: you a dot, the hunter a ring, the coins small grey rings, the song's tracks grey bars as loud as they play. Its first version, in the studio's colours and three typefaces, was the mock-up the owner approved; they changed it on seeing it built.
 
 **Loading.** The page draws with no script. After its first paint, the module asks `gameAudio` for the two songs in the background (not on a phone that saves data: there the click loads them). Play stays "Loading…" until they are ready; its click starts the sound, as the example game does. A browser that can't play music2 keeps the game, without sound, and says so.
 
 ## 4. The guide's look
 
-mdBook keeps building the guide. A small stylesheet (`docs/theme/site.css`, the book's `additional-css`) gives it the front page's fonts and colours, and the header a link back to the front page. The words don't change.
+mdBook keeps building the guide. A small stylesheet (`docs/theme/site.css`, the book's `additional-css`) gives it the front page's type, a white ground (its light theme) and a black one (its coal theme, which a dark system gets), ink links, and the header a link back to the front page. The words don't change.
 
 ## 5. How it's built
 
