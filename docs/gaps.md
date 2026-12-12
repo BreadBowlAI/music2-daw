@@ -514,6 +514,10 @@ Each line is one small gap, without a number.
 - **`m2 controls` names two calls of one component on a track alike** (AGENT-38: `song › duck › depth` twice; the line number tells them apart), and a choice still shows its number.
 - **The packs' own functions have no code reference** (AGENT-40): `sdk-reference.md` covers `@m2/core` and std; `drums.drum`, the synths and the other packs' calls have only their knobs, on the sound reference.
 
+- **`--as` or `--why` out of place exits 1** (AGENT-13 and its test say so), though a song's `AGENTS.md` says a word `m2` didn't take exits 2 (AGENT-41).
+- **AGENT-43 names files, not ids, and judges by the change's kind**: `label` or `mute-in-song`, which edit code in place, also say the file's ids moved.
+- **A song the launcher makes outside a game names `npx @music2/web`**: outside any project, npx fetches the package from npm each time, maybe another version than the one that made the song.
+
 ### Releases and installing
 
 - **Before the Apple secrets go in** (#43): keep them in a GitHub environment `release` that only `v*` tags may use, with the owner as required reviewer, not in the repo's secrets; give the signing its own job with `environment: release`; and add a ruleset that lets only the owner create `v*` tags (the release review's L5; `release.yml`'s head says the same).
