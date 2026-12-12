@@ -184,7 +184,7 @@ for i in 1 2; do node e2e/run.mjs all --tier pr --shard $i/2 --list; done | sort
   ending in `/`) is left out unless the change touches one, and said at the start and at the end
   (`left out: web-bundlers-web: the change touches none of core/web/, …`), as `PART` runs are.
   `ci/pr.sh suites` passes it: CI's `changes` job writes the change (`changed=`, a JSON list) and
-  the suites jobs hand it on as `M2_CHANGED`; by hand, it is git's since `main`. Without it nothing
+  the suites jobs hand it on as `M2_CHANGED`, so every part leaves out the same runs (a CI job never reads git: with no `M2_CHANGED` nothing is left out); by hand, it is git's since `main`. Without it nothing
   is left out: every night and `ci/check.sh` run them all. `run.mjs` refuses a `paths` that names a
   file the repo hasn't got. Now: `web-bundlers-web`, which builds a page with five build tools.
 

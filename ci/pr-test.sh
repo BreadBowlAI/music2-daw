@@ -132,12 +132,15 @@ suites_case "exit 0, but no total line" FAIL "run.mjs stopped" 'time: 0.1 min\n'
 # handed_case <name> <want: the files run.mjs got with --changed, |-joined, or "none"> <M2_CHANGED,
 #   or "unset"> [--all]: ci/pr.sh suites hands run.mjs the change (WEB-52): M2_CHANGED's list (CI's
 #   changes job's), none when it is empty (it couldn't say); unset, the change git says since main
-#   (here none: the fixture is main); with --all (the nightly), none.
+#   by hand, but never in a CI job, whose checkout is shallow (GITHUB_ACTIONS); with --all (the
+#   nightly), none. In the repo $IN (the suites fixture, on main, unless given), as a CI job when
+#   $GHA is set.
 handed_case() {
   n=$((n + 1))
   out=$TMP/suites-out-$n
   : > "$TMP/node-args-$n"
-  (cd "$TMP/suites" && if [ "$3" = unset ]; then unset M2_CHANGED; else M2_CHANGED=$3 && export M2_CHANGED; fi &&
+  (cd "${IN:-$TMP/suites}" && if [ "$3" = unset ]; then unset M2_CHANGED; else M2_CHANGED=$3 && export M2_CHANGED; fi &&
+    if [ -n "${GHA:-}" ]; then GITHUB_ACTIONS=true && export GITHUB_ACTIONS; fi &&
     env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" E2E_CHROME="$TMP/chrome" M2_PR_OUT="$out" NODE_ARGS="$TMP/node-args-$n" \
     FAKE_ALL="$TOTAL" FAKE_ALL_EXIT=0 FAKE_ONE_EXIT=0 ci/pr.sh suites ${4:-}) > "$TMP/suites-$n.log" 2>&1 < /dev/null
   got=$(awk '/^changed:$/ { on = 1; next } /^end:$/ { if (on) exit } on' "$TMP/node-args-$n" | paste -sd'|' -)
@@ -148,6 +151,12 @@ handed_case "M2_CHANGED's list" 'core/web/js/a.mjs|docs/a b.md' '["core/web/js/a
 handed_case "M2_CHANGED empty: it couldn't say" none ''
 handed_case "no M2_CHANGED, nothing changed since main" none unset
 handed_case "--all: every run, the nightly's" none '["core/web/js/a.mjs"]' --all
+# A branch with a change since main: git's by hand; in a CI job with no M2_CHANGED, none (decided
+# once, by the changes job, for every part: a part that read git could deal the runs differently).
+cp -R "$TMP/suites" "$TMP/suites-branch" && (cd "$TMP/suites-branch" && git checkout -q -b topic && mkdir -p core/web &&
+  echo a > core/web/a.mjs && git add -A && git commit -qm web) || exit 2
+IN=$TMP/suites-branch handed_case "no M2_CHANGED, by hand on a branch: git's change since main" 'core/web/a.mjs' unset
+IN=$TMP/suites-branch GHA=1 handed_case "no M2_CHANGED in a CI job: none, every run runs" none unset
 
 # ci/pr.sh rust (part 2 of 2: no own-main tests) on nextest's made-up log: its flaky file names
 # each FLAKY test once, as ci/check.sh's own list does ("test <binary> <name>"), with or without

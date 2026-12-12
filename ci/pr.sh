@@ -82,7 +82,7 @@
 #                               that was PART (passed, but not in full) fails the step. A run whose
 #                               paths the change touches none of is left out, and said (WEB-52):
 #                               the change is M2_CHANGED (changes' list, as CI hands it on; empty:
-#                               it couldn't say), else git's since main
+#                               it couldn't say), else, by hand only, git's since main
 #   ci/pr.sh renders            the 26 offline renders, against e2e/renders.sha256: by m2, and by the
 #                               web engine (m2-web built for wasm32) in Node, from the songs' web
 #                               bundles (core/web/renders.sh, PLAT-4)
@@ -552,8 +552,10 @@ case $STEP in
       tier="$tier --late-sleeps"
       late_sleeps "$(sleeps_runs) (e2e/run.mjs's sleeps tags)"
     fi
-    # WEB-52: the change, for run.mjs's paths: CI's changes job's list (M2_CHANGED; empty when it
-    # couldn't say), else git's since main, as changes finds it; none with --all (the nightly's).
+    # WEB-52: the change, for run.mjs's paths, decided once for every part: CI's changes job's list
+    # (M2_CHANGED; empty when it couldn't say), never git's in a CI job (its checkout is shallow);
+    # by hand, git's since main, as changes finds it; none with --all (the nightly's). With none,
+    # every run runs.
     CHANGED=
     if [ -z "$ALL" ]; then
       if [ "${M2_CHANGED+set}" = set ]; then
@@ -562,6 +564,8 @@ case $STEP in
           \[*\]) list=$(printf '%s' "$M2_CHANGED" | awk '{ s = $0; sub(/^\[/, "", s); sub(/\]$/, "", s); n = split(s, a, /","/); for (i = 1; i <= n; i++) { f = a[i]; sub(/^"/, "", f); sub(/"$/, "", f); if (f != "") print f } }') ;;
           *) list= ;;
         esac
+      elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+        list=
       else
         if git rev-parse --verify --quiet main^{commit} > /dev/null; then base=main; else base=origin/main; fi
         list=$(change_files "$base") || list=
