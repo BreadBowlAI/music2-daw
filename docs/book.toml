@@ -13,7 +13,13 @@ build-dir = "../target/guide"
 create-missing = false
 
 [output.html]
-site-url = "/music2-daw/"
+site-url = "/music2-daw/docs/"
+# The website's look (SITE-3): its typefaces, served by the site (two folders up from theme/
+# there), its colours, and music2's name a link to the front page. Light, as the front page is.
+additional-css = ["theme/site.css"]
+additional-js = ["theme/site.js"]
+default-theme = "light"
+preferred-dark-theme = "light"
 git-repository-url = "https://github.com/BreadBowlAI/music2-daw"
 # {path} is the page's path from this folder: guide/window.md.
 edit-url-template = "https://github.com/BreadBowlAI/music2-daw/edit/main/docs/{path}"

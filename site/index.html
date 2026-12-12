@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>music2 · Music that plays along with your game</title>
+<meta name="description" content="music2 makes the music and sound effects for your web game. A song is a small TypeScript program: your coding agent writes it, your game steers it live in the browser with @music2/web, and you can open it in a real music studio.">
+<link rel="canonical" href="{{HOME}}">
+<meta name="theme-color" content="#eef0f4">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="music2">
+<meta property="og:title" content="music2 · Music that plays along with your game">
+<meta property="og:description" content="Songs your coding agent writes, your web game steers live, and you can open in a real music studio.">
+<meta property="og:url" content="{{HOME}}">
+<meta property="og:image" content="{{HOME}}assets/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="music2: music that plays along with your game">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="music2 · Music that plays along with your game">
+<meta name="twitter:description" content="Songs your coding agent writes, your web game steers live, and you can open in a real music studio.">
+<meta name="twitter:image" content="{{HOME}}assets/card.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/img/icon-256.png">
+<link rel="preload" href="assets/fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<link rel="alternate" type="text/plain" title="The guide, for agents" href="llms.txt">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "music2", "url": "{{HOME}}", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Linux", "license": "https://github.com/BreadBowlAI/music2-daw/blob/main/LICENSE-MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "description": "A music studio where a song is a small TypeScript program, and @music2/web, which plays its songs in a web game."}
+</script>
+<script type="module" src="assets/demo.mjs"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="stripe" aria-hidden="true"><i class="s-kick"></i><i class="s-clap"></i><i class="s-hats"></i><i class="s-bass"></i><i class="s-chords"></i><i class="s-hook"></i></div>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="music2, the front page">music2</a>
+    <span class="pill" title="An early test version: before 1.0 a song may need upgrading">Alpha</span>
+    <nav class="nav" aria-label="Main">
+      <a class="wide" href="#agents">For agents</a>
+      <a class="wide" href="#studio">Studio</a>
+      <a href="docs/">Docs</a>
+      <a class="wide" href="https://github.com/BreadBowlAI/music2-daw">GitHub</a>
+      <a class="btn small" href="#get">Get music2</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="kicker">Music and sound for web games, made with your coding agent</p>
+        <h1>Music that <em>plays along</em> with your game.</h1>
+        <p class="lede">A music2 song is a small TypeScript program. Your agent writes it, your game steers it live in the browser, and you can open it in a real music studio.</p>
+        <div class="ctas">
+          <a class="btn" href="#agents">Copy the prompt</a>
+          <a class="btn ghost" href="#get">Get the studio</a>
+        </div>
+        <p class="fine"><code>npm install @music2/web</code> <span>Works with Vite, Next.js, webpack, Parcel, esbuild, Rollup, or no build tool.</span></p>
+      </div>
+
+      <figure class="demo" aria-labelledby="demo-title">
+        <div class="demo-top">
+          <p id="demo-title"><b>Drag the blue dot to the coins.</b> The red one hunts you.</p>
+          <p class="status" id="status" aria-live="polite"><span id="part">explore</span> <span class="sep">·</span> bar <span id="bar">1</span></p>
+        </div>
+        <div class="arena">
+          <canvas id="arena" width="640" height="360" tabindex="0" aria-label="A small game. Move the blue dot by dragging, tapping, or with the arrow keys; pick up the coins and keep away from the red dot. The music grows tense as it comes near."></canvas>
+          <div class="start" id="start">
+            <button class="btn play" id="play" type="button" disabled><span class="tri" aria-hidden="true"></span><span id="play-words">Loading the music…</span></button>
+            <p class="start-note" id="start-note">The example game's music, played live in this page by <code>@music2/web</code>.</p>
+          </div>
+          <button class="mute" id="mute" type="button" hidden aria-pressed="false">Mute</button>
+        </div>
+        <div class="lanes" aria-hidden="true">
+          <div class="ruler"><span class="name"></span><div class="marks"><b style="grid-column: 1 / 5">explore</b><b style="grid-column: 5 / 9">fight</b></div></div>
+          <div class="lane"><span class="name">Pad</span><div class="track"><i class="clip pad" style="grid-column: 1 / 5"></i><i class="clip pad" style="grid-column: 5 / 9"></i></div></div>
+          <div class="lane"><span class="name">Bass</span><div class="track"><i class="clip bass" style="grid-column: 1 / 5"></i><i class="clip bass" style="grid-column: 5 / 9"></i></div></div>
+          <div class="lane"><span class="name">Drums</span><div class="track"><i class="clip drums" style="grid-column: 1 / 5"></i><i class="clip drums" style="grid-column: 5 / 9"></i></div></div>
+          <div class="lane"><span class="name">Win</span><div class="track"><i class="clip win" id="win-clip" style="grid-column: 1 / 3"></i></div></div>
+          <div class="playhead" id="playhead"></div>
+        </div>
+        <pre class="calls" id="calls"><span class="line hint">// Press Play: the game's calls show up here as it makes them.</span></pre>
+        <figcaption class="demo-note" id="demo-note">The demo's code is the example game's: <a href="docs/games.html">Sound and music for a web game</a>.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="agents" aria-labelledby="agents-title">
+    <div class="wrap">
+      <div class="head">
+        <p class="eyebrow">For agents</p>
+        <h2 id="agents-title">Tell your agent.</h2>
+        <p class="lede">Paste this into Claude Code, Cursor, Codex or any coding agent, in your game's folder.</p>
+      </div>
+      <div class="prompt">
+        <p class="prompt-text" id="prompt-text">Add music and sound effects to my game with music2 (the npm package @music2/web). Read {{HOME}}llms.txt first.</p>
+        <div class="prompt-row">
+          <button class="btn" id="copy" type="button">Copy the prompt</button>
+          <span id="copied" role="status"></span>
+        </div>
+      </div>
+      <ol class="steps">
+        <li><span class="num">1</span><h3>It reads the guide</h3><p>Every page is plain Markdown too, listed in <a href="llms.txt"><code>llms.txt</code></a>, so an agent finds what it needs.</p></li>
+        <li><span class="num">2</span><h3>It writes the songs</h3><p>With <code>m2</code>, the command line: the music and the sound effects, as song folders in your repo.</p></li>
+        <li><span class="num">3</span><h3>It checks the mix</h3><p><code>m2 listen</code> measures loudness, peaks and clashes: what an agent can't hear.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band" id="studio" aria-labelledby="studio-title">
+    <div class="wrap">
+      <div class="head">
+        <p class="eyebrow">The studio</p>
+        <h2 id="studio-title">A song is a small program. And a real studio.</h2>
+        <p class="lede">Code says how a song sounds; data files say what plays. The studio shows the same folder as a timeline, a piano roll and a graph of its sounds, with every knob.</p>
+      </div>
+      <div class="studio">
+        <figure class="shot">
+          <div class="window"><div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div><img src="assets/img/studio.webp" alt="The music2 studio with the demo's song open: Pad, Bass, Drums and Win on a timeline with its two parts, explore and fight, and the bass's synth in the graph below" width="1440" height="900" loading="lazy" decoding="async"></div>
+          <figcaption>The demo's song, open in the studio: its two parts, explore and fight, and the bass's synth.</figcaption>
+        </figure>
+        <div class="studio-row">
+        <figure class="code-fig">
+<pre class="code"><code><span class="c">// tracks/drums.ts: the demo's drums.</span>
+<span class="c">// Silent at danger 0, full at 1.</span>
+<span class="k">export default</span> track(<span class="s">"drums"</span>, { name: <span class="s">"Drums"</span> }, ({ lane }) =&gt; {
+  <span class="k">const</span> danger = value(<span class="s">"danger"</span>, <span class="n">0</span>, { range: [<span class="n">0</span>, <span class="n">1</span>] });
+  <span class="k">const</span> kick = drums.drum(lane.notes(<span class="s">"kick"</span>));
+  <span class="k">const</span> hats = drums.drum(lane.notes(<span class="s">"hats"</span>), { drum: <span class="s">"hats"</span> });
+  <span class="k">return</span> vca(sum(kick, hats), scale(danger, danger));
+});</code></pre>
+          <figcaption>The game sets <code>danger</code>; the song decides what it does.</figcaption>
+        </figure>
+        <ul class="points">
+          <li><h3>One song, two ways in</h3><p>Every change you make in the window is written into the files at once, so you and your agent work on the same song.</p></li>
+          <li><h3>No AI inside</h3><p>Your agent works from outside, with <code>m2</code>. You see each of its changes land, and you can take it back.</p></li>
+          <li><h3>Real instruments</h3><p>Synths, keys, an organ, drum kits, a sampler, effects, and CLAP plugins. For Mac and Linux.</p></li>
+        </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="calls-title-band" aria-labelledby="calls-title">
+    <div class="wrap">
+      <div class="head">
+        <p class="eyebrow">In your game</p>
+        <h2 id="calls-title">Four calls run the whole soundtrack.</h2>
+      </div>
+      <div class="calls-list">
+        <div class="call"><code>music.set("danger", 0.8)</code><p>A number from your game moves the mix. In the demo, the drums come in and the pad opens up.</p></div>
+        <div class="call"><code>music.to("fight", { at: "bar" })</code><p>Moves to another part on the next bar line, so it stays in time.</p></div>
+        <div class="call"><code>music.stinger("win")</code><p>Plays a short phrase over the music: a level won, a door opened.</p></div>
+        <div class="call"><code>play("coin", { vary: 0.05 })</code><p>Sound effects, a little different each time, or placed in 3D with <code>at</code>.</p></div>
+      </div>
+      <p class="after"><strong>The same engine as the studio.</strong> What you hear in the app is what your game plays, in Chrome, Firefox and Safari. <a href="docs/web-reference.html">Every call, in the code reference</a>.</p>
+    </div>
+  </section>
+
+  <section class="band" id="get" aria-labelledby="get-title">
+    <div class="wrap">
+      <div class="head">
+        <p class="eyebrow">Get it</p>
+        <h2 id="get-title">Free, and open source.</h2>
+      </div>
+      <div class="get">
+        <div class="card">
+          <h3>For your game</h3>
+          <p class="cmd"><code>npm install @music2/web</code></p>
+          <p>The player, and <code>m2</code>, the command line your agent makes songs with.</p>
+          <a class="more" href="docs/games.html">Sound and music for a web game</a>
+        </div>
+        <div class="card">
+          <h3>The studio</h3>
+          <p>For Macs with Apple silicon, and Linux on x86_64. Windows is next.</p>
+          <p><a class="btn" href="https://github.com/BreadBowlAI/music2-daw/releases/latest">Download</a></p>
+          <a class="more" href="docs/install.html">How to install it</a>
+        </div>
+      </div>
+      <p class="alpha">MIT or Apache-2.0. music2 is an alpha, an early test version: before 1.0 a song made now may need <code>m2 upgrade</code>. <a href="docs/missing.html">What it can't do yet</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a class="brand small" href="./">music2</a>
+    <nav aria-label="More">
+      <a href="docs/">Docs</a>
+      <a href="llms.txt">llms.txt</a>
+      <a href="https://github.com/BreadBowlAI/music2-daw">GitHub</a>
+      <a href="https://github.com/BreadBowlAI/music2-daw/releases">Releases</a>
+      <a href="https://www.npmjs.com/package/@music2/web">npm</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

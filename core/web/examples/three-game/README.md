@@ -1,7 +1,7 @@
 # Three game
 
 **In short**
-- A small three.js game whose music and sound effects are music2 songs, played by `@music2/web`: the example of [Sound and music for a web game](https://breadbowlai.github.io/music2-daw/games.html).
+- A small three.js game whose music and sound effects are music2 songs, played by `@music2/web`: the example of [Sound and music for a web game](https://breadbowlai.github.io/music2-daw/docs/games.html).
 - Move with the arrow keys or WASD, jump with Space. Pick up the five coins and keep away from the red ball: as it comes near the music grows tense, and close by it moves to its fight part.
 - Run it: copy this folder, then in the copy run `npm install` and `npx vite`.
 

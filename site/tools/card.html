@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The site's card (SITE-3): what a link to the front page shows in a chat or a post, 1200 by 630.
+     site/tools/card.mjs draws it into site/assets/card.png. -->
+<title>music2 card</title>
+<style>
+  @font-face { font-family: "Bricolage Grotesque"; src: url("../assets/fonts/bricolage-grotesque.woff2") format("woff2"); font-weight: 500 800; }
+  @font-face { font-family: "Atkinson Hyperlegible Next"; src: url("../assets/fonts/atkinson-hyperlegible-next.woff2") format("woff2"); font-weight: 400 700; }
+  @font-face { font-family: "Atkinson Hyperlegible Mono"; src: url("../assets/fonts/atkinson-hyperlegible-mono.woff2") format("woff2"); font-weight: 400 600; }
+  :root {
+    --paper: #eef0f4; --ink: #161d2b; --muted: #545e72; --accent: #3862a7; --accent-soft: #e1e8f5;
+    --stage: #131927; --stage-line: #28324a; --stage-ink: #e9edf6; --stage-muted: #8f99b0;
+    --you: #8fb0ff; --hunter: #ef5b5b; --coin: #f2c14e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { background: var(--paper); color: var(--ink); font-family: "Atkinson Hyperlegible Next", sans-serif; display: grid; grid-template-rows: 8px 1fr; }
+  .stripe { display: grid; grid-template-columns: 3fr 2fr 4fr 3fr 5fr 2fr; }
+  .stripe i:nth-child(1) { background: #d98a99; } .stripe i:nth-child(2) { background: #5fbfae; } .stripe i:nth-child(3) { background: #d9a15f; }
+  .stripe i:nth-child(4) { background: #6c74c9; } .stripe i:nth-child(5) { background: #6fb56f; } .stripe i:nth-child(6) { background: #c97fb0; }
+  main { display: grid; grid-template-columns: 590px 1fr; gap: 44px; padding: 54px 60px 56px 64px; align-items: stretch; }
+  .words { display: grid; grid-template-rows: auto 1fr auto; gap: 26px; }
+  .brand { display: flex; align-items: center; gap: 14px; font: 800 38px/1 "Bricolage Grotesque"; letter-spacing: -0.035em; }
+  .pill { font: 600 15px/1 "Atkinson Hyperlegible Mono"; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); border-radius: 99px; padding: 8px 12px; margin-left: 6px; }
+  h1 { margin: 0; align-self: center; font: 800 76px/0.98 "Bricolage Grotesque"; letter-spacing: -0.045em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .sub { font-size: 25px; line-height: 1.4; color: var(--muted); }
+  .foot { display: grid; gap: 18px; justify-items: start; }
+  .npm { font: 600 21px/1 "Atkinson Hyperlegible Mono"; color: var(--ink); background: #e4e7ee; border-radius: 9px; padding: 11px 15px; }
+  .stage { background: var(--stage); border-radius: 22px; padding: 22px; display: grid; grid-template-rows: 1fr auto auto; gap: 16px; box-shadow: 0 30px 60px -30px rgba(19, 25, 39, 0.65); }
+  .arena { position: relative; border: 1px solid var(--stage-line); border-radius: 12px; overflow: hidden;
+    background-image: linear-gradient(var(--stage-line) 1px, transparent 1px), linear-gradient(90deg, var(--stage-line) 1px, transparent 1px); background-size: 34px 34px; background-position: -1px -1px; }
+  .dot { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
+  .you { width: 26px; height: 26px; background: var(--you); box-shadow: 0 0 0 14px rgba(143, 176, 255, 0.18); left: 38%; top: 58%; }
+  .ring { width: 118px; height: 118px; border: 3px solid var(--hunter); opacity: 0.55; left: 38%; top: 58%; }
+  .hunter { width: 26px; height: 26px; background: var(--hunter); left: 58%; top: 36%; }
+  .coin { width: 20px; height: 20px; background: var(--coin); box-shadow: inset 0 0 0 5px var(--coin), inset 0 0 0 7px var(--stage); }
+  .lanes { display: grid; gap: 6px; }
+  .lane { display: grid; grid-template-columns: 54px 1fr 1fr; gap: 4px; align-items: center; font: 700 14px/1 "Atkinson Hyperlegible Next"; color: var(--stage-muted); }
+  .lane i { height: 16px; border-radius: 4px; border-left: 4px solid; opacity: 0.35; }
+  .lane i.on { opacity: 1; }
+  .pad i { background: #f2cfd6; border-color: #d98a99; } .bass i { background: #c9ebe5; border-color: #5fbfae; } .drums i { background: #f5dcc0; border-color: #d9a15f; }
+  .marks { display: grid; grid-template-columns: 54px 1fr 1fr; gap: 4px; font: 600 12px/1 "Atkinson Hyperlegible Mono"; letter-spacing: 0.08em; text-transform: uppercase; color: var(--stage-muted); }
+  .marks b { border-left: 2px solid var(--stage-line); padding-left: 6px; }
+  .marks b.on { color: var(--stage-ink); }
+  .call { font: 400 15px/1.4 "Atkinson Hyperlegible Mono"; color: var(--stage-ink); background: rgba(0, 0, 0, 0.3); border: 1px solid var(--stage-line); border-radius: 10px; padding: 10px 14px; white-space: nowrap; overflow: hidden; }
+  .k { color: #9db8ff; } .s { color: #b6e3a8; }
+</style>
+</head>
+<body>
+<div class="stripe"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<main>
+  <div class="words">
+    <div class="brand">music2<span class="pill">Alpha</span></div>
+    <h1>Music that <em>plays along</em> with your game.</h1>
+    <div class="foot"><p class="sub">Songs your coding agent writes, your web game steers live, and you open in a real studio.</p><code class="npm">npm install @music2/web</code></div>
+  </div>
+  <div class="stage">
+    <div class="arena">
+      <span class="dot ring"></span>
+      <span class="dot you"></span>
+      <span class="dot hunter"></span>
+      <span class="dot coin" style="left: 16%; top: 24%"></span>
+      <span class="dot coin" style="left: 82%; top: 74%"></span>
+      <span class="dot coin" style="left: 74%; top: 20%"></span>
+    </div>
+    <div class="lanes">
+      <div class="marks"><span></span><b>explore</b><b class="on">fight</b></div>
+      <div class="lane pad"><span>Pad</span><i></i><i class="on"></i></div>
+      <div class="lane bass"><span>Bass</span><i></i><i class="on"></i></div>
+      <div class="lane drums"><span>Drums</span><i></i><i class="on"></i></div>
+    </div>
+    <div class="call">audio.music.<span class="k">to</span>(<span class="s">"fight"</span>, { at: <span class="s">"bar"</span> })</div>
+  </div>
+</main>
+</body>
+</html>

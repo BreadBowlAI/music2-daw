@@ -33,6 +33,7 @@ A desktop DAW where a song is a TypeScript program: a Rust server and engine, st
 | Browser suites | see [e2e/README.md](e2e/README.md) |
 | Rebuild the kernels: std's and music2's own packs' | `std/build.sh` (`std/build.sh --check` proves every committed `.wasm`) |
 | Check the docs: every link, and the guide's website | `ci/guide.sh check` (`ci/pr.sh docs` runs it) |
+| Build the website: the front page (`site/`) and the guide under `docs/` | `ci/site.sh build <out> <m2> <@music2/web folder>`; the browser suite `site` builds it from the tree and checks it |
 | Make the guide's pages made from code again (`commands.md`, `routes.md`, `sound-reference.md`, `web-reference.md`, `sdk-reference.md`) | `ci/guide.sh gen`, after changing `apps/m2/src/commands.rs`, a route, a component or preset of std or a pack, or a doc comment of `@music2/web`'s types, `@m2/core` or std (the last two pages need `web/node_modules`: build the UI first) |
 | Preview the guide's website while you write | `ci/guide.sh serve` (http://localhost:3000) |
 | Test plugins (Linux) | `ci/plugins.sh` |

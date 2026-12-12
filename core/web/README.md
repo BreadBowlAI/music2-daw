@@ -61,6 +61,6 @@ They come with the package, matched to its version:
 | `node_modules/@music2/web/CHANGELOG.md` | what changed for a game in each version, and what to write instead |
 | `npx @music2/web docs` | the whole guide of music2, built into `m2` |
 
-Online: [the guide](https://breadbowlai.github.io/music2-daw/games.html), and [the example game](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).
+Online: [the guide](https://breadbowlai.github.io/music2-daw/docs/games.html), and [the example game](https://github.com/BreadBowlAI/music2-daw/tree/main/core/web/examples/three-game).
 
 MIT OR Apache-2.0.

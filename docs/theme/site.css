@@ -1,0 +1,80 @@
+/* The guide's pages in the website's look (SITE-3): the front page's typefaces, served by the site
+   (site/assets/fonts, two folders up from this file there), and its colours, on mdBook's light
+   theme. The words don't change. */
+
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("../../assets/fonts/bricolage-grotesque.woff2") format("woff2");
+  font-weight: 500 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("../../assets/fonts/atkinson-hyperlegible-next.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("../../assets/fonts/atkinson-hyperlegible-next-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  src: url("../../assets/fonts/atkinson-hyperlegible-mono.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+:root {
+  --m2-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --m2-body: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono-font: "Atkinson Hyperlegible Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --content-max-width: 760px;
+}
+
+.light, html:not(.js) {
+  --bg: #ffffff;
+  --fg: #161d2b;
+  --sidebar-bg: #eef0f4;
+  --sidebar-fg: #2c3446;
+  --sidebar-non-existant: #8a93a6;
+  --sidebar-active: #3862a7;
+  --sidebar-spacer: #d6dae3;
+  --icons: #545e72;
+  --icons-hover: #3862a7;
+  --links: #3862a7;
+  --inline-code-color: #161d2b;
+  --theme-popup-bg: #ffffff;
+  --theme-popup-border: #d6dae3;
+  --theme-hover: #e1e8f5;
+  --quote-bg: #f2f5fb;
+  --quote-border: #c9d5ec;
+  --table-border-color: #e4e7ee;
+  --table-header-bg: #e4e7ee;
+  --table-alternate-bg: #f6f7fa;
+  --searchbar-border-color: #d6dae3;
+  --searchbar-bg: #ffffff;
+  --searchresults-li-bg: #e1e8f5;
+  --search-mark-bg: #c9d5ec;
+  --sidebar-header-border-color: #3862a7;
+}
+
+html { font-family: var(--m2-body); }
+/* mdBook's rem is 10px. */
+body { font-size: 1.7rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+.content h1, .content h2, .content h3, .content h4 { font-family: var(--m2-display); letter-spacing: -0.015em; line-height: 1.15; }
+.content h1 { font-size: 3.4rem; font-weight: 800; letter-spacing: -0.03em; }
+.content h2 { font-weight: 750; }
+.content a, .content a:visited { color: var(--links); text-underline-offset: 0.18em; }
+.light :not(pre) > .hljs { background: #eef0f4; border-radius: 5px; padding: 0.1em 0.35em; }
+.light pre > .hljs { background: #f2f4f8; border-radius: 10px; }
+
+/* The top: the clip colours along it, and music2's name a link to the front page. */
+#mdbook-menu-bar::before { content: ""; position: absolute; inset: 0 0 auto; height: 4px; background: linear-gradient(90deg, #d98a99 0 16%, #5fbfae 16% 27%, #d9a15f 27% 48%, #6c74c9 48% 64%, #6fb56f 64% 90%, #c97fb0 90% 100%); }
+.menu-title { font-family: var(--m2-display); font-weight: 800; letter-spacing: -0.03em; }
+.menu-title a.m2-home { color: var(--fg); text-decoration: none; }
+.menu-title a.m2-home:hover { color: var(--links); }
+.menu-title .m2-guide { color: var(--icons); font-weight: 600; }

@@ -5,6 +5,11 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
+  a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
+  agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It goes live with
+  the next release (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build`
+  makes it; the browser suite `site` checks it.
 - **The website is the latest release's guide** (AGENT-45, since 2026-12-12): main's guide named `engineFiles`, which
   0.5.1 on npm hasn't got. Publishing a release puts its guide on the site by itself. Until 0.5.2, the site shows
   0.5.1's, so track any-bundler's pages (any build tool, `copy-engine`, `m2 export --watch`) wait for it. A release
