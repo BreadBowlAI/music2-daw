@@ -15,6 +15,8 @@
 //     bytes, its fraction only growing, 1 only once all is ready;
 //   - a plain file plays as a bank's take: the takes drawn from the game's one generator seeded 7,
 //     exactly; pitch, volume and 3D on its nodes, into the sound effects' gain, and heard there;
+//     12 plays at max 1 in one go heard as one copy (GAME-24); each wait for sound by the
+//     context's clock (WEB-21);
 //   - without CORS: the file fails in words with the fix, the other file of the level loads and
 //     plays, `play()` of the failed one plays nothing and says why once, a name never asked for
 //     throws;
@@ -220,6 +222,20 @@ try {
         await new Promise((r) => setTimeout(r, 10));
       }
     };
+    // `s` seconds of `context`'s own time (WEB-21: a stand-in device needn't keep the wall clock's
+    // pace; on GitHub's Mac, Firefox's ran 3.5 times slower), or null after 30 s of the wall's.
+    globalThis.later = (context, s) => {
+      const end = context.currentTime + s;
+      return globalThis.until(() => context.currentTime >= end, 30000);
+    };
+    /** The highest sample an AnalyserNode holds now. */
+    globalThis.peak = (an) => {
+      const x = new Float32Array(an.fftSize);
+      an.getFloatTimeDomainData(x);
+      let m = 0;
+      for (const v of x) m = Math.max(m, Math.abs(v));
+      return m;
+    };
     globalThis.said = (f) => {
       try {
         f();
@@ -245,7 +261,11 @@ try {
       }
       terminate() {
         const w = globalThis.workers.find((x) => x.worker === this);
-        if (w) w.ended = true;
+        if (w) {
+          w.ended = true;
+          // Who ended it, said when a count is off: the player's close() or its watchdog (WEB-15).
+          w.by = (new Error().stack ?? "").split("\n").slice(1, 4).map((l) => l.trim().replace(/^at /, "").split(/[ @(]/)[0] || "?").join(" < ");
+        }
         return super.terminate();
       }
     };
@@ -424,31 +444,48 @@ try {
     const g = globalThis.tap(a).gains.sounds;
     const an = new AnalyserNode(a.context, { fftSize: 32768 });
     g.connect(an);
-    const peak = () => {
-      const x = new Float32Array(an.fftSize);
-      an.getFloatTimeDomainData(x);
-      let m = 0;
-      for (const v of x) m = Math.max(m, Math.abs(v));
-      return m;
-    };
-    await new Promise((r) => setTimeout(r, 1500));
-    const quiet = peak();
+    // Each wait by the context's clock (WEB-21), the analyser's 0.68 s silent after 1.5 s.
+    await globalThis.later(a.context, 1.5);
+    const quiet = globalThis.peak(an);
     a.play("boom");
-    await new Promise((r) => setTimeout(r, 300));
-    const wav = peak();
+    await globalThis.later(a.context, 0.3);
+    const wav = globalThis.peak(an);
     for (let i = 0; i < zeros; i++) a.play("step", { max: 1, volume: 0 });
-    await new Promise((r) => setTimeout(r, 1500));
-    const between = peak();
+    await globalThis.later(a.context, 1.5);
+    const between = globalThis.peak(an);
     a.play("step", { max: 1 });
     const take = globalThis.tap(a).playing("step").at(-1).take;
-    await new Promise((r) => setTimeout(r, 300));
-    const mp3 = peak();
+    await globalThis.later(a.context, 0.3);
+    const mp3 = globalThis.peak(an);
     g.disconnect(an);
     return { quiet, wav, between, mp3, take };
   }, zeros);
   check(
     heard.quiet < 1e-4 && heard.wav > 0.1 && heard.between < 1e-4 && heard.take === 2 && heard.mp3 > 0.1,
     `the WAV and the MP3 are heard on the sound effects' gain's output (peaks: silent ${heard.quiet}, boom ${heard.wav.toFixed(3)}, silent ${heard.between}, the MP3 ${heard.mp3.toFixed(3)})`,
+  );
+  // GAME-24: 12 plays of step at max 1 in one go are heard as one copy: the 11 that max stops before
+  // they are heard play nothing (each faded over 5 ms from the same moment, they summed to 5.2 times
+  // one take). The newest, and at most a copy fading beside it should the context's time move
+  // between two plays: up to twice one take's peak, never 12 times.
+  const burst = await ev(async () => {
+    const a = globalThis.audio;
+    let one = 0;
+    for (const t of globalThis.tap(a).takes("step")) for (const v of t.buffer.getChannelData(0)) one = Math.max(one, Math.abs(v));
+    const g = globalThis.tap(a).gains.sounds;
+    const an = new AnalyserNode(a.context, { fftSize: 32768 });
+    g.connect(an);
+    await globalThis.later(a.context, 1);
+    const before = globalThis.peak(an);
+    for (let i = 0; i < 12; i++) a.play("step", { max: 1 });
+    await globalThis.later(a.context, 0.3);
+    const after = globalThis.peak(an);
+    g.disconnect(an);
+    return { one, before, after };
+  });
+  check(
+    burst.before < 1e-4 && burst.after > 0.1 && burst.after <= 2 * burst.one + 1e-3,
+    `12 plays of step at max 1 in one go sound as one copy, not 12 summed (peaks: silent ${burst.before}, then ${burst.after.toFixed(3)}; one take's ${burst.one.toFixed(3)})`,
   );
 
   // GAME-81, GAME-82: a file whose server sends no CORS fails in words; the rest of its level loads.
@@ -685,10 +722,14 @@ try {
     const a = globalThis.audio;
     const l = globalThis.l1;
     const m = l.music;
-    const workers = globalThis.workers.filter((w) => !w.ended).length;
     a.play("boom");
     a.play("jump");
     const copies = [...globalThis.tap(a).playing("boom"), ...globalThis.tap(a).playing("jump")];
+    // Heard first, so they fade (GAME-24: a copy not heard yet stops at once); the Workers counted
+    // after, as one another level let go may end meanwhile.
+    await globalThis.later(a.context, 0.02);
+    const alive = globalThis.workers.filter((w) => !w.ended);
+    const made = globalThis.workers.length;
     const n = globalThis.calls.stop.length;
     const back = l.free();
     const promise = back instanceof Promise;
@@ -707,7 +748,9 @@ try {
       warned: [...globalThis.warned],
       music: await globalThis.rejected(m.play()),
       gone: l.music,
-      workers: workers - globalThis.workers.filter((w) => !w.ended).length,
+      workers: alive.filter((w) => w.ended).length,
+      by: alive.filter((w) => w.ended).map((w) => w.by),
+      made: globalThis.workers.length - made,
       ready: await globalThis.rejected(l.ready()),
       retry: globalThis.said(() => l.retry()),
       again: await globalThis.rejected(l.free()),
@@ -720,7 +763,7 @@ try {
   check(
     freed.play === "no refusal" && freed.sources === 0 && JSON.stringify(freed.warned) === JSON.stringify(["music2: boom plays nothing: its level was freed. Load it again to play it."]) &&
       freed.music === "This song is closed." && freed.gone === null && freed.workers === 1,
-    `a freed sound plays nothing, saying why (${JSON.stringify(freed.warned)}); its song is closed ("${freed.music}"), level.music null, and its Worker ended (${freed.workers})`,
+    `a freed sound plays nothing, saying why (${JSON.stringify(freed.warned)}); its song is closed ("${freed.music}"), level.music null, and its Worker ended (${freed.workers}, by ${JSON.stringify(freed.by)}; ${freed.made} made meanwhile)`,
   );
   check(freed.ready === "This level is freed." && freed.retry === "This level is freed." && freed.again === "no refusal", `after free(), ready() and retry() say so, and free() again does nothing: ${JSON.stringify({ ready: freed.ready, retry: freed.retry, again: freed.again })}`);
 
