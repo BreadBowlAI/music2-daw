@@ -228,7 +228,8 @@ The keys are checked against the pinned version's own docs when it is pinned.
 ### The workflow (`.github/workflows/pages.yml`)
 
 - **When:** every push to main, and by hand (`workflow_dispatch`). Never on a pull request: the
-  docs job already builds the site there (section 7).
+  docs job already builds the site there (section 7). Since 2026-12-12 the site is the latest
+  release's guide, built from its tag, and a release published runs it ([AGENT-45](../../architecture.md#agents)).
 - **build** job: `actions/checkout` (no credentials kept), `ci/guide.sh check`, then
   `actions/upload-pages-artifact` with `target/guide`.
 - **deploy** job: `actions/deploy-pages`, in the `github-pages` environment, with `pages: write` and
