@@ -48,7 +48,7 @@ fn commit(s: &mut Session, path: &TxPath, mut tx: Tx) -> Result<Committed, Refus
 
 /// A session to write the song at `dir` with, and whether its code on disk doesn't build: then
 /// only a code file can be changed, and it is saved (the fix), not committed.
-fn session(dir: &Path, path: &TxPath, verb: &str) -> Result<(Session, bool)> {
+fn session(dir: &Path, path: &TxPath, verb: &str) -> Result<(super::Writing, bool)> {
     let s = super::locked(dir, "")?;
     if s.accepted().has_code() {
         super::attention(dir, s.problems());

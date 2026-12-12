@@ -35,7 +35,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | Command | What it does |
 |---|---|
 | `npx @music2/web check .` | build the song, and say what is wrong |
-| `npx @music2/web controls .` | every knob and game value, with its id |
+| `npx @music2/web controls .` | every knob and game value, with its id. A write that changes code can renumber the ids in its file (`add-track`, an `edit` of code, a level the code doesn't write yet); a value set where it is written moves none. `npx @music2/web` says when ids moved: list them again |
 | `npx @music2/web set . <id> <value>` | turn one knob, or set a game value's default: what the music starts with |
 | `npx @music2/web search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
 | `npx @music2/web add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…); `--stinger` makes it a stinger track |

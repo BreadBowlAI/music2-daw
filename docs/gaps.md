@@ -505,7 +505,6 @@ Each line is one small gap, without a number.
 - **No `m2` command adds a bus or a send**: an agent writes them into `song.ts` with `m2 edit` ([Buses, sends and groups](guide/code.md#buses-sends-and-groups)), where the app has **Add bus** in the Mix.
 - **`m2 call` needs the app open, even for a route that reads nothing of the song** (`GET /api/theory`): the guide lists the scales, chords and grooves instead ([Clip gestures as JSON](guide/api.md#clip-gestures-as-json)).
 - **With the app closed, each `m2` write says "(revision 2)"**: each run opens the song afresh, so its revisions count from 1 again. True, but it says nothing: the step's name would say more.
-- **A write can renumber the knob ids after it in its file, and `m2 set` doesn't say so** (the second docs check, 2026-11-16): setting a level the code doesn't write yet wraps it in `db(…)`, a call, so every later call's number moves, and an id listed before then names another knob. The routes say what moved (`moved`); `m2`'s words don't. The song's AGENTS.md says to list the ids again.
 - **`m2 sections` names one file on its first line**, though it changes every lane whose bars it moves.
 - **A body that doesn't read is answered in plain text** (track `feed-protocol`, 2026-11-28): a route whose JSON body misses a field or has one of the wrong type answers axum's 422 text, not `{"error": …}` as every other refusal. `m2` words it ("nothing was changed: the app answered 422 …"); the feed routes refuse it in `{"error"}` since `feed/1`. The rest could take the same `read` (`crates/server/src/routes_feed.rs`).
 - **`m2 versions` names `m2 timeline`, which is no command**, when a lane has no clips (`apps/m2/src/versions.rs`): `m2 check` lists the lanes. Found by track `feed-protocol`, whose feed refusal said the same and now names `m2 check`.
@@ -514,11 +513,6 @@ Each line is one small gap, without a number.
 - **A plugin's sound isn't added by its id from `m2`** (AGENT-37): `m2 add-track` refuses it in words, as its state needs a file written in the same change.
 - **`m2 controls` names two calls of one component on a track alike** (AGENT-38: `song › duck › depth` twice; the line number tells them apart), and a choice still shows its number.
 - **The packs' own functions have no code reference** (AGENT-40): `sdk-reference.md` covers `@m2/core` and std; `drums.drum`, the synths and the other packs' calls have only their knobs, on the sound reference.
-- **`m2` from npm takes every song for a game's** (AGENT-26): run by `@music2/web`'s launcher, `m2 new` writes a song's `AGENTS.md` for a game, "in the game's folder", even for a song that belongs to none; an agent with no game is sent to the app's `m2` instead (`for-agents.md`).
-- **A word `m2 clips` refuses exits 1, though a song's `AGENTS.md` says a word `m2` didn't take exits 2** (the second cold test of the docs for agents, 2026-12-11: a bare clip id, "write track/lane:id").
-- **`m2 --help` has no short list of commands**: each gets its paragraph, so an agent reading its head misses the later ones (`m2 docs commands` lists them all).
-- **Which writes renumber the knob ids after them isn't said**: setting a knob that shows "(the default)" writes new code, and the ids after it in its file move.
-- **The starter's master lets its peak reach -0.7 dBTP**, over the -1 dBTP `listening.md` advises: its `ceiling` could be -1.5, which changes the template's render.
 
 ### Releases and installing
 

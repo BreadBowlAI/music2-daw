@@ -22,8 +22,35 @@
 //! first, in order, then its flags as they were given; it reads them with [`value`], [`on`] and
 //! [`places`], which read them the same way, and which, in a debug build, stop the command that
 //! asks for a flag its form doesn't show: a mistake in the table.
+//!
+//! A word the usage takes that the command then reads itself, and can't take as what its place
+//! names (a clip, a lane, a place, bars, a number), is refused with [`untaken`]: `m2` exits 2 for
+//! it too, as for a word the usage doesn't take (AGENT-41).
 
 use crate::commands::{self, Command};
+
+/// A word the command read itself and couldn't take as what its place names (AGENT-41): its
+/// words name it and say how it is written. `main` ends with exit status 2 for it.
+#[derive(Debug)]
+pub struct Untaken(pub String);
+
+impl std::fmt::Display for Untaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Untaken {}
+
+/// An [`Untaken`] word, saying `words`, as an error to return.
+pub fn untaken(words: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(Untaken(words.into()))
+}
+
+/// Whether `e` is a word a command couldn't take, or was made from one ([`untaken`], AGENT-41).
+pub fn is_untaken(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<Untaken>())
+}
 
 /// What reading a command's words found.
 pub enum Read {

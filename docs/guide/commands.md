@@ -8,15 +8,78 @@
 
 From source, `cargo build --locked --release -p m2` builds `m2` as `target/release/m2`; in `music2.app` it is `music2.app/Contents/MacOS/m2`, and from the Linux `.deb` `/usr/bin/m2`. In the examples below it is called `m2`. `<project>` is a song's folder.
 
+## Every command
+
+| Command | What it does |
+|---|---|
+| [`m2 new`](#m2-new) | make a new song from a template or an example |
+| [`m2 check`](#m2-check) | build the song and say what is wrong |
+| [`m2 render`](#m2-render) | render the song, or part of it, to a WAV |
+| [`m2 export`](#m2-export) | write the song as a web bundle, for a web page |
+| [`m2 listen`](#m2-listen) | measure how the song sounds: loudness, peaks, bands |
+| [`m2 kernels`](#m2-kernels) | list every kernel, its ports and its meters |
+| [`m2 bounce`](#m2-bounce) | render a track, or the song, to a WAV in assets/ |
+| [`m2 graph`](#m2-graph) | the sound graph: its calls, knobs and connections |
+| [`m2 controls`](#m2-controls) | every knob of the song, with its id |
+| [`m2 set`](#m2-set) | turn one knob, or a setting, by its id |
+| [`m2 automate`](#m2-automate) | move a knob's value into a new automation lane |
+| [`m2 label`](#m2-label) | show a track under another name |
+| [`m2 add-track`](#m2-add-track) | add a track playing an instrument or a sound |
+| [`m2 add-kit`](#m2-add-kit) | add a drum kit: a Drums bus and a track per drum |
+| [`m2 make-kit`](#m2-make-kit) | turn a drum machine's track into a drum kit |
+| [`m2 import`](#m2-import) | bring WAV or FLAC files into the song |
+| [`m2 add-sample`](#m2-add-sample) | add a sample from the library |
+| [`m2 duplicate-track`](#m2-duplicate-track) | copy a track with its clips and its channel |
+| [`m2 delete-track`](#m2-delete-track) | take a track out, or several |
+| [`m2 markers`](#m2-markers) | list, add or remove the markers that name parts |
+| [`m2 layout`](#m2-layout) | reorder or recolour tracks in layout.json |
+| [`m2 tempo`](#m2-tempo) | set the song's tempo, or a tempo change |
+| [`m2 meter`](#m2-meter) | set the time signature, or a change of it |
+| [`m2 key`](#m2-key) | set the song's key, or take it out |
+| [`m2 title`](#m2-title) | give the song another name |
+| [`m2 cables`](#m2-cables) | the signals a cable can start from, and where to |
+| [`m2 connect`](#m2-connect) | wire a signal into a control |
+| [`m2 disconnect`](#m2-disconnect) | take a cable out of a control |
+| [`m2 effects`](#m2-effects) | the effects there are, and where they can go |
+| [`m2 add-effect`](#m2-add-effect) | add an effect after a sound, or a note effect |
+| [`m2 remove-effect`](#m2-remove-effect) | take an effect out |
+| [`m2 relink`](#m2-relink) | move data no lane reads to where it is read now |
+| [`m2 delete-data`](#m2-delete-data) | delete data or a sample nothing reads |
+| [`m2 fix`](#m2-fix) | apply a fix a problem offers |
+| [`m2 upgrade`](#m2-upgrade) | move a song made for an older music2 to this one |
+| [`m2 tx`](#m2-tx) | check or commit an edit written as Tx JSON |
+| [`m2 plugins`](#m2-plugins) | list installed CLAP plugins, or one's ports |
+| [`m2 pack`](#m2-pack) | make, check and install packs |
+| [`m2 registry`](#m2-registry) | the pack registry: check it, list your pack |
+| [`m2 plugin-state`](#m2-plugin-state) | save a plugin's default state into the song |
+| [`m2 mute-in-song`](#m2-mute-in-song) | mute or unmute tracks in every render |
+| [`m2 clips`](#m2-clips) | make, move, split, join or delete clips |
+| [`m2 versions`](#m2-versions) | a notes clip's versions: list, add, play, keep |
+| [`m2 sections`](#m2-sections) | copy, move or delete whole bars on every track |
+| [`m2 unautomate`](#m2-unautomate) | take a knob's automation out |
+| [`m2 edit`](#m2-edit) | replace text in one file of the song |
+| [`m2 write`](#m2-write) | write a whole text file of the song |
+| [`m2 undo`](#m2-undo) | take back your own newest change |
+| [`m2 focus`](#m2-focus) | what the musician looks at in the open app |
+| [`m2 watch`](#m2-watch) | follow each change in the open app as it lands |
+| [`m2 feed`](#m2-feed) | play a track live in the open app |
+| [`m2 point`](#m2-point) | show the musician a place in the open app |
+| [`m2 routes`](#m2-routes) | every route of the app's API |
+| [`m2 call`](#m2-call) | send one route's request to the open app |
+| [`m2 search`](#m2-search) | find instruments, sounds, effects and samples |
+| [`m2 docs`](#m2-docs) | print the guide built into this m2 |
+| [`m2 agents`](#m2-agents) | write music2's block into a game's AGENTS.md |
+| [`m2 check-address`](#m2-check-address) | ask a server what a web page gets from it |
+
 ## How every command behaves
 
 Every command that reads a project prints what needs attention in it, such as data no lane reads, with the commands that fix it.
 
-One program writes a project at a time (its lock is `.music2/lock`). While the app has the song open, a command that writes it hands its edit to the app, which makes it one undo step, named by `--as <name>` (or `M2_AS`) and `--why <words>`, which go last, after the command's own arguments: the musician sees it there, and `m2 undo` takes it back. While the musician drags what it changes, records, or has unsaved code in its file, the app refuses it: `m2` waits up to 30 s, then exits 3, changing nothing. Don't write the song's files directly while the app has it open: the app can't refuse that, and it ends a drag on what it changes. With the app closed, `m2` writes the files itself, each write an undo step of the song's history, yours by `--as`, which the app reads back when it opens the song, and `m2 undo` takes back from here too. Reading, rendering and `bounce` without `--place` work all the same. What is the musician's own (play, stop, seek, the loop, record, mute and solo while listening, the view, plugin windows, redo, exports, settings, opening and closing songs) no agent can do: `m2 call` refuses it, and `m2 point` shows them where instead.
+One program writes a project at a time (its lock is `.music2/lock`). While the app has the song open, a command that writes it hands its edit to the app, which makes it one undo step, named by `--as <name>` (or `M2_AS`) and `--why <words>`, which go last, after the command's own arguments: the musician sees it there, and `m2 undo` takes it back. While the musician drags what it changes, records, or has unsaved code in its file, the app refuses it: `m2` waits up to 30 s, then exits 3, changing nothing. Don't write the song's files directly while the app has it open: the app can't refuse that, and it ends a drag on what it changes. With the app closed, `m2` writes the files itself, each write an undo step of the song's history, yours by `--as`, which the app reads back when it opens the song, and `m2 undo` takes back from here too. Reading, rendering and `bounce` without `--place` work all the same. What is the musician's own (play, stop, seek, the loop, record, mute and solo while listening, the view, plugin windows, redo, exports, settings, opening and closing songs) no agent can do: `m2 call` refuses it, and `m2 point` shows them where instead. A write that moved the knob ids in a file (code written as a new call) says so after its own words: list them again with `m2 controls`.
 
 std, the templates and the examples are found at `$M2_STD`, `$M2_TEMPLATES` and `$M2_EXAMPLES`, in the app or package `m2` came in (`music2.app/Contents/Resources`, or `lib/music2` beside the `bin` that holds `m2` on Linux, as in `/usr/lib/music2`), or else in the source tree it was built from.
 
-`m2` alone, `m2 help` or `m2 --help` prints this, and `m2 --version` (or `-V`) which `m2` this is. `m2 <command> --help` prints that command's part. A command `m2` doesn't know is refused, with exit status 2. So is a word a command doesn't take, before anything is read or written, and `m2` says which: a flag it hasn't got, a flag without its value, a word too many or too few. A word that starts with `-` is a flag, unless it is a number (`-6`), has a space in it, or is `-` alone: standard input, where the usage says `| -`. A flag's value is the next word, unless that is a flag; a `<text>` is the next word whatever it is. Flags can go anywhere after the command, but `--as` and `--why` go last. `m2 docs` prints the guide, built into this `m2`.
+`m2` alone, `m2 help` or `m2 --help` prints this, and `m2 --version` (or `-V`) which `m2` this is. `m2 <command> --help` prints that command's part. A command `m2` doesn't know is refused, with exit status 2. So is a word a command doesn't take, before anything is read or written, and `m2` says which: a flag it hasn't got, a flag without its value, a word too many or too few. So is a word it reads and can't take as what its place names, with nothing written: a clip that isn't `track/lane:id` or `track/lane@place`, bars that aren't bars, a number that isn't one. A word that reads but finds nothing in the song (no clip there) exits 1, as every other failure. A word that starts with `-` is a flag, unless it is a number (`-6`), has a space in it, or is `-` alone: standard input, where the usage says `| -`. A flag's value is the next word, unless that is a flag; a `<text>` is the next word whatever it is. Flags can go anywhere after the command, but `--as` and `--why` go last. `m2 docs` prints the guide, built into this `m2`.
 
 ## m2 new
 

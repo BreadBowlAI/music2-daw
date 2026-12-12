@@ -62,10 +62,10 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 /// `track/lane:id`, or `track/lane@place` (bar.beat.sixteenth) for the first clip that starts
-/// there, as `m2 clips` names a clip.
+/// there, as `m2 clips` names a clip; any other word is untaken (AGENT-41).
 fn clip_ref(s: &Session, text: &str) -> Result<ClipRef> {
     let arr = s.accepted().project.arrangement.clone();
-    crate::edits::clip_ref(text, &|at| m2_editor::clips::position(&arr, at).map_err(|e| anyhow!("{e}")))
+    crate::edits::clip_ref(text, &|at| m2_editor::clips::position(&arr, at).map_err(|e| crate::words::untaken(e.to_string())))
 }
 
 /// The notes clip `text` names in the song as it is, and its lane.

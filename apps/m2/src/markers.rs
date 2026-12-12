@@ -64,11 +64,9 @@ fn list(dir: &Path) -> Result<()> {
 
 /// `m2 markers <song> add <name> <bar>`: a marker on the first beat of bar `bar`, from 1.
 fn add(dir: &Path, name: &str, bar: &str) -> Result<()> {
-    let n = bar
-        .parse::<u64>()
-        .ok()
-        .filter(|&n| n >= 1)
-        .ok_or_else(|| anyhow!("A marker goes on a bar line: give a bar, a whole number from 1, such as 9: not {bar}."))?;
+    let n = bar.parse::<u64>().ok().filter(|&n| n >= 1).ok_or_else(|| {
+        crate::words::untaken(format!("A marker goes on a bar line: give a bar, a whole number from 1, such as 9: not {bar}."))
+    })?;
     let mut s = crate::session(dir)?;
     let was = markers::on_disk(&s.accepted().project.dir);
     let arrangement = s.accepted().project.arrangement.clone();

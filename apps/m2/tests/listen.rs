@@ -885,3 +885,25 @@ fn m2_listen_measures_a_wav_or_flac_file() {
         said(&o)
     );
 }
+
+// AGENT-44: the starter's render peaks at -1 dBTP or under, as `m2 listen` measures the WAV
+// `m2 render` writes of it, and the whole song's mix the same: what listening.md advises. Its
+// master writes its ceiling for that.
+#[test]
+fn the_starters_true_peak_is_at_most_minus_1_dbtp() {
+    let temp = Temp::new("starter-peak");
+    let home = temp.0.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let song = temp.0.join("starter");
+    let o = app::m2_in(&home, &["new", song.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    let wav = temp.0.join("starter.wav");
+    let o = app::m2_in(&home, &["render", song.to_str().unwrap(), wav.to_str().unwrap()], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    let file = json_of(&listen(&home, &[wav.to_str().unwrap(), "--json"]));
+    let peak = number(&file["measures"]["true_peak"], "the render's true peak");
+    assert!(peak <= -1.0, "the starter's render peaks at {peak:.2} dBTP, over -1");
+    let whole = json_of(&listen(&home, &[song.to_str().unwrap(), "--json"]));
+    let mix = number(&whole["mix"]["true_peak"], "the mix's true peak");
+    assert!(mix <= -1.0, "the starter's mix peaks at {mix:.2} dBTP, over -1");
+}

@@ -40,8 +40,8 @@ mix          -12.9 LUFS, short-term max -12.7; true peak -0.7 dBTP; crest 12.6 d
 | True peak, in dBTP (the loudest point, between samples too; 0 is the most a file can hold) | −1 dBTP or under | over 0 the song can distort when it's played; the MP3 or AAC a streaming service makes of it can raise its peaks a little, so leave 1 dB |
 
 - Measure the whole song: `m2 listen .` with no `--bars` (with the app open, its loop when one is on), or the WAV you rendered, `m2 listen ../song.wav`.
-- The master's `db` moves the whole song up or down. `m2 controls .` lists it, and the master's `ceiling`: in the starter, `song.ts#1/@db` and `song.ts#1/@ceiling`.
-- The master's limiter keeps every sample under its `ceiling`, −1 dB unless set, but a true peak, between samples, can read a little over it, such as −0.7 dBTP. Set the ceiling to −1.5 (`m2 set . 'song.ts#1/@ceiling' -1.5`) and measure again.
+- The master's `db` moves the whole song up or down. `m2 controls .` lists it, and the master's `ceiling`: in the starter, `song.ts#1/@db` and `song.ts#1/1.ceiling`.
+- The master's limiter keeps every sample under its `ceiling`, but a true peak, between samples, can read a little over it. The starter's ceiling is −1.5 dB, so its true peak stays under −1 dBTP. A master that leaves its ceiling out has −1 dB, and its true peak can read −0.7 dBTP: set the ceiling to −1.5 (`m2 set . 'song.ts#1/@ceiling' -1.5`, the id `m2 controls` lists) and measure again.
 - Turning the master's `db` up pushes the song into its limiter, which flattens the peaks: a few dB too far, and the drums lose their punch. Measure after each change.
 - A game's music has its own target, against the game's sound effects: [How loud: the music against the sound effects](games.md#how-loud-the-music-against-the-sound-effects).
 

@@ -59,8 +59,9 @@ fn text(p: &Page) -> Result<String, String> {
             let own = m2_editor::library::reference::own(&m2_server::resources::std_dir(), &m2_server::resources::packs_dir());
             m2_editor::library::reference::page(&own).map_err(|why| format!("the sound reference can't be made: {why}"))?
         }
-        // As a song this m2 makes gets it: its m2 line names this m2 (FMT-23).
-        "agents" => m2_server::project::agents_text(m2_server::resources::m2_program().as_ref()),
+        // As a song this m2 makes here gets it: its m2 line names this m2 (FMT-23), and the
+        // launcher's m2 gives a game's page in a game (AGENT-22).
+        "agents" => m2_server::project::agents_for(&std::env::current_dir().unwrap_or_default()),
         _ => p.text.to_string(),
     })
 }
