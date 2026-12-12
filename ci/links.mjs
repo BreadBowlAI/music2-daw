@@ -25,6 +25,8 @@
 //     as a skill is copied alone (AGENT-35);
 //   - each gap the guide's page docs/guide/missing.md names (#39) is a numbered gap of
 //     docs/gaps.md, a row of its tables: a gap closed there is taken off the page too.
+//   - each `@music2/web@<version>` of the guide and templates/, code included (a CDN's address),
+//     is core/web/package.json's version: the site shows a release's own guide (AGENT-45).
 // Code blocks and code spans are skipped. It never fetches a web page: the answer is the same on
 // any machine, any day. Prints one line per problem, file:line first, then a total. Exit 0 when
 // there is none, 1 when there are some, 2 when it couldn't start.
@@ -236,6 +238,21 @@ if (known.has(MISSING) && known.has(GAPS)) {
       if (!open.has(m[1])) say(MISSING, i + 1, `#${m[1]}: ${GAPS} has no open gap #${m[1]} (a row of its tables): take it off this page, or say what replaced it`);
     }
   });
+}
+
+// A page names the package's own version wherever it pins one, code included (a CDN's address): the
+// site shows a release's guide (AGENT-45), so a pin of another version loads code without what the
+// page shows. The release's pull request moves the version and every pin together.
+const WEB = "core/web/package.json";
+if (known.has(WEB)) {
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, WEB), "utf8")).version;
+  for (const file of markdown.filter((f) => f.startsWith(GUIDE) || f.startsWith("templates/"))) {
+    fs.readFileSync(path.join(ROOT, file), "utf8").split("\n").forEach((line, i) => {
+      for (const m of line.matchAll(/@music2\/web@([^\s/"'`)]+)/g)) {
+        if (m[1] !== version) say(file, i + 1, `@music2/web@${m[1]}: the package is ${version} (${WEB}), so write @music2/web@${version}: the site shows each release's own guide, and its code loads that release (AGENT-45)`);
+      }
+    });
+  }
 }
 
 // The site's address in the two other places that write it: what m2 docs prints, and the path

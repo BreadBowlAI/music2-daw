@@ -128,3 +128,5 @@ npm sets up a trusted publisher in a package's settings, so the package must exi
 | 9 | **GitHub → Releases** | Check the 0.5.0 draft, then publish it. Check npm too: `npm view @music2/web version` says `0.5.0`. |
 
 From the next release on: step 8 within the 2 days before its tag, then the tag, then approve the `npm` job, which publishes the three packages with their provenance (a record, signed by GitHub, of the workflow run that built each) and links to the package's page at that version. 0.5.0, published by hand, has no provenance. The job needs npm 11.5.1 or newer and Node 22.14 or newer, which trusted publishing needs; it stops and says so on older ones.
+
+The website follows the releases, not main ([AGENT-45](architecture.md#agents)): publishing the GitHub release runs Actions → Pages, which puts that release's guide on the site in a few minutes. If it didn't, run it by hand (Actions → Pages → Run workflow, or `gh workflow run pages.yml --repo BreadBowlAI/music2-daw`). The release's pull request, which moves the version, also moves each `@music2/web@<version>` the guide names (a CDN's address): `ci/links.mjs` fails until it does.

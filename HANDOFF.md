@@ -5,6 +5,10 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **The website is the latest release's guide** (AGENT-45, since 2026-12-12): main's guide named `engineFiles`, which
+  0.5.1 on npm hasn't got. Publishing a release puts its guide on the site by itself. Until 0.5.2, the site shows
+  0.5.1's, so track any-bundler's pages (any build tool, `copy-engine`, `m2 export --watch`) wait for it. A release
+  moves the guide's `@music2/web@<version>` pins with the version (`ci/links.mjs` checks them).
 - **0.5.1 (2026-12-12)**: the docs for agents (#216), the five `m2` loose ends of track `loose-ends` (AGENT-41 to
   AGENT-44) and a fix for a burst of one sound (GAME-24: a copy `max` stops before it is heard plays nothing; found
   as web-load-firefox's failure on GitHub's Mac, where Firefox's stand-in sound device also runs 3.5 times slower

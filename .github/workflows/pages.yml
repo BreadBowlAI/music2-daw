@@ -1,22 +1,29 @@
 # .github/workflows/pages.yml: the guide's website (docs/guide/, built by mdBook) on GitHub Pages,
 # at https://breadbowlai.github.io/music2-daw/.
 #
-# In short: every push to main, and by hand (Actions → Pages → Run workflow), builds the site with
-# ci/guide.sh check (the link check, then mdBook, pinned in ci/tools.sh) and publishes it. It never
-# runs on a pull request: the docs job of ci.yml builds the same site there, so this file is no
-# part of ci-ok. While the repo is private both jobs are skipped (GitHub's free plan has Pages only
-# for public repos), so main shows no red cross before then. docs/designs/docs/design.md, section 4,
-# says what the owner clicks once.
+# In short: the site is the guide of the latest release, built from its tag, never main's: main's
+# guide names what npm and the downloads don't have yet (AGENT-45). Publishing a release runs it
+# (the dispatch job: only main may deploy, so it runs this workflow again on main), and so do a push
+# to main that changes this file, and Actions → Pages → Run workflow. Each run builds the site with
+# that tag's ci/guide.sh check (the link check, then mdBook, pinned in ci/tools.sh) and publishes it.
+# It never runs on a pull request: the docs job of ci.yml builds the same site there, so this file
+# is no part of ci-ok. While the repo is private the jobs are skipped (GitHub's free plan has Pages
+# only for public repos), so main shows no red cross before then. docs/designs/docs/design.md,
+# section 4, says what the owner clicks once.
 #
 # Security: no secrets. The workflow's token reads only; the deploy job alone may write Pages and
-# ask for the id token Pages checks. The checkout keeps no credentials. Only GitHub's own actions,
-# each pinned by its full commit (version in the comment; dependabot.yml keeps them current).
+# ask for the id token Pages checks, and the dispatch job alone may start a workflow. The checkout
+# keeps no credentials. Only GitHub's own actions, each pinned by its full commit (version in the
+# comment; dependabot.yml keeps them current).
 
 name: Pages
 
 on:
   push:
     branches: [main]
+    paths: [.github/workflows/pages.yml]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -28,13 +35,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A release published: this workflow again, on main. The github-pages environment deploys only
+  # from main, and a release's run is on its tag.
+  dispatch:
+    if: ${{ github.event_name == 'release' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --repo "$REPO" --ref main
+
   build:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ github.event_name != 'release' && !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # The latest release (not a draft, not a pre-release): its tag is what the site shows.
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+          echo "The site is the guide of $tag, the latest release"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.release.outputs.tag }}
           persist-credentials: false
       - run: ci/guide.sh check
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -42,7 +73,7 @@ jobs:
           path: target/guide
 
   deploy:
-    if: ${{ !github.event.repository.private }}
+    if: ${{ github.event_name != 'release' && !github.event.repository.private }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
