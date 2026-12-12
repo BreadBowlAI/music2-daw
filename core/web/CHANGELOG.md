@@ -5,6 +5,13 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.5.1
+
+Nothing in your game's code needs to change.
+
+- **A burst of one sound in one frame is heard as one copy.** `audio.play("hit", { max: 1 })` called many times in one frame (ten enemies hit by one explosion) summed every copy for 5 ms before the older ones faded: up to 10 times as loud, a click. Now a copy that `max` stops before any of it is heard plays nothing. A copy already heard still fades out over 5 ms, as before. `Played.stop()` and `level.free()` stop a copy that hasn't been heard yet at once too.
+- **References made from the code:** `docs/web-reference.md` lists every export of `@music2/web`, each with its type and its words. The whole guide for this version is one file too: `docs/llms-full.txt`.
+
 ## 0.5.0
 
 The first version on npm: `npm install @music2/web`. Before it, `@music2/web` came only as files copied from music2's code (music2 0.4.0); what follows changed since then.

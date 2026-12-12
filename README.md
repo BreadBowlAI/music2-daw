@@ -14,7 +14,7 @@
 
 ## Status
 
-music2 is young: 0.5.0 is its newest release, an alpha (an early test version). Download it, or build it from source. Before 1.0 the song format, the SDK and std can still change, and an old song may need upgrading to open: **Upgrade it** in the app, or `m2 upgrade` ([goals](docs/goals.md)).
+music2 is young: 0.5.1 is its newest release, an alpha (an early test version). Download it, or build it from source. Before 1.0 the song format, the SDK and std can still change, and an old song may need upgrading to open: **Upgrade it** in the app, or `m2 upgrade` ([goals](docs/goals.md)).
 
 | System | State |
 |---|---|
@@ -53,9 +53,9 @@ Get the file for your computer from the [Releases page](https://github.com/Bread
 
 | Your computer | The file |
 |---|---|
-| A Mac with Apple silicon (M1 or newer) | `music2-0.5.0-macos-arm64.zip`: unzip it, and drag `music2.app` into Applications |
-| Ubuntu 22.04 or newer, Debian 12 or newer | `music2_0.5.0_amd64.deb`: `sudo apt install ./music2_0.5.0_amd64.deb` |
-| Another Linux on an x86_64 PC | `music2-0.5.0-linux-x86_64.AppImage`: `chmod +x` it, then run it |
+| A Mac with Apple silicon (M1 or newer) | `music2-0.5.1-macos-arm64.zip`: unzip it, and drag `music2.app` into Applications |
+| Ubuntu 22.04 or newer, Debian 12 or newer | `music2_0.5.1_amd64.deb`: `sudo apt install ./music2_0.5.1_amd64.deb` |
+| Another Linux on an x86_64 PC | `music2-0.5.1-linux-x86_64.AppImage`: `chmod +x` it, then run it |
 
 From 0.4.0 on, the Mac app is signed with a Developer ID and notarized (checked) by Apple, so it opens like any other app, with no **Open Anyway** step. Every step, `m2` from each file, and how to check a download: [Install and run music2](docs/guide/install.md#download).
 
