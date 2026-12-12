@@ -593,3 +593,19 @@ fn export_watch_exports_again_after_each_change() {
     assert!(said.contains("Export to a new, empty folder outside the song."), "{said}");
     assert!(!inside.exists());
 }
+
+// WEB-49: copy-engine is in m2's one table (AGENT-12), but the launcher runs it: m2 itself, with no
+// npm package beside it, copies nothing and says where it runs.
+#[test]
+fn copy_engine_from_m2_itself_says_it_runs_from_npm() {
+    let t = Temp::new("copy-engine");
+    let to = t.0.join("public/music2-web");
+    let words = refused(m2(&["copy-engine", to.to_str().unwrap()]));
+    assert_eq!(
+        words.trim(),
+        "error: copy-engine copies the engine that comes with @music2/web on npm, which this m2 hasn't got: in a project that installed @music2/web, run npx @music2/web copy-engine <folder>."
+    );
+    assert!(!t.0.join("public").exists(), "nothing made");
+    let help = m2(&["copy-engine", "--help"]);
+    assert!(help.status.success() && said(&help).contains("m2 copy-engine <folder>"), "{}", said(&help));
+}

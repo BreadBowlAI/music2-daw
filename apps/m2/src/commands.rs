@@ -133,6 +133,20 @@ pub const COMMANDS: &[Command] = &[
                folder and export](songs.md#export-for-a-web-page) says more.",
     },
     Command {
+        name: "copy-engine",
+        also: &[],
+        short: "copy @music2/web's engine into a site, for esbuild, Rollup or a CDN",
+        usage: "m2 copy-engine <folder>",
+        words: "copy `@music2/web`'s engine into `<folder>` (made if it isn't there): `engine.wasm`, and its Worker, \
+                `worker.mjs`, with the modules it imports, and nothing else. For a build tool that doesn't carry them \
+                (esbuild, Rollup), or a site that serves them itself. Then, before `open()` or `gameAudio()`, the page \
+                says where they are: `engineFiles(\"<the folder's address>\")`",
+        more: "It copies from the `@music2/web` that npm installed, so it runs as `npx @music2/web copy-engine <folder>` \
+               in a project that installed it, and needs no `m2` of this computer: `m2` itself, from the app, has no \
+               engine to copy. Run it again after each update of `@music2/web`: the page's script and its engine must \
+               be one version. [A song in your web page](web-page.md#copy-the-engine-enginefiles) says more.",
+    },
+    Command {
         name: "listen",
         also: &[],
         short: "measure how the song sounds: loudness, peaks, bands",

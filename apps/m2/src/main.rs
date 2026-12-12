@@ -87,6 +87,19 @@ fn main() -> ExitCode {
                 Err(code) => code,
             };
         }
+        // WEB-49: the npm launcher runs copy-engine itself, from the package it is in; m2 has no
+        // engine to copy, so it says where the command runs, having copied nothing.
+        Some("copy-engine") => {
+            return match command_words(args) {
+                Ok(_) => {
+                    eprintln!(
+                        "error: copy-engine copies the engine that comes with @music2/web on npm, which this m2 hasn't got: in a project that installed @music2/web, run npx @music2/web copy-engine <folder>."
+                    );
+                    ExitCode::FAILURE
+                }
+                Err(code) => code,
+            };
+        }
         Some(_) => match command_words(args) {
             Ok(words) => args = words,
             Err(code) => return code,
