@@ -89,8 +89,8 @@ From a CDN, with no build tool at all, as jsDelivr serves npm packages:
 
 ```html
 <script type="module">
-  import { engineFiles, open } from "https://cdn.jsdelivr.net/npm/@music2/web@0.5.2/js/index.mjs";
-  engineFiles("https://cdn.jsdelivr.net/npm/@music2/web@0.5.2/js/");
+  import { engineFiles, open } from "https://cdn.jsdelivr.net/npm/@music2/web@0.5.3/js/index.mjs";
+  engineFiles("https://cdn.jsdelivr.net/npm/@music2/web@0.5.3/js/");
 </script>
 ```
 

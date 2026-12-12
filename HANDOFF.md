@@ -7,9 +7,12 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 - **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
   a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
-  agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It goes live with
-  the next release (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build`
-  makes it; the browser suite `site` checks it.
+  agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It went live with
+  0.5.3 (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build` makes it; the
+  browser suite `site` checks it. A domain of its own (`music2.breadbowl.ai`) waits for the owner's DNS record; then
+  it is the Pages setting and one line each in `ci/llms.mjs`, `apps/m2/src/docs.rs` and `book.toml`.
+- **0.5.3 (2026-12-12)**: the website, and nothing else (the app, `m2` and `@music2/web` are 0.5.2's). Notes:
+  [docs/releases/0.5.3.md](docs/releases/0.5.3.md).
 - **0.5.2 (2026-12-12)**: `@music2/web` with any build tool or none (track any-bundler: `engineFiles`, `npx @music2/web
   copy-engine`, the `web-bundlers` suite), `m2 export --watch`, and quicker CI (PLAT-6). Notes:
   [docs/releases/0.5.2.md](docs/releases/0.5.2.md). npm's trusted publishers are set and published 0.5.1, so they no

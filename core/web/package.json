@@ -1,6 +1,6 @@
 {
   "name": "@music2/web",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "A music2 song in a web page: open a song's web bundle, play, stop, seek, loop, set a knob, render, and let an agent play a track live. The engine, not the app; and m2, music2's command line, for the build.",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -28,8 +28,8 @@
     "m2": "bin/m2.mjs"
   },
   "optionalDependencies": {
-    "@music2/cli-darwin-arm64": "0.5.2",
-    "@music2/cli-linux-x64-gnu": "0.5.2"
+    "@music2/cli-darwin-arm64": "0.5.3",
+    "@music2/cli-linux-x64-gnu": "0.5.3"
   },
   "files": [
     "js/index.mjs",

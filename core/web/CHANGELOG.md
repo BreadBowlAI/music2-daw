@@ -5,6 +5,12 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.5.3
+
+Nothing in your game's code needs to change, and the package's code didn't change: this release puts music2's website live.
+
+- **The guide's address is now under `/docs/`**: [breadbowlai.github.io/music2-daw/docs/](https://breadbowlai.github.io/music2-daw/docs/). An old address takes you to the same page there. The front page, [breadbowlai.github.io/music2-daw](https://breadbowlai.github.io/music2-daw/), plays the example game's music live through this package, with no build tool.
+
 ## 0.5.2
 
 Nothing in your game's code needs to change.
