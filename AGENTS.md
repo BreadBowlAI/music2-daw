@@ -24,9 +24,9 @@ A desktop DAW where a song is a TypeScript program: a Rust server and engine, st
 |---|---|
 | Check before a pull request (the PR tier, as CI runs it) | `ci/check.sh --pr` |
 | The full check (every PR-tier check, every test; the timing gates on a Mac) | `ci/check.sh` |
-| One CI job's part again | `ci/pr.sh quick`, `advisories`, `clippy`, `rust 1/3` (`2/3`, `3/3`; CI builds their tests once, `rust-build <file>`, and runs each part from that file, `--archive <file>`), `suites 1/2` (`2/2`), `renders`; smaller: `lint` (what builds nothing), `models` (the pool's models); `ci/pr.sh changes` says if a change is docs only, and if it touches a `Cargo.lock` |
+| One CI job's part again | `ci/pr.sh quick`, `advisories`, `clippy`, `rust 1/5` (to `5/5`, split by each test's time in `ci/rust-times.txt`; CI builds their tests once, `rust-build <file>`, and runs each part from that file, `--archive <file>`), `suites 1/3` (to `3/3`), `renders`; smaller: `lint` (what builds nothing), `models` (the pool's models); `ci/pr.sh changes main pull_request` says if a change is docs only, if it touches a `Cargo.lock`, and if its pull request's CI run is the whole tier |
 | The checks' tools (nextest, cargo-deny, actionlint, zizmor, mdBook) | `ci/tools.sh` |
-| Which browser suites a pull request runs | `node e2e/run.mjs all --tier pr --list` |
+| Which browser suites the PR tier runs | `node e2e/run.mjs all --tier pr --list` |
 | Build the UI | `(cd web && npm ci && npm run build)` |
 | Run the app | `cargo run --locked --release -p music2-desktop` |
 | Rust tests | `cargo test --locked --workspace` (build `m2-plugin-host` first: `cargo build --locked -p m2-plugins --bin m2-plugin-host`) |
@@ -55,6 +55,6 @@ A desktop DAW where a song is a TypeScript program: a Rust server and engine, st
 
 ## Pull requests
 
-Use the template. Paste the summary of `ci/check.sh --pr` (from `music2 check --pr:` down). Only `PASS` is a pass; `PART` with `M2_NO_PLUGINS` means the plugin tests didn't run here (say so). Say which agent wrote the change. The one required check is `ci-ok`; a pull request merges with a merge commit, once it is up to date with `main`.
+Use the template. Paste the summary of `ci/check.sh --pr` (from `music2 check --pr:` down). Only `PASS` is a pass; `PART` with `M2_NO_PLUGINS` means the plugin tests didn't run here (say so). Say which agent wrote the change. The one required check is `ci-ok`. CI on the pull request itself is light: `quick` and `clippy` only (about 6 minutes), as your `ci/check.sh --pr` ran the rest. It runs everything when the change touches CI itself (`.github/`, `ci/`, `.config/`, `e2e/run.mjs`) or a lockfile (`Cargo.lock`, `package-lock.json`). The merge queue then runs the whole PR tier on the merged result (about 16 minutes) and merges with a merge commit.
 
 What you send is under MIT OR Apache-2.0 (Apache-2.0, section 5). No CLA.

@@ -36,8 +36,9 @@ final-status-level = "flaky"
 archive.include = [{ path = "own-main", relative-to = "target", on-missing = "error" }]
 
 # Each test's name, result and time, written at the end of a run to target/nextest/default/
-# junit.xml; CI keeps it with the logs (of a failed Rust job of the PR tier, and of the Mac's
-# nightly job every night): the times to judge a new limit by.
+# junit.xml. CI keeps each Rust part's report of the PR tier, every run (the artifacts
+# junit-rust-<n>, from which ci/rust-times.mjs makes ci/rust-times.txt, the times ci/pr.sh rust
+# splits the parts by), and the Mac's nightly job's every night: the times to judge a new limit by.
 [profile.default.junit]
 path = "junit.xml"
 

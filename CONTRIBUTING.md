@@ -3,7 +3,7 @@
 **In short**
 - Thank you for helping. People and AI coding agents are both welcome, under the same rules. Agents: [AGENTS.md](AGENTS.md) is the same page, shorter.
 - Before you start: read the goals, the contract and the taste guide, then claim an issue.
-- Before a pull request: run `ci/check.sh --pr`. It runs exactly what CI runs on a pull request.
+- Before a pull request: run `ci/check.sh --pr`. It runs exactly what CI runs before your pull request merges, in the merge queue.
 - One issue, one small pull request. Show the test failing first. Fix causes; never weaken a test.
 - What you send is under MIT OR Apache-2.0, like the rest of music2. There is no CLA.
 
@@ -51,13 +51,13 @@ cargo run --locked --release -p music2-desktop
 
 | Command | What it runs | When |
 |---|---|---|
-| `ci/check.sh --pr` | Exactly the checks CI runs on a pull request, one after another, with each one's time and a total. For a change that is only docs, only the docs check, as in CI. About 10 minutes the first time on an 8-thread machine, and about 7 to 8 after a change. | Before every pull request. Paste its summary into the pull request. |
+| `ci/check.sh --pr` | Exactly the checks CI runs in the merge queue (the whole pull request tier), one after another, with each one's time and a total. For a change that is only docs, only the docs check, as in CI. About 10 minutes the first time on an 8-thread machine, and about 7 to 8 after a change. | Before every pull request. Paste its summary into the pull request. |
 | `ci/check.sh` | The full check: every check of the pull request tier, every test, every browser suite, and on a Mac the timing gates. | Before a big change lands. The nightly run does this every day, without the timing gates. |
-| `ci/pr.sh <part>` | One part of the pull request checks, as one CI job runs it: `quick`, `advisories`, `clippy`, `rust 1/3` (and `2/3`, `3/3`; CI builds their tests once with `rust-build <file>` and runs each part from that file with `--archive <file>`), `suites 1/2` (and `2/2`), `renders`. Smaller parts: `lint` (the checks that build nothing: fmt, actionlint, zizmor, licences, the checks' own cases) and `models` (the pool's models). `ci/pr.sh changes` says whether your change is docs only, and whether it touches a `Cargo.lock`. | When one CI job failed, to run just that part. |
+| `ci/pr.sh <part>` | One part of the pull request checks, as one CI job runs it: `quick`, `advisories`, `clippy`, `rust 1/5` (to `5/5`: the tests dealt out by their times in `ci/rust-times.txt`; CI builds them once with `rust-build <file>` and runs each part from that file with `--archive <file>`), `suites 1/3` (to `3/3`), `renders`. Smaller parts: `lint` (the checks that build nothing: fmt, actionlint, zizmor, licences, the checks' own cases) and `models` (the pool's models). `ci/pr.sh changes main pull_request` says whether your change is docs only, whether it touches a `Cargo.lock`, and whether CI runs the whole tier on your pull request (`full=true`) or only its light part. | When one CI job failed, to run just that part. |
 | `ci/check.sh --nightly` | The nightly tier as CI runs it: everything but the timing gates, the browser suites one at a time. | To repeat a failed nightly run. |
 | `ci/guide.sh check` | The docs check: every link in every Markdown file (`ci/links.mjs`), then the guide's website, built by mdBook into `target/guide`. `gen` writes the guide's pages made from code again (`commands.md`, `routes.md`, and, from the TypeScript, `web-reference.md` and `sdk-reference.md`, which need `web/node_modules`); `serve` previews the site at http://localhost:3000. | After changing a doc. A test fails when `gen` is owed. |
 | `ci/tools.sh` | Fetches the five tools the checks use beyond Rust and Node (cargo-nextest, cargo-deny, actionlint, zizmor, mdBook), each checked against its sha256, into `~/.cache/m2-tools`. | `ci/check.sh --pr` runs it for you. |
-| `node e2e/run.mjs all --tier pr --list` | Lists the browser suites a pull request runs (`--tier nightly`: the ones only the nightly run has). | To see which tier a suite is in. |
+| `node e2e/run.mjs all --tier pr --list` | Lists the browser suites of the pull request tier (`--tier nightly`: the ones only the nightly run has). | To see which tier a suite is in. |
 
 `ci/check.sh`, with or without `--pr`, ends with a summary. Its first line says `PASS` or `FAIL` (for example `music2 check --pr: PASS`), then comes one row for each part. Paste from that line down. The checks change no file in the repo, never open the app on your screen, play no sound, and never touch your `~/Music` or `~/.music2`.
 
@@ -65,7 +65,7 @@ cargo run --locked --release -p music2-desktop
 
 | Tier | When | What |
 |---|---|---|
-| **Pull request** | every pull request and each push to `main` (and the merge queue, if one is on) | fmt, clippy, the Rust tests (built once, then run in 3 parts), the pool's models, the web build, the kernels and every committed `.wasm` (std's and music2's own packs'), the browser suites in 2 parts, the 26 renders, licences (cargo-deny, npm), the workflow files (actionlint, and zizmor for their security), and the checks' own cases. Security advisories (RustSec) only when a `Cargo.lock` or `deny.toml` changes. Only checks that give the same answer every time, on any day. |
+| **Pull request** | all of it in the merge queue, before each pull request merges, and on each push to `main`. On the pull request itself, only its light part, `quick` and `clippy` (the rest is what your `ci/check.sh --pr` ran); all of it there too when the change touches CI itself (`.github/`, `ci/`, `.config/`, `e2e/run.mjs`) or a lockfile (`Cargo.lock`, `package-lock.json`) | fmt, clippy, the Rust tests (built once, then run in 5 parts of about the same time), the pool's models, the web build, the kernels and every committed `.wasm` (std's and music2's own packs'), the browser suites in 3 parts, the 26 renders, licences (cargo-deny, npm), the workflow files (actionlint, and zizmor for their security), and the checks' own cases. Security advisories (RustSec) only when a `Cargo.lock` or `deny.toml` changes. Only checks that give the same answer every time, on any day. |
 | **Nightly** | every day on `main`, on GitHub's machines, once the repository is public | the full check without the timing gates: every pull request check, with the browser suites one at a time, the tests the pull request tier leaves out, and the security advisories. On macOS too: the Rust tests, the pool's models, the browser suites and the renders, less the few whose clock is a sleep (GitHub's Mac's sleeps run long: `ci/sleeps-tests.txt`, and the suites `e2e/run.mjs` tags `sleeps`) and three speed tests its shared CPU misjudges (`ci/shared-cpu-tests.txt`). |
 | **Timing gates** | every night on a quiet machine of a maintainer's | the gates that time real-time audio. A shared cloud machine can't judge them. |
 
@@ -86,10 +86,10 @@ cargo run --locked --release -p music2-desktop
 
 ## How pull requests are reviewed and merged
 
-1. CI runs on your pull request. Its one required check is **ci-ok**: it passes only when every other check passed. A pull request that changes only docs runs a quick docs check instead, and the rest is skipped.
+1. CI runs on your pull request. Its one required check is **ci-ok**: it passes only when every check it ran passed. On a pull request it runs the light part (`quick`, `clippy`; about 6 minutes), or all of it when the change touches CI itself or a lockfile. A pull request that changes only docs runs a quick docs check instead, and the rest is skipped.
 2. A first-time contributor's checks start after a maintainer allows them (a GitHub setting that keeps spam from using the shared machines).
 3. A maintainer reviews it. Expect questions: they are about the contract, the taste and plain words as much as the code.
-4. Once approved and up to date with `main` (its checks run again on top of the newest `main`), it merges with a merge commit.
+4. Once approved, it goes into the merge queue: GitHub merges it onto the newest `main` (with the pull requests queued ahead of it), runs the whole pull request tier on that (about 16 minutes), and merges it with a merge commit when it passes. If it fails, the pull request leaves the queue, and the ones behind it go on without it.
 5. The expensive and timing-sensitive tests run every night on `main`. If the nightly run fails, it opens an issue called "Nightly failed". A test or browser suite that passed there only on its retry is named in the issue "Flaky tests", with the number of nights it was named on.
 
 ## Building and testing

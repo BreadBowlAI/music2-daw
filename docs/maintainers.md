@@ -9,7 +9,7 @@
 ## 1. Before it goes public
 
 Done on 2026-10-23 to 2026-10-25, the owner's choices:
-- The repository stays on the `BreadBowlAI` account. GitHub's merge queue needs an organization, so part 2's ruleset asks instead that each pull request is up to date with `main`. Moving to an organization later keeps the issues, the stars and the links (GitHub redirects the old address).
+- The repository stays on the `BreadBowlAI` account. GitHub's merge queue needs an organization, so part 2's ruleset asks instead that each pull request is up to date with `main`. Moving to an organization later keeps the issues, the stars and the links (GitHub redirects the old address). (Since 2026-12-05 the repository is in the organization, and part 2's ruleset uses the merge queue.)
 - The Code of Conduct's contact is `mxudev@gmail.com`.
 - A new app icon, drawn for music2 (`apps/music2-desktop/icons/source.html`; its credit is in [the guide's Credits](guide/credits.md)).
 - `.github/CODEOWNERS` names `@BreadBowlAI` (part 2).
@@ -29,7 +29,7 @@ Repository **Settings**:
 | Where | Set | Why |
 |---|---|---|
 | **General → Pull Requests** | Allow merge commits. Untick squash merging and rebase merging. Tick "Automatically delete head branches". | The project merges; it never rebases. |
-| **Rules → Rulesets → New branch ruleset**, for the default branch | Require a pull request before merging (0 approvals while you are the only maintainer: GitHub doesn't let you approve your own pull request; raise it when there are more). Require status checks to pass: **ci-ok** only. Inside it, tick **Require branches to be up to date before merging**. Block force pushes. Restrict deletions. Do **not** require linear history. (In an organization, use **Require merge queue** instead, merge method merge commit, and untick up to date.) | `ci-ok` is the one check that sums up all the others. Up to date means each pull request was tested on top of the newest `main` before it merges. |
+| **Rules → Rulesets → New branch ruleset**, for the default branch (done: "main: ci-ok") | Require a pull request before merging (0 approvals while you are the only maintainer: GitHub doesn't let you approve your own pull request; raise it when there are more). Require status checks to pass: **ci-ok** only, with **Require branches to be up to date before merging** unticked. **Require merge queue**: merge method merge commit, grouping "all green" (ALLGREEN). Block force pushes. Restrict deletions. Do **not** require linear history. | `ci-ok` is the one check that sums up all the others. The merge queue tests each pull request on top of the newest `main` (with those queued ahead of it), so pull requests don't each need bringing up to date and testing again. Its run is the whole pull request tier; a pull request's own run is only the light part, `quick` and `clippy`, as its author ran the rest with `ci/check.sh --pr` ([PLAT-6](architecture.md#platforms); all of it when the change touches CI itself, or a lockfile, as Dependabot's do). A pull request now lands in about 22 minutes (it was 40): about 6 on its own run, then about 16 in the queue. |
 | **Actions → General → Fork pull request workflows from outside collaborators** | Require approval for first-time contributors. | A newcomer's first run waits for your click, so spam can't use the shared runners. |
 | **Actions → General → Workflow permissions** | Read repository contents and packages permissions. Don't allow GitHub Actions to create or approve pull requests. | The workflows ask for more only where they need it. |
 | **Actions → General → Actions permissions** | Allow actions made by GitHub, plus `Swatinem/rust-cache`, the one other action the workflows use. Tick **Require actions to be pinned to a full-length commit SHA**. | An action outside that list can't run, even if a pull request adds one. A tag like `v7` can be moved by the action's maker; a full commit can't. Every action in the workflows is pinned that way already. |
@@ -83,25 +83,26 @@ A failed night shows as a red **nightly/gates** status on that commit. Its descr
 
 GitHub runs a limited number of jobs at the same time for the whole account. Standard runners, per the [limits page](https://docs.github.com/en/actions/reference/limits):
 
-| Plan | Jobs at once | of them on macOS | Pull request runs at once (7 jobs each) |
+| Plan | Jobs at once | of them on macOS | Whole-tier runs at once (up to 8 jobs each) |
 |---|---|---|---|
 | Free | 20 | 5 | about 2 |
 | Pro | 40 | 5 | about 5 |
-| Team | 60 | 5 | about 8 |
-| Enterprise | 500 | 50 | about 70 |
+| Team | 60 | 5 | about 7 |
+| Enterprise | 500 | 50 | about 60 |
 
-One run of the pull request tier is 9 jobs: `changes` first, then 7 at once (`quick`, `clippy`, three `rust` parts, two `suites` parts), then `ci-ok`. A docs-only run is 2 jobs: `changes`, which finds that it is docs only and checks the docs rule, and `ci-ok`.
+A whole run of the pull request tier (the merge queue's, a push to `main`'s, and a pull request's that touches CI or a lockfile) is 13 jobs: `changes` first; then `quick`, `clippy`, `rust-build` and three `suites` parts at once; five `rust` parts once `rust-build` is done; then `ci-ok`. A pull request's light run is 4 jobs: `changes`, `quick`, `clippy`, `ci-ok`. A docs-only run is 2 jobs: `changes`, which finds that it is docs only and checks the docs rule, and `ci-ok`.
 
-Each pull request that merges runs the tier twice: on the pull request, and on the push to `main`. The push repeats the tree the pull request just tested; it is there to save the build caches every pull request starts from. So one merged pull request costs about 18 jobs, plus one run each time it is pushed again or brought up to date with `main`. (With a merge queue, in an organization, the queue adds a third run: about 27 jobs.) The rest wait their turn.
+Each pull request that merges runs the tier three times: its light run on the pull request (4 jobs, about 8 minutes of machine time), the merge queue's whole run (13 jobs, about 80 minutes of machine time), and the push to `main`'s whole run. The push repeats the tree the queue just tested; it is there to save the build caches every run starts from. So one merged pull request costs about 30 jobs, plus a light run each time it is pushed again. The merge queue builds up to 5 groups at once, so on the Free plan two whole runs fill the 20 jobs; the rest wait their turn.
 
 When the limit binds, runs wait in a queue: nothing fails, it is only slower. What helps, cheapest first:
 
 1. Every run of a pull request cancels its older runs (already set in the workflow).
 2. Docs-only pull requests run one quick job (already set).
-3. First-time contributors wait for your approval (part 2).
-4. In an organization, the merge queue tests pull requests in groups, so many don't each need bringing up to date: raise its group size in the ruleset.
-5. Run only the parts that save caches on the push to `main` (a small change to `ci.yml`, listed in [gaps.md](gaps.md)).
-6. A bigger plan (Team, Enterprise), or ask GitHub Support to raise the limit.
+3. A pull request's own run is the light part only (already set, PLAT-6).
+4. First-time contributors wait for your approval (part 2).
+5. The merge queue tests pull requests in groups, so many don't each need bringing up to date (already on): raise its group size in the ruleset.
+6. Run only the parts that save caches on the push to `main` (a small change to `ci.yml`, listed in [gaps.md](gaps.md)).
+7. A bigger plan (Team, Enterprise), or ask GitHub Support to raise the limit.
 
 ## 7. Publishing to npm
 

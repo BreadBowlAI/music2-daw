@@ -20,8 +20,8 @@ M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs graph        # one s
 M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs start empty  # one suite, another fixture kind
 M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs all          # every suite, each on a fresh server
 M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs all --jobs 4 # the same, 4 at a time (ci/check.sh on Linux)
-M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs all --tier pr --shard 1/2 --jobs 2
-                                     # half of the PR tier's runs, 2 at a time (one CI job; ci/pr.sh suites 1/2)
+M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs all --tier pr --shard 1/3 --jobs 2
+                                     # a third of the PR tier's runs, 2 at a time (one CI job; ci/pr.sh suites 1/3)
 CLAP_PATH=~/Library/Audio/Plug-Ins/CLAP M2_HEADLESS=target/debug/examples/headless node e2e/run.mjs all
                                      # the same, with live3b's plugin part (Surge XT, Airwindows) included
 ```

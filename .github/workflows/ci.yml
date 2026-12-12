@@ -1,10 +1,19 @@
 # .github/workflows/ci.yml: the PR tier. Every pull request, every merge-queue group and every push
-# to main runs it. Branch protection needs one check only: ci-ok.
+# to main runs it, and anyone with write access can run it by hand (Actions tab, "Run workflow").
+# The merge queue's ruleset needs one check only: ci-ok.
 #
 # In short: each job runs one step of ci/pr.sh, the same command anyone can type on their own
 # machine (ci/check.sh --pr runs them all). This file only gets the machine ready (checkout,
-# caches, system packages) and calls scripts in ci/. A change that is documentation only
-# (ci/docs-only.sh) runs the changes job alone, and ci-ok passes. The slow, timing and known-flaky
+# caches, system packages) and calls scripts in ci/. Which jobs run (PLAT-6; the changes job
+# decides, ci/ci-ok.mjs judges):
+#   - the merge queue, a push to main, a run by hand: the whole tier, every job;
+#   - a pull request: a light run, changes, quick and clippy (its author ran the whole tier with
+#     ci/check.sh --pr; the queue runs it again on the merged result). The whole tier when the
+#     change touches how CI runs (.github/, ci/, .config/, e2e/run.mjs), which no run on your
+#     own machine tries, or a lockfile (Cargo.lock, package-lock.json: most often Dependabot's,
+#     which no one ran the check on);
+#   - a change that is documentation only (ci/docs-only.sh), anywhere: the changes job alone.
+# ci-ok passes a run with jobs left out only on a pull request. The slow, timing and known-flaky
 # checks are in nightly.yml.
 #
 # Logs: a job that fails keeps ~/m2-check/ (every check's log) as a workflow artifact for 7 days;
@@ -28,13 +37,15 @@ on:
   merge_group:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its run still going. Every run of the merge queue and of a
-# push to main runs to its end: each has a group of its own (its commit). A group they shared would
-# not do: GitHub keeps one run waiting per group, and cancels it when a newer one comes.
+# A new push to a pull request cancels its run still going. Every run of the merge queue, of a push
+# to main and by hand runs to its end: each has a group of its own (its event and commit). A group
+# they shared would not do: GitHub keeps one run waiting per group, and cancels it when a newer one
+# comes.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -46,14 +57,17 @@ env:
   M2_PLUGINS_MIRROR: ${{ github.server_url }}/${{ github.repository }}/releases/download/test-plugins
 
 jobs:
-  # Whether the change is documentation only, then the docs job: the link check, the guide's site
-  # (ci/guide.sh check; pages.yml publishes the same build from main) and the docs rule's cases.
+  # Whether the change is documentation only, and whether this run is the whole tier (full: every
+  # run but a pull request's, and a pull request's that touches CI or a lockfile), then the docs
+  # job: the link check, the guide's site (ci/guide.sh check; pages.yml publishes the same build
+  # from main) and the docs rule's cases.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       docs_only: ${{ steps.rule.outputs.docs_only }}
       deps: ${{ steps.rule.outputs.deps }}
+      full: ${{ steps.rule.outputs.full }}
       changed: ${{ steps.rule.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,9 +77,11 @@ jobs:
       - id: rule
         env:
           # A pull request's checkout is its merge commit: HEAD^1 is the base branch as it is now.
-          # A merge group's base is the commit it goes onto. A push to main runs everything.
+          # A merge group's base is the commit it goes onto. A push to main, or a run by hand,
+          # runs everything.
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event_name == 'merge_group' && github.event.merge_group.base_sha || 'HEAD' }}
-        run: ci/pr.sh changes "$BASE"
+          EVENT: ${{ github.event_name }}
+        run: ci/pr.sh changes "$BASE" "$EVENT"
       - run: ci/pr.sh docs
 
   # fmt, actionlint, the gates and docs rules and the PR tier's verdicts, licences, the pool's
@@ -156,10 +172,10 @@ jobs:
 
   # The Rust tests of the PR tier, built once (ci/pr.sh rust-build: cargo-nextest's archive of
   # every test program, and what they need beside them), for the rust job's parts to run. The
-  # archive is kept a day: only this run's parts read it.
+  # archive is kept a day: only this run's parts read it. The whole tier only.
   rust-build:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -214,18 +230,19 @@ jobs:
           path: ~/m2-check/
           retention-days: 7
 
-  # The Rust tests of the PR tier, in three parts (cargo-nextest's hash partitions), each run from
-  # rust-build's archive (ci/pr.sh rust --archive), building nothing: no Rust toolchain, no cache.
-  # The archive's tests have their paths built in, and every job checks out at the same path.
+  # The Rust tests of the PR tier, in five parts of about the same time (ci/pr.sh rust deals the
+  # tests out by their times in ci/rust-times.txt), each run from rust-build's archive (ci/pr.sh
+  # rust --archive), building nothing: no Rust toolchain, no cache. The archive's tests have their
+  # paths built in, and every job checks out at the same path. The whole tier only.
   rust:
     needs: [changes, rust-build]
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [1/3, 2/3, 3/3]
+        part: [1/5, 2/5, 3/5, 4/5, 5/5]
     name: rust (${{ matrix.part }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -273,17 +290,27 @@ jobs:
             ~/m2-check/
             target/nextest/default/junit.xml
           retention-days: 7
+      # Each part's JUnit report, passed or not: ci/rust-times.mjs makes ci/rust-times.txt again
+      # from the five, when the parts drift apart (each part's "time split" row says its estimate).
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-rust-${{ strategy.job-index }}
+          path: target/nextest/default/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
 
-  # The browser suites of the PR tier, in two parts, two at a time; the first part also renders.
+  # The browser suites of the PR tier, in three parts (e2e/run.mjs --shard: about the same time
+  # each, by the runs' `s`), two at a time; the first part also renders. The whole tier only.
   suites:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [1/2, 2/2]
+        part: [1/3, 2/3, 3/3]
     name: suites (${{ matrix.part }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -329,14 +356,14 @@ jobs:
         with:
           workspaces: . -> target/pr
           shared-key: suites
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/2' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == '1/3' }}
       - run: ci/pr.sh suites "${{ matrix.part }}"
         timeout-minutes: 20
         env:
           # The files the change touches (empty when changes couldn't say): a run whose paths it
           # touches none of is left out, and said (e2e/run.mjs, WEB-52).
           M2_CHANGED: ${{ needs.changes.outputs.changed }}
-      - if: ${{ !cancelled() && matrix.part == '1/2' }}
+      - if: ${{ !cancelled() && matrix.part == '1/3' }}
         run: ci/pr.sh renders
       - if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -345,9 +372,11 @@ jobs:
           path: ~/m2-check/
           retention-days: 7
 
-  # The one required check: passes when every job passed, or when the change is documentation
-  # only and the rest were skipped for that (ci/ci-ok.mjs). Keep its needs: every other job, on
-  # one line (ci/pr.sh quick checks that).
+  # The one required check: passes when every job passed; or when the change is documentation
+  # only and the rest were skipped for that; or, on a pull request only, when its light run's jobs
+  # passed and the rest were skipped for that (ci/ci-ok.mjs). Keep its needs: every other job, on
+  # one line; and a job a light run leaves out asks for the whole tier in its if: (ci/pr.sh lint
+  # checks both).
   ci-ok:
     if: always()
     needs: [changes, quick, clippy, rust-build, rust, suites]
@@ -360,4 +389,5 @@ jobs:
           sparse-checkout: ci
       - env:
           NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: node ci/ci-ok.mjs
