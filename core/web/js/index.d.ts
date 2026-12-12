@@ -536,8 +536,8 @@ export interface Level {
    * which waits for it: a Try again button calls `retry()`, then `ready()`. Throws once the level
    * is freed, or its signal stopped it. */
   retry(): void;
-  /** Stop its sounds (faded out over 5 ms), close its song, let its sounds go and free their names.
-   * The files the browser kept stay, so loading it again is quick. */
+  /** Stop its sounds (faded out over 5 ms; at once one not heard yet), close its song, let its
+   * sounds go and free their names. The files the browser kept stay, so loading it again is quick. */
   free(): Promise<void>;
 }
 
@@ -566,7 +566,9 @@ export interface PlayOptions {
    * again too: `enemy.position` (a THREE.Vector3 the game moves) follows it; a copy,
    * `enemy.position.clone()`, stays where it was. */
   at?: Position | { getWorldPosition(target: any): any };
-  /** The most copies of this sound at once: 8 unless given. One more stops the oldest. */
+  /** The most copies of this sound at once: 8 unless given. One more stops the oldest: faded out
+   * over 5 ms, or at once when it started in the same moment, so many plays in one frame sound as
+   * one copy at `max: 1`. */
   max?: number;
   /** With `at`: how this sound gets quieter with distance, over gameAudio's (GAME-42). */
   distanceModel?: DistanceModel;
@@ -590,6 +592,6 @@ export interface Position {
 
 /** One copy of a sound effect, playing. */
 export interface Played {
-  /** Stop it, faded out over 5 ms. */
+  /** Stop it, faded out over 5 ms (at once if it hasn't been heard yet). */
   stop(): void;
 }

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
 
-use crate::words::{on, places, value};
+use crate::words::{on, places, untaken, value};
 
 /// Whether `cmd` is one of these.
 pub fn handles(cmd: &str) -> bool {
@@ -48,8 +48,8 @@ fn unautomate(args: &[String]) -> Result<()> {
     let mut s = super::session(Path::new(dir))?;
     let arr = s.accepted().project.arrangement.clone();
     let at = match value(args, "--at") {
-        Some(t) if on(args, "--beats") => Some(t.parse::<f64>().map_err(|_| anyhow!("`{t}` isn't a number of beats"))?),
-        Some(t) => Some(m2_editor::clips::position(&arr, &t).map_err(|e| anyhow!("{e}"))?),
+        Some(t) if on(args, "--beats") => Some(t.parse::<f64>().map_err(|_| untaken(format!("`{t}` isn't a number of beats")))?),
+        Some(t) => Some(m2_editor::clips::position(&arr, &t).map_err(|e| untaken(e.to_string()))?),
         None => None,
     };
     let t = Instant::now();
@@ -70,8 +70,8 @@ fn clips(args: &[String]) -> Result<()> {
     // Every gesture but `json` names its clips or places, in beats with --beats.
     let beats = op != "json" && on(args, "--beats");
     let place = |text: &str| match beats {
-        true => text.parse::<f64>().map_err(|_| anyhow!("`{text}` isn't a number of beats")),
-        false => position(&arr, text).map_err(|e| anyhow!("{e}")),
+        true => text.parse::<f64>().map_err(|_| untaken(format!("`{text}` isn't a number of beats"))),
+        false => position(&arr, text).map_err(|e| untaken(e.to_string())),
     };
     let need = |name: &str| value(args, name).ok_or_else(|| anyhow!("say {name}"));
     let refs = || words.iter().map(|w| clip_ref(w, &place)).collect::<Result<Vec<_>>>();
@@ -120,7 +120,9 @@ fn sections(args: &[String]) -> Result<()> {
     let mut s = super::session(Path::new(dir))?;
     let arr = s.accepted().project.arrangement.clone();
     let span = || bars(&s, &words[0]);
-    let to = |name: &str| value(args, name).map(|t| m2_editor::clips::position(&arr, &t).map_err(|e| anyhow!("{name}: {e}"))).transpose();
+    let to = |name: &str| {
+        value(args, name).map(|t| m2_editor::clips::position(&arr, &t).map_err(|e| untaken(format!("{name}: {e}")))).transpose()
+    };
     let g = match op.as_str() {
         "duplicate" => {
             let (start, end) = span()?;
@@ -181,7 +183,8 @@ fn said_edit(done: &m2_editor::clips::ClipsEdited, arrangement: &m2_song::Arrang
 }
 
 /// The bars `text` names, as beats `[start, end)`: `9-16` (bars 9 to 16), `9` (bar 9), or a
-/// marker's name: from it to the next marker, or to the end of the last bar that plays.
+/// marker's name: from it to the next marker, or to the end of the last bar that plays. A word that
+/// is neither is [`untaken`] (AGENT-41).
 fn bars(s: &m2_session::Session, text: &str) -> Result<(f64, f64)> {
     let arr = &s.accepted().project.arrangement;
     let bar = |w: &str| w.trim().parse::<u64>().ok().filter(|n| *n >= 1);
@@ -191,17 +194,17 @@ fn bars(s: &m2_session::Session, text: &str) -> Result<(f64, f64)> {
     };
     if let (Some(first), Some(last)) = (first, last) {
         if last < first {
-            bail!("`{text}`: the last bar comes before the first; write them in order, such as 9-16");
+            return Err(untaken(format!("`{text}`: the last bar comes before the first; write them in order, such as 9-16")));
         }
         return Ok((m2_editor::clips::bar_start(arr, first - 1), m2_editor::clips::bar_start(arr, last)));
     }
     let marks = m2_editor::markers::on_disk(&s.accepted().project.dir);
     let Some(i) = marks.iter().position(|m| m.name == text).or_else(|| marks.iter().position(|m| m.name.eq_ignore_ascii_case(text))) else {
         let names: Vec<&str> = marks.iter().map(|m| m.name.as_str()).collect();
-        bail!(
+        return Err(untaken(format!(
             "`{text}` isn't bars or a marker: write bars counted from 1, such as 9-16, or a marker's name{}",
             if names.is_empty() { " (the song has none)".to_string() } else { format!(" ({})", names.join(", ")) }
-        );
+        )));
     };
     let start = marks[i].beat;
     let end = match marks.get(i + 1) {
@@ -215,23 +218,27 @@ fn bars(s: &m2_session::Session, text: &str) -> Result<(f64, f64)> {
     Ok((start, end))
 }
 
-/// `track/lane`.
+/// `track/lane`; any other word is [`untaken`] (AGENT-41).
 fn lane_addr(text: &str) -> Result<m2_song::LaneAddr> {
-    let (m, l) = text.split_once('/').ok_or_else(|| anyhow!("`{text}` isn't a lane: write track/lane, by keys, such as bass/notes"))?;
-    m2_song::LaneAddr::new(m, l).map_err(|e| anyhow!("`{text}`: {e}"))
+    let (m, l) =
+        text.split_once('/').ok_or_else(|| untaken(format!("`{text}` isn't a lane: write track/lane, by keys, such as bass/notes")))?;
+    m2_song::LaneAddr::new(m, l).map_err(|e| untaken(format!("`{text}`: {e}")))
 }
 
-/// `track/lane:id`, or `track/lane@place` for the first clip that starts there.
+/// `track/lane:id`, or `track/lane@place` for the first clip that starts there; any other word is
+/// [`untaken`] (AGENT-41), and so is a place `place` can't read.
 pub(crate) fn clip_ref(text: &str, place: &dyn Fn(&str) -> Result<f64>) -> Result<m2_editor::clips::ClipRef> {
     let (lane, id, at) = match (text.split_once(':'), text.split_once('@')) {
         (Some((lane, id)), _) => (lane, Some(id.to_string()), None),
         (None, Some((lane, at))) => (lane, None, Some((place(at)?, 0))),
-        _ => bail!("`{text}` isn't a clip: write track/lane:id, or track/lane@place for the clip that starts there"),
+        _ => {
+            return Err(untaken(format!("`{text}` isn't a clip: write track/lane:id, or track/lane@place for the clip that starts there")));
+        }
     };
     Ok(m2_editor::clips::ClipRef { lane: lane_addr(lane)?, id, at, sha: None })
 }
 
-/// Flag `name`'s value, a number of beats.
+/// Flag `name`'s value, a number of beats; a word that isn't one is [`untaken`] (AGENT-41).
 fn number(args: &[String], name: &str) -> Result<Option<f64>> {
-    value(args, name).map(|v| v.parse::<f64>().map_err(|_| anyhow!("{name} takes a number of beats, not `{v}`"))).transpose()
+    value(args, name).map(|v| v.parse::<f64>().map_err(|_| untaken(format!("{name} takes a number of beats, not `{v}`")))).transpose()
 }

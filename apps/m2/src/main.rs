@@ -110,8 +110,9 @@ fn main() -> ExitCode {
         m2_song::HashCache::global().save();
         match ran {
             Ok(()) => {
-                // A write the open app took: that it is one undo step there (AGENT-1).
-                for line in app::after() {
+                // A write the open app took: that it is one undo step there (AGENT-1). Then the
+                // knob ids its writes moved (AGENT-43).
+                for line in app::after().into_iter().chain(app::moved()) {
                     println!("{line}");
                 }
                 ExitCode::SUCCESS
@@ -121,6 +122,14 @@ fn main() -> ExitCode {
                 match m2_editor::faults::Faulted::of(&e) {
                     Some(f) => eprintln!("error: {e:#} ({})", f.code),
                     None => eprintln!("error: {e:#}"),
+                }
+                // What landed before it failed may have moved knob ids (AGENT-43).
+                if let Some(line) = app::moved() {
+                    eprintln!("{line}");
+                }
+                // A word the command couldn't take is 2, as one its usage doesn't (AGENT-41).
+                if words::is_untaken(&e) {
+                    return ExitCode::from(2);
                 }
                 // Busy is 3: nothing changed, try later (AGENT-3).
                 app::exit_code().map_or(ExitCode::FAILURE, ExitCode::from)
@@ -177,6 +186,19 @@ fn flag(args: &[String], name: &str) -> Option<String> {
     words::value(args, name)
 }
 
+/// The value of flag `name`, a number of seconds (`--from S`, `--seconds N`), or None when it
+/// wasn't given; a word that isn't one is untaken (AGENT-41).
+fn seconds(args: &[String], name: &str) -> Result<Option<f64>> {
+    flag(args, name)
+        .map(|v| {
+            v.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite())
+                .ok_or_else(|| words::untaken(format!("{name} takes a number of seconds, not `{v}`")))
+        })
+        .transpose()
+}
+
 /// Whether flag `name` was given, in words `words::read` handed on (AGENT-13).
 fn on(args: &[String], name: &str) -> bool {
     words::on(args, name)
@@ -187,7 +209,7 @@ fn on(args: &[String], name: &str) -> bool {
 /// plays) or while the app holds the project, and one cache's fast cores when nothing else plays.
 fn threads(args: &[String], dir: &Path, range: bool) -> Result<render::Threads> {
     if let Some(n) = flag(args, "--threads") {
-        return render::Threads::parse(&n).context("--threads");
+        return render::Threads::parse(&n).map_err(|e| words::untaken(format!("--threads: {e:#}")));
     }
     Ok(match render::Threads::from_env()? {
         Some(t) => t,
@@ -274,7 +296,7 @@ fn package_problems(packages: &PackageSet) -> Vec<m2_song::Diagnostic> {
 
 /// Open an editing session on a project, printing diagnostics on failure and what needs
 /// attention on success.
-fn session(dir: &Path) -> Result<Session> {
+fn session(dir: &Path) -> Result<Writing> {
     let s = writer(dir)?;
     attention(dir, s.problems());
     Ok(s)
@@ -283,12 +305,12 @@ fn session(dir: &Path) -> Result<Session> {
 /// Open a project for writing (WRITE-17, WRITE-18): a command that can't take its lock fails
 /// before changing anything, naming the holder, and one whose code doesn't compile can't be
 /// edited from here.
-fn writer(dir: &Path) -> Result<Session> {
+fn writer(dir: &Path) -> Result<Writing> {
     writer_saying(dir, "")
 }
 
 /// [`writer`], whose refusal adds `also` to WRITE-18's message.
-fn writer_saying(dir: &Path, also: &str) -> Result<Session> {
+fn writer_saying(dir: &Path, also: &str) -> Result<Writing> {
     let s = locked(dir, also)?;
     if !s.accepted().has_code() {
         return Err(broken(dir, &s));
@@ -300,7 +322,8 @@ fn writer_saying(dir: &Path, also: &str) -> Result<Session> {
 /// puts back recorded bytes whatever they compile to (P3, the step 6 design's 6.5). While the app
 /// holds its lock, a read-only session whose commits go to the app (AGENT-1), at background
 /// priority, so its builds never compete with playback; no wait for the lock.
-fn locked(dir: &Path, also: &str) -> Result<Session> {
+fn locked(dir: &Path, also: &str) -> Result<Writing> {
+    let named = dir.to_path_buf();
     if let Some(holder) = app::holder(dir) {
         let to = app::reach(dir, &holder, also)?;
         let mut s = Session::open_read_only(dir, packages()?).map_err(report)?;
@@ -308,7 +331,7 @@ fn locked(dir: &Path, also: &str) -> Result<Session> {
             eprintln!("m2: couldn't lower its priority beside the app ({e})");
         }
         s.forward_to(Box::new(to));
-        return Ok(s);
+        return Ok(Writing { s, named });
     }
     let mut s = Session::open_as(dir, packages()?, "m2").map_err(report)?;
     if let Some(r) = s.access().refusal() {
@@ -319,7 +342,34 @@ fn locked(dir: &Path, also: &str) -> Result<Session> {
     let who = app::who();
     let caller = m2_server::caller::Caller::agent(who.by.as_deref(), who.why.as_deref());
     s.act_as(caller.source(), caller.why());
-    Ok(s)
+    Ok(Writing { s, named })
+}
+
+/// A song open for writing, by [`locked`], and its folder as the command named it. Done with, it
+/// notes the files whose knob ids its changes moved, said once the command said what it did
+/// (AGENT-43): every write takes its song this way, with the app open or closed.
+struct Writing {
+    s: Session,
+    named: PathBuf,
+}
+
+impl std::ops::Deref for Writing {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        &self.s
+    }
+}
+
+impl std::ops::DerefMut for Writing {
+    fn deref_mut(&mut self) -> &mut Session {
+        &mut self.s
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        app::ids_moved(&self.named, self.s.ids_moved().iter().map(String::as_str));
+    }
 }
 
 /// Why a project whose code doesn't compile can't be read or edited from here: what needs
@@ -509,16 +559,20 @@ fn run(args: Vec<String>) -> Result<()> {
             let from = match (flag(&args, "--from"), flag(&args, "--from-bar")) {
                 (Some(_), Some(_)) => unreachable!("its usage takes one of them at most"),
                 (None, Some(bar)) => {
-                    let bar: u64 = bar.parse().ok().filter(|&b| b >= 1).with_context(|| format!("--from-bar {bar}: bars count from 1"))?;
+                    let bar: u64 = bar
+                        .parse()
+                        .ok()
+                        .filter(|&b| b >= 1)
+                        .ok_or_else(|| words::untaken(format!("--from-bar {bar}: bars count from 1")))?;
                     c.data.tempo().seconds_at(bar_start(&project.arrangement, bar - 1))
                 }
-                (from, None) => from.map(|v| v.parse()).transpose().context("--from")?.unwrap_or(0.0),
+                (_, None) => seconds(&args, "--from")?.unwrap_or(0.0),
             };
             let length = match flag(&args, "--seconds") {
-                Some(s) => render::Length::Seconds(s.parse().context("--seconds")?),
+                Some(_) => render::Length::Seconds(seconds(&args, "--seconds")?.unwrap_or_default()),
                 None => render::Length::Song,
             };
-            let preroll: Option<f64> = flag(&args, "--preroll").map(|v| v.parse()).transpose().context("--preroll")?;
+            let preroll = seconds(&args, "--preroll")?;
             let threads = threads(&args, &dir, preroll.is_some())?;
             let t = Instant::now();
             let r = match preroll {
@@ -641,8 +695,8 @@ fn run(args: Vec<String>) -> Result<()> {
             let export = flag(&args, "--export").unwrap_or_else(|| "out".into());
             let sr = render_rate(&args, &project)?;
             let tempo = c.data.tempo().clone();
-            let from: f64 = flag(&args, "--from").map(|v| v.parse()).transpose().context("--from")?.unwrap_or(0.0);
-            let seconds: Option<f64> = flag(&args, "--seconds").map(|v| v.parse()).transpose().context("--seconds")?;
+            let from = seconds(&args, "--from")?.unwrap_or(0.0);
+            let seconds = seconds(&args, "--seconds")?;
             let b = m2_editor::bounce::Bounce::plan(&c, &pk, track.as_deref().map(|t| (t, export.as_str())), from, seconds, sr)?;
             // An asset is never overwritten (FMT-14): a new version gets a new name. Nor is a
             // provenance, even one whose asset is gone. Refused before anything is rendered.
@@ -1168,38 +1222,45 @@ fn run(args: Vec<String>) -> Result<()> {
             println!("layout.json: {} → {} (no revision: the layout isn't part of the song)", e.before, e.after);
         }
         Some(command @ ("tempo" | "meter")) => {
-            let mut s = session(Path::new(&arg(1)?))?;
             let value = arg(2)?;
             // From bar N (counted from 1): a change there; else the song's own.
             let bar = match flag(&args, "--at") {
-                Some(n) => {
-                    Some(n.parse::<u64>().ok().filter(|n| *n >= 1).ok_or_else(|| anyhow!("--at takes a bar, counted from 1, not `{n}`"))?)
-                }
+                Some(n) => Some(
+                    n.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n >= 1)
+                        .ok_or_else(|| words::untaken(format!("--at takes a bar, counted from 1, not `{n}`")))?,
+                ),
                 None => None,
             };
-            let at = bar.map(|n| bar_start(&s.accepted().project.arrangement, n - 1));
-            let e = match command {
-                "tempo" => {
-                    let bpm: f64 = value
+            // The words are read before the song is (AGENT-41).
+            enum Change {
+                Tempo(f64),
+                Meter(u32, u32),
+            }
+            let change = match command {
+                "tempo" => Change::Tempo(
+                    value
                         .trim_end_matches("bpm")
                         .trim()
                         .parse()
-                        .map_err(|_| anyhow!("a tempo is a number of BPM, such as 128, not `{value}`"))?;
-                    match at {
-                        Some(at) => m2_editor::song::tempo_change(&mut s, at, bpm),
-                        None => m2_editor::song::tempo(&mut s, 0.0, bpm),
-                    }
-                }
+                        .map_err(|_| words::untaken(format!("a tempo is a number of BPM, such as 128, not `{value}`")))?,
+                ),
                 _ => {
                     let (beats, unit) = value
                         .split_once('/')
                         .and_then(|(b, u)| Some((b.trim().parse::<u32>().ok()?, u.trim().parse::<u32>().ok()?)))
-                        .ok_or_else(|| anyhow!("a time signature is written n/d, such as 7/8, not `{value}`"))?;
-                    match at {
-                        Some(at) => m2_editor::song::meter_change(&mut s, at, beats, unit),
-                        None => m2_editor::song::meter(&mut s, 0.0, beats, unit),
-                    }
+                        .ok_or_else(|| words::untaken(format!("a time signature is written n/d, such as 7/8, not `{value}`")))?;
+                    Change::Meter(beats, unit)
                 }
+            };
+            let mut s = session(Path::new(&arg(1)?))?;
+            let at = bar.map(|n| bar_start(&s.accepted().project.arrangement, n - 1));
+            let e = match (change, at) {
+                (Change::Tempo(bpm), Some(at)) => m2_editor::song::tempo_change(&mut s, at, bpm),
+                (Change::Tempo(bpm), None) => m2_editor::song::tempo(&mut s, 0.0, bpm),
+                (Change::Meter(beats, unit), Some(at)) => m2_editor::song::meter_change(&mut s, at, beats, unit),
+                (Change::Meter(beats, unit), None) => m2_editor::song::meter(&mut s, 0.0, beats, unit),
             }
             .map_err(|e| anyhow!("{e}"))?;
             match e.before == e.after {
@@ -1209,12 +1270,17 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         Some("key") => {
             // The song's key, as the song bar sets it (VOX-10): a root and a scale, or none.
-            let mut s = session(Path::new(&arg(1)?))?;
+            // The words are read before the song is (AGENT-41).
             let key = match (arg(2)?.as_str(), args.get(3)) {
                 ("none", None) => None,
-                (root, Some(scale)) => Some(m2_editor::songkey::SongKey::new(root, scale).map_err(|e| anyhow!("{e}"))?),
-                (_, None) => bail!("a key is a root and a scale, such as `m2 key <project> A minor`; `none` alone takes it out"),
+                (root, Some(scale)) => Some(m2_editor::songkey::SongKey::new(root, scale).map_err(|e| words::untaken(e.to_string()))?),
+                (_, None) => {
+                    return Err(words::untaken(
+                        "a key is a root and a scale, such as `m2 key <project> A minor`; `none` alone takes it out",
+                    ));
+                }
             };
+            let mut s = session(Path::new(&arg(1)?))?;
             let asked = key.as_ref().map_or(String::new(), m2_editor::songkey::SongKey::name);
             let e = m2_editor::songkey::set(&mut s, key).map_err(|e| anyhow!("{e}"))?;
             let said = |name: &str| if name.is_empty() { "no key".to_string() } else { name.to_string() };
@@ -1578,7 +1644,7 @@ fn pack(args: &[String]) -> Result<()> {
         "remove" => {
             let name = PackName::new(&arg(2)?).map_err(|e| anyhow!(e))?;
             let v = arg(3)?;
-            let version = m2_song::Version::parse(&v).ok_or_else(|| anyhow!("`{v}` isn't a version such as 1.2.0"))?;
+            let version = m2_song::Version::parse(&v).ok_or_else(|| words::untaken(format!("`{v}` isn't a version such as 1.2.0")))?;
             packs::remove(&store()?, &name, &version)?;
             println!("removed {name} {version}. A song that locks this version says so (pkg.missing) until it is installed again");
         }
@@ -1994,12 +2060,13 @@ struct Place {
 
 impl Place {
     fn parse(place: &str, ir: &Ir, project: &Project) -> Result<Place> {
-        let shape = || anyhow!("--place takes track.lane@beat, by keys, such as chops.clips@16");
+        let shape = || words::untaken("--place takes track.lane@beat, by keys, such as chops.clips@16");
         let (target, beat) = place.split_once('@').ok_or_else(shape)?;
         let (track, lane) = target.split_once('.').ok_or_else(shape)?;
-        let beat: f64 = beat.parse().context("--place beat")?;
+        let beat: f64 =
+            beat.parse().map_err(|_| words::untaken(format!("--place beat: `{beat}` isn't a number of beats, as in chops.clips@16")))?;
         if !(beat.is_finite() && beat >= 0.0) {
-            bail!("--place puts the clip at a beat of 0 or later, not {beat}");
+            return Err(words::untaken(format!("--place puts the clip at a beat of 0 or later, not {beat}")));
         }
         // A label is never an address (ID-10): say which key it is the label of.
         let Some(module) = ir.modules.iter().find(|m| m.key == track) else {
@@ -2070,6 +2137,13 @@ impl Place {
 fn tx(args: &[String]) -> Result<()> {
     let dir = PathBuf::from(args.get(1).context("m2 tx <project> <tx.json | -> [--check] [--seen HASH]")?);
     let from = args.get(2).context("m2 tx <project> <tx.json | -> [--check] [--seen HASH]")?;
+    // A hash that isn't one is a word not taken, before the Tx is read (AGENT-41).
+    let seen = match flag(args, "--seen") {
+        Some(h) => Some(
+            m2_song::Sha::parse_prefixed(&h).ok_or_else(|| words::untaken(format!("--seen {h}: a hash is `sha256:` and 64 hex digits")))?,
+        ),
+        None => None,
+    };
     // A Tx that doesn't read is rejected as any other refusal is, in JSON on stdout (the step 6
     // design's 1.2: `tx.invalid`, or `tx.path` for a path WRITE-3a refuses).
     let mut tx = match read_tx(from)? {
@@ -2080,15 +2154,14 @@ fn tx(args: &[String]) -> Result<()> {
             bail!("nothing was changed: {r}")
         }
     };
-    if let Some(h) = flag(args, "--seen") {
-        let hash = m2_song::Sha::parse_prefixed(&h).with_context(|| format!("--seen {h}: a hash is `sha256:` and 64 hex digits"))?;
+    if let Some(hash) = seen {
         tx.expect = m2_song::Expect::Seen(hash);
     }
     let check = on(args, "--check");
     // Whatever the code says: the session refuses what needs it to compile, in JSON, and a
     // recovery fix's Tx needs it not (P3).
     let mut s = match check {
-        true => Session::open_read_only(&dir, packages()?).map_err(report)?,
+        true => Writing { s: Session::open_read_only(&dir, packages()?).map_err(report)?, named: dir.clone() },
         false => locked(&dir, "")?,
     };
     text_bases(&s, &mut tx);
@@ -2097,11 +2170,14 @@ fn tx(args: &[String]) -> Result<()> {
         false => s.commit(tx).map(|c| m2_editor::json::committed(&c)),
     };
     attention(&dir, s.problems());
+    // Done with: the ids it moved are noted (AGENT-43).
+    drop(s);
     match out {
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v)?);
-            // Its answer is JSON alone: that it is one undo step in the open app goes to stderr.
-            for line in app::after() {
+            // Its answer is JSON alone: that it is one undo step in the open app, and the knob ids it
+            // moved, go to stderr.
+            for line in app::after().into_iter().chain(app::moved()) {
                 eprintln!("{line}");
             }
             Ok(())

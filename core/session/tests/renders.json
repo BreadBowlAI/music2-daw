@@ -12,7 +12,7 @@
     "examples/sampler": "8b3f507f65629d60ae80e415c6335faef0f294c5d9a9873480e1aa26df4695e6",
     "examples/sounds": "c5850f204861432dc0cfd93a58b1610510bcb954bef480ecbbbea05d908ac083",
     "templates/empty": "fec9afb531a8e036eba1d81651896e1b2c1f78b0234dbadc8e7549563f09407b",
-    "templates/starter": "436bb43d970859b4deeed17168c0131f17aff0f9c0a3e592111d7f22b0d1911f"
+    "templates/starter": "84d6941695254e8d0f9f991d9f572a05249fd0a5d610fb1890d80b5b8c33c1d4"
   },
   "std": "0.10.0"
 }

@@ -1,10 +1,16 @@
 # Handoff
 
-Written 2026-10-18, brought up to date 2026-12-11 (0.5.0 out, the first release on npm; the docs for agents being built), 2026-12-10 (0.5.0 ready: `@music2/web` public), 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
+Written 2026-10-18, brought up to date 2026-12-12 (0.5.1 being made: the docs for agents, the m2 loose ends, a burst of one sound heard as one copy), 2026-12-11 (0.5.0 out, the first release on npm; the docs for agents being built), 2026-12-10 (0.5.0 ready: `@music2/web` public), 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
 design for whatever you pick up. Older versions of this page, with each track's full story, are in git.
 
 ## In short
 
+- **0.5.1 (2026-12-12)**: the docs for agents (#216), the five `m2` loose ends of track `loose-ends` (AGENT-41 to
+  AGENT-44) and a fix for a burst of one sound (GAME-24: a copy `max` stops before it is heard plays nothing; found
+  as web-load-firefox's failure on GitHub's Mac, where Firefox's stand-in sound device also runs 3.5 times slower
+  than the wall clock, so the web suites wait by the context's `currentTime`, WEB-21). Notes:
+  [docs/releases/0.5.1.md](docs/releases/0.5.1.md). Its npm packages need the trusted publishers below within 2 days
+  before the tag, or the hand publish of 0.5.0's steps again.
 - **0.5.0 is out (2026-12-11)**: the GitHub release, and the first on npm: `@music2/web`, `@music2/cli-darwin-arm64`
   and `@music2/cli-linux-x64-gnu`, published by hand with 2FA from the tag's run, since npm sets up a trusted publisher
   only for a package that exists. The tag's `npm` job then passed, leaving each as it was ("… is on npm already: left
@@ -518,6 +524,7 @@ Seen, not fixed. Linux timings are information only (PLAT-1): the gates are judg
 | G11 tx-data, 5,000 files in assets/ | p95 6.8 ms past its 5 ms | once, at load 4–10 while other tracks built (track `br`); the rerun passed at 1.6 ms |
 | G5 and G7a through the server | p95 past its bound | twice, at high load while other tracks built; alone they pass at about 111 ms |
 | `taste` | the Bass header's click didn't select it within 30 s | once, three suites at once beside other agents |
+| `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. The check now says who ended each (close or WEB-15's watchdog) |
 | `live3b` | "its release writes db(-32) into song.ts" | once, at load 45–74, before step 7 |
 | `s5-knobs` | page detached after a double-click on a knob at its default | from before the platform step |
 | `pl-sounds-fix` | "one revision, and song.ts as it was" right after Return in Change instrument | once, 2026-10-30, track F's check; passed on the retry. The check reads the revision as soon as `tracks/hats.ts` is written, so the file may land before its revision is counted |
@@ -594,9 +601,9 @@ whether it is one of these or a real failure, and fixes the real ones (most were
 
 ## What comes next
 
-1. **The docs for agents** ([the note](docs/designs/docs/agent-docs.md)): tracks `agent-formats`, `ref-sounds` and
-   `ref-code`, then the cold test again.
-2. **Then the zoom:** track `drawn-zoom-2` (Notes and the beat grid drawn as the timeline is; work in
+1. **Later for agents, each with a note and the owner's yes** ([the docs for agents note](docs/designs/docs/agent-docs.md)
+   landed as #216): API schemas and an MCP server (gap 38).
+2. **The zoom:** track `drawn-zoom-2` (Notes and the beat grid drawn as the timeline is; work in
    progress on the local branch `drawn-zoom-2`, worktree `~/m2-runs/wt-drawn-zoom-2`), then the glide, from the
    release speeds in the note's §6, then the scroll bar's thumb that jumps at a zoom's end (gaps.md,
    Timeline and clips). The drawn zoom's note §5.

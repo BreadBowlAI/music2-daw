@@ -34,6 +34,20 @@ pub enum Did {
     Same,
 }
 
+/// The game `folder` is in (AGENT-22): the folder, `folder` itself or the nearest one above it,
+/// whose `package.json` names `@music2/web` among its dependencies. None when no `package.json`
+/// above it does: one that doesn't read is no game's. `folder` need not be there yet.
+pub fn game_of(folder: &Path) -> Option<PathBuf> {
+    const KINDS: [&str; 4] = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+    let names_web = |dir: &Path| {
+        let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
+        let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+        Some(KINDS.iter().any(|k| json[k].get("@music2/web").is_some()))
+    };
+    let start = std::path::absolute(folder).ok()?;
+    start.ancestors().find(|dir| names_web(dir) == Some(true)).map(Path::to_path_buf)
+}
+
 /// The block written into the project in `folder`: the file, and what was done to it. Refused in
 /// words, the fix first, before anything is written.
 pub fn write(folder: &Path) -> Result<(PathBuf, Did), String> {

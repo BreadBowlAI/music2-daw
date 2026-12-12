@@ -101,9 +101,9 @@ pub fn run(args: &[String]) -> Result<()> {
 /// The longest `wait`, in seconds: a day.
 const LONGEST: f64 = 86_400.0;
 
-/// `text` as a number, for `what`.
+/// `text` as a number, for `what`; a word that isn't one is untaken (AGENT-41).
 fn number(text: &str, what: &str) -> Result<f64> {
-    text.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| anyhow!("{what} is a number, not `{text}`"))
+    text.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| crate::words::untaken(format!("{what} is a number, not `{text}`")))
 }
 
 /// The app's answer to `method path` with `body`, or its words when it refuses.

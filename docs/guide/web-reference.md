@@ -1406,7 +1406,7 @@ Load again what failed, and nothing else: phones lose the network. Then `await r
 free(): Promise<void>;
 ```
 
-Stop its sounds (faded out over 5 ms), close its song, let its sounds go and free their names. The files the browser kept stay, so loading it again is quick.
+Stop its sounds (faded out over 5 ms; at once one not heard yet), close its song, let its sounds go and free their names. The files the browser kept stay, so loading it again is quick.
 
 ### Volume
 
@@ -1494,7 +1494,7 @@ Where the sound comes from, read again each animation frame while it plays: a po
 max?: number;
 ```
 
-The most copies of this sound at once: 8 unless given. One more stops the oldest.
+The most copies of this sound at once: 8 unless given. One more stops the oldest: faded out over 5 ms, or at once when it started in the same moment, so many plays in one frame sound as one copy at `max: 1`.
 
 #### PlayOptions.distanceModel
 
@@ -1574,7 +1574,7 @@ One copy of a sound effect, playing.
 stop(): void;
 ```
 
-Stop it, faded out over 5 ms.
+Stop it, faded out over 5 ms (at once if it hasn't been heard yet).
 
 ## @music2/web/vite
 

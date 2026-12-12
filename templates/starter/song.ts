@@ -31,5 +31,7 @@ export default song(() =>
       }),
       { threshold: db(-12), ratio: 2, attack: 0.02, release: 0.2, makeup: db(3) },
     ),
+    // The limiter's ceiling, in dB: the peaks between samples stay under -1 dBTP too.
+    { ceiling: -1.5 },
   ),
 );

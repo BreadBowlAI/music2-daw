@@ -325,6 +325,67 @@ fn a_gone_flag_is_said_gone_however_it_is_given() {
     }
 }
 
+// AGENT-41: a word the usage takes that m2 then reads itself and can't take as what its place names
+// is refused as a word the usage doesn't take: exit status 2, its words naming it and how it is
+// written, no file of the song changed. The second cold test of the docs for agents gave
+// `m2 clips` a bare clip id. A word that reads but finds nothing there is the song's answer: 1.
+#[test]
+fn a_word_m2_reads_itself_and_cant_take_exits_2() {
+    let s = Scratch::new("untaken");
+    let song = s.song();
+    // The song's own files, .music2/ (this machine's) left out: what a refusal leaves as they were.
+    let songs = || {
+        s.files()
+            .into_iter()
+            .filter(|(p, _)| p.starts_with(s.0.join("song")) && !p.starts_with(s.0.join("song/.music2")))
+            .collect::<Vec<_>>()
+    };
+    let refused = |args: &[&str], says: &str| {
+        let before = songs();
+        let o = s.m2(args);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert_eq!(o.status.code(), Some(2), "m2 {args:?}: {err}");
+        assert!(err.contains(says), "m2 {args:?} says {says:?}: {err}");
+        assert!(o.stdout.is_empty(), "m2 {args:?} printed {}", String::from_utf8_lossy(&o.stdout));
+        assert!(songs() == before, "m2 {args:?} changed the song");
+    };
+    let c = |rest: &[&'static str]| [&["clips", song.as_str()][..], rest].concat();
+    // A clip, a lane, a place, a number of beats (m2 clips, m2 versions, m2 unautomate).
+    refused(&c(&["delete", "db9f9t5s"]), "`db9f9t5s` isn't a clip: write track/lane:id");
+    refused(&c(&["move", "bass/notes:db9f9t5s", "--to", "bass"]), "`bass` isn't a lane: write track/lane");
+    refused(&c(&["create", "bass", "--at", "9"]), "`bass` isn't a lane");
+    refused(&c(&["create", "bass/notes", "--at", "nine"]), "`nine`");
+    refused(&c(&["create", "bass/notes", "--at", "9", "--length", "four"]), "--length takes a number of beats, not `four`");
+    refused(&c(&["split", "bass/notes@1", "--at", "x", "--beats"]), "`x` isn't a number of beats");
+    refused(&c(&["delete", "bass/notes@nine"]), "`nine`");
+    refused(&["versions", &song, "list", "db9f9t5s"], "`db9f9t5s` isn't a clip");
+    refused(&["unautomate", &song, "bass"], "`bass` isn't a lane");
+    // Bars, a bar, a tempo, a time signature, a key, seconds, a hash.
+    refused(&["sections", &song, "duplicate", "8-4", "--to", "9"], "`8-4`");
+    refused(&["sections", &song, "delete", "chorus"], "`chorus` isn't bars or a marker");
+    refused(&["markers", &song, "add", "drop", "nine"], "not nine");
+    refused(&["tempo", &song, "fast"], "not `fast`");
+    refused(&["tempo", &song, "90", "--at", "0"], "--at takes a bar, counted from 1, not `0`");
+    refused(&["meter", &song, "7-8"], "a time signature is written n/d, such as 7/8, not `7-8`");
+    refused(&["key", &song, "H", "minor"], "H isn't a key's root");
+    refused(&["render", &song, "out.wav", "--seconds", "ten"], "--seconds takes a number of seconds, not `ten`");
+    refused(&["render", &song, "out.wav", "--from-bar", "0"], "--from-bar 0: bars count from 1");
+    refused(&["listen", &song, "--bars", "four"], "--bars counts from 1");
+    refused(&["listen", &song, "--value", "danger"], "--value takes <name>=<number>");
+    refused(&["tx", &song, "-", "--seen", "abc"], "--seen abc: a hash is");
+    // Words that read, and find nothing there: the song's answer, 1.
+    for (args, says) in [
+        (c(&["delete", "bass/notes:nothere1"]), "no clip"),
+        (c(&["delete", "bass/notes@5"]), "no clip"),
+        (vec!["listen", &song, "--bars", "90-99"], "past its end"),
+    ] {
+        let o = s.m2(&args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "m2 {args:?}: {err}");
+        assert!(err.to_lowercase().contains(says), "m2 {args:?}: {err}");
+    }
+}
+
 // The review's W6: `--as` where a flag goes, before the end, is said to go at the end, as anywhere
 // else (AGENT-10): the flag before it takes no value.
 #[test]
