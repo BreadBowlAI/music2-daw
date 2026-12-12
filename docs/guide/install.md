@@ -1,7 +1,7 @@
 # Install and run music2
 
 **In short**
-- Download music2 from the [Releases page](https://github.com/BreadBowlAI/music2-daw/releases): for a Mac with Apple silicon, or for Linux on an x86_64 PC. 0.5.1 is the newest release, an early test version (an alpha).
+- Download music2 from the [Releases page](https://github.com/BreadBowlAI/music2-daw/releases): for a Mac with Apple silicon, or for Linux on an x86_64 PC. 0.5.2 is the newest release, an early test version (an alpha).
 - On a Mac, from 0.4.0 on, the app is signed and notarized by Apple: it opens like any other app. An older release asks you to allow it once in System Settings (below).
 - Or build music2 from source: you need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 24, and on Linux some system libraries.
 
@@ -43,7 +43,7 @@ If you use the Terminal, this one line does steps 1 to 3 instead: `xattr -dr com
 ### On Linux, the .deb
 
 ```bash
-sudo apt install ./music2_0.5.1_amd64.deb      # use the name of the file you downloaded
+sudo apt install ./music2_0.5.2_amd64.deb      # use the name of the file you downloaded
 ```
 
 apt also installs what music2 needs: WebKitGTK 4.1 (the window's web view), GTK 3, ALSA (sound) and D-Bus, if they aren't there yet. It needs glibc 2.35 or newer, so apt refuses it on an older system. It was tried on Ubuntu 24.04 only. Then open music2 from your apps, or type `music2`. `m2` is installed as `/usr/bin/m2`. To remove it: `sudo apt remove music2`.
@@ -51,13 +51,13 @@ apt also installs what music2 needs: WebKitGTK 4.1 (the window's web view), GTK 
 ### On Linux, the AppImage
 
 ```bash
-chmod +x music2-0.5.1-linux-x86_64.AppImage     # once: let it run
-./music2-0.5.1-linux-x86_64.AppImage
+chmod +x music2-0.5.2-linux-x86_64.AppImage     # once: let it run
+./music2-0.5.2-linux-x86_64.AppImage
 ```
 
 The AppImage needs glibc 2.38 or newer, ALSA's library, and FUSE's `fusermount` program, which desktop Ubuntu and Debian have (the `fuse3` package); not FUSE 2. Without `fusermount`, run the AppImage with `--appimage-extract-and-run` at the end.
 
-For `m2` beside the AppImage, download `m2-<version>-linux-x86_64.tar.gz` too and unpack it anywhere: `tar xzf m2-0.5.1-linux-x86_64.tar.gz`. Its `bin/m2` finds what it needs in its `lib/` folder, so keep the two together. It needs glibc 2.35 or newer and ALSA's library (`libasound2`, or `libasound2t64` on Ubuntu 24.04 and newer).
+For `m2` beside the AppImage, download `m2-<version>-linux-x86_64.tar.gz` too and unpack it anywhere: `tar xzf m2-0.5.2-linux-x86_64.tar.gz`. Its `bin/m2` finds what it needs in its `lib/` folder, so keep the two together. It needs glibc 2.35 or newer and ALSA's library (`libasound2`, or `libasound2t64` on Ubuntu 24.04 and newer).
 
 Each download carries music2's licences (`LICENSE-MIT`, `LICENSE-APACHE`) and `THIRD-PARTY-NOTICES.txt`, the licences of the code inside it that others wrote: in `music2.app/Contents/Resources`, in `/usr/share/doc/music2` (the `.deb`, and inside the AppImage), and beside `bin` in m2's `.tar.gz`.
 
@@ -72,7 +72,7 @@ gh attestation verify music2_<version>_amd64.deb --repo BreadBowlAI/music2-daw \
   --signer-workflow BreadBowlAI/music2-daw/.github/workflows/release.yml --source-ref refs/tags/v<version>
 ```
 
-Use the name of the file you downloaded, and put the release's version (for example `0.5.1`) in place of each `<version>`. `--signer-workflow` checks that music2's release workflow signed it, and `--source-ref` that it was built from that release's tag. When the file is the one the workflow built, it says `✓ Verification succeeded!`, then lists what it checked. If it says `Error` instead, don't open the file. (Provenance: where a file came from and how it was made.)
+Use the name of the file you downloaded, and put the release's version (for example `0.5.2`) in place of each `<version>`. `--signer-workflow` checks that music2's release workflow signed it, and `--source-ref` that it was built from that release's tag. When the file is the one the workflow built, it says `✓ Verification succeeded!`, then lists what it checked. If it says `Error` instead, don't open the file. (Provenance: where a file came from and how it was made.)
 
 0.2.0 and 0.3.0 were signed too, but before the repo moved (on 2026-12-05, to `BreadBowlAI/music2-daw`), and GitHub no longer has their signatures: check those with `SHA256SUMS` alone.
 
