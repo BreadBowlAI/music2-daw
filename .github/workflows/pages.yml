@@ -1,11 +1,14 @@
-# .github/workflows/pages.yml: the guide's website (docs/guide/, built by mdBook) on GitHub Pages,
-# at https://breadbowlai.github.io/music2-daw/.
+# .github/workflows/pages.yml: music2's website on GitHub Pages, at
+# https://breadbowlai.github.io/music2-daw/: the front page (site/) and the guide (docs/guide/,
+# built by mdBook) under docs/ (SITE-1).
 #
-# In short: the site is the guide of the latest release, built from its tag, never main's: main's
-# guide names what npm and the downloads don't have yet (AGENT-45). Publishing a release runs it
-# (the dispatch job: only main may deploy, so it runs this workflow again on main), and so do a push
-# to main that changes this file, and Actions → Pages → Run workflow. Each run builds the site with
-# that tag's ci/guide.sh check (the link check, then mdBook, pinned in ci/tools.sh) and publishes it.
+# In short: the site is the latest release's, built from its tag, never main's: main's pages name
+# what npm and the downloads don't have yet (AGENT-45). Publishing a release runs it (the dispatch
+# job: only main may deploy, so it runs this workflow again on main), and so do a push to main that
+# changes this file, and Actions → Pages → Run workflow. A tag with ci/site.sh builds the whole site
+# with it and that release's own @music2/web from npm, whose m2 exports the front page's demo songs
+# (SITE-5); a tag from before builds the guide alone with its ci/guide.sh check (the link check,
+# then mdBook, pinned in ci/tools.sh). Then it publishes it.
 # It never runs on a pull request: the docs job of ci.yml builds the same site there, so this file
 # is no part of ci-ok. While the repo is private the jobs are skipped (GitHub's free plan has Pages
 # only for public repos), so main shows no red cross before then. docs/designs/docs/design.md,
@@ -52,7 +55,7 @@ jobs:
   build:
     if: ${{ github.event_name != 'release' && !github.event.repository.private }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       # The latest release (not a draft, not a pre-release): its tag is what the site shows.
       - id: release
@@ -61,16 +64,32 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
-          echo "The site is the guide of $tag, the latest release"
+          echo "The site is $tag's, the latest release"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.release.outputs.tag }}
           persist-credentials: false
-      - run: ci/guide.sh check
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          # What is published reads no cache: the one package it installs comes from npm itself.
+          package-manager-cache: false
+      # The release's own @music2/web from npm, and its m2 for Linux (SITE-5): the front page's demo
+      # is what `npm install` gives. ci/site.sh release installs it, running no install scripts.
+      - name: Build the site
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if [ -f ci/site.sh ]; then
+            ci/site.sh release target/site "${TAG#v}"
+          else
+            ci/guide.sh check
+            mv target/guide target/site
+          fi
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: target/guide
+          path: target/site
 
   deploy:
     if: ${{ github.event_name != 'release' && !github.event.repository.private }}

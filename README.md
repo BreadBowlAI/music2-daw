@@ -111,7 +111,7 @@ Other ways to run it (the UI with hot reload, the app and packages built yoursel
 | See what is missing | [What music2 can't do yet](docs/gaps.md), every gap; the guide's [short list](docs/guide/missing.md), what people look for most |
 | Read the rules every part is built to | [The contract](docs/architecture.md) |
 
-The guide (`docs/guide/`) is also a website, <https://breadbowlai.github.io/music2-daw/>, and `m2 docs` prints it in the terminal.
+The guide (`docs/guide/`) is also on music2's website, <https://breadbowlai.github.io/music2-daw/docs/>, and `m2 docs` prints it in the terminal.
 
 ## Help build it
 

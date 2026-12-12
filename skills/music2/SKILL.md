@@ -36,7 +36,7 @@ license: MIT OR Apache-2.0
 | a game with `@music2/web` installed | `npx @music2/web`, typed where this page says `m2`, in the game's folder |
 
 `m2 --version` says which one you have. If music2 isn't installed, ask the musician to install it:
-[Install and run music2](https://breadbowlai.github.io/music2-daw/install.html).
+[Install and run music2](https://breadbowlai.github.io/music2-daw/docs/install.html).
 
 ## Make a song
 

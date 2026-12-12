@@ -432,8 +432,9 @@ gate_case "no --changed: every run" 1 none
 n=$((n + 1))
 printf 'core/runtime/src/lib.rs\n' > "$TMP/changed-elsewhere.txt"
 listed --changed "$TMP/changed-elsewhere.txt" > /dev/null
-if grep -q -- "--changed: web-bundlers-web left out, as the change touches none of its paths" "$TMP/list-err.log" &&
-   grep -q "^  left out: web-bundlers-web: the change touches none of core/web/, " "$TMP/list-err.log"; then
+if grep -q -- "--changed: web-bundlers-web, site-web left out, as the change touches none of their paths" "$TMP/list-err.log" &&
+   grep -q "^  left out: web-bundlers-web: the change touches none of core/web/, " "$TMP/list-err.log" &&
+   grep -q "^  left out: site-web: the change touches none of site/, " "$TMP/list-err.log"; then
   result "run.mjs paths: --list says what it left out, and why" 1 "$(head -1 "$TMP/list-err.log")"
 else
   result "run.mjs paths: --list says what it left out, and why" 0 "it said: $(head -2 "$TMP/list-err.log")"

@@ -10,8 +10,10 @@
 //     of that Markdown file (GitHub's ids, which mdBook makes the same for plain headings);
 //   - every https://github.com/BreadBowlAI/music2-daw/blob/main/<path> (or /tree/main/) names a
 //     path that is there, and its #anchor a heading too;
-//   - every https://breadbowlai.github.io/music2-daw/<page>.html names a page of the guide (or
-//     <page>.md, its Markdown, or llms.txt or llms-full.txt, which ci/llms.mjs makes there);
+//   - every link to the guide (ci/llms.mjs's SITE, the website's docs/: <page>.html) names a page
+//     of the guide (or <page>.md, its Markdown, or llms.txt or llms-full.txt, which ci/llms.mjs
+//     makes there); a link to the website (HOME) names its front page, llms.txt or llms-full.txt,
+//     and a guide page at its old address, the website's root, is refused (SITE-1, SITE-2);
 //   - no link uses an address from before the repo moved (see OLD);
 //   - the site's address is the same in apps/m2/src/docs.rs (what m2 docs prints) and in
 //     docs/book.toml's site-url;
@@ -36,10 +38,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { blank, ids, included, linksOf, withoutCode } from "./mdlib.mjs";
+// The website and its guide (SITE-2): written once, in ci/llms.mjs.
+import { HOME, SITE } from "./llms.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "https://github.com/BreadBowlAI/music2-daw/";
-const SITE = "https://breadbowlai.github.io/music2-daw/";
 // Until 2026-12-05 the org was BreadBowl-AI and the repo music2. GitHub forwards an old repo
 // address only until someone takes the old name, and an old site address not at all.
 const OLD = /^https?:\/\/(?:github\.com\/(?:BreadBowl-AI\/|BreadBowlAI\/music2(?![\w-]))|breadbowl-ai\.github\.io\/|breadbowlai\.github\.io\/music2(?![\w-]))/i;
@@ -134,6 +137,15 @@ for (const file of [...markdown, ...forms]) {
         } else if (anchor && page !== "" && page !== "index.html") {
           const md = `${GUIDE}${page.replace(/\.(html|md)$/, ".md")}`;
           if (known.has(md) && !anchors(md).has(anchor)) say(file, n, `${link}: ${md} has no heading #${anchor}`);
+        }
+        continue;
+      }
+      if (link.startsWith(HOME)) {
+        const [page] = link.slice(HOME.length).split("#");
+        if (sitePages.has(page) && page !== "llms.txt" && page !== "llms-full.txt") {
+          say(file, n, `${link}: the guide is under docs/ now: ${SITE}${link.slice(HOME.length)} (SITE-1)`);
+        } else if (!["", "index.html", "llms.txt", "llms-full.txt"].includes(page)) {
+          say(file, n, `${link}: the website has no ${page} (its front page, llms.txt, llms-full.txt, and the guide under ${SITE})`);
         }
         continue;
       }

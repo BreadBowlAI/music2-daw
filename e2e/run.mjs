@@ -19,7 +19,7 @@
 //              web     no server: the suite serves the web engine itself (web-renders, web-net, web-player,
 //                      web-bits, web-play, web-rate, web-life, web-vite, web-vite-play,
 //                      web-vite-plugin, web-values, web-parts, web-sfx, web-sfx-bake, web-game,
-//                      web-load, web-bundlers)
+//                      web-load, web-bundlers, site)
 //                                                      node suite <root> <home> <m2 cli> <engine>
 //   --repo <dir>   the checkout examples/first-song is copied from (the <root>/proj of every kind),
 //                  passed on as E2E_REPO to the suites that copy an example themselves (live3b:
@@ -287,6 +287,8 @@ export const SUITES = [
   ["web-load", "web", { expect: 48, s: 15 }],
   // Track any-bundler: @music2/web in a page built by Next.js, webpack, Parcel, Rollup and esbuild, and by none (from another site, as a CDN serves it): each plays from a click, isolated and not; Rollup's, esbuild's and the CDN's through engineFiles, the engine copied by npx @music2/web copy-engine; esbuild's without it fails in words; the guide's table of tools says what is tried (WEB-16, WEB-48, WEB-49, WEB-51, WEB-53).
   ["web-bundlers", "web", { expect: 23, s: 30, paths: ["core/web/", "e2e/web-bundlers.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs", "e2e/fixtures/web-bundlers/", "e2e/package.json", "e2e/package-lock.json", "docs/guide/web-page.md"] }],
+  // Track site: the website (SITE-1 to SITE-6), built by ci/site.sh from the tree as a release builds it from npm, served under /music2-daw/ as GitHub Pages serves it: the front page's title, card and files, the system's face (Inter from the site elsewhere), white in light and black in dark, the guide too, no request off the site; its demo plays the example game's music from a click and follows the game (danger, the fight part and back, the coins and the stinger); at 390 pixels wide nothing scrolls sideways; the guide under docs/ in the site's look; old addresses forward; llms.txt at the root; 404.html.
+  ["site", "web", { expect: 24, s: 15, paths: ["site/", "ci/site.sh", "ci/site.mjs", "ci/llms.mjs", "ci/guide.sh", "docs/book.toml", "docs/theme/", "docs/guide/SUMMARY.md", "core/web/", "e2e/site.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs"] }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
@@ -621,6 +623,9 @@ function envFor(home, clap, probe, kind) {
   delete env.M2_PROBE;
   if (WEB[kind]) env.E2E_BROWSER = WEB[kind];
   else delete env.E2E_BROWSER;
+  // ci/tools.sh's cache, as this run's own HOME has it: a suite that builds the guide (site) finds
+  // mdBook there, not in its scratch HOME, where it would fetch it again.
+  if (!env.M2_TOOLS) env.M2_TOOLS = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "m2-tools");
   // No suite reads a registry unless its kind serves one (the library kind's): never music2's own,
   // the default (REG-11), which would fetch its catalog from the internet as the server starts.
   env.M2_REGISTRY = "none";

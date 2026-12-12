@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- The site's card (SITE-3): what a link to the front page shows in a chat or a post, 1200 by 630.
+     site/tools/card.mjs draws it into site/assets/card.png, in Inter, so it looks the same
+     wherever it's drawn. -->
+<title>music2 card</title>
+<style>
+  @font-face { font-family: "Inter"; src: url("../assets/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { background: #ffffff; color: #0a0a0a; font-family: "Inter", sans-serif; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; display: grid; grid-template-rows: auto 1fr auto; padding: 64px 84px 60px; }
+  .brand { font-size: 30px; font-weight: 500; letter-spacing: -0.02em; }
+  h1 { margin: 0; align-self: center; font-size: 96px; font-weight: 300; line-height: 1.02; letter-spacing: -0.045em; max-width: 960px; }
+  .foot { display: flex; justify-content: space-between; align-items: baseline; color: #6e6e73; font-size: 24px; letter-spacing: -0.01em; }
+  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 22px; }
+</style>
+</head>
+<body>
+  <div class="brand">music2</div>
+  <h1>Music that plays along with your game.</h1>
+  <div class="foot"><span>Songs your coding agent writes, played live in the browser.</span><code>npm install @music2/web</code></div>
+</body>
+</html>

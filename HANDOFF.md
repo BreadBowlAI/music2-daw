@@ -5,6 +5,11 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
+  a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
+  agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It goes live with
+  the next release (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build`
+  makes it; the browser suite `site` checks it.
 - **0.5.2 (2026-12-12)**: `@music2/web` with any build tool or none (track any-bundler: `engineFiles`, `npx @music2/web
   copy-engine`, the `web-bundlers` suite), `m2 export --watch`, and quicker CI (PLAT-6). Notes:
   [docs/releases/0.5.2.md](docs/releases/0.5.2.md). npm's trusted publishers are set and published 0.5.1, so they no
@@ -532,6 +537,7 @@ Seen, not fixed. Linux timings are information only (PLAT-1): the gates are judg
 | G5 and G7a through the server | p95 past its bound | twice, at high load while other tracks built; alone they pass at about 111 ms |
 | `taste` | the Bass header's click didn't select it within 30 s | once, three suites at once beside other agents |
 | `web-load` (Chrome, on GitHub's Mac) | free() ended 2 Workers, not its song's 1 | once in six runs (2026-12-12); 8 more passed. Once on the server too (`web-load-web`, release 0.5.2's check, 2026-12-12: both by `close`); the retry passed. The check now says who ended each (close or WEB-15's watchdog) |
+| `web-load-webkit` | "a slow file": two progress calls with no change between came 50.0 ms apart | once (2026-12-12, track `site`, which touched no code it runs), the whole PR tier on the server; the retry passed |
 | `web-life-webkit` | "a click elsewhere on the page then starts it": its time states didn't move on | once (2026-12-12, track `guide-release`, which touched no code it runs), four suites at once on the server; the retry passed |
 | `live3b` | "its release writes db(-32) into song.ts" | once, at load 45–74, before step 7 |
 | `s5-knobs` | page detached after a double-click on a knob at its default | from before the platform step |

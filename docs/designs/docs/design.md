@@ -341,7 +341,7 @@ prints its page with includes filled in; `all` prints them all; an unknown topic
 |---|---|
 | Every relative link names a file that is there, and every `#anchor` a heading in it (GitHub's ids; mdBook makes the same for plain headings) | every `.md` file git tracks |
 | A link to `https://github.com/BreadBowlAI/music2-daw/blob/main/<path>` (or `/tree/main/`) names a path in the tree | every `.md` file |
-| A `https://breadbowlai.github.io/music2-daw/<page>.html` link names a page of the guide | every `.md` file, and `templates/song-agents.md` |
+| A `https://breadbowlai.github.io/music2-daw/docs/<page>.html` link names a page of the guide | every `.md` file, and `templates/song-agents.md` |
 | A guide page links out of `docs/guide/` only by full URL | `docs/guide/` |
 | Every `.md` file in `docs/guide/` is in `SUMMARY.md` once; names are unique; each page starts with `# Title` and **In short**; an include names a file that is there | `docs/guide/` |
 | `templates/song-agents.md` has no relative link, and is 80 lines at most | that file |

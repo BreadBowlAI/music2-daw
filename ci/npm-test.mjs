@@ -353,7 +353,7 @@ test("the docs it carries: each page a game needs, as the site's Markdown, llms.
   assert.ok(llms.includes("](llms-full.txt)"), "llms.txt names llms-full.txt");
   // A link to a page it doesn't carry is the site's.
   const page = fs.readFileSync(path.join(dir, "docs/web-page.md"), "utf8");
-  assert.ok(page.includes("](https://breadbowlai.github.io/music2-daw/songs.html#export-for-a-web-page)"), "web-page.md's link to songs.md");
+  assert.ok(page.includes("](https://breadbowlai.github.io/music2-daw/docs/songs.html#export-for-a-web-page)"), "web-page.md's link to songs.md");
 });
 
 test("llms-full.txt: the pages it carries in one file, in SUMMARY.md's order; a link to one of them its file beside it, any other the site's (AGENT-34)", () => {
@@ -367,7 +367,7 @@ test("llms-full.txt: the pages it carries in one file, in SUMMARY.md's order; a 
   );
   // games.md's link to listening.md stays beside it, matched to this version; one to songs.md is the site's.
   assert.match(full, /\]\(listening\.md#[\w-]+\)/, "a link to listening.md, a page it carries");
-  assert.ok(full.includes("](https://breadbowlai.github.io/music2-daw/songs.html#export-for-a-web-page)"), "a link to songs.md, the site's");
+  assert.ok(full.includes("](https://breadbowlai.github.io/music2-daw/docs/songs.html#export-for-a-web-page)"), "a link to songs.md, the site's");
   assert.ok(!/\]\(#/.test(full), "a heading of a page is named with its page's file: games.md#…");
   assert.deepEqual(shipped(dir, web.version), []);
   fs.rmSync(path.join(dir, "docs/llms-full.txt"));

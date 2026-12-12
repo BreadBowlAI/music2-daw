@@ -1,0 +1,109 @@
+/* The guide's pages in the website's look (SITE-3): the system's own face (Inter, served by the
+   site two folders up from this file there, where there's none), monochrome, a white ground in
+   mdBook's light theme and a black one in its coal theme, which a dark system gets. The words don't
+   change. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("../../assets/fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --m2-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --mono-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --content-max-width: 720px;
+}
+
+.light, html:not(.js) {
+  --bg: #ffffff;
+  --fg: #0a0a0a;
+  --sidebar-bg: #ffffff;
+  --sidebar-fg: #6e6e73;
+  --sidebar-non-existant: #aeaeb2;
+  --sidebar-active: #0a0a0a;
+  --sidebar-spacer: #e8e8e8;
+  --scrollbar: #c7c7cc;
+  --icons: #6e6e73;
+  --icons-hover: #0a0a0a;
+  --links: #0a0a0a;
+  --inline-code-color: #0a0a0a;
+  --theme-popup-bg: #ffffff;
+  --theme-popup-border: #e8e8e8;
+  --theme-hover: #f5f5f7;
+  --quote-bg: #f5f5f7;
+  --quote-border: #e8e8e8;
+  --table-border-color: #e8e8e8;
+  --table-header-bg: #f5f5f7;
+  --table-alternate-bg: #ffffff;
+  --searchbar-border-color: #e8e8e8;
+  --searchbar-bg: #ffffff;
+  --searchbar-fg: #0a0a0a;
+  --searchbar-shadow-color: transparent;
+  --searchresults-header-fg: #6e6e73;
+  --searchresults-border-color: #e8e8e8;
+  --searchresults-li-bg: #f5f5f7;
+  --search-mark-bg: #e8e8e8;
+  --sidebar-header-border-color: #0a0a0a;
+  --m2-code-bg: #f5f5f7;
+  --m2-line: #e8e8e8;
+}
+
+.coal {
+  --bg: #000000;
+  --fg: #f5f5f7;
+  --sidebar-bg: #000000;
+  --sidebar-fg: #8e8e93;
+  --sidebar-non-existant: #48484a;
+  --sidebar-active: #f5f5f7;
+  --sidebar-spacer: #1c1c1e;
+  --scrollbar: #3a3a3c;
+  --icons: #8e8e93;
+  --icons-hover: #f5f5f7;
+  --links: #f5f5f7;
+  --inline-code-color: #f5f5f7;
+  --theme-popup-bg: #0a0a0a;
+  --theme-popup-border: #1c1c1e;
+  --theme-hover: #111111;
+  --quote-bg: #0a0a0a;
+  --quote-border: #1c1c1e;
+  --table-border-color: #1c1c1e;
+  --table-header-bg: #111111;
+  --table-alternate-bg: #000000;
+  --searchbar-border-color: #1c1c1e;
+  --searchbar-bg: #0a0a0a;
+  --searchbar-fg: #f5f5f7;
+  --searchbar-shadow-color: transparent;
+  --searchresults-header-fg: #8e8e93;
+  --searchresults-border-color: #1c1c1e;
+  --searchresults-li-bg: #0a0a0a;
+  --search-mark-bg: #3a3a3c;
+  --sidebar-header-border-color: #f5f5f7;
+  --m2-code-bg: #0a0a0a;
+  --m2-line: #1c1c1e;
+}
+
+html { font-family: var(--m2-sans); }
+/* mdBook's rem is 10px. */
+body { font-size: 1.7rem; line-height: 1.65; letter-spacing: -0.005em; -webkit-font-smoothing: antialiased; }
+.sidebar { border-right: 1px solid var(--m2-line); }
+.content h1, .content h2, .content h3, .content h4 { font-family: var(--m2-sans); line-height: 1.15; }
+.content h1 { font-size: 3.6rem; font-weight: 300; letter-spacing: -0.035em; margin-top: 2.4rem; }
+.content h2 { font-size: 2.4rem; font-weight: 400; letter-spacing: -0.025em; margin-top: 4.4rem; }
+.content h3 { font-size: 1.9rem; font-weight: 500; letter-spacing: -0.015em; }
+.content h4 { font-weight: 500; }
+.content a, .content a:visited { color: var(--links); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: var(--icons); }
+.content a:hover { text-decoration-color: var(--fg); }
+.content .header:link, .content .header:visited { text-decoration: none; }
+.content strong { font-weight: 600; }
+:not(pre) > .hljs { background: var(--m2-code-bg); border-radius: 5px; padding: 0.1em 0.35em; }
+pre > .hljs, pre > code { background: var(--m2-code-bg) !important; border-radius: 12px; }
+.content table { border-collapse: collapse; }
+.content blockquote { border-radius: 10px; }
+#mdbook-menu-bar { border-bottom-color: var(--m2-line); }
+
+/* The top: music2's name a link to the front page. */
+.menu-title { font-family: var(--m2-sans); font-size: 1.7rem; font-weight: 500; letter-spacing: -0.02em; }
+.menu-title a.m2-home { color: var(--fg); text-decoration: none; }
+.menu-title .m2-guide { color: var(--icons); font-weight: 400; }

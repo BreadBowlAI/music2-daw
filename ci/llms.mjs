@@ -12,7 +12,8 @@
 //       in llms-full.txt, each fails
 //
 // As a module (ci/npm.mjs makes @music2/web's docs/ with it):
-//   SITE                              the guide's website
+//   HOME                              the website's address (SITE-2)
+//   SITE                              the guide's: HOME and docs/
 //   guide(dir)                        the guide's pages, in SUMMARY.md's order:
 //                                     [{ part, topic, title, short }]
 //   markdown(topic, dir)              a page's Markdown, its includes filled in
@@ -39,7 +40,10 @@ import { blank, ids, linksOf, withoutCode } from "./mdlib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE = path.join(ROOT, "docs/guide");
-export const SITE = "https://breadbowlai.github.io/music2-daw/";
+// The website's address, written here alone (SITE-2): ci/links.mjs and ci/site.mjs read it. The
+// guide is under docs/ (SITE-1).
+export const HOME = "https://breadbowlai.github.io/music2-daw/";
+export const SITE = `${HOME}docs/`;
 /** A link with a scheme (https:, mailto:) or to another host: a full address. */
 const full = (link) => /^[a-z][a-z0-9+.-]*:/i.test(link) || link.startsWith("//");
 
@@ -211,7 +215,7 @@ export function site(dir, guideDir = GUIDE) {
   fs.writeFileSync(path.join(dir, "llms.txt"), index(pages, { href: (t) => `${SITE}${t}.md`, intro }));
   const fullIntro = {
     summary: `${summary} This is its whole guide in one file.`,
-    more: `Each page of [llms.txt](${SITE}llms.txt) follows, in its order, as its own Markdown is on the site, after a line \`<!-- page: <its address> -->\`. Every link is the site's full address: a page's own headings too. The guide follows music2's main branch; \`m2 docs <page>\` prints a page matched to the \`m2\` you have.`,
+    more: `Each page of [llms.txt](${SITE}llms.txt) follows, in its order, as its own Markdown is on the site, after a line \`<!-- page: <its address> -->\`. Every link is the site's full address: a page's own headings too. It is the guide of music2's newest release; \`m2 docs <page>\` prints a page matched to the \`m2\` you have.`,
   };
   fs.writeFileSync(path.join(dir, "llms-full.txt"), whole(pages, { intro: fullIntro, dir: guideDir }));
   const out = pages.filter((p) => !fs.existsSync(path.join(dir, `${p.topic}.md`))).map((p) => `${p.topic}.md: the page ${p.title} has no Markdown here`);
