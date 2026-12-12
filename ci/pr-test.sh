@@ -11,7 +11,8 @@
 # M2_NO_PLUGINS, with M2_LATE_SLEEPS, with a step that failed, and that its "passed only on a
 # retry" is ci/pr.sh's lists, not words in a step's output. Third, ci/pr.sh changes: whether it says a change
 # touches a Cargo.lock or deny.toml (deps=true), so the pull request checks RustSec's advisories
-# too. Each case runs the real script in a small git repo
+# too; and whether a run is the whole tier (full=true) or a pull request's light one (PLAT-6).
+# Each case runs the real script in a small git repo
 # made in a temporary folder, with stand-ins for everything else: cargo, npm, node and the browser
 # for ci/pr.sh, ci/pr.sh itself for ci/check.sh. Nothing is built and no browser opens.
 #
@@ -34,11 +35,23 @@ export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/config XDG_CACHE_HOME=$TMP/cache GIT_
 mkdir -p "$HOME" "$TMP/clap/Surge XT.clap" "$TMP/clap/Airwindows Consolidated.clap" "$TMP/bin" "$TMP/bin-check" || exit 2
 PATH0=$PATH
 
-# Stand-ins for ci/pr.sh suites and rust: npm does nothing, and cargo nothing but print $FAKE_TEST
-# (with \n for each new line) when asked to run nextest; ci/tools.sh names the stand-ins' folder;
+# Stand-ins for ci/pr.sh suites and rust: npm does nothing, and cargo nothing but, asked for
+# nextest's list, print $FAKE_LIST (with \n for each new line; or the file $FAKE_LIST_FILE), and asked to run nextest, print
+# $FAKE_TEST and add its arguments, one a line, to the file $FAKE_ARGS when it is set (a build,
+# --no-run, does nothing; cargo-nextest, below, is the same stand-in); ci/tools.sh names the stand-ins' folder;
 # the browser is a file that can run; node, asked to run e2e/run.mjs, prints $FAKE_ALL and exits
 # $FAKE_ALL_EXIT for `all`, and exits $FAKE_ONE_EXIT for one suite run again alone.
-printf '#!/bin/sh\nif [ "$1" = nextest ]; then printf "%%b" "${FAKE_TEST:-}"; fi\nexit 0\n' > "$TMP/bin/cargo"
+cat > "$TMP/bin/cargo" << 'EOF'
+#!/bin/sh
+if [ "$1" = nextest ] && [ "$2" = list ] && [ -n "${FAKE_LIST_FILE:-}" ]; then cat "$FAKE_LIST_FILE"; exit 0; fi
+if [ "$1" = nextest ] && [ "$2" = list ]; then printf '%b' "${FAKE_LIST:-}"; exit 0; fi
+case " $* " in *" --no-run "*) exit 0 ;; esac
+if [ "$1" = nextest ]; then
+  printf '%b' "${FAKE_TEST:-}"
+  if [ -n "${FAKE_ARGS:-}" ]; then printf '%s\n' "$@" >> "$FAKE_ARGS"; fi
+fi
+exit 0
+EOF
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/npm"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/chrome"
 cat > "$TMP/bin/node" << 'EOF'
@@ -126,7 +139,7 @@ suites_case "exit 0, but no total line" FAIL "run.mjs stopped" 'time: 0.1 min\n'
 # the counter, and not a test that failed.
 n=$((n + 1))
 out=$TMP/rust-out-$n
-(cd "$TMP/suites" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$out" \
+(cd "$TMP/suites" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$out" FAKE_LIST='m2-song data::tests::once\n' \
   FAKE_TEST='  TRY 1 FAIL [   0.500s] ( 100/1975) m2-song data::tests::once\n   FLAKY 2/2 [   0.512s] ( 100/1975) m2-song data::tests::once\n  TRY 2 FAIL [   1.111s] ( 720/1975) m2-play tests::bad\n     Summary [ 125.195s] 1975 tests run: 1974 passed, 1 failed\n   FLAKY 2/2 [   0.914s] (1387/1975) m2-server graph::tests::a_failed_build_then_a_lane_edit_rebuilds\n   FLAKY 2/2 [   0.512s] ( 100/1975) m2-song data::tests::once\n   FLAKY 2/2 [   0.300s] m2-os tests::no_counter\n' \
   ci/pr.sh rust 2/2) > "$TMP/rust-$n.log" 2>&1 < /dev/null
 flaky_is "rust: nextest's FLAKY tests, its flaky list" "$out" "test m2-os tests::no_counter
@@ -136,10 +149,10 @@ test m2-song data::tests::once"
 # archive_case <name> <want: PASS|FAIL> <the row that says it> <words it holds> <where the
 #   archive says it was built: checkout|elsewhere> <what the target folder holds first: none|build>:
 #   ci/pr.sh rust 2/2 --archive on a made-up archive (a plain tar; tar reads either kind), with a
-#   stand-in cargo-nextest that prints $FAKE_TEST. Its paths must be this checkout's and target
-#   folder's, and the target folder must hold no build, or the step fails before any test runs.
-printf '#!/bin/sh\nif [ "$1" = nextest ]; then printf "%%b" "${FAKE_TEST:-}"; fi\nexit 0\n' > "$TMP/bin/cargo-nextest" &&
-  chmod +x "$TMP/bin/cargo-nextest" || exit 2
+#   stand-in cargo-nextest that lists $FAKE_LIST and prints $FAKE_TEST (cargo's stand-in). Its
+#   paths must be this checkout's and target folder's, and the target folder must hold no build,
+#   or the step fails before any test runs.
+cp "$TMP/bin/cargo" "$TMP/bin/cargo-nextest" && chmod +x "$TMP/bin/cargo-nextest" || exit 2
 archive_case() {
   n=$((n + 1))
   out=$TMP/archive-out-$n
@@ -152,7 +165,7 @@ archive_case() {
     (cd "$TMP/archive-$n" && tar -cf "$TMP/archive-$n.tar.zst" target) || exit 2
   if [ "$6" = build ]; then mkdir -p "$tgt/pr/debug" || exit 2; fi
   (cd "$TMP/suites" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$out" CARGO_TARGET_DIR="$tgt" \
-    FAKE_TEST='     Summary [   1.000s] 10 tests run: 10 passed, 0 skipped\n' \
+    FAKE_LIST='m2-song data::tests::once\n' FAKE_TEST='     Summary [   1.000s] 10 tests run: 10 passed, 0 skipped\n' \
     ci/pr.sh rust 2/2 --archive "$TMP/archive-$n.tar.zst") > "$TMP/archive-$n.log" 2>&1 < /dev/null
   st=$?
   row=$(awk -F'\t' -v r="$3" '$1 == r { print $2 "  " $3 }' "$out/results" 2> /dev/null)
@@ -170,6 +183,86 @@ archive_case() {
 archive_case "built at this checkout's paths" PASS "rust tests" "here too" checkout none
 archive_case "built in another checkout" FAIL archive "they run only there" elsewhere none
 archive_case "a build in the target folder already" FAIL archive "holds a build already" checkout build
+
+# ci/pr.sh rust i/n's time split (PLAT-6), in a fixture with its own ci/rust-times.txt: nextest's
+# list ($FAKE_LIST) dealt out by time, longest first, each to the part with the least so far. The
+# tests a part runs are read back from the -E arguments the stand-in nextest was given.
+fixture "$TMP/split" "$HERE/pr.sh" && cp "$TMP/suites/ci/tools.sh" "$TMP/split/ci/tools.sh" &&
+  printf '# made-up times\ndefault 0.5\nm2-a slow 10\nm2-a mid 4.0\nm2-b mid 4\nm2-b small 2\n' > "$TMP/split/ci/rust-times.txt" &&
+  (cd "$TMP/split" && git add -A && git commit -q -m times) || exit 2
+# ran <args file>: the tests the -E arguments name, "<binary id> <test name>" a line, sorted.
+ran() {
+  awk 'p { print; p = 0; next } $0 == "-E" { p = 1 }' "$1" 2> /dev/null |
+    grep -o 'binary_id(=[^)]*) & test(=[^)]*)' | sed -E 's/^binary_id\(=([^)]*)\) & test\(=([^)]*)\)$/\1 \2/' | LC_ALL=C sort
+}
+# split_case <name> <part> <want: PASS|FAIL> <the list> <the tests the part runs, or - for none>:
+#   ci/pr.sh rust <part> on that list. PASS: its "time split" and "rust tests" rows pass (part 1's
+#   list checks have no lists to check here), nextest ran with neither --partition nor an -E over
+#   60,000 bytes, and the part ran exactly those tests. FAIL: the row and the step fail, and no
+#   test ran.
+split_case() {
+  n=$((n + 1))
+  out=$TMP/split-out-$n
+  (cd "$TMP/split" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$out" FAKE_ARGS="$TMP/split-args-$n" \
+    FAKE_LIST="$4" FAKE_TEST='     Summary [   1.000s] 1 tests run: 1 passed, 0 skipped\n' \
+    ci/pr.sh rust "$2") > "$TMP/split-$n.log" 2>&1 < /dev/null
+  st=$?
+  row=$(awk -F'\t' '$1 == "time split" { print $2 "  " $3 }' "$out/results" 2> /dev/null)
+  tests=$(awk -F'\t' '$1 == "rust tests" { print $2 }' "$out/results" 2> /dev/null)
+  got=$(ran "$TMP/split-args-$n")
+  long=$(awk 'p && length($0) > 60000 { n++ } { p = ($0 == "-E") } END { print n + 0 }' "$TMP/split-args-$n" 2> /dev/null)
+  if [ "${row%%  *}" != "$3" ] || { [ "$3" = PASS ] && [ "$tests" != PASS ]; } || { [ "$3" = FAIL ] && [ $st -ne 1 ]; }; then
+    result "rust split: $1" 0 "wanted $3, got exit $st, \"${row:-no row}\" and rust tests ${tests:-not run} (see below)"
+    tail -5 "$TMP/split-$n.log" | sed 's/^/        /'
+  elif [ "$3" = FAIL ] && [ -e "$TMP/split-args-$n" ]; then
+    result "rust split: $1" 0 "the split failed, yet nextest ran: $(tr '\n' ' ' < "$TMP/split-args-$n" | cut -c1-120)"
+  elif [ "$3" = PASS ] && grep -q -- '--partition' "$TMP/split-args-$n"; then
+    result "rust split: $1" 0 "nextest was given --partition too"
+  elif [ "$3" = PASS ] && [ "$long" != 0 ]; then
+    result "rust split: $1" 0 "$long -E arguments over 60,000 bytes"
+  elif [ "$3" = PASS ] && [ "$got" != "$(printf '%b' "$5" | LC_ALL=C sort)" ]; then
+    result "rust split: $1" 0 "ran \"$(printf '%s' "$got" | tr '\n' '|')\", wanted \"$(printf '%b' "$5" | LC_ALL=C sort | tr '\n' '|')\""
+  else
+    result "rust split: $1" 1 "${row:-no row}"
+  fi
+}
+# 10, 4, 4, 2, then four at the default 0.5 s (in name order): part 1 gets 10, 0.5, 0.5 (11 s);
+# part 2 gets 4, 4, 2, 0.5 (10.5 s).
+SEVEN='m2-a slow\nm2-a mid\nm2-a quick\nm2-b mid\nm2-b small\nm2-b new\nm2-c quick\n'
+split_case "part 1 of 2: the longest, then what evens it" 1/2 PASS "$SEVEN" 'm2-a slow\nm2-a quick\nm2-c quick\n'
+split_case "part 2 of 2: the rest" 2/2 PASS "$SEVEN" 'm2-a mid\nm2-b mid\nm2-b small\nm2-b new\n'
+# Three parts: 10; 4 then 2 (the tie of 4 and 4 goes to the lower part); 4 then the three short.
+split_case "part 3 of 3: the second 4 s test, then the short ones" 3/3 PASS "$SEVEN" 'm2-b mid\nm2-a quick\nm2-b new\nm2-c quick\n'
+split_case "more parts than tests: an empty part runs none" 3/3 PASS 'm2-a slow\nm2-a mid\n' ''
+split_case "a list line with a name nextest can't be asked for" 1/2 FAIL 'm2-a slow\nm2-a a(b)\n' -
+split_case "a list line that isn't two words" 1/2 FAIL 'm2-a slow\nm2-a mid extra\n' -
+split_case "nextest lists nothing" 1/2 FAIL '' -
+# Two thousand tests at the default time: every one in exactly one of the two parts, and each
+# part's tests in -E arguments of 60,000 bytes or less (one is about 90 KB).
+i=0
+while [ $i -lt 2000 ]; do printf 'm2-big tests::a_test_whose_name_is_long_enough_to_fill_the_filter_%04d\n' $i; i=$((i + 1)); done > "$TMP/big-list.txt"
+for p in 1/2 2/2; do
+  n=$((n + 1))
+  (cd "$TMP/split" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$TMP/split-out-$n" FAKE_ARGS="$TMP/big-args-${p%/*}" \
+    FAKE_LIST_FILE="$TMP/big-list.txt" ci/pr.sh rust "$p") > "$TMP/split-$n.log" 2>&1 < /dev/null
+done
+both=$( { ran "$TMP/big-args-1"; ran "$TMP/big-args-2"; } | LC_ALL=C sort)
+args=$(cat "$TMP/big-args-1" "$TMP/big-args-2" 2> /dev/null | grep -c -- '^-E$')
+long=$(cat "$TMP/big-args-1" "$TMP/big-args-2" 2> /dev/null | awk 'p && length($0) > 60000 { n++ } { p = ($0 == "-E") } END { print n + 0 }')
+if [ "$both" = "$(LC_ALL=C sort "$TMP/big-list.txt")" ] && [ "$(ran "$TMP/big-args-1" | wc -l | tr -d ' ')" = 1000 ] && [ "$args" -gt 2 ] && [ "$long" = 0 ]; then
+  result "rust split: 2,000 tests in two parts" 1 "each test in one part, 1,000 a part, in $args -E arguments of 60,000 bytes or less"
+else
+  result "rust split: 2,000 tests in two parts" 0 "the parts ran $(printf '%s\n' "$both" | grep -c .) tests ($(printf '%s\n' "$both" | sort -u | grep -c .) different) of 2000, in $args -E arguments, $long over 60,000 bytes"
+fi
+# One part: no list and no split, the filter itself (ci/check.sh --pr, the Mac's nightly job).
+n=$((n + 1))
+(cd "$TMP/split" && env PATH="$TMP/bin:$PATH0" CLAP_PATH="$TMP/clap" M2_PR_OUT="$TMP/split-out-$n" FAKE_ARGS="$TMP/one-args" \
+  FAKE_LIST="$SEVEN" ci/pr.sh rust 1/1) > "$TMP/split-$n.log" 2>&1 < /dev/null
+one=$(awk 'p { print; p = 0; next } $0 == "-E" { p = 1 }' "$TMP/one-args" 2> /dev/null)
+case $(printf '%s\n' "$one" | grep -c .):$one in
+  "1:not (binary(=main_thread)"*) result "rust split: one part runs the filter itself" 1 "$(printf '%s' "$one" | cut -c1-60)" ;;
+  *) result "rust split: one part runs the filter itself" 0 "nextest's -E arguments: $(printf '%s' "$one" | tr '\n' '|' | cut -c1-160)" ;;
+esac
 
 # changes_case <name> <want: true|false> <base> <commands that make the change>: whether
 #   ci/pr.sh changes <base> says deps=<want> (a Cargo.lock or deny.toml changed, or git can't
@@ -204,6 +297,49 @@ changes_case "a new Cargo.lock in a new folder" true main "mkdir -p tools/x && e
 changes_case "nothing changed (main itself)" false main ":"
 changes_case "a change not yet committed" true main "echo two >> core/a.rs"
 changes_case "a base git doesn't know" true no-such-branch "f=core/a.rs && $edit"
+
+# full_case <name> <want: true|false> <event, or - for none> <base> <commands that make the change>:
+#   whether ci/pr.sh changes <base> <event> says full=<want>: the whole tier (PLAT-6). Only a pull
+#   request's run may be light, and not when its change touches how CI runs (.github/, ci/,
+#   .config/, e2e/run.mjs) or a lockfile (Cargo.lock, package-lock.json), or git can't say what
+#   changed.
+full_case() {
+  n=$((n + 1))
+  d=$TMP/changes-$n
+  cp -R "$TMP/changes" "$d" || exit 2
+  if ! (cd "$d" && git checkout -q -b topic && eval "$5") > "$TMP/setup.log" 2>&1; then
+    result "changes: $1" 0 "setting it up failed: $(head -1 "$TMP/setup.log")"
+    return
+  fi
+  if [ "$3" = - ]; then said=$(cd "$d" && ci/pr.sh changes "$4" 2>&1 < /dev/null); else said=$(cd "$d" && ci/pr.sh changes "$4" "$3" 2>&1 < /dev/null); fi
+  st=$?
+  got=$(printf '%s\n' "$said" | sed -n 's/^full=//p')
+  if [ $st -eq 0 ] && [ "$got" = "$2" ]; then
+    result "changes: $1" 1 "full=$got"
+  else
+    result "changes: $1" 0 "wanted full=$2, got exit $st and full=${got:-nothing}: $(printf '%s' "$said" | head -1)"
+  fi
+}
+new='mkdir -p "$(dirname "$f")" && echo a > "$f" && git add -A && git commit -qm new'
+full_case "a pull request's Rust change: light" false pull_request main "f=core/a.rs && $edit"
+full_case "a pull request's docs change: light (docs only decides)" false pull_request main "f=docs/a.md && $edit"
+full_case "a pull request's new browser suite: light" false pull_request main "f=e2e/new.mjs && $new"
+full_case "a pull request's workflow: whole" true pull_request main "f=.github/workflows/ci.yml && $new"
+full_case "a pull request's issue form: whole (.github/)" true pull_request main "f=.github/ISSUE_TEMPLATE/bug.yml && $new"
+full_case "a pull request's ci/ script: whole" true pull_request main "f=ci/check.sh && $edit"
+full_case "a pull request's new ci/ file: whole" true pull_request main "f=ci/new.txt && $new"
+full_case "a pull request's .config/nextest.toml: whole" true pull_request main "f=.config/nextest.toml && $new"
+full_case "a pull request's e2e/run.mjs: whole" true pull_request main "f=e2e/run.mjs && $new"
+full_case "a pull request's Cargo.lock (Dependabot's): whole" true pull_request main "f=Cargo.lock && $edit"
+full_case "a pull request's web/package-lock.json: whole" true pull_request main "f=web/package-lock.json && $new"
+full_case "a pull request's Rust change beside a workflow: whole" true pull_request main "echo two >> core/a.rs && mkdir -p .github/workflows && echo a > .github/workflows/ci.yml && git add -A && git commit -qm both"
+full_case "a pull request whose tree isn't clean: whole" true pull_request main "echo two >> core/a.rs"
+full_case "a pull request on a base git doesn't know: whole" true pull_request no-such-branch "f=core/a.rs && $edit"
+full_case "a pull request that changes nothing: whole" true pull_request main ":"
+full_case "the merge queue's Rust change: whole" true merge_group main "f=core/a.rs && $edit"
+full_case "a push to main: whole" true push main "f=core/a.rs && $edit"
+full_case "a run by hand: whole" true workflow_dispatch main "f=core/a.rs && $edit"
+full_case "no event named (your own machine): whole" true - main "f=core/a.rs && $edit"
 
 # A stand-in for ci/pr.sh, for ci/check.sh --pr: it prints the file $FAKE/<step> (its rows) and
 # exits with $FAKE/<step>.exit (default 0), then its last line as ci/pr.sh's; $FAKE/<step>.flaky,
