@@ -24,11 +24,12 @@ INNER='"node_modules/ships/node_modules/inner":{"version":"2.0.0","inBundle":tru
 passed=0
 failed=0
 n=0
-# case_ <what> <packages, as JSON members> <want exit> <want, a line it prints, or "">
+# case_ <what> <packages, as JSON members> <want exit> <want, a line it prints, or ""> [--test-tools]
+# With --test-tools last, the lockfile is read as the test tools' (e2e/'s, by default).
 case_() {
   n=$((n + 1))
   printf '{"lockfileVersion":3,"packages":{"":{"name":"t"},%s}}' "$2" > "$SCR/package-lock.json"
-  out=$(node "$HERE/npm-licenses.mjs" "$SCR/package-lock.json" 2>&1)
+  out=$(node "$HERE/npm-licenses.mjs" ${5:+"$5"} "$SCR/package-lock.json" 2>&1)
   code=$?
   if [ "$code" = "$3" ] && { [ -z "$4" ] || printf '%s\n' "$out" | grep -qF -- "$4"; }; then
     passed=$((passed + 1))
@@ -59,6 +60,20 @@ case_ "a bundled package with nothing above it in the lockfile fails" \
   "$INNER" 1 "node_modules/ships isn't in the lockfile"
 case_ "a bundled package at the top fails" \
   '"node_modules/inner":{"version":"2.0.0","inBundle":true,"license":"MIT"}' 1 "no package above it ships it"
+
+# The test tools' lockfile (e2e/'s: the build tools web-bundlers runs, never shipped) takes three
+# licences more, and only it.
+lic() { printf '"node_modules/%s":{"version":"1.0.0","resolved":"%s/%s/-/%s-1.0.0.tgz","integrity":"sha512-x","license":"%s"}' "$1" "$REG" "$1" "$1" "$2"; }
+case_ "the test tools' lockfile takes CC-BY-4.0, BlueOak-1.0.0 and LGPL-3.0-or-later" \
+  "$(lic data CC-BY-4.0),$(lic fs BlueOak-1.0.0),$(lic vips LGPL-3.0-or-later),$(lic both 'Apache-2.0 AND LGPL-3.0-or-later')" 0 "npm licences: ok" --test-tools
+case_ "the test tools' lockfile says it is one" \
+  "$(lic data CC-BY-4.0)" 0 "the test tools' (never shipped)" --test-tools
+case_ "another lockfile takes none of the three" \
+  "$(lic vips LGPL-3.0-or-later)" 1 'its licence "LGPL-3.0-or-later" isn'"'"'t on the allowed list'
+case_ "nor CC-BY-4.0" \
+  "$(lic data CC-BY-4.0)" 1 'its licence "CC-BY-4.0" isn'"'"'t on the allowed list'
+case_ "the test tools' lockfile still refuses another licence" \
+  "$(lic gpl GPL-3.0)" 1 'its licence "GPL-3.0" isn'"'"'t on the allowed list' --test-tools
 
 echo "$passed of $n passed"
 [ "$failed" = 0 ]
