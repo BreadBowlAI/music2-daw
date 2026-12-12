@@ -5,6 +5,10 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **0.5.2 (2026-12-12)**: `@music2/web` with any build tool or none (track any-bundler: `engineFiles`, `npx @music2/web
+  copy-engine`, the `web-bundlers` suite), `m2 export --watch`, and quicker CI (PLAT-6). Notes:
+  [docs/releases/0.5.2.md](docs/releases/0.5.2.md). npm's trusted publishers are set and published 0.5.1, so they no
+  longer expire: the tag's `npm` job publishes the three packages once approved.
 - **0.5.1 (2026-12-12)**: the docs for agents (#216), the five `m2` loose ends of track `loose-ends` (AGENT-41 to
   AGENT-44) and a fix for a burst of one sound (GAME-24: a copy `max` stops before it is heard plays nothing; found
   as web-load-firefox's failure on GitHub's Mac, where Firefox's stand-in sound device also runs 3.5 times slower
