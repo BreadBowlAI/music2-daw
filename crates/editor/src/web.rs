@@ -517,6 +517,25 @@ impl Plan {
 /// Make sure `to` is a new or empty folder outside the song in `song` (WEB-5), making it when it
 /// isn't there: whether it was made here.
 fn fresh(song: &Path, to: &Path) -> Result<bool> {
+    outside(song, to)?;
+    match std::fs::symlink_metadata(to) {
+        Ok(m) if m.is_dir() => {
+            if std::fs::read_dir(to)?.next().is_some() {
+                bail!("{NOT_EMPTY}");
+            }
+            Ok(false)
+        }
+        Ok(_) => bail!("{NOT_EMPTY}"),
+        Err(_) => {
+            std::fs::create_dir_all(to).with_context(|| format!("making {}", to.display()))?;
+            Ok(true)
+        }
+    }
+}
+
+/// Refused in [`NOT_EMPTY`]'s words when `to`, though it may not be there yet, is the song in
+/// `song` or inside it.
+fn outside(song: &Path, to: &Path) -> Result<()> {
     let song = song.canonicalize().with_context(|| format!("reading {}", song.display()))?;
     // Where `to` is, though it isn't there yet: its nearest folder that is, and the rest.
     let mut there = to.to_path_buf();
@@ -537,19 +556,52 @@ fn fresh(song: &Path, to: &Path) -> Result<bool> {
     if whole.starts_with(&song) {
         bail!("{NOT_EMPTY}");
     }
-    match std::fs::symlink_metadata(to) {
-        Ok(m) if m.is_dir() => {
-            if std::fs::read_dir(to)?.next().is_some() {
-                bail!("{NOT_EMPTY}");
-            }
-            Ok(false)
-        }
-        Ok(_) => bail!("{NOT_EMPTY}"),
-        Err(_) => {
-            std::fs::create_dir_all(to).with_context(|| format!("making {}", to.display()))?;
-            Ok(true)
+    Ok(())
+}
+
+/// WEB-50: whether `m2 export --watch` may put its bundles at `to`, replacing what is there: a
+/// folder outside the song in `song` that isn't there, is empty, or holds a web bundle and nothing
+/// else (its manifest names every other file under it). Refused in [`NOT_EMPTY`]'s words
+/// otherwise, before anything is written.
+pub fn replaceable(song: &Path, to: &Path) -> Result<()> {
+    outside(song, to)?;
+    let Ok(m) = std::fs::symlink_metadata(to) else { return Ok(()) };
+    if !m.is_dir() {
+        bail!("{NOT_EMPTY}");
+    }
+    let mut there = BTreeSet::new();
+    every_file(to, "", &mut there)?;
+    if there.is_empty() {
+        return Ok(());
+    }
+    let listed: Option<BTreeSet<String>> = std::fs::read(to.join(MANIFEST))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["files"].as_array().map(|f| f.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect()));
+    let Some(mut listed) = listed else { bail!("{NOT_EMPTY}") };
+    listed.insert(MANIFEST.into());
+    if !there.is_subset(&listed) {
+        bail!("{NOT_EMPTY}");
+    }
+    Ok(())
+}
+
+/// Every file under `dir` (and `at` in it), as paths joined by `/`, into `out`; anything that is
+/// neither a file nor a folder (a link) as a path too, so it is never taken for part of a bundle.
+fn every_file(dir: &Path, at: &str, out: &mut BTreeSet<String>) -> Result<()> {
+    for e in std::fs::read_dir(dir.join(at)).with_context(|| format!("reading {}", dir.join(at).display()))? {
+        let e = e?;
+        let p =
+            if at.is_empty() { e.file_name().to_string_lossy().into_owned() } else { format!("{at}/{}", e.file_name().to_string_lossy()) };
+        if e.file_type()?.is_dir() {
+            every_file(dir, &p, out)?;
+        } else if e.file_type()?.is_file() {
+            out.insert(p);
+        } else {
+            out.insert(format!("{p} (a link)"));
         }
     }
+    Ok(())
 }
 
 /// A size in words: `363 KB`, `1.8 MB`.

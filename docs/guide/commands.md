@@ -108,10 +108,10 @@ Render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end a
 ## m2 export
 
 ```
-m2 export <project> --web <folder>
+m2 export <project> --web <folder> [--watch]
 ```
 
-Write a web bundle into a new, empty `<folder>` outside the song: what a web page needs to play the song (its compiled graph, its data files as they are, the samples it plays, and std's and music2's own packs' kernels it plays), with `m2web.json`, a list of every file's size and hash. It prints that file's own hash, for a page's `integrity`, and each sample's licence, since anyone who opens the page can download them. A song with a plugin, or with a pack that isn't std or music2's own, is refused. No song code goes in: a page plays the song, it doesn't edit it. The same song exports to the same files on any computer. [New songs, the songs folder and export](songs.md#export-for-a-web-page) says more.
+Write a web bundle into a new, empty `<folder>` outside the song: what a web page needs to play the song (its compiled graph, its data files as they are, the samples it plays, and std's and music2's own packs' kernels it plays), with `m2web.json`, a list of every file's size and hash. It prints that file's own hash, for a page's `integrity`, and each sample's licence, since anyone who opens the page can download them. A song with a plugin, or with a pack that isn't std or music2's own, is refused. `--watch` exports it again after each change to the song, until Ctrl-C stops it: for a page whose build tool has no music2 plugin. No song code goes in: a page plays the song, it doesn't edit it. The same song exports to the same files on any computer. With `--watch`, `<folder>` may also hold a bundle from before, which it replaces; each bundle is written beside it, then takes its place whole, so a page never reads half of one. A song that doesn't export says why and keeps the last bundle that did; save the fix, and it exports again. Its `integrity` changes with each export, so a page that is given one needs it again. [New songs, the songs folder and export](songs.md#export-for-a-web-page) says more.
 
 ## m2 listen
 
