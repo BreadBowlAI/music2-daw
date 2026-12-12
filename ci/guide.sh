@@ -6,7 +6,8 @@
 #                       it (ci/llms.mjs, AGENT-17, AGENT-34), every link of them checked. Any
 #                       warning or error mdBook prints
 #                       fails it. ci/pr.sh's docs and lint steps run it, and
-#                       .github/workflows/pages.yml publishes what it builds.
+#                       .github/workflows/pages.yml publishes what it builds from the latest
+#                       release's tag (AGENT-45).
 #   ci/guide.sh gen     writes docs/guide/commands.md and docs/guide/routes.md again, from
 #                       m2 docs commands and m2 docs routes (a debug m2, built here, run with a
 #                       scratch HOME, M2_AUDIO=none and M2_MIDI=none). apps/m2/tests/docs.rs fails
