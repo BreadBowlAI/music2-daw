@@ -1,4 +1,5 @@
-/* music2's front page (SITE-3): the owner's look. Monochrome, light or dark as the system is set:
+/* music2's front page (SITE-3): the owner's look. Monochrome, light or dark as the system is set or
+   the visitor picks with the light/dark button (theme.js sets data-theme on the root):
    a white or a black ground, ink, one grey, hairlines; no accent, gradient or shadow. The system's
    own face (SF Pro on Apple devices), Inter where there's none; big and light. Centred, with space
    between sections and no rules. */
@@ -28,8 +29,9 @@
   --gutter-r: max(24px, env(safe-area-inset-right, 0px));
   color-scheme: light;
 }
+/* Dark: the system's, unless the visitor picked light; or the visitor's pick. The same values twice. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #000000;
     --fg: #f5f5f7;
     --fg-2: #8e8e93;
@@ -39,6 +41,16 @@
     --pill-fg: #000000;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --fg: #f5f5f7;
+  --fg-2: #8e8e93;
+  --line: #1c1c1e;
+  --raise: #0a0a0a;
+  --pill-bg: #f5f5f7;
+  --pill-fg: #000000;
+  color-scheme: dark;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -93,6 +105,14 @@ p { margin: 0; }
 .nav { display: flex; align-items: center; gap: 26px; }
 .nav a:not(.pill) { font: 400 13px / 1 var(--sans); color: var(--fg-2); text-decoration: none; }
 .nav a:not(.pill):hover { color: var(--fg); }
+/* The light/dark button: an icon in the nav's grey, ink on hover; a moon in light, a sun in dark. */
+.theme {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; margin: -6px -8px;
+  padding: 0; border: 0; border-radius: 999px; background: none; color: var(--fg-2); cursor: pointer;
+}
+.theme:hover { color: var(--fg); }
+.theme svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.theme[aria-pressed="true"] .moon, .theme:not([aria-pressed="true"]) .sun { display: none; }
 
 /* The hero: centred words, then the demo under them, full width. */
 .hero { padding-block: clamp(64px, 10vw, 136px) 0; }

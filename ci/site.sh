@@ -39,6 +39,12 @@ case ${1:-} in
     esac
     pkg=$(mktemp -d "${TMPDIR:-/tmp}/m2-site-npm.XXXXXX") || exit 1
     npm install --prefix "$pkg" --no-audit --no-fund --ignore-scripts "@music2/web@$3" || { rm -rf "$pkg"; exit 1; }
+    # The platform package is optional to npm, so an install made before npm serves it leaves it out.
+    [ -f "$pkg/node_modules/@music2/$cli/bin/m2" ] || {
+      echo "ci/site.sh: npm installed @music2/web@$3 without its m2 (@music2/$cli@$3): npm may not serve it yet, minutes after the release's npm job; run the site's workflow again" >&2
+      rm -rf "$pkg"
+      exit 1
+    }
     build "$2" "$pkg/node_modules/@music2/$cli/bin/m2" "$pkg/node_modules/@music2/web"
     st=$?
     rm -rf "$pkg"

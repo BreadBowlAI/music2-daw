@@ -33,6 +33,8 @@ design for whatever you pick up. Older versions of this page, with each track's 
   0.5.3 (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build` makes it; the
   browser suite `site` checks it. A domain of its own (`music2.breadbowl.ai`) waits for the owner's DNS record; then
   it is the Pages setting and one line each in `ci/llms.mjs`, `apps/m2/src/docs.rs` and `book.toml`.
+- **0.5.5 (2026-12-13)**: the front page's light/dark button, which the guide follows (SITE-3); the `npm` job ends once
+  npm serves each package to an install. Notes: [docs/releases/0.5.5.md](docs/releases/0.5.5.md).
 - **0.5.4 (2026-12-13)**: the front page plays Pop Star live; recorded packs play in a page (WEB-54 to WEB-59); the
   library has `@m2/acoustic-drums` 0.1.0, `@m2/grand-piano` 0.2.0 and FLAC 0.1.1 of guitars, basses and strings.
   Notes: [docs/releases/0.5.4.md](docs/releases/0.5.4.md).

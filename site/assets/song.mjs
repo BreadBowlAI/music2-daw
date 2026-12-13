@@ -156,7 +156,8 @@ new ResizeObserver(() => {
     draw();
   }
 }).observe(arrange);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+// Light or dark changed, by the system or the button (theme.js).
+addEventListener("m2-theme", draw);
 
 // ------------------------------------------------------------------------- mute and solo
 const audible = (lane) => (soloed.size ? soloed.has(lane) : !muted.has(lane));
