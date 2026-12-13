@@ -10,7 +10,7 @@
 - **Loading:** progress already counts bytes. Starting before every byte is in would cut a 25 s wait on a slow line to 7 s; it comes later, and it waits rather than play silence.
 - **Packs from elsewhere** (later): by hash from music2's library or a vendor, which needs CORS on the bucket (today it sends none); credits on the page for CC-BY packs (the kit and the piano are); and the plain truth that a page gives every visitor what it plays.
 - **The plan:** read a pack's recordings from the bundle, cut them, count and halve memory, the packs in FLAC, then the website's song. Later: start early, credits on the page, decode as read, packs by hash.
-- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Nothing in it is built.
+- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Built: track 1 (`web-pack-read`, WEB-54) and track 2 (`web-trim`, WEB-55 to WEB-57).
 
 ## Words used here
 
@@ -79,7 +79,7 @@ Read from [PKG-16](../../architecture.md#component-descriptors) and the Sampler'
 | A gated note on a looped recording | the same, but never past the loop's end + the release × its speed: a held note goes round the loop |
 | A one-shot (every drum) | the whole recording: it plays to the end |
 | A release region | the whole recording |
-| Then | one block more (128 frames × the speed, and 8): the kernel reads a block ahead into its window |
+| Then | one block more (128 frames × the speed, and 8): the kernel reads a block ahead into its window. Built (WEB-55): (128 + 2) × the speed + 8, as the window reads three frames past where it is |
 | Any other kernel that reads a file (the wavetable, a Sampler fed by a note effect or whose pitch the code moves) | the whole file, for now |
 
 It counts every note of every lane, each held its full length, and no voice stolen: a stolen or choked voice only reads less.
@@ -134,6 +134,7 @@ A miss should never happen. If one does, it is a fault the page is told once ([W
 |---|---|---|
 | `seek`, `loop`, `to(part)` | yes | the same notes; every take is kept, and no stealing was assumed |
 | A sound bank's take, `play(name, { pitch })` | yes | takes are baked from the song's clips by the engine ([GAME-22](../../architecture.md#games)); `pitch` changes the baked buffer's speed, not what the engine reads |
+| A stinger ([GAME-14](../../architecture.md#games)) | kept whole | a page plays a stinger track's notes from any line, where the tempo may be another, so a held note may last longer: track 2 keeps a stinger track's recordings whole, and says so |
 | `render()` | yes | the song as written; an offline render takes no `set` ([WEB-13](../../architecture.md#the-web)) |
 | `set` of a level, a pan, a filter, a mix, `attack`, a game value that reaches none of the below | yes | it doesn't change what a Sampler reads |
 | `set` of a cut Sampler's `tune` or `release` | down yes, up **no** | up reads further. Refused: "Piano's release is 1 s in this bundle, and its recordings are cut to fit it: it can go lower, not higher. Export with --whole piano to raise it." A one-shot's `tune` is free: its recordings are whole |
@@ -189,6 +190,16 @@ Three ways down, in order of cost:
 2. **Hold a recording as its file's numbers**: a 16-bit recording as 16-bit integers, each scaled to a float (`v / 2^15`, as the decoder does now) when a kernel reads it. The same floats reach the kernel, so the same bits; half the memory for every 16-bit pack, in the app too. A change to the runtime's held asset (`sandbox::Held`, `audio::Cache`), not to the kernel ABI.
 3. **Decode as read**: hold the FLAC bytes, and decode each frame when a kernel first reads it. Memory near the download. On the web the engine runs in a Worker, ahead of the speakers, so a decode there is safe; in the app a live kernel's read must never wait, which is gap #22's streaming, a note of its own.
 
+Measured in track 2, in headless Chrome 133 on the server, the page's renderer process (VmRSS; its peak, VmHWM), the kit's groove through `@music2/web`:
+
+| The groove's bundle | Once open | While it plays | After a whole `render()` |
+|---|---:|---:|---:|
+| every recording left out (nothing to hold) | 177 MB | 183 MB | peak 238 MB |
+| **cut** (14.7 MB) | **356 MB** | **348 MB** | **570 MB** |
+| whole (51.7 MB) | 789 MB | 795 MB | 1,357 MB |
+
+The page itself is about 180 MB; cut, the groove adds 170 MB, its 137 MB of floats and its bytes. Track 1 had the whole bundle at about 800 MB open and 1.8 GB at its peak after `render()`; here one whole `render()` peaks at 1.36 GB. A `render()` still builds a new engine whose cache decodes every recording again (track 3's).
+
 A page should know before it downloads: the manifest gives each recording's frames and channels, so `open` can refuse a song too big to hold, in words, before any file is fetched ("This song needs 137 MB of memory to play; this page allows 128 MB."), with `maxMemory` beside `maxBytes`. The default should be set from the owner's iPhone, measured with the iPhone check page ([WEB-45](../../architecture.md#the-web)): the website's song must open there.
 
 ## 5. Loading
@@ -199,7 +210,7 @@ A page should know before it downloads: the manifest gives each recording's fram
 
 ### Decoding
 
-Natively, libFLAC decodes the cut recordings in 0.14 s (the band, 17 million samples) and 0.29 s (the orchestra, 39 million). `claxon` in a Worker is untested here: track 2 measures it on the groove, and if it is over about 1 s, decoding at first use (section 4, 3) comes sooner.
+Natively, libFLAC decodes the cut recordings in 0.14 s (the band, 17 million samples) and 0.29 s (the orchestra, 39 million). `claxon` in a Chrome Worker, measured in track 2 on the kit's groove, cut (180 recordings, 13.9 MB of FLAC, 34 million samples, 137 MB as floats): about **270 ms**, 350 ms the first time; whole (540 recordings, 50.9 MB): about 960 ms. Under the 1 s this note set, so decoding at first use (section 4, 3) needn't come sooner. How it was measured: `render({ seconds: 0.01 })` through `@music2/web` in headless Chrome 133 on the server (each builds a renderer, which decodes every recording the song reads, `Cache::offline`), against the same bundle with every recording left out, which builds and stops at its first block's miss (85 to 90 ms); three times each, the first slower.
 
 ### Starting before everything has arrived
 

@@ -1182,7 +1182,7 @@ jobs:
 
 - The whole example game, three.js included, is about 1.4 MB as a host sends it.
 - A song is notes, not recordings, so its own files are small: 70 to 80 KB here. The rest of a bundle is the kernels (the compiled sound code) it runs: std's, 133 KB, always, and a pack's own only when a sound the song plays runs one: `@m2/effects`' 104 KB (its delay, reverb, widen and others), `@m2/synths`' 57 KB (its `synth` and `fm` sounds), `@m2/drums`' 47 KB. `@m2/synths`' `bass`, `pad` and `pluck`, the starter's, are built from std's kernels and add none. The browser keeps a file both songs hold once.
-- Samples (recordings) a song plays go into its bundle whole: that is where a bundle grows.
+- Samples (recordings) a song plays go into its bundle: that is where a bundle grows. Of a recorded pack (a piano, a drum kit) the bundle keeps only what the song's notes play, the first part of each recording: the kit's 41 s groove is 14.7 MB, not 51.6 MB. Then a page can't feed that track new notes, or raise its sampler's `tune` or `release`; `m2 export <song> --web <folder> --whole <track>` keeps a track's recordings whole, and `--whole` all of them ([A song in your web page](web-page.md#recorded-instruments-only-what-the-song-plays)).
 - Game portals limit a game's size: Poki asks for 8 MB in all.
 
 ## When it says no
@@ -1218,6 +1218,7 @@ Every refusal is an `Error` whose words say the fix first.
 | `npx @music2/web` asks to install `@music2/web` | it isn't installed where you ran it: say no, and run `npm install @music2/web` in the game's folder, so `m2` is the game's own version |
 | This song plays a plugin (…). A web page can't load plugins. … | play std's or music2's own instruments instead of the plugin |
 | This song plays @alice/felt-piano, which isn't one of music2's own packs. … | play music2's own packs, or serve the page with COOP and COEP ([A song in your web page](web-page.md#when-a-sound-takes-too-long)) |
+| Piano's release is 1 s in this bundle, and its recordings are cut to fit it: it can go lower, not higher. Export with --whole piano to raise it. | lower it, or export the song with `--whole piano` ([Size](#size)) |
 | music2 opens songs over https only (or http on this computer, for testing). | serve over https, or test on `localhost` |
 | Write the same default, unit and range in both, or give this one another name: the game value "danger" is 0 at song.ts:4:16, and 0.5 at tracks/drums.ts:6:18. (`npx @music2/web check`) | make each `value("danger", …)` call say the same |
 | Put the stinger "win"'s sound in a notes lane: a stinger plays notes, so it can't have an audio lane ("take"). (`npx @music2/web check`) | a stinger plays notes only |

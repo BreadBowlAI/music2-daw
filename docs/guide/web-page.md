@@ -11,6 +11,7 @@
 - It works with any build tool, or none, in three steps: export the song into your site's public folder, give the player its address, and, where the build tool doesn't carry the engine's two files (esbuild, Rollup), copy them with `npx @music2/web copy-engine` and name them with `engineFiles` ([In any page](#in-any-page-three-steps)). Vite, webpack, Parcel and Next.js carry them by themselves: [a table](#build-tools) says what each needs.
 - With Vite, music2's plugin is a shortcut: it imports a song's folder and makes its bundle for you ([With Vite](#with-vite-import-the-song)).
 - A song with someone else's pack plays only on a page served with the two headers for shared memory: then the page can stop that pack's sound if it hangs ([below](#when-a-sound-takes-too-long)).
+- Of a recorded instrument (a piano, a drum kit) the bundle keeps only what the song's notes play: a page can't feed that track new notes or raise its sampler's tune or release, and `--whole` keeps the recordings whole ([below](#recorded-instruments-only-what-the-song-plays)).
 
 This page is for people who make web pages. The words a page uses:
 
@@ -176,6 +177,32 @@ m2 export ~/Music/music2/"My song" --web mysite/songs/my-song
 ```
 
 It prints `integrity sha256-…`: give that to `open`, and the page plays exactly these files or none.
+
+### Recorded instruments: only what the song plays
+
+A recorded instrument (a piano, a drum kit, guitars, strings) is many recordings: every note, every velocity layer, every take. A song plays a few of them, and only the start of most. So the bundle keeps of each recording only what the song's notes reach: the first part of the pack's own file, and none of a recording no note plays. The kit's 41 s groove: 51.6 MB whole, 14.7 MB kept so, and a page holds it in 137 MB of memory instead of 462 MB.
+
+`m2 export` says what it kept, track by track:
+
+```text
+Recordings, each kept as far as the song's notes reach it (--whole keeps them whole):
+  Drums: 540 recordings: 180 whole, 360 left out: 13.9 MB of 50.9 MB, and 137.3 MB of memory as a page plays them
+A page can't open a feed on Drums: export with --whole drums for that.
+```
+
+The song plays as written, the same sound as in the app: from any place, in a loop, part by part, its sound bank's takes, `render()`. Two things could play what was left out, so a page refuses them, in words:
+
+| A page can't | Because | To do it |
+|---|---|---|
+| open a feed on that track | a feed may play any note | `m2 export … --whole drums` |
+| raise its sampler's `tune` or `release` (lower is fine) | it reads further into each recording | `m2 export … --whole piano` |
+
+| Flag | Keeps whole |
+|---|---|
+| `--whole` | every recording |
+| `--whole <track>` | the recordings of that track (its key, as `song.tracks` gives it); give it once for each track |
+
+A track whose sampler something else moves (a note effect in front of it, or code that moves its pitch) can't be cut safely: export keeps it whole, and says so.
 
 | The host must | Why |
 |---|---|
@@ -362,6 +389,8 @@ Each refusal is an `Error` with these words; `set`, `seek`, `loop`, `to` and `st
 | a stranger's pack, on a page without the two headers | "This song plays @alice/felt-piano, which isn't one of music2's own packs. A page plays other packs' code only when it can stop a sound that takes too long, and for that the page must be cross-origin isolated (served with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp)." |
 | a stranger's sound too slow to get ready, as the song opens | "Spin on Spinner, from @test/spin, took too long to get ready and was stopped, so the song didn't open." |
 | a feed message the song refuses | the [feed protocol's words](feed-protocol.md#refusals), as `{ error }` from the relay, thrown by `song.feed` and a feed's calls |
+| a feed on a track whose recordings were cut | "Drums play recordings this bundle holds only in part: the notes the song plays. A feed could play others, so it can't open on Drums here. Export with --whole drums to feed it any note." |
+| `set` raising a cut sampler's `tune` or `release` | "Piano's release is 1 s in this bundle, and its recordings are cut to fit it: it can go lower, not higher. Export with --whole piano to raise it." |
 | `signal` aborted | "Opening the song was stopped." |
 | the host sends no CORS headers | "Couldn't fetch m2web.json from example.com: its server doesn't let this page read it (CORS). Add a CORS rule that allows https://mygame.com: on R2, in the bucket's Settings ▸ CORS policy." ([the games guide](games.md#other-sites-cors) has the rule for R2, S3 and a plain server) |
 | the host doesn't answer (or the page is cross-origin isolated, which can't tell) | "Couldn't fetch m2web.json from example.com: the server didn't answer, or it doesn't let this page read it (CORS). See which with npx @music2/web check-address https://example.com/songs/starter/ --from https://mygame.com." |
