@@ -299,6 +299,7 @@ export const SUITES = [
   ["web-rate", "firefox", { expect: 14, s: 30 }],
   ["web-life", "firefox", { expect: 21, s: 15 }],
   ["web-load", "firefox", { expect: 48, s: 15 }],
+  ["web-cut", "firefox", { expect: 10, s: 20 }],
   ["web-renders", "webkit", { expect: 50, s: 30, os: "linux" }],
   ["web-bits", "webkit", { expect: 79, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
