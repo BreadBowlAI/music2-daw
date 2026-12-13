@@ -9,7 +9,7 @@
 //                                        watchdog's SharedArrayBuffer (engine.mjs's MARK), in a
 //                                        cross-origin isolated page: then a stranger's module may
 //                                        run, each call into it marked (WEB-15)
-//   { op: "open", bundle, integrity, maxBytes, cache, leftOut, live }
+//   { op: "open", bundle, integrity, maxBytes, maxMemory, cache, leftOut, live }
 //                                        a web bundle, fetched and checked (bundle.mjs, WEB-8), given
 //                                        to the engine and opened, ready to play (built with each
 //                                        box of `leftOut` left out; not built when `live` is
@@ -294,7 +294,7 @@ const ops = {
     engine = await load(engineBytes, { mark });
     return {};
   },
-  async open({ id, bundle, integrity, maxBytes, cache, leftOut = [], live: build = true }) {
+  async open({ id, bundle, integrity, maxBytes, maxMemory, cache, leftOut = [], live: build = true }) {
     if (playing) throw new Error("A song is playing: end it first");
     song = null;
     live = null;
@@ -302,7 +302,7 @@ const ops = {
     opening.set(id, stop);
     try {
       const progress = (done, total) => postMessage({ id, progress: [done, total] });
-      const { manifest, files } = await fetchBundle(bundle, { reads: engine.reads(), integrity, maxBytes, cache, signal: stop.signal, progress });
+      const { manifest, files } = await fetchBundle(bundle, { reads: engine.reads(), integrity, maxBytes, maxMemory, cache, signal: stop.signal, progress });
       engine.forget();
       manifestBytes = files[0][1];
       for (const [path, bytes] of files) engine.give(`${ROOT}/${path}`, bytes);

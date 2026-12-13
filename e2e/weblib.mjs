@@ -45,7 +45,7 @@ export const check = (ok, what) => {
 };
 export const counts = () => ({ pass, fail });
 
-/** The bundles of `songs` (paths in this checkout; all 13 of the record without), in `<out>/bundles`. */
+/** The bundles of `songs` (paths in this checkout; all 15 of the record without), in `<out>/bundles`. */
 export function bundles(cli, out, songs = []) {
   execFileSync("bash", [path.join(REPO, "core/web/bundles.sh"), out, ...songs], {
     env: { ...process.env, M2: cli },
@@ -56,11 +56,13 @@ export function bundles(cli, out, songs = []) {
 
 const TYPES = { ".mjs": "text/javascript", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
 
-/** The server: its base URL, and `stop`. */
+/** The server: its base URL, `stop`, and `served`: the path of each request, in order. */
 export async function serve({ engine, bundles: dir }) {
   const isolated = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
+  const served = [];
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    served.push(url);
     if (url.split("/").includes("..")) return res.writeHead(400, isolated).end();
     if (url === "/") return res.writeHead(200, { ...isolated, "Content-Type": "text/html" }).end(`<!doctype html>${head()}<title>m2 web</title>`);
     if (url === "/plain/") return res.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html>${head()}<title>m2 web</title>`);
@@ -84,7 +86,7 @@ export async function serve({ engine, bundles: dir }) {
       server.close(r);
       server.closeAllConnections();
     });
-  return { url: `http://127.0.0.1:${server.address().port}`, stop };
+  return { url: `http://127.0.0.1:${server.address().port}`, stop, served };
 }
 
 /** BROWSER, sound allowed without a click unless `gesture` (then the browser's own rule: sound

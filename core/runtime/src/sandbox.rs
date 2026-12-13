@@ -83,7 +83,7 @@ impl Held {
     /// Its frames, channels and rate, as its settings entry gives them.
     pub(crate) fn shape(&self) -> (u32, u32, f32) {
         match self {
-            Held::Whole(a) => (a.len() as u32, a.channels.len() as u32, a.sample_rate as f32),
+            Held::Whole(a) => (a.len() as u32, a.channels() as u32, a.sample_rate as f32),
             Held::Disk(w) => (w.frames() as u32, w.channels() as u32, w.rate as f32),
         }
     }
@@ -145,19 +145,31 @@ impl Assets {
     }
 
     /// [`Assets::read`] into `out`, the window of the kernel's memory its frames go to: how many
-    /// frames came from the asset; the rest of `out` is silence. Any host's import ends here.
+    /// frames came from the asset; the rest of `out` is silence. A file of 16 bits or fewer, held as
+    /// its integers, is scaled to its floats as it is copied (ABI-2). Of a web bundle's cut
+    /// (WEB-56), a frame past those held inside its length counts as come, and is a miss. Any host's
+    /// import ends here.
     pub(crate) fn fill(&mut self, (handle, channel, frame): (u32, u32, u32), out: &mut [u8]) -> Result<u32> {
         let n = out.len() / 4;
         let got = match self.held.get(handle as usize) {
             Some(Held::Whole(a)) => {
-                let src: &[f32] = match a.channels.len() {
-                    1 => &a.channels[0],
-                    _ => a.channels.get(channel as usize).map_or(&[], |c| &c[..]),
+                let ch = match a.channels() {
+                    1 => 0,
+                    _ => channel as usize,
                 };
-                let from = (frame as usize).min(src.len());
-                let got = (src.len() - from).min(n);
-                out[..4 * got].copy_from_slice(bytemuck::cast_slice(&src[from..from + got]));
-                got
+                if ch >= a.channels() {
+                    out.fill(0);
+                    return Ok(0);
+                }
+                let got = a.copy(ch, frame as usize, out);
+                // A web bundle's cut (WEB-56): frames past those held, inside its length, are
+                // silence, a miss, and counted as read, as if they were there.
+                let read = a.len().saturating_sub(frame as usize).min(n);
+                if read > got {
+                    a.miss();
+                }
+                out[4 * got..].fill(0);
+                return Ok(read.max(got) as u32);
             }
             Some(Held::Disk(w)) => read_disk(w, (handle, channel, frame), out, &mut self.buf, &mut self.pcm, &mut self.piece)?,
             None => 0,

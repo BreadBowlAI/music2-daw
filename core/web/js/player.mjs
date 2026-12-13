@@ -7,7 +7,7 @@
 //   const p = await player({ engine })        the engine module's URL; the Worker loads it
 //   const song = await p.open(url, options)   a web bundle, fetched and checked in the Worker
 //                                             (bundle.mjs, WEB-8; options: integrity, maxBytes,
-//                                             cache, signal, progress; live false: not built to
+//                                             maxMemory, cache, signal, progress; live false: not built to
 //                                             play, as a sound bank to bake), ready to play: the
 //                                             manifest's `song` ({ name, sample_rate, seconds });
 //                                             p.manifest and p.controls are its files', and
@@ -302,7 +302,7 @@ export async function player({ engine }) {
     get node() {
       return playing?.node ?? null;
     },
-    async open(url, { integrity, maxBytes, cache, signal, progress, live = true } = {}) {
+    async open(url, { integrity, maxBytes, maxMemory, cache, signal, progress, live = true } = {}) {
       if (playing) await this.stop();
       song = null;
       if (signal?.aborted) throw new Error("Opening the song was stopped.");
@@ -313,9 +313,9 @@ export async function player({ engine }) {
         const bundle = new URL(url, globalThis.location?.href).href;
         sent = [];
         watch();
-        const got = await ask({ op: "open", bundle, integrity, maxBytes, cache, live }, [], progress);
+        const got = await ask({ op: "open", bundle, integrity, maxBytes, maxMemory, cache, live }, [], progress);
         [song, this.manifest, this.controls, this.latency, this.stingers] = [got.song, got.manifest, got.controls, got.latency, got.stingers ?? {}];
-        asked = { bundle, integrity, maxBytes, cache, live };
+        asked = { bundle, integrity, maxBytes, maxMemory, cache, live };
         opened(got);
       } catch (e) {
         if (!e.stuck) unwatch();

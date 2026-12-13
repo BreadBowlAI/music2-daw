@@ -33,6 +33,25 @@ uses it from its folder (`{ path = "../tiny" }`), and `packs/song-store` from th
 a `music2.lock` that pins its hash: any change to the pack's files changes that hash, and
 `a_song_builds_with_a_locked_pack_from_the_store` says the lock to write.
 
+`packs/recorded` is the pack `@test/recorded` (WEB-54): one data instrument, Recorded keys
+(`instruments/keys.toml`), the made-up instrument of `sampler-regions` with its five recordings in the
+pack, three of them FLAC (`soft-1.wav` and `soft-2.flac` the two takes, `hard.flac`, `release.wav` the
+release sound, `pad.flac` the loop), made from `sampler-regions/assets` by `make-pack-sampler.py`.
+`pack-sampler` plays `sampler-regions`' notes on it, from its folder (`{ path = "../packs/recorded" }`):
+it is one of the renders of `e2e/renders.sha256`, and so of the web suites, where its bundle holds the
+pack's recordings. It renders the very bits of `sampler-regions`: a FLAC gives the WAV's numbers (FMT-24).
+`e2e/baseline.sh`, `core/web/bundles.sh` and `core/session/tests/bytes/mod.rs` copy the pack with it:
+keep it beside, at that path.
+
+`packs/recorded` also holds Long keys (`instruments/long.toml`, WEB-55): three long made-up tones,
+`long-low.wav` (1.2 s), `long-high.flac` (1.5 s, looped while a key is held) and `long-top.flac`, for
+keys no note plays, made by `make-pack-sampler.py`. `pack-cut` plays short notes on it, and one held
+high note that loops: its web bundle keeps the first part of the WAV (to a sample frame) and of the
+looped FLAC (to a FLAC frame), and leaves the top keys' FLAC out, its header alone. It is one of the
+renders of `e2e/renders.sha256`, so the web suites play the cut bundle to the app's bits (WEB-56), and
+`apps/m2/tests/export.rs` holds the export's cut to WEB-55's reach and proves it: a copy of the pack
+silenced past each cut renders the same file.
+
 `layers` is a song for game values (GAME-1 to GAME-6): a pad whose filter opens, and a drum
 layer that comes in, as the game value `danger` rises, each track reading it from its own call,
 `value("danger", 0, { range: [0, 1] })`. `core/play/tests/values.rs` edits that text in both

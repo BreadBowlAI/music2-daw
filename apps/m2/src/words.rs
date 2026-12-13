@@ -12,6 +12,7 @@
 //! | `--at <place>`, `--json` | a flag, with its value or none, given once at most |
 //! | `--value <name=number>…` | a flag that can be given again, each with its value |
 //! | `--old <text>` | a flag whose value is the next word, whatever it is |
+//! | `--whole [<track>]…` | a flag whose value may be left out: the next word when it isn't a flag |
 //! | `--with <tx.json \| ->` | a flag whose value can be `-`: standard input |
 //! | `[…]` | can be left out; of `[--from S \| --from-bar N]`, one at most |
 //!
@@ -109,6 +110,14 @@ pub fn on(args: &[String], name: &str) -> bool {
     flag_given(args, name).is_some()
 }
 
+/// Whether flag `name`, whose value may be left out (`--whole [<track>]…`), was given without one
+/// in `args`, at least once.
+pub fn bare(args: &[String], name: &str) -> bool {
+    let g = Grammar::of_command(&args[0]);
+    let Taken::Run { given, .. } = g.take(&args[0], &args[1..]) else { panic!("m2 handed on words its usage doesn't take: {args:?}") };
+    given.flags.iter().any(|(f, v)| *f == name && v.is_none())
+}
+
 /// The place words in `args`, words [`read`] handed on: those after the command, in order.
 pub fn places(args: &[String]) -> Vec<String> {
     let taken = Grammar::of_command(&args[0]).take(&args[0], &args[1..]);
@@ -178,6 +187,8 @@ struct Flag {
     required: bool,
     /// Its value ends in `…` (`--value <name=number>…`): it can be given again.
     many: bool,
+    /// Its value is written in `[…]` (`--whole [<track>]`): it may be left out.
+    optional: bool,
     /// Of the flags written in one `[…]`, one at most is given.
     group: usize,
 }
@@ -188,12 +199,14 @@ impl Flag {
         let inner = value.and_then(|v| v.strip_prefix('<')).and_then(|v| v.strip_suffix('>'));
         let stdin = inner.is_some_and(|v| split(v, '|').contains(&"-"));
         let many = value.is_some_and(|v| v.ends_with('…'));
-        Flag { name, value, text: value == Some("<text>"), stdin, gone: false, required, group, many }
+        let optional = value.is_some_and(|v| v.starts_with('['));
+        Flag { name, value, text: value == Some("<text>"), stdin, gone: false, required, group, many, optional }
     }
 
-    /// What its value can be: none, any word, any word but a flag, or that or `-`.
-    fn kind(&self) -> (bool, bool, bool) {
-        (self.value.is_some(), self.text, self.stdin)
+    /// What its value can be: none, any word, any word but a flag, or that or `-`; and whether it
+    /// may be left out.
+    fn kind(&self) -> (bool, bool, bool, bool) {
+        (self.value.is_some(), self.text, self.stdin, self.optional)
     }
 }
 
@@ -468,6 +481,7 @@ impl Grammar {
             i += usize::from(value.is_some());
             match (flag, value) {
                 (Some(f), _) if f.gone => {}
+                (Some(f), None) if f.optional => {}
                 (Some(_), None) => {
                     g.wrong.get_or_insert(format!("`{w}` needs a value"));
                     // A --help where the value goes is no help: the refusal says what is missing.
@@ -714,8 +728,15 @@ mod tests {
                 for (i, f) in flags.iter().enumerate().filter(|(_, f)| is_flag(f)) {
                     let rest = |n: usize| [&flags[..i], &flags[i + n..]].concat();
                     let flag = form.flag(f).unwrap();
+                    // One whose value may be left out is taken without it.
+                    if flag.optional {
+                        let bare = line(&places, &[rest(2), vec![f.clone()]].concat());
+                        assert!(matches!(read(&bare), Read::Run(_)), "{bare:?} isn't taken");
+                    }
                     if flag.value.is_some() {
-                        says(line(&places, &[rest(2), vec![f.clone()]].concat()), &format!("`{f}` needs a value"));
+                        if !flag.optional {
+                            says(line(&places, &[rest(2), vec![f.clone()]].concat()), &format!("`{f}` needs a value"));
+                        }
                         // A flag written with `…` takes another value; any other, once at most.
                         let twice = line(&places, &[flags.clone(), vec![f.clone(), "2".into()]].concat());
                         match flag.many {

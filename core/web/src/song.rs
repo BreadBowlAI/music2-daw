@@ -14,10 +14,12 @@ use m2_runtime::export::{Export, Length};
 use m2_runtime::files::Files;
 use m2_runtime::take::Take;
 use m2_runtime::{PackageSet, View};
-use m2_song::{DataSet, Project, Severity, Snapshot};
+use m2_song::{DataSet, Project, Severity, Sha, Snapshot};
 
-/// The bundle format this engine reads (WEB-2's `format`).
-pub const FORMAT: u64 = 1;
+/// The newest bundle format this engine reads (WEB-2's `format`): it reads each from 1 to this
+/// one. 2: a bundle that holds a recording only in part (WEB-56), which an engine of format 1 alone
+/// refuses in words.
+pub const FORMAT: u64 = 2;
 
 /// A song, ready to render: its graph, its data and the packages it plays.
 pub struct Song {
@@ -60,16 +62,24 @@ pub enum Doing {
 
 impl Song {
     /// The song of the bundle at `root`, every file of it among `files`, by its path under `root`.
-    /// Refused in words when it isn't a bundle of this format, or its graph or data has an error
-    /// a bundle can't have (WEB-5): the app wouldn't play it so.
-    pub fn open(files: Arc<Files>, root: &Path) -> Result<Song> {
-        let read =
-            |name: &str| files.get(&root.join(name)).with_context(|| format!("{} has no {name}: is it a web bundle?", root.display()));
-        let manifest: serde_json::Value = serde_json::from_slice(read("m2web.json")?).context("reading m2web.json")?;
+    /// Refused in words when it isn't a bundle of a format it reads, or its graph or data has an
+    /// error a bundle can't have (WEB-5): the app wouldn't play it so. Each recording is decoded
+    /// as it opens, once for every renderer of the song, and its bytes let go (WEB-58).
+    pub fn open(files: Files, root: &Path) -> Result<Song> {
+        let read = |files: &Files, name: &str| {
+            files
+                .get(&root.join(name))
+                .map(<[u8]>::to_vec)
+                .with_context(|| format!("{} has no {name}: is it a web bundle?", root.display()))
+        };
+        let manifest: serde_json::Value = serde_json::from_slice(&read(&files, "m2web.json")?).context("reading m2web.json")?;
         match manifest.get("format").and_then(serde_json::Value::as_u64) {
-            Some(FORMAT) => {}
+            Some(1..=FORMAT) => {}
             other => bail!("This bundle is format {}; this engine reads format {FORMAT}", other.map_or("none".into(), |f| f.to_string())),
         }
+
+        // WEB-56: each recording the bundle holds only the first part of is read as that cut.
+        let files = Arc::new(with_cuts(&manifest, root, files)?);
 
         // Its packages: each that runs code has its `m2pkg.toml`; one the song only reads files
         // of has those files alone (WEB-4).
@@ -98,7 +108,7 @@ impl Song {
             Err(e) => return Err(e),
         };
 
-        let ir: Ir = serde_json::from_slice(read("ir.json")?).context("reading ir.json")?;
+        let ir: Ir = serde_json::from_slice(&read(&files, "ir.json")?).context("reading ir.json")?;
         let flat = m2_ir::check(&ir, &*packages.viewing(&view)).map_err(|e| {
             let each: Vec<String> = e.iter().map(|d| format!("  {d}")).collect();
             anyhow!("The bundle's graph doesn't check:\n{}", each.join("\n"))
@@ -107,8 +117,10 @@ impl Song {
         // Its data, as the app reads it: the declarations of its graph, the files of the bundle.
         let mut decls = m2_runtime::decls(&ir);
         decls.packages = folders.into_iter().collect();
-        let under: Vec<(PathBuf, &[u8])> = files.iter().filter_map(|(p, b)| Some((p.strip_prefix(root).ok()?.to_path_buf(), b))).collect();
-        let snapshot = Snapshot::given(root, under.iter().map(|(p, b)| (p.as_path(), *b)));
+        // A pack's files too: its recordings are found among them, never on a disk (WEB-54).
+        let under: Vec<(PathBuf, &[u8], Sha)> =
+            files.iter().filter_map(|(p, b, sha)| Some((p.strip_prefix(root).ok()?.to_path_buf(), b, sha))).collect();
+        let snapshot = Snapshot::given(root, under.iter().map(|(p, b, sha)| (p.as_path(), *b, *sha)));
         let project = Project::from_snapshot(&snapshot).map_err(|d| said("The bundle's song doesn't open", &d))?;
         let (data, problems) = project.data(&decls, None);
         let errors: Vec<_> = problems.into_iter().filter(|d| d.severity == Severity::Error).collect();
@@ -118,7 +130,16 @@ impl Song {
         let modules = ir.modules.iter().map(|m| (m.key.clone(), m.track)).collect();
         let sounds = files.get(&root.join("controls.json")).map(sounds_of).unwrap_or_default();
         let parts = parts_of(&manifest);
-        Ok(Song { flat, data, packages, view, sample_rate: project.sample_rate(), modules, sounds, ir, parts })
+        let sample_rate = project.sample_rate();
+
+        // WEB-58: each recording decoded once, now, for every renderer of the song, and its bytes
+        // let go as it is: the song alone holds the files by then, so the next decodes reuse them.
+        drop((snapshot, under));
+        let packages = packages.with_files(Arc::default());
+        let mut held = Arc::try_unwrap(files).unwrap_or_else(|files| (*files).clone());
+        held.hold(&data);
+        let packages = packages.with_files(Arc::new(held));
+        Ok(Song { flat, data, packages, view, sample_rate, modules, sounds, ir, parts })
     }
 
     /// The words the watchdog says of the call into node `node`'s box it stopped (WEB-15), in
@@ -195,11 +216,43 @@ impl Song {
     }
 
     /// Render it from `from` seconds, for `length`, as `m2 render` does: a 24-bit stereo WAV, the
-    /// same bytes (RENDER-2, PLAT-4).
+    /// same bytes (RENDER-2, PLAT-4). A read past a recording the bundle holds in part fails it, in
+    /// WEB-56's words.
     pub fn render(&self, from: f64, length: Length) -> Result<Vec<u8>> {
-        let mut wav = Cursor::new(vec![]);
-        Export::new(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, from, length)?.write(&mut wav, |_| {})?;
-        Ok(wav.into_inner())
+        // Room for its frames (and a whole tail), so the WAV is never grown, and so never held
+        // twice as it is (WEB-58); what it didn't use is let go.
+        let (first, end) = m2_runtime::export::bounds(&self.data, self.sample_rate, from, length)?;
+        let rate = self.sample_rate as f64;
+        let frames = match length {
+            Length::Seconds(s) => (s * rate).ceil() as u64,
+            _ => end.saturating_sub(first) + (m2_runtime::export::TAIL_MAX * rate).ceil() as u64,
+        };
+        let mut wav = Cursor::new(Vec::with_capacity(44 + 6 * frames as usize));
+        let made = Export::new(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, from, length)
+            .and_then(|e| e.write(&mut wav, |_| {}));
+        if let Err(e) = made {
+            let missed = e.downcast_ref::<m2_runtime::fault::Failed>().and_then(|f| match (f.fault.code, f.fault.subject) {
+                (m2_runtime::fault::Code::Cut, m2_runtime::fault::Subject::Asset { node, slot }) => self.missed(node, slot),
+                _ => None,
+            });
+            return Err(missed.map_or(e, |words| anyhow!("{words}")));
+        }
+        let mut wav = wav.into_inner();
+        wav.shrink_to_fit();
+        Ok(wav)
+    }
+
+    /// WEB-56's words for a read past the part the bundle holds of the file top-level node `node`
+    /// reads at place `slot` (a miss, `asset.cut`): the track, the file, and how to export it whole.
+    pub(crate) fn missed(&self, node: u32, slot: u32) -> Option<String> {
+        let n = self.flat.nodes.get(node as usize)?;
+        let file = m2_runtime::audio::assets_of(n).get(slot as usize).copied()?;
+        let label = self.ir.modules.iter().find(|m| m.key == n.module).map_or(n.module.as_str(), |m| m.label());
+        Some(format!(
+            "{label} read a recording past the part this bundle holds of it ({file}), so it was silent there. That is a bug in music2's \
+             export: please report it. Export with --whole {} to keep its recordings whole.",
+            n.module
+        ))
     }
 
     /// Play it from `from` seconds (replaying up to there first): the stream whose
@@ -234,6 +287,30 @@ fn shipped(files: &Files, dir: &Path, version: &str) -> Result<()> {
         true => Ok(()),
         false => Err(refused()),
     }
+}
+
+/// `files`, each recording the manifest's `recordings` says the bundle holds only the first part of
+/// (`kept` under `frames`, WEB-55) declared a cut of it, so it is read as one (WEB-56): its whole
+/// length given to the kernel, the frames it holds exactly those the manifest names. A bundle with
+/// no `recordings` (before track `web-trim`) holds every recording whole.
+fn with_cuts(manifest: &serde_json::Value, root: &Path, mut files: Files) -> Result<Files> {
+    let mut cuts = vec![];
+    for r in manifest.get("recordings").and_then(serde_json::Value::as_array).into_iter().flatten() {
+        let path = r.get("path").and_then(serde_json::Value::as_str).context("m2web.json: a recording without its path")?;
+        let n = |k: &str| r.get(k).and_then(serde_json::Value::as_u64).with_context(|| format!("m2web.json: {path} without its {k}"));
+        let (frames, rate, channels, kept) = (n("frames")?, n("rate")?, n("channels")?, n("kept")?);
+        if kept > frames {
+            bail!("m2web.json: {path} keeps {kept} of its {frames} frames");
+        }
+        if kept < frames {
+            let (rate, channels) = (u32::try_from(rate)?, u16::try_from(channels)?);
+            cuts.push((root.join(path), m2_runtime::decode::Cut { frames, rate, channels, kept }));
+        }
+    }
+    for (path, c) in cuts {
+        files.cut(path, c);
+    }
+    Ok(files)
 }
 
 /// The manifest's `parts` (GAME-10, WEB-2): each `{ name, start, end }`; none when it has none.

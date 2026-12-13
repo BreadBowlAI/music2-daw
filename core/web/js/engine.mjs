@@ -247,10 +247,13 @@ export async function load(bytes, { mark = null } = {}) {
     mine().set(b, at);
     return at;
   };
-  /** What the engine's last open or render gave: a copy of its bytes. */
+  /** What the engine's last open or render gave: a copy of its bytes, which the engine then lets
+   * go (WEB-58). */
   const given = () => {
     const at = engine.m2_out();
-    return mine().slice(at, at + engine.m2_out_len());
+    const bytes = mine().slice(at, at + engine.m2_out_len());
+    engine.m2_out_done();
+    return bytes;
   };
   const check = (status) => {
     if (status !== 0) throw new Error(text.decode(given()));

@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use anyhow::{Context, Result};
@@ -35,20 +36,148 @@ use crate::sandbox::Held;
 use crate::stream::{self, Clip, Making, Phrase, Raw, Ring, Shape, Source, Wav};
 use crate::transport::{Jump, Runs};
 
-/// Decoded audio, planar, at its own sample rate.
+/// Decoded audio, planar, at its own sample rate: its samples, shared read-only by every copy of it
+/// (each renderer's, WEB-58), and what this copy was read for.
 #[derive(Clone, Debug)]
 pub struct Asset {
-    pub channels: Vec<Vec<f32>>,
+    samples: Arc<Samples>,
     pub sample_rate: f64,
+    /// Its length, in frames: more than it holds when it is a web bundle's cut (WEB-56).
+    frames: usize,
+    /// Whether a read asked for a frame of it past those held: a miss, told once.
+    missed: Missed,
+}
+
+/// A recording's samples as they are held (ABI-2), each channel in memory as big as its frames:
+/// floats, or, for a file of integers of 16 bits or fewer, those integers, each scaled to its float
+/// as it is read, by the scale its decoder uses ([`crate::decode::scale`]). A kernel reads the same
+/// floats either way, from half the memory.
+#[derive(Debug)]
+enum Samples {
+    Floats(Vec<Box<[f32]>>),
+    Ints { channels: Vec<Box<[i16]>>, scale: f32 },
+}
+
+impl Samples {
+    fn channels(&self) -> usize {
+        match self {
+            Samples::Floats(c) => c.len(),
+            Samples::Ints { channels, .. } => channels.len(),
+        }
+    }
+
+    fn frames(&self) -> usize {
+        match self {
+            Samples::Floats(c) => c.first().map_or(0, |c| c.len()),
+            Samples::Ints { channels, .. } => channels.first().map_or(0, |c| c.len()),
+        }
+    }
+}
+
+/// Whether an asset held in part was read past what it holds (WEB-56): never, missed, or missed
+/// and told. Read and written with atomics alone, so a read on the audio thread may set it.
+#[derive(Debug, Default)]
+struct Missed(AtomicU8);
+
+impl Clone for Missed {
+    fn clone(&self) -> Missed {
+        Missed(AtomicU8::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 impl Asset {
+    /// Decoded audio, whole, as floats.
+    pub fn new(channels: Vec<Vec<f32>>, sample_rate: f64) -> Asset {
+        Asset::of(Samples::Floats(channels.into_iter().map(Vec::into_boxed_slice).collect()), sample_rate)
+    }
+
+    /// A file of integers of `bits` bits (16 or fewer), as those integers (ABI-2): each read is
+    /// scaled to the float its decoder gives it.
+    pub(crate) fn ints(channels: Vec<Box<[i16]>>, bits: u16, sample_rate: f64) -> Asset {
+        debug_assert!(bits <= 16);
+        Asset::of(Samples::Ints { channels, scale: crate::decode::scale(bits) }, sample_rate)
+    }
+
+    fn of(samples: Samples, sample_rate: f64) -> Asset {
+        let frames = samples.frames();
+        Asset { samples: Arc::new(samples), sample_rate, frames, missed: Missed::default() }
+    }
+
+    /// The first part of a recording whose length is `frames` (a web bundle's cut, WEB-56): a read
+    /// of a frame past those it holds, inside its length, is a miss.
+    pub(crate) fn cut(self, frames: usize) -> Asset {
+        Asset { frames: frames.max(self.held()), ..self }
+    }
+
+    /// Its length, in frames: the whole recording's, as a kernel is told it.
     pub fn len(&self) -> usize {
-        self.channels.first().map_or(0, Vec::len)
+        self.frames
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Its channels: two at most.
+    pub fn channels(&self) -> usize {
+        self.samples.channels()
+    }
+
+    /// The frames it holds: all of them, but for a web bundle's cut.
+    pub fn held(&self) -> usize {
+        self.samples.frames()
+    }
+
+    /// The bytes its samples take: 2 a sample for a file of 16 bits or fewer, else 4 (WEB-58).
+    pub fn bytes(&self) -> usize {
+        let each = match &*self.samples {
+            Samples::Floats(_) => 4,
+            Samples::Ints { .. } => 2,
+        };
+        self.held() * self.channels() * each
+    }
+
+    /// Its samples as floats, a copy: what a kernel reads of it (a measure, a test).
+    pub fn floats(&self) -> Vec<Vec<f32>> {
+        match &*self.samples {
+            Samples::Floats(c) => c.iter().map(|c| c.to_vec()).collect(),
+            Samples::Ints { channels, scale } => channels.iter().map(|c| c.iter().map(|&v| v as f32 * scale).collect()).collect(),
+        }
+    }
+
+    /// Channel `channel`'s frames from `from` on, as floats into `out` (native bytes, as many as
+    /// fit), each integer scaled as it goes (ABI-2): how many frames it holds there. Never
+    /// allocates or waits.
+    pub(crate) fn copy(&self, channel: usize, from: usize, out: &mut [u8]) -> usize {
+        let n = out.len() / 4;
+        match &*self.samples {
+            Samples::Floats(c) => {
+                let src = &c[channel];
+                let from = from.min(src.len());
+                let got = (src.len() - from).min(n);
+                out[..4 * got].copy_from_slice(bytemuck::cast_slice(&src[from..from + got]));
+                got
+            }
+            Samples::Ints { channels, scale } => {
+                let src = &channels[channel];
+                let from = from.min(src.len());
+                let got = (src.len() - from).min(n);
+                for (o, &v) in out[..4 * got].as_chunks_mut::<4>().0.iter_mut().zip(&src[from..from + got]) {
+                    *o = (v as f32 * scale).to_ne_bytes();
+                }
+                got
+            }
+        }
+    }
+
+    /// A read asked for a frame past those held (WEB-56). Never allocates or waits.
+    pub(crate) fn miss(&self) {
+        let _ = self.missed.0.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Whether it was missed and not yet told: true once, then never again.
+    pub(crate) fn tell_miss(&self) -> bool {
+        self.missed.0.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     }
 
     pub fn seconds(&self) -> f64 {
@@ -380,7 +509,7 @@ impl Default for Renders {
 
 /// What a file that may be played gave: its audio, none (it holds no audio), or an error (it is
 /// there, but can't be read or decoded: `asset.unreadable`; or a clip's isn't a WAV, FMT-24).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Found<T> {
     Plays(T),
     Empty,
@@ -390,7 +519,7 @@ pub(crate) enum Found<T> {
 }
 
 impl<T> Found<T> {
-    fn of(read: Result<T>, empty: impl FnOnce(&T) -> bool) -> Found<T> {
+    pub(crate) fn of(read: Result<T>, empty: impl FnOnce(&T) -> bool) -> Found<T> {
         match read {
             Ok(t) if empty(&t) => Found::Empty,
             Ok(t) => Found::Plays(t),
@@ -426,16 +555,21 @@ impl Cache {
     }
 
     /// The asset named `name` that a kernel reads (kernel ABI v1), decoded whole at its own rate,
-    /// once while builds use it: a live edit shares it with the renderer it replaces. `None` when
-    /// it may not be played (`asset.missing`, which validation finds), so the kernel reads silence.
+    /// once while builds use it: a live edit shares it with the renderer it replaces. Read from the
+    /// files given (the web's), it is decoded once for every render made with them, which share it
+    /// read-only (WEB-58). `None` when it may not be played (`asset.missing`, which validation
+    /// finds), so the kernel reads silence.
     pub(crate) fn kernel_asset(&mut self, data: &DataSet, name: &str) -> Option<Found<(Sha, Arc<Asset>)>> {
         let path = data.asset_path(name)?;
         let Ok(sha) = self.reads.hash(&path) else { return Some(Found::Unreadable) };
         self.used_kernels.insert(sha);
         let (decodes, reads) = (&mut self.decodes, &self.reads);
         let a = self.kernels.entry(sha).or_insert_with(|| {
-            *decodes += 1;
-            Found::of(crate::decode::load_from(reads, &path), Asset::is_empty).map(Arc::new)
+            let decode = || {
+                *decodes += 1;
+                Found::of(crate::decode::load_from(reads, &path), Asset::is_empty)
+            };
+            reads.decoded(&path, sha, decode).map(Arc::new)
         });
         Some(a.clone().map(|a| (sha, a)))
     }
@@ -470,7 +604,15 @@ impl Cache {
         match &packages.reads {
             Reads::Given(files) => Cache::reading(files.clone()),
             Reads::Disk => Cache::default(),
+            Reads::Over(files) => Cache::cutting(files.clone()),
         }
+    }
+
+    /// An offline cache that reads the disk, as `m2 render`'s does, but each file `cuts` holds from
+    /// its bytes there: a web bundle's cuts of the recordings, its first parts (WEB-55), as a page
+    /// holds them. The export's checking render.
+    pub fn cutting(cuts: Arc<Files>) -> Cache {
+        Cache { reads: Reads::Over(cuts), ..Cache::default() }
     }
 
     /// An offline cache whose warped renders are kept in `folder` (tests); none, in memory.
@@ -644,14 +786,19 @@ impl Cache {
 /// part of its kernel's shape (RENDER-25), and its decoded audio, which its sandbox shares
 /// (`m2.asset_read`). `None` for one that is missing or can't be decoded: it reads silence.
 #[derive(Default)]
-pub(crate) struct KernelAssets(HashMap<String, Option<(Sha, Arc<Asset>)>>);
+pub(crate) struct KernelAssets {
+    by_name: HashMap<String, Option<(Sha, Arc<Asset>)>>,
+    /// Each held only in part, a web bundle's cut (WEB-56), with the first top-level node that
+    /// reads it and its place among that node's: who a miss on it is told of.
+    cuts: Vec<(Arc<Asset>, u32, u32)>,
+}
 
 impl KernelAssets {
     /// Every asset a kernel of `flat` names, voices' kernels included, through `cache`. One that is
     /// there but can't be read or decoded is reported through `report`, once per build, as the
     /// first node that reads it (`asset.unreadable`): it reads silence.
     pub(crate) fn of(flat: &m2_ir::Flat, data: &DataSet, cache: &mut Cache, report: &Reporter) -> KernelAssets {
-        let mut out = HashMap::new();
+        let (mut out, mut cuts) = (HashMap::new(), vec![]);
         for (i, n) in flat.nodes.iter().enumerate() {
             for (slot, a) in assets_of(n).into_iter().enumerate() {
                 if out.contains_key(a) {
@@ -666,20 +813,28 @@ impl KernelAssets {
                     }
                     Some(Found::Empty) | None => None,
                 };
+                if let Some((_, asset)) = found.as_ref().filter(|(_, x)| x.held() < x.len()) {
+                    cuts.push((asset.clone(), i as u32, slot as u32));
+                }
                 out.insert(a.to_string(), found);
             }
         }
-        KernelAssets(out)
+        KernelAssets { by_name: out, cuts }
     }
 
     /// The hash of the asset named `name`, when it plays.
     pub(crate) fn sha(&self, name: &str) -> Option<Sha> {
-        self.0.get(name)?.as_ref().map(|(sha, _)| *sha)
+        self.by_name.get(name)?.as_ref().map(|(sha, _)| *sha)
     }
 
     /// Its decoded audio, when it plays.
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Asset>> {
-        self.0.get(name)?.as_ref().map(|(_, a)| a.clone())
+        self.by_name.get(name)?.as_ref().map(|(_, a)| a.clone())
+    }
+
+    /// Each held only in part (WEB-56), with the first node that reads it and its place there.
+    pub(crate) fn cuts(&self) -> Box<[(Arc<Asset>, u32, u32)]> {
+        self.cuts.clone().into_boxed_slice()
     }
 }
 
@@ -794,10 +949,10 @@ pub(crate) fn render_clip(
     let sh = Shape::of(clip, asset.sample_rate, tempo, sample_rate);
     let mut out: RenderedClip = if clip.warp.is_empty() {
         // Varispeed: source time runs `rate` times faster.
-        asset.channels.iter().map(|ch| (0..sh.len).map(|i| read(ch, sh.offset + i as f64 * sh.step)).collect()).collect()
+        asset.floats().iter().map(|ch| (0..sh.len).map(|i| read(ch, sh.offset + i as f64 * sh.step)).collect()).collect()
     } else {
         let map = time_map(clip, tempo);
-        let channels = asset.channels.len();
+        let channels = asset.channels();
         let run = crate::offline::Run {
             source: Held::Whole(asset.clone()),
             values: &[clip.pitch],

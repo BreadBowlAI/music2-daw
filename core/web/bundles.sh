@@ -8,7 +8,7 @@
 #   M2=<m2 binary> core/web/bundles.sh <out-dir> [song...]
 #
 # M2 is any build of `m2` from this checkout. The songs are paths in this checkout; without any,
-# the 13 the record renders. <out-dir> gets the bundles and a log of each export; what was there is
+# the 15 the record renders. <out-dir> gets the bundles and a log of each export; what was there is
 # replaced. Exit 0 only when every song was exported. Written for bash 3.2.
 set -eu
 
@@ -23,7 +23,8 @@ shift
 if [ $# -eq 0 ]; then
   set -- examples/arp examples/first-song examples/resample examples/sounds examples/sampler templates/starter templates/empty \
     core/session/tests/fixtures/sampler-regions core/session/tests/fixtures/meters core/session/tests/fixtures/clip \
-    core/session/tests/fixtures/vocoder core/session/tests/fixtures/flanger core/session/tests/fixtures/grains
+    core/session/tests/fixtures/vocoder core/session/tests/fixtures/flanger core/session/tests/fixtures/grains \
+    core/session/tests/fixtures/pack-sampler core/session/tests/fixtures/pack-cut
 fi
 # m2 installs the packs music2 ships into the scratch HOME's store, read-only (PACK-6, PACK-16).
 if [ -e "$OUT/home" ]; then chmod -R u+w "$OUT/home"; fi
@@ -34,6 +35,11 @@ for f in "$@"; do
   name=$(echo "$f" | tr / -)
   mkdir -p "$OUT/fx/$(dirname "$f")"
   cp -R "$REPO/$f" "$OUT/fx/$f"
+  # A pack it plays from a folder (`{ path = "../packs/recorded" }` in its music2.toml) comes with it,
+  # to where that path finds it.
+  for p in $(sed -n 's/^.*{ *path *= *"\([^"]*\)".*$/\1/p' "$REPO/$f/music2.toml"); do
+    if [ ! -e "$OUT/fx/$f/$p" ]; then mkdir -p "$(dirname "$OUT/fx/$f/$p")"; cp -R "$REPO/$f/$p" "$OUT/fx/$f/$p"; fi
+  done
   if ! env HOME="$OUT/home" M2_AUDIO=none M2_MIDI=none M2_STD="$REPO/std" M2_PACKS="$REPO/packs" \
       "$M2" export "$OUT/fx/$f" --web "$OUT/bundles/$name" > "$OUT/export-$name.log" 2>&1; then
     echo "core/web/bundles.sh: m2 export $f --web failed:" >&2

@@ -5,6 +5,15 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **Recorded packs play in a web page** (WEB-54 to WEB-58, the note
+  [designs/live/web-packs.md](docs/designs/live/web-packs.md), tracks 1 to 3 of it): a page reads a pack's recordings
+  from the bundle (no disk), `m2 export --web` keeps of each only what the song's notes reach (`--whole` keeps a
+  track whole; a cut bundle is format 2), and a page holds each 16-bit recording once, as 16-bit numbers, counted
+  against `maxMemory` (256 MB) before any fetch. The recorded kit's groove: 51.6 MB and 790 MB in Chrome whole, 14.7 MB
+  and 277 MB cut, the app's bits either way. Next: track 4 (music2's WAV packs as FLAC), then track 5, the website's
+  song played live, on the owner's pick of three pop sketches. The kit (`@m2/acoustic-drums` 0.1.0, Naked Drums,
+  CC-BY 4.0) and the grand piano (`@m2/grand-piano` 0.2.0, Salamander V3, CC-BY 3.0) are built but not yet in the
+  library.
 - **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
   a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
   agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It went live with

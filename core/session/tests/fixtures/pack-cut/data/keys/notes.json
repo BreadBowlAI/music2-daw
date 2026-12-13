@@ -1,0 +1,11 @@
+{"clips": [
+  {"id": "ct5l0ng1", "start": 0, "length": 10, "notes": [
+    {"pitch": "C3", "start": 0, "length": 0.25, "velocity": 0.6},
+    {"pitch": "E3", "start": 1, "length": 0.5, "velocity": 0.7},
+    {"pitch": "G3", "start": 2, "length": 0.25, "velocity": 0.5},
+    {"pitch": "B3", "start": 3, "length": 0.25, "velocity": 0.8},
+    {"pitch": "C5", "start": 4, "length": 3, "velocity": 0.7},
+    {"pitch": "E5", "start": 8, "length": 0.5, "velocity": 0.6},
+    {"pitch": "C3", "start": 9, "length": 0.25, "velocity": 0.9}
+  ]}
+]}

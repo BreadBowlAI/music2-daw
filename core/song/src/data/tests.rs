@@ -823,3 +823,68 @@ fn package_assets_resolve_inside_their_package() {
         assert!(data.asset_path(bad).is_none() && data.kernel_assets().is_empty(), "{bad} never plays");
     }
 }
+
+// WEB-54: a project made from bytes (a web bundle's) finds a package's file among the files given,
+// as the disk finds it, in the same words, with the hash of the bytes given; never on a disk. Here
+// the disk holds the same folders with other bytes, and the given files are what is read.
+#[test]
+fn package_assets_resolve_among_the_files_given() {
+    let d = Dir::new(&[("assets/kick.wav", b"kick"), ("pack/samples/C4.wav", b"c4"), ("pack/m2pkg.toml", b"x"), ("secret.wav", b"no")]);
+    let given: Vec<(&str, &[u8])> = vec![
+        ("music2.toml", MANIFEST.as_bytes()),
+        ("song.ts", b"export default 0;\n"),
+        ("assets/kick.wav", b"KICK"),
+        ("pack/samples/C4.wav", b"C4!"),
+        ("pack/samples/deep/G4.flac", b"g4"),
+        ("pack/m2pkg.toml", b"x"),
+        ("secret.wav", b"no"),
+    ];
+    let pack = d.0.join("pack");
+    let read = |names: &[&str], from_bytes: bool| {
+        let assets = names.iter().map(|n| AssetDecl { module: key("keys"), name: n.to_string() }).collect();
+        let packages = BTreeMap::from([("@alice/felt-piano".to_string(), pack.clone())]);
+        let project = match from_bytes {
+            true => {
+                let snap = Snapshot::given(&d.0, given.iter().map(|(p, b)| (Path::new(*p), *b, Sha::of(b))));
+                Project::from_snapshot(&snap).unwrap_or_else(|e| panic!("{e:?}"))
+            }
+            false => d.project(),
+        };
+        project.data(&Decls { assets, packages, ..Decls::default() }, None)
+    };
+    let (data, diags) = read(&["kick.wav", "@alice/felt-piano:samples/C4.wav", "@alice/felt-piano:samples/deep/G4.flac"], true);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(data.kernel_assets().get("@alice/felt-piano:samples/C4.wav"), Some(&Sha::of(b"C4!")), "the bytes given, not the disk's");
+    assert_eq!(data.kernel_assets().get("@alice/felt-piano:samples/deep/G4.flac"), Some(&Sha::of(b"g4")), "in a folder of a folder");
+    assert_eq!(data.kernel_assets().get("kick.wav"), Some(&Sha::of(b"KICK")));
+    assert_eq!(data.asset_path("@alice/felt-piano:samples/C4.wav"), Some(pack.join("samples/C4.wav")), "by its path among them");
+    for bad in [
+        "@alice/felt-piano:samples/c4.wav",
+        "@alice/felt-piano:Samples/C4.wav",
+        "@alice/felt-piano:samples/../../secret.wav",
+        "@alice/felt-piano:samples/none.wav",
+        "@alice/felt-piano:samples/C4.wav/x",
+        "@alice/felt-piano:samples",
+        "@alice/felt-piano:kernels-src/a.wav",
+        "@bob/other:samples/C4.wav",
+        "std:samples/C4.wav",
+    ] {
+        let (data, diags) = read(&[bad], true);
+        assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["asset.missing"], "{bad}");
+        assert!(diags[0].message.contains(bad) && diags[0].module.as_deref() == Some("keys"), "{}", diags[0].message);
+        assert!(data.asset_path(bad).is_none() && data.kernel_assets().is_empty(), "{bad} never plays");
+        // The words the disk gives, where it has the same folders.
+        let (_, disk) = read(&[bad], false);
+        assert_eq!(diags[0].message, disk[0].message, "{bad}: the disk's words");
+    }
+
+    // A package whose folder isn't among the files given has none, whatever the disk holds there.
+    let elsewhere = Dir::new(&[("samples/C4.wav", b"c4")]);
+    let snap = Snapshot::given(&d.0, given.iter().map(|(p, b)| (Path::new(*p), *b, Sha::of(b))));
+    let assets = vec![AssetDecl { module: key("keys"), name: "@alice/felt-piano:samples/C4.wav".into() }];
+    let packages = BTreeMap::from([("@alice/felt-piano".to_string(), elsewhere.0.clone())]);
+    let (data, diags) = Project::from_snapshot(&snap).unwrap().data(&Decls { assets, packages, ..Decls::default() }, None);
+    assert_eq!(diags.iter().map(|d| d.code).collect::<Vec<_>>(), ["asset.missing"]);
+    assert!(diags[0].message.contains("isn't in @alice/felt-piano: there is no such file"), "{}", diags[0].message);
+    assert!(data.kernel_assets().is_empty());
+}

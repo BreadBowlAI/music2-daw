@@ -324,8 +324,9 @@ impl TruePeak {
 pub fn measure(asset: &m2_runtime::audio::Asset, picture: bool) -> (Measures, Option<Picture>) {
     let rate = asset.sample_rate.round().max(1.0) as u32;
     let mut m = Meter::new(rate, Wants { bands: true, stereo: true, picture, moments: false });
-    let left = asset.channels.first().map_or(&[][..], Vec::as_slice);
-    let right = asset.channels.get(1).map_or(left, Vec::as_slice);
+    let channels = asset.floats();
+    let left = channels.first().map_or(&[][..], Vec::as_slice);
+    let right = channels.get(1).map_or(left, Vec::as_slice);
     const PIECE: usize = 4096;
     for (l, r) in left.chunks(PIECE).zip(right.chunks(PIECE)) {
         m.push(l, r);

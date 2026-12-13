@@ -457,6 +457,21 @@ pub(crate) struct Plan {
     pub(crate) report: Reporter,
     /// Its plugin nodes whose inputs arrive late: told the transport that much earlier (HOST-6).
     pub(crate) late_plugins: Vec<usize>,
+    /// Each recording its kernels read that is held only in part, a web bundle's cut (WEB-56), with
+    /// the node and place a miss on it is told of: once, after the block that missed.
+    pub(crate) cuts: Box<[(Arc<crate::audio::Asset>, u32, u32)]>,
+}
+
+impl Plan {
+    /// Tell each recording held in part that a read missed since, once (WEB-56): `asset.cut`, of the
+    /// first node that reads it. Never allocates.
+    pub(crate) fn tell_misses(&self) {
+        for (asset, node, slot) in &self.cuts {
+            if asset.tell_miss() {
+                self.report.report(crate::fault::Code::Cut, crate::fault::Subject::Asset { node: *node, slot: *slot });
+            }
+        }
+    }
 }
 
 /// A lane a plan's nodes read. Empty only while it moves between plans: it plays nothing then.

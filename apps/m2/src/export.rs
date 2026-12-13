@@ -4,14 +4,15 @@
 //! from outside (WRITE-19's settle rule, `m2_session::watch`), looked for every 100 ms; each bundle
 //! is written into a new folder beside `<folder>`, which then takes its place, so a page never
 //! reads half of one. One that doesn't export says `m2`'s words and keeps the last that did; a
-//! folder that has come to hold anything but a bundle is left as it is, and said.
+//! folder that has come to hold anything but a bundle is left as it is, and said. Of each pack
+//! recording it keeps what the song's notes reach, but for what `--whole` keeps whole (WEB-55).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use m2_editor::web::{self, Credit, Written};
+use m2_editor::web::{self, Credit, Whole, Written};
 use m2_session::Session;
 use m2_session::watch::{self, Listing, Poll, Settle};
 use m2_song::Sha;
@@ -19,19 +20,32 @@ use m2_song::Sha;
 /// How often `--watch` looks at the song's folder (WEB-50).
 const LOOK: Duration = Duration::from_millis(100);
 
-/// The song in `dir` exported into `to`, a new or empty folder outside it, and said.
-pub fn once(dir: &Path, to: &Path) -> Result<()> {
+/// The song in `dir` exported into `to`, a new or empty folder outside it, and said; its recordings
+/// kept whole as `whole` says.
+pub fn once(dir: &Path, to: &Path, whole: &Whole) -> Result<()> {
     let s = crate::reader(dir)?;
-    let plan = web::plan(&s)?;
-    let credits = plan.credits.clone();
+    tracks(&s, whole)?;
+    let plan = web::plan(&s, whole)?;
+    let (credits, cut) = (plan.credits.clone(), plan.said.clone());
     let w = plan.write(dir, to)?;
-    said(&s, to, &credits, &w);
+    said(&s, to, &credits, &cut, &w);
     Ok(())
 }
 
-/// What an export says: each sample's licence (WEB-6), then the folder, its files and size, and
-/// the manifest's hash for a page's `integrity`.
-fn said(s: &Session, to: &Path, credits: &[Credit], w: &Written) {
+/// Each track `--whole` names is one of the song's (a module's key), else the word is untaken
+/// (AGENT-41), before anything is written.
+fn tracks(s: &Session, whole: &Whole) -> Result<()> {
+    let ir = &s.accepted().compiled.ir;
+    let keys: Vec<&str> = ir.modules.iter().filter(|m| m.track).map(|m| m.key.as_str()).collect();
+    match whole.tracks.iter().find(|t| !ir.modules.iter().any(|m| m.key == **t)) {
+        Some(t) => Err(crate::words::untaken(web::no_track(t, &keys))),
+        None => Ok(()),
+    }
+}
+
+/// What an export says: each sample's licence (WEB-6), what it kept of the recordings (WEB-55), then
+/// the folder, its files and size, and the manifest's hash for a page's `integrity`.
+fn said(s: &Session, to: &Path, credits: &[Credit], cut: &[String], w: &Written) {
     if !credits.is_empty() {
         let n = credits.len();
         eprintln!(
@@ -43,6 +57,9 @@ fn said(s: &Session, to: &Path, credits: &[Credit], w: &Written) {
         for c in credits {
             eprintln!("  {}: {}", c.path, c.words());
         }
+    }
+    for line in cut {
+        println!("{line}");
     }
     println!(
         "exported {} to {}: {}, {}",
@@ -56,7 +73,7 @@ fn said(s: &Session, to: &Path, credits: &[Credit], w: &Written) {
 
 /// WEB-50: `m2 export <song> --web <folder> --watch`. `to` must be new, empty or a web bundle,
 /// outside the song: refused before anything is written otherwise. Runs until it is stopped.
-pub fn watch(dir: &Path, to: &Path) -> Result<()> {
+pub fn watch(dir: &Path, to: &Path, whole: &Whole) -> Result<()> {
     web::replaceable(dir, to)?;
     let (next, old) = (beside(to, "m2-export"), beside(to, "m2-old"));
     println!("watching {}: each change to the song exports it again into {} (Ctrl-C stops)", dir.display(), to.display());
@@ -72,7 +89,7 @@ pub fn watch(dir: &Path, to: &Path) -> Result<()> {
                 "{} now holds files that aren't the bundle's, so --watch leaves it as it is. Take them out, or stop it and export to a new folder.",
                 to.display()
             );
-        } else if let Err(e) = into(dir, to, &next, &old) {
+        } else if let Err(e) = into(dir, to, &next, &old, whole) {
             eprintln!("error: {e:#}");
             if to.join(web::MANIFEST).is_file() {
                 eprintln!(
@@ -95,15 +112,16 @@ pub fn watch(dir: &Path, to: &Path) -> Result<()> {
 
 /// One export of `--watch`: into `next`, which then takes `to`'s place (by way of `old`), said.
 /// `next` and `old` left by a run that was stopped half way are its own: taken away first.
-fn into(dir: &Path, to: &Path, next: &Path, old: &Path) -> Result<()> {
+fn into(dir: &Path, to: &Path, next: &Path, old: &Path, whole: &Whole) -> Result<()> {
     for d in [next, old] {
         if d.exists() {
             std::fs::remove_dir_all(d)?;
         }
     }
     let s = crate::reader(dir)?;
-    let plan = web::plan(&s)?;
-    let credits = plan.credits.clone();
+    tracks(&s, whole)?;
+    let plan = web::plan(&s, whole)?;
+    let (credits, cut) = (plan.credits.clone(), plan.said.clone());
     let w = plan.write(dir, next)?;
     if to.exists() {
         std::fs::rename(to, old)?;
@@ -112,7 +130,7 @@ fn into(dir: &Path, to: &Path, next: &Path, old: &Path) -> Result<()> {
     if old.exists() {
         std::fs::remove_dir_all(old)?;
     }
-    said(&s, to, &credits, &w);
+    said(&s, to, &credits, &cut, &w);
     Ok(())
 }
 

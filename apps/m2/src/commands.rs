@@ -118,13 +118,17 @@ pub const COMMANDS: &[Command] = &[
         name: "export",
         also: &[],
         short: "write the song as a web bundle, for a web page",
-        usage: "m2 export <project> --web <folder> [--watch]",
+        usage: "m2 export <project> --web <folder> [--watch] [--whole [<track>]…]",
         words: "write a web bundle into a new, empty `<folder>` outside the song: what a web page needs to play the song \
-                (its compiled graph, its data files as they are, the samples it plays, and std's and music2's own packs' \
-                kernels it plays), with `m2web.json`, a list of every file's size and hash. It prints that file's own hash, \
+                (its compiled graph, its data files as they are, the samples it plays, and the kernels of the packs it \
+                plays), with `m2web.json`, a list of every file's size and hash. Of a pack's recordings it keeps only what \
+                the song's notes reach, the first part of each file, and prints what it kept per track, with its bytes and \
+                memory; `--whole` keeps them all whole, and `--whole <track>` (by its key, once a track) those of that \
+                track, so a page can feed it new notes or raise its tune or release. It prints the manifest's own hash, \
                 for a page's `integrity`, and each sample's licence, since anyone who opens the page can download them. A \
-                song with a plugin, or with a pack that isn't std or music2's own, is refused. `--watch` exports it again \
-                after each change to the song, until Ctrl-C stops it: for a page whose build tool has no music2 plugin",
+                song with a plugin is refused; a page plays a pack that isn't std or music2's own only when it is \
+                cross-origin isolated. `--watch` exports it again after each change to the song, until Ctrl-C stops it: \
+                for a page whose build tool has no music2 plugin",
         more: "No song code goes in: a page plays the song, it doesn't edit it. The same song exports to the same files \
                on any computer. With `--watch`, `<folder>` may also hold a bundle from before, which it replaces; each \
                bundle is written beside it, then takes its place whole, so a page never reads half of one. A song that \

@@ -1,0 +1,41 @@
+# The instrument of core/session/tests/fixtures/sampler-regions, its recordings in this pack, three of
+# them as FLAC: two takes of a soft note, played in turn (one a WAV, one a FLAC); a loud note; the click
+# of a key let go; and a held tone under every note, which loops while the key is down.
+label = "Recorded keys"
+category = "Keys"
+description = "A made-up instrument in five short recordings, as WAV and as FLAC"
+engine = "std:sampler"
+mode = "gate"
+release = 0.2
+
+[[region]]
+file = "samples/soft-1.wav"
+keys = [48, 72]
+velocity = [1, 90]
+round_robin = [1, 2]
+
+[[region]]
+file = "samples/soft-2.flac"
+keys = [48, 72]
+velocity = [1, 90]
+round_robin = [2, 2]
+
+[[region]]
+file = "samples/hard.flac"
+keys = [48, 72]
+velocity = [91, 127]
+pan = 0.3
+
+[[region]]
+file = "samples/release.wav"
+keys = [48, 72]
+trigger = "release"
+volume = -12
+
+[[region]]
+file = "samples/pad.flac"
+root = 55
+keys = [48, 72]
+loop = [2400, 5399]
+tune = 5
+volume = -6

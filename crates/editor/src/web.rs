@@ -5,11 +5,14 @@
 //!
 //! [`plan`] reads the accepted revision and refuses what a page can't play, in words, before
 //! anything is written; [`Plan::write`] copies the files into a new, empty folder, hashing each
-//! as it goes, and writes the manifest last, so a folder without one is no bundle.
+//! as it goes, and writes the manifest last, so a folder without one is no bundle. Of each pack
+//! recording a kernel reads, the plan keeps only what the song's notes reach, the first part of
+//! the pack's own file ([`cut`], WEB-55), and checks it with a render before anything is written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use m2_ir::{Ir, Node, Op};
@@ -19,8 +22,15 @@ use m2_song::pack::{self, PackName};
 use m2_song::{DataPath, Severity, Sha};
 use serde_json::{Value, json};
 
-/// The bundle's format: `@music2/web` reads this one, and refuses another in words.
+mod cut;
+
+pub use cut::{Whole, no_track};
+
+/// The bundle's format (WEB-2): `@music2/web` reads this one, and refuses a newer in words.
 pub const FORMAT: u32 = 1;
+/// The format of a bundle that holds a recording only in part (WEB-2, WEB-56): an older
+/// `@music2/web`, which would read its cut as damaged, refuses it in words instead.
+pub const FORMAT_CUT: u32 = 2;
 /// The manifest's name, at the bundle's top.
 pub const MANIFEST: &str = "m2web.json";
 
@@ -77,6 +87,8 @@ pub struct Plan {
     /// The manifest without its `files`, which [`Plan::write`] adds as it copies them.
     head: serde_json::Map<String, Value>,
     pub credits: Vec<Credit>,
+    /// What export says of the recordings it cut (WEB-55), a line each.
+    pub said: Vec<String>,
 }
 
 /// What [`Plan::write`] wrote.
@@ -91,8 +103,10 @@ pub struct Written {
 
 /// Plan the bundle of `s`'s accepted revision, or refuse it in words (WEB-4, WEB-5): a plugin, a
 /// std that isn't as music2 ships it, a problem that is an error. Nothing is written. A stranger's
-/// pack goes in: a page runs it only where its watchdog can stop it (WEB-15).
-pub fn plan(s: &Session) -> Result<Plan> {
+/// pack goes in: a page runs it only where its watchdog can stop it (WEB-15). Of each pack recording
+/// a kernel reads it keeps what the song's notes reach, but for those `whole` keeps whole, and
+/// checks the cut with a render (WEB-55).
+pub fn plan(s: &Session, whole: &Whole) -> Result<Plan> {
     let rev = s.accepted();
     if !rev.has_code() {
         bail!("The song's code doesn't build: `m2 check` says why");
@@ -170,6 +184,7 @@ pub fn plan(s: &Session) -> Result<Plan> {
         }
     }
     let mut credits = vec![];
+    let mut reads = vec![];
     for (name, sha) in &assets {
         let Some(path) = data.asset_path(name) else { continue };
         let (at, from) = match pack::AssetRef::parse(name) {
@@ -196,12 +211,24 @@ pub fn plan(s: &Session) -> Result<Plan> {
                 (at, from)
             }
         };
+        if let Some(sha) = sha.filter(|_| data.kernel_assets().contains_key(name)) {
+            reads.push(cut::Read { name: name.clone(), at: at.clone(), path: path.clone(), sha });
+        }
         files.insert(at.clone(), Source::File(path, *sha));
         credits.push(Credit { path: at, from });
     }
 
+    // WEB-55: each pack recording a kernel reads, as far as the notes reach it; checked by a render.
+    let trimmed = cut::trim(s, &reads, whole)?;
+    for r in trimmed.recordings.iter().filter(|r| r.cut.is_some()) {
+        files.insert(r.at.clone(), Source::Bytes(r.cut.clone().expect("a cut")));
+    }
+    if trimmed.cuts() {
+        check(s, &trimmed)?;
+    }
+
     let mut head = serde_json::Map::new();
-    head.insert("format".into(), json!(FORMAT));
+    head.insert("format".into(), json!(if trimmed.cuts() { FORMAT_CUT } else { FORMAT }));
     head.insert("music2".into(), json!(env!("CARGO_PKG_VERSION")));
     head.insert("ir".into(), json!(c.ir.ir));
     head.insert("abi".into(), json!(m2_runtime::packages::KERNEL_ABI));
@@ -220,14 +247,65 @@ pub fn plan(s: &Session) -> Result<Plan> {
             "bars": bars,
         }),
     );
-    head.insert("tracks".into(), tracks(&c.ir));
+    let mut listed = tracks(&c.ir);
+    let cut_tracks = trimmed.cut_tracks();
+    for t in listed.as_array_mut().into_iter().flatten() {
+        if t["key"].as_str().is_some_and(|k| cut_tracks.contains(k)) {
+            t["cut"] = json!(true);
+        }
+    }
+    head.insert("tracks".into(), listed);
     // GAME-10: the song's markers are its parts; the bundle carries no layout.json (WEB-1).
     let parts = crate::markers::parts(&crate::markers::on_disk(&rev.project.dir), &rev.project.arrangement, data.end());
     head.insert("parts".into(), serde_json::to_value(parts)?);
     head.insert("packs".into(), Value::Array(packs.into_values().collect()));
+    head.insert("recordings".into(), trimmed.manifest());
+    head.insert("limits".into(), trimmed.limits());
     let credited: Vec<Value> = credits.iter().map(|c| json!({"path": c.path, "from": c.from})).collect();
     head.insert("credits".into(), Value::Array(credited));
-    Ok(Plan { files, head, credits })
+    Ok(Plan { files, head, credits, said: trimmed.said() })
+}
+
+/// WEB-55's check: the song rendered as `m2 render` renders it, each cut recording held as the
+/// bundle holds it. A read past one is a bug of this export's reach, said so, naming the file and
+/// the track; any other failure, as a render says it.
+fn check(s: &Session, trimmed: &cut::Trimmed) -> Result<()> {
+    let rev = s.accepted_arc();
+    let c = &rev.compiled;
+    let seen = s.packages.viewing(&c.view);
+    let rate = rev.project.sample_rate();
+    let Err(e) = m2_runtime::export::check_cuts(&c.flat, &c.data, &seen, rate, Arc::new(trimmed.overlay())) else { return Ok(()) };
+    let missed = e.downcast_ref::<m2_runtime::fault::Failed>().and_then(|f| match (f.fault.code, f.fault.subject) {
+        (m2_runtime::fault::Code::Cut, m2_runtime::fault::Subject::Asset { node, slot }) => {
+            let n = c.flat.nodes.get(node as usize)?;
+            let name = m2_runtime::audio::assets_of(n).get(slot as usize).copied()?;
+            Some((trimmed.cut_at(&c.data.asset_path(name)?)?, n.module.clone()))
+        }
+        _ => None,
+    });
+    match missed {
+        Some((r, track)) => bail!(
+            "music2 cut {} to {} of its {} frames, but the song reads it further, on the track {track}: that is a bug in music2's \
+             export. Export with --whole {track} for now, and please report it.",
+            r.at,
+            thousands(r.kept),
+            thousands(r.header.frames)
+        ),
+        None => Err(crate::faults::Namer::new(0, rev.clone(), &s.packages).faulted(e)),
+    }
+}
+
+/// `n` with a comma between each three digits: `288,000`.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// Refuse a song with a node that hosts a CLAP plugin, naming each and where it is (WEB-5).

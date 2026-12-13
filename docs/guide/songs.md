@@ -61,6 +61,8 @@ It refuses, and writes nothing, when the song:
 | a CLAP plugin | A web page can't load plugins. In a copy of the song (**Save As**), bounce the track to audio (the track's menu, **Bounce to audio**), delete the track with the plugin, then export the copy. Bounce to audio alone keeps the track (muted), so its plugin is still there. |
 | a problem `m2 check` calls an error (a lane file that doesn't read, a sample that is missing) | Fix it first: the page would play something else than the app. |
 
+**Recorded instruments.** Of each recording a pack's instrument plays (a piano's, a drum kit's), the bundle keeps only what the song's notes reach: the first part of the file, and none of one no note plays. `m2 export` prints what it kept for each track, its size and the memory a page needs. A page then can't feed that track new notes, or raise its sampler's tune or release: `--whole <track>` keeps that track's recordings whole, and `--whole` all of them ([A song in your web page](web-page.md#recorded-instruments-only-what-the-song-plays)).
+
 **Other people's packs.** A pack that isn't std or music2's own goes in too. A page plays it only when the page is served with the two headers for shared memory ([A song in your web page](web-page.md#when-a-sound-takes-too-long)): then the page can stop that pack's sound if it hangs, as the app does.
 
 **Samples' licences.** Anyone who opens the page can download every sample in the bundle. Many sample licences let you use a sample in your music but not hand out the file. So `m2 export` lists each sample with its credit: the pack, its version, its author and its licence, or "no licence on record" for your own recordings and bounces. It doesn't refuse: you decide. `m2web.json` keeps the credits too.

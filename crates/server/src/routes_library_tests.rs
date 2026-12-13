@@ -468,7 +468,7 @@ fn flac(name: &str) -> Vec<u8> {
 
 /// Each channel's samples as their bits.
 fn bits(a: &m2_runtime::audio::Asset) -> Vec<Vec<u32>> {
-    a.channels.iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
+    a.floats().iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
 }
 
 const SNARE: &str = "sample:@alice/loops:samples/one-shots/snare.flac";

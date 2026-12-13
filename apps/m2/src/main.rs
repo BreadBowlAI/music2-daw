@@ -515,10 +515,13 @@ fn run(args: Vec<String>) -> Result<()> {
             // words before anything is written. With --watch, again after each change (WEB-50).
             let dir = PathBuf::from(arg(1)?);
             let to = PathBuf::from(flag(&args, "--web").ok_or_else(|| anyhow!("missing --web: {}", usage_of(cmd)))?);
+            // WEB-55: --whole keeps every recording whole, --whole <track> those of each track named.
+            let whole =
+                m2_editor::web::Whole { all: words::bare(&args, "--whole"), tracks: words::values(&args, "--whole").into_iter().collect() };
             if on(&args, "--watch") {
-                export::watch(&dir, &to)?;
+                export::watch(&dir, &to, &whole)?;
             } else {
-                export::once(&dir, &to)?;
+                export::once(&dir, &to, &whole)?;
             }
         }
         Some("render") => {

@@ -7,9 +7,12 @@
 //
 //   const { manifest, files, fetched } = await fetchBundle(url, options)
 //     url       the bundle's folder: https://, or http:// to this computer
-//     options   reads      { format, ir, abi }: what the engine reads (engine.reads()); required
+//     options   reads      { format, ir, abi }: what the engine reads (engine.reads()): every
+//                          format from 1 to `format`; required
 //               integrity  "sha256-<base64>" of m2web.json, as `m2 export --web` prints it
 //               maxBytes   the most bytes the whole bundle may be, as decoded (MAX_BYTES)
+//               maxMemory  the most the song's recordings may hold, counted from the manifest
+//                          (MAX_MEMORY, WEB-58)
 //               cache      false: nothing read from Cache Storage, nothing kept (true)
 //               signal     an AbortSignal that stops the downloads
 //               progress   (done, total) => …, in bytes, as they come
@@ -19,6 +22,8 @@
 export const MANIFEST_LIMIT = 1 << 20;
 /** The most a whole bundle may be unless the page says otherwise (WEB-8 says why). */
 export const MAX_BYTES = 256_000_000;
+/** The most a song's recordings may hold unless the page says otherwise (WEB-58 says why). */
+export const MAX_MEMORY = 256_000_000;
 /** The Cache Storage that keeps checked files, by hash. */
 export const CACHE = "music2-web";
 /** A file's place in the cache: its hash alone, at an address that is never fetched. */
@@ -121,7 +126,9 @@ function read(bytes, reads) {
     ["abi", (got, want) => `This bundle's kernels are kernel ABI version ${got}${who}; this @music2/web reads kernel ABI version ${want}.`],
   ]) {
     if (!Number.isSafeInteger(m[field])) throw bad(`its ${field} isn't a whole number`);
-    if (m[field] !== reads[field]) throw refused(`${words(m[field], reads[field])} ${AGAIN}`);
+    // WEB-8 step 2: every format from 1 to the engine's; the IR and the ABI its own.
+    const reads_ = field === "format" ? m.format >= 1 && m.format <= reads.format : m[field] === reads[field];
+    if (!reads_) throw refused(`${words(m[field], reads[field])} ${AGAIN}`);
   }
   if (typeof m.music2 !== "string") throw bad("its music2 isn't the version that wrote it");
   const s = m.song;
@@ -132,6 +139,21 @@ function read(bytes, reads) {
   for (const list of ["tracks", "packs", "credits", "files"]) {
     if (!Array.isArray(m[list])) throw bad(`its ${list} isn't a list`);
   }
+  // WEB-55: a bundle from before track web-trim has neither.
+  for (const list of ["recordings", "limits"]) {
+    if (m[list] !== undefined && !Array.isArray(m[list])) throw bad(`its ${list} isn't a list`);
+  }
+  (m.recordings ?? []).forEach((r, i) => {
+    if (r === null || typeof r !== "object" || typeof r.path !== "string") throw bad(`recordings[${i}] has no path`);
+    for (const k of ["kept", "channels"]) {
+      if (!Number.isSafeInteger(r[k]) || r[k] < 0) throw bad(`the ${k} of ${r.path} isn't a whole number`);
+    }
+    if (r.bits !== undefined && (!Number.isSafeInteger(r.bits) || r.bits <= 0)) throw bad(`the bits of ${r.path} aren't a whole number`);
+  });
+  (m.limits ?? []).forEach((l, i) => {
+    if (l === null || typeof l !== "object" || typeof l.control !== "string") throw bad(`limits[${i}] names no control`);
+    if (typeof l.most !== "number" || typeof l.words !== "string") throw bad(`the limit of ${l.control} has no most and words`);
+  });
   m.files.forEach((f, i) => {
     if (f === null || typeof f !== "object" || typeof f.path !== "string") throw bad(`files[${i}] has no path`);
     if (!Number.isSafeInteger(f.size) || f.size < 0) throw bad(`the size of ${f.path} isn't a whole number of bytes`);
@@ -150,7 +172,13 @@ function pinned(integrity) {
   return hex(bytes);
 }
 
-export async function fetchBundle(url, { reads, integrity, maxBytes = MAX_BYTES, cache = true, signal, progress } = {}) {
+/** WEB-58: what a song's recordings will hold, from its manifest alone: each one's frames kept ×
+ * its channels (two at most) × 2 bytes for a file of 16 bits or fewer, held as its numbers, else 4. */
+export function memory(manifest) {
+  return (manifest.recordings ?? []).reduce((a, r) => a + r.kept * Math.min(r.channels, 2) * (r.bits <= 16 ? 2 : 4), 0);
+}
+
+export async function fetchBundle(url, { reads, integrity, maxBytes = MAX_BYTES, maxMemory = MAX_MEMORY, cache = true, signal, progress } = {}) {
   if (!reads) throw new Error("fetchBundle needs `reads`, what the engine reads (engine.reads())");
   if (!globalThis.crypto?.subtle) {
     throw refused("This page isn't a secure context (https), so the browser gives it no SHA-256 to check the song's files with.");
@@ -159,20 +187,23 @@ export async function fetchBundle(url, { reads, integrity, maxBytes = MAX_BYTES,
   const host = base.host;
   const want = integrity === undefined || integrity === null ? null : pinned(integrity);
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw refused("maxBytes is the most bytes the page allows the bundle: a whole number above 0.");
+  if (!Number.isSafeInteger(maxMemory) || maxMemory <= 0) {
+    throw refused("maxMemory is the most bytes of memory the page allows the song's recordings: a whole number above 0.");
+  }
   const stop = new AbortController();
   const stopped = () => refused("Opening the song was stopped.");
   if (signal?.aborted) throw stopped();
   const abort = () => stop.abort();
   signal?.addEventListener("abort", abort, { once: true });
   try {
-    return await fetchAll({ base, host, want, maxBytes, cache, reads, signal, progress, stop, stopped });
+    return await fetchAll({ base, host, want, maxBytes, maxMemory, cache, reads, signal, progress, stop, stopped });
   } finally {
     signal?.removeEventListener("abort", abort);
   }
 }
 
 /** Steps 2 to 6, once the address is checked: the downloads `stop` stops. */
-async function fetchAll({ base, host, want, maxBytes, cache, reads, signal, progress, stop, stopped }) {
+async function fetchAll({ base, host, want, maxBytes, maxMemory, cache, reads, signal, progress, stop, stopped }) {
 
   let store = null;
   if (cache && globalThis.caches) {
@@ -297,9 +328,11 @@ async function fetchAll({ base, host, want, maxBytes, cache, reads, signal, prog
     return { ...f, at, hex: f.sha256.slice(7) };
   });
 
-  // Step 4: the limit.
+  // Step 4: the limits: the bundle's bytes, then what its recordings will hold (WEB-58).
   total = bytes.length + wanted.reduce((a, f) => a + f.size, 0);
   if (total > maxBytes) throw refused(`The bundle is ${size(total)}; this page allows ${size(maxBytes)}.`);
+  const holds = memory(manifest);
+  if (holds > maxMemory) throw refused(`This song needs ${size(holds)} of memory to play; this page allows ${size(maxMemory)}.`);
   done = bytes.length;
   progress?.(done, total);
 

@@ -54,7 +54,7 @@ const VARIANTS = {
   endless: { endless: "ir.json" },
   gone: { file: (p, b) => (p === "ir.json" ? null : b) },
   odd: { manifest: edited((m) => m.files.push({ path: ODD.path, size: ODD.body.length, sha256: `sha256:${sha(ODD.body).toString("hex")}` })) },
-  format2: { manifest: edited((m) => Object.assign(m, { format: 2, music2: "0.5.0" })) },
+  format3: { manifest: edited((m) => Object.assign(m, { format: 3, music2: "0.7.0" })) },
   ir3: { manifest: edited((m) => Object.assign(m, { ir: 3, music2: "0.6.0" })) },
   notjson: { manifest: Buffer.from(`${MANIFEST.toString().slice(0, 100)}`) },
   nofiles: { manifest: edited((m) => (m.files = "every file")) },
@@ -211,8 +211,8 @@ try {
   // WEB-8 step 2: the integrity, the format, the fields.
   got = await opening(`${BASE}/b/good/`, { integrity: `sha256-${sha(Buffer.from("another")).toString("base64")}` });
   check(got.error === "m2web.json isn't the file this page asked for: its hash differs." && got.asked.length === 1, `a wrong integrity is refused in words, before any other fetch: ${said(got)}`);
-  got = await opening(`${BASE}/b/format2/`, { cache: false });
-  check(got.error === "This bundle is format 2 (music2 0.5.0 wrote it); this @music2/web reads format 1. Export the song again with the music2 that matches this @music2/web, or use the @music2/web that matches the bundle.", `another format is refused in words: ${said(got)}`);
+  got = await opening(`${BASE}/b/format3/`, { cache: false });
+  check(got.error === "This bundle is format 3 (music2 0.7.0 wrote it); this @music2/web reads format 2. Export the song again with the music2 that matches this @music2/web, or use the @music2/web that matches the bundle.", `a newer format is refused in words: ${said(got)}`);
   got = await opening(`${BASE}/b/ir3/`, { cache: false });
   check(got.error === "This bundle's graph is IR version 3 (music2 0.6.0 wrote it); this @music2/web reads IR version 2. Export the song again with the music2 that matches this @music2/web, or use the @music2/web that matches the bundle.", `another IR version is refused in words: ${said(got)}`);
   got = await opening(`${BASE}/b/notjson/`, { cache: false });

@@ -79,6 +79,9 @@ pub struct Live {
     faults: Arc<Faults>,
     /// Each top-level node's name, module and place in the code, for a fault's words.
     nodes: Vec<(String, String, Option<String>)>,
+    /// WEB-56's words for a read past a recording the bundle holds in part, by the node and the
+    /// place of the file it reads.
+    missed: HashMap<(u32, u32), String>,
     tempo: TempoMap,
     arrangement: Arc<Arrangement>,
     rate: f64,
@@ -148,6 +151,12 @@ impl Song {
             glides: Glides::default(),
             faults,
             nodes: nodes(&self.flat),
+            missed: (0..self.flat.nodes.len() as u32)
+                .flat_map(|n| {
+                    let files = m2_runtime::audio::assets_of(&self.flat.nodes[n as usize]).len() as u32;
+                    (0..files).filter_map(move |slot| Some(((n, slot), self.missed(n, slot)?)))
+                })
+                .collect(),
             tempo,
             arrangement: self.data.arrangement.clone(),
             rate,
@@ -378,6 +387,11 @@ impl Live {
     }
 
     fn words(&self, f: &Fault) -> String {
+        if let (Code::Cut, Subject::Asset { node, slot }) = (f.code, f.subject)
+            && let Some(words) = self.missed.get(&(node, slot))
+        {
+            return words.clone();
+        }
         let why = match f.code {
             Code::OutOfMemory => "it asked for more memory than a sound may use",
             Code::TooSlow => "it took too long",

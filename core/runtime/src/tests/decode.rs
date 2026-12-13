@@ -30,7 +30,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// Each channel's samples as their bits.
 fn bits(a: &crate::audio::Asset) -> Vec<Vec<u32>> {
-    a.channels.iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
+    a.floats().iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
 }
 
 /// The FLAC `name` with its bytes changed by `f`, written to `dir`.
@@ -63,12 +63,12 @@ fn a_flac_gives_the_bits_of_the_wav_of_its_samples() {
         let flac = decode::load(&fixture(&format!("{name}.flac"))).unwrap();
         let wav = decode::load(&fixture(&format!("{name}.wav"))).unwrap();
         assert_eq!(flac.sample_rate, 48_000.0, "{name}");
-        assert_eq!(flac.channels.len(), ch.min(2) as usize, "{name}: its first two channels");
+        assert_eq!(flac.channels(), ch.min(2) as usize, "{name}: its first two channels");
         assert_eq!(flac.len(), 4_800, "{name}");
         assert!(bits(&flac) == bits(&wav), "{name}: the WAV's bits");
         // The edges of the scale: the loudest and quietest numbers the bits hold.
-        assert_eq!(flac.channels[0][10], 1.0 - decode::scale(b), "{name}");
-        assert_eq!(flac.channels[0][20], -1.0, "{name}");
+        assert_eq!(flac.floats()[0][10], 1.0 - decode::scale(b), "{name}");
+        assert_eq!(flac.floats()[0][20], -1.0, "{name}");
         let mut f = Flac::new(std::fs::File::open(fixture(&format!("{name}.flac"))).unwrap()).unwrap();
         assert_eq!((f.bits, f.channels, f.rate, f.frames), (b, ch, 48_000, 4_800), "{name}: its header");
         let (mut block, mut all) = (vec![], vec![vec![]; ch as usize]);
@@ -77,7 +77,37 @@ fn a_flac_gives_the_bits_of_the_wav_of_its_samples() {
                 a.extend(c.iter().map(|&v| v as f32 * decode::scale(b)));
             }
         }
-        assert!(all[..ch.min(2) as usize] == flac.channels[..], "{name}: block by block, the same");
+        assert!(all[..ch.min(2) as usize] == flac.floats()[..], "{name}: block by block, the same");
+    }
+}
+
+// ABI-2, WEB-58: a recording is held in memory as big as its frames, its first two channels: a
+// file of 16 bits or fewer as its integers, half the bytes of its floats; a 24-bit one as floats.
+// WAV or FLAC, whole or a web bundle's cut. The floats a kernel reads stay the ones above.
+#[test]
+fn a_recording_of_16_bits_is_held_in_half_the_bytes_of_its_floats() {
+    for (b, ch, name) in PAIRS {
+        let each = if b <= 16 { 2 } else { 4 };
+        let want = |frames: usize| frames * ch.min(2) as usize * each;
+        for ext in ["flac", "wav"] {
+            let path = fixture(&format!("{name}.{ext}"));
+            let (a, held) = super::alloc_count::kept(|| decode::load(&path).unwrap());
+            assert!(
+                held >= want(4_800) as isize && held <= want(4_800) as isize + 256,
+                "{name}.{ext}: {held} bytes held, {} its frames",
+                want(4_800)
+            );
+            drop(a);
+            // Its first 4,096 frames, as a bundle cuts it (a FLAC's first frame).
+            let bytes = std::fs::read(&path).unwrap();
+            let (len, kept) = decode::cut(&bytes, 4_000).unwrap().unwrap();
+            let given = part(&bytes, len);
+            let cut = cut_of(&format!("{name}.{ext}"), kept);
+            let (a, held) = super::alloc_count::kept(|| decode::load_cut(given.clone(), cut, &path).unwrap());
+            let w = want(kept as usize) as isize;
+            assert!(held >= w && held <= w + 256, "{name}.{ext} cut to {kept} frames: {held} bytes held, {w} its frames");
+            drop(a);
+        }
     }
 }
 
@@ -288,4 +318,89 @@ fn a_float_wavs_samples_that_arent_numbers_read_as_0() {
     wav.read(1, 6, &mut buf, &mut out).unwrap();
     assert_eq!(out, [want[0][1..].to_vec(), want[1][1..].to_vec()], "read in pieces from the disk");
     std::fs::remove_dir_all(dir).ok();
+}
+
+/// What `bytes`' header says, a FLAC's or a WAV's, as [`decode::Cut`] names it with `kept` frames.
+fn cut_of(name: &str, kept: u64) -> decode::Cut {
+    let h = decode::header_of(&fixture(name)).unwrap();
+    decode::Cut { frames: h.frames, rate: h.rate, channels: h.channels, kept }
+}
+
+/// The first `n` frames of `a`'s channels, as their bits.
+fn first(a: &crate::audio::Asset, n: usize) -> Vec<Vec<u32>> {
+    a.floats().iter().map(|c| c[..n].iter().map(|s| s.to_bits()).collect()).collect()
+}
+
+/// `bytes[..n]`, given as a file's bytes are.
+fn part(bytes: &[u8], n: usize) -> std::sync::Arc<[u8]> {
+    std::sync::Arc::from(&bytes[..n])
+}
+
+// WEB-55, WEB-56: a FLAC is cut at the end of the FLAC frame that holds the last frame reached (the
+// fixtures' frames are 4,096 samples, then 704), and read back it holds exactly the frames its cut
+// names, the file's own first ones, while the kernel is told the whole length. Its header alone is a
+// recording no note reaches. A cut that would hold every frame is the whole file. A byte short, a
+// byte more, or a header that isn't the one the bundle names, is damaged.
+#[test]
+fn a_flac_cut_on_a_frame_reads_as_the_frames_named() {
+    for name in ["16bit-stereo.flac", "24bit-mono.flac", "8bit-mono.flac", "16bit-3ch.flac"] {
+        let bytes = std::fs::read(fixture(name)).unwrap();
+        let whole = decode::load(&fixture(name)).unwrap();
+        for reach in [1, 1_000, 4_096] {
+            let (len, kept) = decode::cut(&bytes, reach).unwrap().unwrap_or_else(|| panic!("{name}: a cut at {reach}"));
+            assert_eq!(kept, 4_096, "{name}: to the end of the first FLAC frame");
+            assert!(len < bytes.len() && bytes[len] == 0xFF && bytes[len + 1] & 0xFE == 0xF8, "{name}: the next frame starts there");
+            let a = decode::load_cut(part(&bytes, len), cut_of(name, kept), Path::new(name)).unwrap();
+            assert_eq!((a.len(), a.held(), a.sample_rate), (4_800, 4_096, 48_000.0), "{name}: its whole length, the frames held");
+            assert!(bits(&a) == first(&whole, 4_096), "{name}: the file's own first frames");
+        }
+        let (len, kept) = decode::cut(&bytes, 0).unwrap().unwrap();
+        assert_eq!(kept, 0, "{name}");
+        assert!(bytes[len] == 0xFF && bytes[len + 1] & 0xFE == 0xF8, "{name}: its header alone, to its first frame");
+        let a = decode::load_cut(part(&bytes, len), cut_of(name, 0), Path::new(name)).unwrap();
+        assert_eq!((a.len(), a.held(), a.channels()), (4_800, 0, whole.channels()), "{name}: no frame, its length and channels");
+        for reach in [4_097, 4_800, 10_000] {
+            assert_eq!(decode::cut(&bytes, reach).unwrap(), None, "{name}: {reach} needs the last frame: the whole file");
+        }
+        let (len, kept) = decode::cut(&bytes, 1_000).unwrap().unwrap();
+        let damaged = |n: usize, cut: decode::Cut| format!("{:#}", decode::load_cut(part(&bytes, n), cut, Path::new(name)).unwrap_err());
+        for (n, cut, why) in [
+            (len - 1, cut_of(name, kept), "a byte short"),
+            (len + 1, cut_of(name, kept), "a byte more"),
+            (len, cut_of(name, kept - 1), "fewer frames than it holds"),
+            (len, decode::Cut { frames: 4_801, ..cut_of(name, kept) }, "another length"),
+            (len, decode::Cut { rate: 44_100, ..cut_of(name, kept) }, "another rate"),
+            (len, decode::Cut { channels: 5, ..cut_of(name, kept) }, "other channels"),
+        ] {
+            let e = damaged(n, cut);
+            assert!(e.contains("damaged"), "{name}, {why}: {e}");
+        }
+    }
+}
+
+// WEB-55, WEB-56: a WAV is cut at the end of the last sample frame reached, and read back it holds
+// exactly those frames, the file's own; its header alone is a recording no note reaches; a byte short
+// or more is damaged.
+#[test]
+fn a_wav_cut_on_a_sample_frame_reads_as_the_frames_named() {
+    for (name, align) in [("16bit-stereo.wav", 4), ("24bit-mono.wav", 3), ("8bit-mono.wav", 1), ("16bit-3ch.wav", 6)] {
+        let bytes = std::fs::read(fixture(name)).unwrap();
+        let whole = decode::load(&fixture(name)).unwrap();
+        let (head, _) = decode::cut(&bytes, 0).unwrap().unwrap();
+        assert_eq!(&bytes[head - 8..head - 4], b"data", "{name}: its header ends with the data chunk's");
+        for reach in [1, 1_000, 4_799] {
+            let (len, kept) = decode::cut(&bytes, reach).unwrap().unwrap();
+            assert_eq!((len, kept), (head + reach as usize * align, reach), "{name}: on a sample frame");
+            let a = decode::load_cut(part(&bytes, len), cut_of(name, kept), Path::new(name)).unwrap();
+            assert_eq!((a.len(), a.held()), (4_800, reach as usize), "{name}");
+            assert!(bits(&a) == first(&whole, reach as usize), "{name}: the file's own first frames");
+            for n in [len - 1, len + 1] {
+                let e = format!("{:#}", decode::load_cut(part(&bytes, n), cut_of(name, kept), Path::new(name)).unwrap_err());
+                assert!(e.contains("damaged"), "{name}, {n} bytes: {e}");
+            }
+        }
+        let a = decode::load_cut(part(&bytes, head), cut_of(name, 0), Path::new(name)).unwrap();
+        assert_eq!((a.len(), a.held()), (4_800, 0), "{name}: its header alone");
+        assert_eq!(decode::cut(&bytes, 4_800).unwrap(), None, "{name}: every frame is the whole file");
+    }
 }

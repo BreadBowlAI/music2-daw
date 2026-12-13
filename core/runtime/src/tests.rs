@@ -40,33 +40,45 @@ mod alloc_count {
         static ON: Cell<bool> = const { Cell::new(false) };
         static N: Cell<usize> = const { Cell::new(0) };
         static MOST: Cell<usize> = const { Cell::new(0) };
+        /// The bytes this thread holds from the heap, from when [`kept`] started counting.
+        static HELD: Cell<isize> = const { Cell::new(0) };
     }
 
-    /// Count one heap operation, of `size` bytes asked for (0 to free).
-    fn count(size: usize) {
+    /// Count one heap operation, of `size` bytes asked for (0 to free), and what it holds after:
+    /// `delta` bytes more.
+    fn count(size: usize, delta: isize) {
         let _ = ON.try_with(|on| {
             if on.get() {
                 let _ = N.try_with(|n| n.set(n.get() + 1));
                 let _ = MOST.try_with(|m| m.set(m.get().max(size)));
             }
         });
+        let _ = HELD.try_with(|h| h.set(h.get() + delta));
     }
 
     unsafe impl GlobalAlloc for Counter {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-            count(l.size());
+            count(l.size(), l.size() as isize);
             unsafe { System.alloc(l) }
         }
 
         unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-            count(0);
+            count(0, -(l.size() as isize));
             unsafe { System.dealloc(p, l) }
         }
 
         unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-            count(n);
+            count(n, n as isize - l.size() as isize);
             unsafe { System.realloc(p, l, n) }
         }
+    }
+
+    /// What `f` returns, and how many bytes more this thread holds from the heap once it has
+    /// returned it: what it keeps (WEB-58).
+    pub fn kept<R>(f: impl FnOnce() -> R) -> (R, isize) {
+        let before = HELD.with(Cell::get);
+        let r = f();
+        (r, HELD.with(Cell::get) - before)
     }
 
     /// What `f` returns, and the largest block it took from the heap on this thread, in bytes.
@@ -1249,7 +1261,7 @@ fn a_warped_clip_is_stretched_by_std_stretch() {
     );
     let out = render_audio(&ir, &tl, 3.5);
     let clip = tl.audio("song", "clips")[0].clone();
-    let asset = Arc::new(audio::Asset { channels: vec![src], sample_rate: SR as f64 });
+    let asset = Arc::new(audio::Asset::new(vec![src], SR as f64));
     let want = audio::render_clip(&clip, &asset, tl.tempo(), SR as f64, Some(&stream::stretch())).unwrap();
     // 120 bpm: beat 1 is frame 24 000; the clip is 3 beats, 72 000 frames.
     let (at, len) = (24_000, want[0].len());
@@ -1661,19 +1673,124 @@ fn a_kernel_reads_its_asset_through_the_import() {
     }
 }
 
-// RENDER-28: a read through `m2.asset_read` allocates nothing: the asset and the memory are found
-// by index in the sandbox's own data, never by name.
+/// A 16-bit mono WAV of `samples` at the song's rate, at `path`.
+fn write_wav16(path: &Path, samples: &[i16]) {
+    let spec = hound::WavSpec { channels: 1, sample_rate: SR, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for &s in samples {
+        w.write_sample(s).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+/// Every file under each of `dirs`, given as bytes by its path: what a render reads instead of the
+/// disk, as on the web (PLAT-3).
+fn given(dirs: &[&Path]) -> crate::files::Files {
+    fn gather(dir: &Path, files: &mut crate::files::Files) {
+        for e in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            match e.file_type().unwrap().is_dir() {
+                true => gather(&e.path(), files),
+                false => files.insert(e.path(), std::fs::read(e.path()).unwrap()),
+            }
+        }
+    }
+    let mut files = crate::files::Files::new();
+    for d in dirs {
+        gather(d, &mut files);
+    }
+    files
+}
+
+/// 10 s of 16-bit numbers, every one of them: 960 KB as such, 1.9 MB as floats.
+fn numbers() -> Vec<i16> {
+    (0..10 * SR as usize).map(|i| ((i * 7_919) % 65_536) as i32 - 32_768).map(|v| v as i16).collect()
+}
+
+// WEB-58: a render made with the files a page was given shares the recording its live engine
+// decoded, read-only: building it holds none of the recording again. It plays its very floats,
+// each 16-bit number scaled as the decoder scales it (ABI-2).
 #[test]
-fn an_asset_read_allocates_nothing() {
-    let (ir, pk, tl, dir, pkg) = asset_song(&["tone.wav"], &[("tone.wav", sine(440.0, 0.5, SR))]);
-    let mut r = Renderer::new(&check(&ir, &pk).unwrap(), &tl, &pk, SR).unwrap();
-    r.render_block(0).unwrap();
-    let (peak, allocs) =
-        alloc_count::during(|| (1..100u64).map(|b| r.render_block(b * BLOCK as u64).unwrap()[0][0].abs()).fold(0.0f32, f32::max));
-    assert_eq!(allocs, 0, "no heap operation in 99 blocks of reads");
-    assert!(peak > 0.1, "it read its asset");
+fn a_render_shares_the_recording_the_live_engine_holds() {
+    let tone = numbers();
+    let (ir, _, _, dir, pkg) = asset_song(&["tone.wav"], &[]);
+    write_wav16(&dir.join("assets/tone.wav"), &tone);
+    let tl = data(&ir, &dir);
+    let mut pk = PackageSet::default().with_files(std::sync::Arc::new(given(&[&dir, &pkg])));
+    pk.load(&pkg).unwrap();
+    let flat = check(&ir, &pk).unwrap();
+    let live = Renderer::new_live(&flat, &tl, &pk, SR).unwrap();
+    let (mut r, grew) = alloc_count::kept(|| Renderer::new(&flat, &tl, &pk, SR).unwrap());
+    assert!(grew < 240_000, "the render holds {grew} bytes more: the recording again");
+    let out = r.render(10.0).unwrap();
+    let scale = crate::decode::scale(16);
+    assert!(out.iter().zip(&tone).all(|(o, &v)| o[0].to_bits() == (v as f32 * scale).to_bits()), "its very floats");
+    drop(live);
     for d in [dir, pkg] {
         std::fs::remove_dir_all(d).ok();
+    }
+}
+
+// WEB-58: the files a page was given, held (`Files::hold`): each recording a kernel reads is
+// decoded once and its bytes let go, but for one a clip plays too, whose bytes the clip reads as
+// it plays. A render from them plays the bits a render from the disk plays.
+#[test]
+fn a_held_recordings_bytes_are_let_go_but_a_clips() {
+    let tone = numbers();
+    let ir = song(
+        json!([
+            {"id": "k", "op": "kernel", "kernel": "@test/t:k", "assets": ["tone.wav", "both.wav"]},
+            {"id": "a", "op": "lane", "lane": "clips"},
+        ]),
+        "k",
+        json!([{"key": "clips", "kind": "audio<1>"}]),
+    );
+    let pkg = asset_player();
+    let dir = project(&[
+        ("data/arrangement.json", json!({"tempo": [{"beat": 0, "bpm": 120}]})),
+        ("data/song/clips.json", json!({"clips": [{"start": 0, "length": 1, "asset": "both.wav"}]})),
+    ]);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    write_wav16(&dir.join("assets/tone.wav"), &tone);
+    write_wav16(&dir.join("assets/both.wav"), &tone[..4_800]);
+    let tl = data(&ir, &dir);
+    let mut files = given(&[&dir, &pkg]);
+    files.hold(&tl);
+    assert!(files.get(&dir.join("assets/tone.wav")).is_none(), "the recording's bytes are let go");
+    assert!(files.get(&dir.join("assets/both.wav")).is_some(), "the clip's are kept");
+    let mut pk = PackageSet::default().with_files(std::sync::Arc::new(files));
+    pk.load(&pkg).unwrap();
+    let out = Renderer::new(&check(&ir, &pk).unwrap(), &tl, &pk, SR).unwrap().render(10.0).unwrap();
+    let mut disk = PackageSet::default();
+    disk.load(&pkg).unwrap();
+    let want = Renderer::new(&check(&ir, &disk).unwrap(), &tl, &disk, SR).unwrap().render(10.0).unwrap();
+    assert!(out == want, "the bits a render from the disk plays");
+    let scale = crate::decode::scale(16);
+    assert!(out.iter().zip(&tone).all(|(o, &v)| o[0].to_bits() == (v as f32 * scale).to_bits()), "its very floats");
+    for d in [dir, pkg] {
+        std::fs::remove_dir_all(d).ok();
+    }
+}
+
+// RENDER-28: a read through `m2.asset_read` allocates nothing: the asset and the memory are found
+// by index in the sandbox's own data, never by name.
+// A 16-bit file, held as its numbers (ABI-2), reads so too: each scaled as it is copied.
+#[test]
+fn an_asset_read_allocates_nothing() {
+    for bits in [32, 16] {
+        let (ir, pk, tl, dir, pkg) = asset_song(&["tone.wav"], &[("tone.wav", sine(440.0, 0.5, SR))]);
+        if bits == 16 {
+            write_wav16(&dir.join("assets/tone.wav"), &numbers()[..SR as usize / 2]);
+        }
+        let tl = if bits == 16 { data(&ir, &dir) } else { tl };
+        let mut r = Renderer::new(&check(&ir, &pk).unwrap(), &tl, &pk, SR).unwrap();
+        r.render_block(0).unwrap();
+        let (peak, allocs) =
+            alloc_count::during(|| (1..100u64).map(|b| r.render_block(b * BLOCK as u64).unwrap()[0][0].abs()).fold(0.0f32, f32::max));
+        assert_eq!(allocs, 0, "{bits} bits: no heap operation in 99 blocks of reads");
+        assert!(peak > 0.1, "{bits} bits: it read its asset");
+        for d in [dir, pkg] {
+            std::fs::remove_dir_all(d).ok();
+        }
     }
 }
 
@@ -1917,7 +2034,7 @@ fn a_new_asset_never_replaces_one() {
     assert_eq!(std::fs::read(&path).unwrap(), b"mine");
     let new = dir.join("take 2.wav");
     audio::write_new_wav(&new, &[vec![0.5; 4]], SR).unwrap();
-    assert_eq!(crate::decode::load(&new).unwrap().channels, vec![vec![0.5; 4]]);
+    assert_eq!(crate::decode::load(&new).unwrap().floats(), vec![vec![0.5; 4]]);
     std::fs::remove_dir_all(dir).ok();
 }
 

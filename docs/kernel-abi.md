@@ -136,10 +136,12 @@ Where the host reads from is its choice, per sandbox. The kernel can't tell, and
 
 | Held as | Who | A read |
 |---|---|---|
-| **whole**: decoded once, shared by every sandbox that reads it | live kernels (on the audio thread), such as `std:sampler` | copies. Never allocates, never waits |
+| **whole**: decoded once, shared by every sandbox that reads it. A file of integers of 16 bits or fewer is held as those integers, in half the memory | live kernels (on the audio thread), such as `std:sampler` | copies, each integer scaled to its float as it goes (`v / 2^(bits − 1)`, as the decoder scales it: the same floats). Never allocates, never waits |
 | **disk**: the file, read in pieces at each call | offline kernels (on their own thread) | reads the file, so it may wait. A file that can't be read traps |
 
 **Streaming live, later, still v1.** A live kernel may one day read a file the host streams. Then a frame the host has not loaded yet is given as silence (0.0), and counted as a **miss**, as a lane's chunk is. The count returned is the same as if the frame were there, so the kernel goes on the same. This never happens in an export or an offline render: those wait for every frame. A kernel must not try to tell a miss from silence.
+
+**A web bundle's cut, since track `web-trim`.** A web page may hold only the first frames of a recording, those the song's notes reach (architecture.md, WEB-55 and WEB-56). The host gives the kernel the recording's whole length, and a frame past those held reads as a miss, as above. It never happens when the export reached right; one that does is a fault (`asset.cut`), told once a recording, and an offline render that meets one fails.
 
 ## Event inputs
 
