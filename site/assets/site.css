@@ -249,7 +249,9 @@ figcaption { color: var(--fg-2); font-size: 13px; }
   /* Mute and Solo are for a pointer: a row too small for a finger hides them. */
   .deck .ms { display: none; }
   .deck .roll { height: 20px; }
-  .deck-marks b { font-size: 10px; padding-left: 4px; }
+  /* Too narrow for the parts' names, which would be cut ("Choru"): the lines stay, and the clock
+     names the part playing. */
+  .deck-marks b { font-size: 0; padding-left: 0; }
   .calls-list, .get { grid-template-columns: minmax(0, 1fr); }
   .call, .call:nth-child(even) { padding: 22px 0; border-left: 0; }
   .prompt { padding: 18px; }
