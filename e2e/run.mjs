@@ -304,7 +304,7 @@ export const SUITES = [
   ["web-bits", "webkit", { expect: 79, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
   // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
-  ["web-life", "webkit", { expect: 20, s: 10, os: "linux" }],
+  ["web-life", "webkit", { expect: 20, s: 10, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming while the context runs, as web-rate-webkit's do and as web-bits-webkit's shared ring stopped (\"its time states move on ( s)\" after a click starts it, or \"undefined s after it\" once shown again): failed once on the server (2026-12-12, track guide-release) and twice on GitHub (2026-12-13, #228 and #229), each time again alone in the same job, none touching it; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
   ["web-load", "webkit", { expect: 48, s: 20, os: "linux" }],
 ];
 const KINDS = ["proj", "cables", "fix", "attn", "empty", "none", "export", "library", "web", "firefox", "webkit"];
