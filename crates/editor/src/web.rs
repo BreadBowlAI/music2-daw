@@ -71,6 +71,98 @@ impl Credit {
     }
 }
 
+/// A pack the bundle gives out, as a page reads it in `song.credits` (WEB-59): made from the
+/// manifest alone, so a page and the export say the same.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackCredit {
+    pub name: String,
+    /// None when a note names the pack with no version.
+    pub version: Option<String>,
+    /// As its recordings' credits say them (`from.author`); None when the bundle holds none of
+    /// its recordings.
+    pub authors: Option<String>,
+    pub license: Option<String>,
+    /// The bundle holds one of its recordings only in part (WEB-55).
+    pub cut: bool,
+}
+
+impl PackCredit {
+    /// Its licence asks whoever shares the work to credit it.
+    pub fn asks(&self) -> bool {
+        self.license.as_deref().is_some_and(asks_credit)
+    }
+
+    /// The line export prints: "@m2/grand-piano 0.2.0, by Alexander Holm (recordings), music2,
+    /// licence CC-BY-3.0, cut by music2".
+    pub fn words(&self) -> String {
+        let mut words = self.name.clone();
+        if let Some(v) = &self.version {
+            words.push_str(&format!(" {v}"));
+        }
+        if let Some(a) = &self.authors {
+            words.push_str(&format!(", by {a}"));
+        }
+        words.push_str(&match &self.license {
+            Some(l) => format!(", licence {l}"),
+            None => ", no licence on record".into(),
+        });
+        if self.cut {
+            words.push_str(", cut by music2");
+        }
+        words
+    }
+}
+
+/// WEB-59: whether licence `license` asks whoever shares the work to credit it: a Creative Commons
+/// licence with attribution, any version or kind (one that names `CC-BY` anywhere).
+pub fn asks_credit(license: &str) -> bool {
+    license.to_ascii_uppercase().contains("CC-BY")
+}
+
+/// WEB-59: a line per pack manifest `m` gives out: each of its `packs`, in order, then each other
+/// pack a note of the song's own recordings names, in the order `credits` first names it. Authors
+/// and a licence missing from `packs` come from the credits; `cut` from `recordings`.
+pub fn credits(m: &Value) -> Vec<PackCredit> {
+    let list = |k: &str| m.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+    let mut lines: Vec<PackCredit> = list("packs")
+        .iter()
+        .filter_map(|p| {
+            Some(PackCredit { name: text(p, "name")?, version: text(p, "version"), authors: None, license: text(p, "license"), cut: false })
+        })
+        .collect();
+    for c in list("credits") {
+        let Some(from) = c.get("from").filter(|f| f.is_object()) else { continue };
+        let Some(pack) = text(from, "pack") else { continue };
+        let version = text(from, "version");
+        let at = match lines.iter().position(|l| l.name == pack && l.version == version) {
+            Some(at) => at,
+            None => {
+                lines.push(PackCredit { name: pack, version, authors: None, license: None, cut: false });
+                lines.len() - 1
+            }
+        };
+        let line = &mut lines[at];
+        line.authors = line.authors.take().or_else(|| text(from, "author"));
+        line.license = line.license.take().or_else(|| text(from, "license"));
+    }
+    for r in list("recordings") {
+        let (kept, frames) = (r["kept"].as_u64().unwrap_or(0), r["frames"].as_u64().unwrap_or(0));
+        let Some(path) = r["path"].as_str() else { continue };
+        if kept == 0 || kept >= frames {
+            continue;
+        }
+        for l in &mut lines {
+            if let Some(v) = &l.version
+                && path.starts_with(&format!("packs/{}/{v}/", l.name))
+            {
+                l.cut = true;
+            }
+        }
+    }
+    lines
+}
+
 /// Where a file of the bundle comes from.
 enum Source {
     /// Bytes made here: the IR, the controls, a lane file's text as the revision read it.
@@ -89,6 +181,8 @@ pub struct Plan {
     pub credits: Vec<Credit>,
     /// What export says of the recordings it cut (WEB-55), a line each.
     pub said: Vec<String>,
+    /// A line per pack the bundle gives out, as a page reads them (WEB-59).
+    pub packs: Vec<PackCredit>,
 }
 
 /// What [`Plan::write`] wrote.
@@ -263,7 +357,8 @@ pub fn plan(s: &Session, whole: &Whole) -> Result<Plan> {
     head.insert("limits".into(), trimmed.limits());
     let credited: Vec<Value> = credits.iter().map(|c| json!({"path": c.path, "from": c.from})).collect();
     head.insert("credits".into(), Value::Array(credited));
-    Ok(Plan { files, head, credits, said: trimmed.said() })
+    let packs = self::credits(&Value::Object(head.clone()));
+    Ok(Plan { files, head, credits, said: trimmed.said(), packs })
 }
 
 /// WEB-55's check: the song rendered as `m2 render` renders it, each cut recording held as the

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use m2_editor::web::{self, Credit, Whole, Written};
+use m2_editor::web::{self, Credit, PackCredit, Whole, Written};
 use m2_session::Session;
 use m2_session::watch::{self, Listing, Poll, Settle};
 use m2_song::Sha;
@@ -26,9 +26,9 @@ pub fn once(dir: &Path, to: &Path, whole: &Whole) -> Result<()> {
     let s = crate::reader(dir)?;
     tracks(&s, whole)?;
     let plan = web::plan(&s, whole)?;
-    let (credits, cut) = (plan.credits.clone(), plan.said.clone());
+    let (credits, cut, packs) = (plan.credits.clone(), plan.said.clone(), plan.packs.clone());
     let w = plan.write(dir, to)?;
-    said(&s, to, &credits, &cut, &w);
+    said(&s, to, &credits, &packs, &cut, &w);
     Ok(())
 }
 
@@ -43,9 +43,10 @@ fn tracks(s: &Session, whole: &Whole) -> Result<()> {
     }
 }
 
-/// What an export says: each sample's licence (WEB-6), what it kept of the recordings (WEB-55), then
-/// the folder, its files and size, and the manifest's hash for a page's `integrity`.
-fn said(s: &Session, to: &Path, credits: &[Credit], cut: &[String], w: &Written) {
+/// What an export says: each sample's licence (WEB-6), each pack whose licence asks the page to
+/// credit it (WEB-59), what it kept of the recordings (WEB-55), then the folder, its files and
+/// size, and the manifest's hash for a page's `integrity`.
+fn said(s: &Session, to: &Path, credits: &[Credit], packs: &[PackCredit], cut: &[String], w: &Written) {
     if !credits.is_empty() {
         let n = credits.len();
         eprintln!(
@@ -57,6 +58,25 @@ fn said(s: &Session, to: &Path, credits: &[Credit], cut: &[String], w: &Written)
         for c in credits {
             eprintln!("  {}: {}", c.path, c.words());
         }
+    }
+    let asking: Vec<&PackCredit> = packs.iter().filter(|p| p.asks()).collect();
+    if let [one] = asking[..] {
+        eprintln!(
+            "warning: 1 pack asks to be credited where the page plays this song (its licence is CC BY). Name it near the player, with \
+             its authors and licence:"
+        );
+        eprintln!("  {}", one.words());
+        eprintln!("  A page reads this line as song.credits.");
+    } else if !asking.is_empty() {
+        eprintln!(
+            "warning: {} packs ask to be credited where the page plays this song (their licences are CC BY). Name each near the \
+             player, with its authors and licence:",
+            asking.len()
+        );
+        for p in asking {
+            eprintln!("  {}", p.words());
+        }
+        eprintln!("  A page reads these lines as song.credits.");
     }
     for line in cut {
         println!("{line}");
@@ -121,7 +141,7 @@ fn into(dir: &Path, to: &Path, next: &Path, old: &Path, whole: &Whole) -> Result
     let s = crate::reader(dir)?;
     tracks(&s, whole)?;
     let plan = web::plan(&s, whole)?;
-    let (credits, cut) = (plan.credits.clone(), plan.said.clone());
+    let (credits, cut, packs) = (plan.credits.clone(), plan.said.clone(), plan.packs.clone());
     let w = plan.write(dir, next)?;
     if to.exists() {
         std::fs::rename(to, old)?;
@@ -130,7 +150,7 @@ fn into(dir: &Path, to: &Path, next: &Path, old: &Path, whole: &Whole) -> Result
     if old.exists() {
         std::fs::remove_dir_all(old)?;
     }
-    said(&s, to, &credits, &cut, &w);
+    said(&s, to, &credits, &packs, &cut, &w);
     Ok(())
 }
 

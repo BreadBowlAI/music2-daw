@@ -10,7 +10,7 @@
 - **Loading:** progress already counts bytes. Starting before every byte is in would cut a 25 s wait on a slow line to 7 s; it comes later, and it waits rather than play silence.
 - **Packs from elsewhere** (later): by hash from music2's library or a vendor, which needs CORS on the bucket (today it sends none); credits on the page for CC-BY packs (the kit and the piano are); and the plain truth that a page gives every visitor what it plays.
 - **The plan:** read a pack's recordings from the bundle, cut them, count and halve memory, the packs in FLAC, then the website's song. Later: start early, credits on the page, decode as read, packs by hash.
-- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Built: track 1 (`web-pack-read`, WEB-54), track 2 (`web-trim`, WEB-55 to WEB-57) and track 3 (`web-memory`, WEB-58 and ABI-2's integers): the cut groove's page 277 MB once open and 331 MB after a `render()`, where it was 359 and 561.
+- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Built: track 1 (`web-pack-read`, WEB-54), track 2 (`web-trim`, WEB-55 to WEB-57) and track 3 (`web-memory`, WEB-58 and ABI-2's integers): the cut groove's page 277 MB once open and 331 MB after a `render()`, where it was 359 and 561. Track 6 (`web-credits`, WEB-59): `song.credits`, read from the manifest as it is, and the export's lines naming each pack that asks for a credit.
 
 ## Words used here
 

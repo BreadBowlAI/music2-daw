@@ -592,6 +592,37 @@ fn a_pack_silenced_past_each_cut_renders_the_same_bits() {
     assert!(std::fs::read(&real).unwrap() == std::fs::read(&quiet).unwrap(), "the same file, bit for bit");
 }
 
+// WEB-59: after each sample's licence (WEB-6), the export names each pack whose licence asks to be
+// credited where the page plays the song: the test pack, CC BY 4.0, by its authors, and "cut by
+// music2" where the bundle cut it; std, MIT OR Apache-2.0, never. A song that plays no such pack
+// (the starter) prints no such lines.
+#[test]
+fn the_export_says_which_packs_ask_for_a_credit() {
+    let t = Temp::new("export-credit");
+    let song = pack_cut(&t);
+    let s = song.to_str().unwrap();
+    let head = "warning: 1 pack asks to be credited where the page plays this song (its licence is CC BY). Name it near the player, \
+                with its authors and licence:";
+    let line = "  @test/recorded 0.1.0, by music2, licence CC-BY-4.0";
+    let last = "  A page reads this line as song.credits.";
+    let printed = export(&song, &t.0.join("web"));
+    let block = |printed: &str| -> Vec<String> {
+        let lines: Vec<&str> = printed.lines().collect();
+        let at = lines.iter().position(|l| *l == head).unwrap_or_else(|| panic!("no credit lines: {printed}"));
+        lines[at + 1..].iter().take_while(|l| l.starts_with("  ")).map(|l| l.to_string()).collect()
+    };
+    assert_eq!(block(&printed), [format!("{line}, cut by music2"), last.to_string()], "{printed}");
+    // Kept whole, the bundle didn't change the pack's recordings.
+    let o = m2(&["export", s, "--web", t.0.join("whole").to_str().unwrap(), "--whole"]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert_eq!(block(&said(&o)), [line.to_string(), last.to_string()], "{}", said(&o));
+    // The starter plays std and music2's own packs, MIT OR Apache-2.0: none asks.
+    let starter_song = t.0.join("starter");
+    starter(&starter_song);
+    let printed = export(&starter_song, &t.0.join("starter-web"));
+    assert!(!printed.contains("to be credited"), "{printed}");
+}
+
 // GAME-41: the manifest says the song's length in music: `beats`, to the end of its last bar that
 // plays, and `bars`, counted by its meter: the parts' 24 beats are 6 bars of 4/4, 8 of 3/4, and in
 // 5/4 the fifth bar holds their end, so 25 beats; the starter is 8 bars.
