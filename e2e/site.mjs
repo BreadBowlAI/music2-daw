@@ -10,6 +10,15 @@
 //     browser's own rule), its context running and its time moving in the explore part; the hunter
 //     held near sets danger and moves the music to its fight part, held far moves it back; a coin
 //     plays its sound, and the last coin the stinger win; each call is the page's own;
+//   - its song (SITE-7), here the stand-in that ci/site.sh build exports in the place of the song in
+//     site/songs/ (the fixture pack-cut, on the test pack: CI reaches no library, REG-11): nothing of it is
+//     fetched before its player is in view; in view it opens, its bar filling to the end; its lanes
+//     are its tracks, and its credits song.credits' lines that ask for one; Play from a click plays
+//     it, the Worker's first 2 s the offline render's, bit for bit; Mute sets its level to the
+//     mixer's bottom and back; Play again stops it. On a connection that asks to save data nothing
+//     of it is fetched, in view, before Play, which opens and plays it; and a browser with no
+//     AudioWorklet is told so in words; and the starter, synths alone, put in its place, plays from a
+//     click with its tracks' lanes and no credits shown;
 //   - at 390 pixels wide, as a phone, the front page, the guide and 404.html don't scroll sideways;
 //   - the guide's start page: no error, the site's type, a link back to the front page;
 //   - with the system set light the front page and the guide are white, and set dark, black;
@@ -26,7 +35,7 @@ import puppeteer from "puppeteer-core";
 import { ids } from "../ci/mdlib.mjs";
 import { real } from "./chrome.mjs";
 import { installWeb } from "./vitelib.mjs";
-import { REPO, check, counts } from "./weblib.mjs";
+import { REPO, bundles, check, counts } from "./weblib.mjs";
 
 const [ROOT, HOME, CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -61,8 +70,11 @@ if (built.status !== 0) {
 const TYPES = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".xml": "application/xml", ".wav": "audio/wav", ".webp": "image/webp" };
 /** The built site at BASE, as GitHub Pages serves it: a folder's index.html, and 404.html with
  * status 404 for anything that isn't there. */
+/** Every path the server was asked for, in order. */
+const served = [];
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  served.push(url);
   const notFound = () => res.writeHead(404, { "Content-Type": TYPES[".html"] }).end(fs.readFileSync(path.join(OUT, "404.html")));
   if (!url.startsWith(BASE) || url.split("/").includes("..")) return notFound();
   let file = path.join(OUT, url.slice(BASE.length));
@@ -223,8 +235,160 @@ try {
   const coinCalls = coins.calls.filter((c) => c === 'audio.play("coin")').length;
   check(coins.n >= 3 && coinCalls === coins.n && coins.played.filter((x) => x === "coin").length === coins.n, `each coin plays the coin sound (${coins.n} coins, ${coinCalls} calls)`);
   check(coins.calls.includes('audio.music.stinger("win", { at: "bar" })') && coins.calls.includes('audio.play("explosion")'), `the last coin plays the stinger win and the explosion (${coins.calls.slice(-3).join("; ")})`);
+  // ------------------------------------------------------------------------ the recorded song
+  // SITE-7, on the stand-in: the same page and code, the fixture pack-cut's bundle in the song's place.
+  const SONG = `${BASE}music/song/`;
+  const fetched = () => served.filter((u) => u.startsWith(SONG));
+  const unseen = await front.evaluate(() => ({ state: globalThis.player?.state, top: document.querySelector("#song").getBoundingClientRect().top, view: innerHeight }));
+  check(unseen.top > unseen.view && unseen.state === "waiting" && fetched().length === 0, `the song's player is below the first screen (${Math.round(unseen.top)} px, the view ${unseen.view}), and nothing of the song is fetched before it is seen (${fetched().length} files; ${unseen.state})`);
+  await front.evaluate(() => document.querySelector("#song").scrollIntoView({ block: "center" }));
+  const opened = await front.waitForFunction(() => globalThis.player?.song || globalThis.player?.error, { timeout: 60_000 }).then(
+    () => front.evaluate(() => globalThis.player.error ?? ""),
+    (e) => `not in 60 s (${e.message})`,
+  );
+  const shown = await front.evaluate(() => {
+    const p = globalThis.player;
+    const bar = document.querySelector("#song-load");
+    return {
+      name: p.song?.name,
+      title: document.querySelector("#song-title")?.textContent,
+      progress: p.progress,
+      bar: bar?.getAttribute("aria-valuenow"),
+      fill: bar ? getComputedStyle(bar).getPropertyValue("--done").trim() : null,
+      lanes: [...document.querySelectorAll("#song-lanes .row .label")].map((e) => e.textContent),
+      credits: p.song?.credits ?? [],
+      said: document.querySelector("#song-credits")?.textContent.replace(/\s+/g, " ").trim() ?? "",
+      links: [...document.querySelectorAll("#song-credits a")].map((a) => a.href),
+      button: document.querySelector("#song-play")?.disabled,
+    };
+  });
+  const files = fetched();
+  check(!opened && shown.name === "pack-cut" && shown.title === "pack-cut" && files.includes(`${SONG}m2web.json`) && files.some((u) => u.startsWith(`${SONG}packs/`)), `in view, the song opens: ${opened || `${shown.name}, ${files.length} files fetched`}`);
+  check(shown.progress?.total > 0 && shown.progress.done === shown.progress.total && shown.bar === "100" && shown.fill === "1", `its bar fills to the end as its bytes come (${JSON.stringify(shown.progress)}, aria-valuenow ${shown.bar}, --done ${shown.fill})`);
+  check(JSON.stringify(shown.lanes) === JSON.stringify(["Keys"]) && shown.button === false, `a lane for each of its players, by their tracks: ${JSON.stringify(shown.lanes)}; Play ready`);
+  const owed = shown.credits.filter((c) => c.credit);
+  const credited = owed.every((c) => [c.name, c.version, c.authors, c.license.replace(/-/g, " ")].every((w) => shown.said.includes(w)) && shown.said.includes("cut by music2") === c.cut);
+  check(
+    owed.length === 1 && owed[0].name === "@test/recorded" && credited && !/\bstd\b/.test(shown.said) && shown.links.includes("https://creativecommons.org/licenses/by/4.0/"),
+    `the credits song.credits asks for are shown near the player, linked to the licence, and no other: "${shown.said}"`,
+  );
+
+  const frames = 2 * 48000;
+  await front.evaluate((frames) => {
+    const p = globalThis.player;
+    const tap = p.song[Symbol.for("@music2/web tap")];
+    p.states.length = 0;
+    globalThis.capture = tap.capture(tap.latency + frames);
+  }, frames);
+  await front.click("#song-play");
+  const heard = await front.evaluate(async (frames) => {
+    const p = globalThis.player;
+    const tap = p.song[Symbol.for("@music2/web tap")];
+    const until = async (f, ms) => {
+      const end = performance.now() + ms;
+      while (!f() && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+      return f();
+    };
+    await until(() => p.states.filter((s) => s.why === "time").length >= 5, 20_000);
+    const [left, right, from] = await Promise.race([globalThis.capture, new Promise((r) => setTimeout(() => r([null, null, null]), 20_000))]);
+    let differ = left ? -1 : -2;
+    if (left) {
+      const [sl, sr] = await tap.stream({ from: 0, frames });
+      const bits = (a) => new Uint32Array(a.buffer, a.byteOffset, a.length);
+      const [ll, lr, el, er] = [bits(left), bits(right), bits(sl), bits(sr)];
+      for (let i = 0; i < frames && differ < 0; i++) if (ll[tap.latency + i] !== el[i] || lr[tap.latency + i] !== er[i]) differ = i;
+    }
+    const times = p.states.filter((s) => s.why === "time").map((s) => s.beat);
+    return { running: tap.context?.state, from, differ, times, pressed: document.querySelector("#song-play").getAttribute("aria-pressed") };
+  }, frames);
+  const on = heard.times.length >= 5 && heard.times.every((b, i) => i === 0 || b > heard.times[i - 1]);
+  check(heard.running === "running" && on && heard.pressed === "true" && heard.from === 0 && heard.differ === -1, `Play plays it from a click: the context ${heard.running}, ${heard.times.length} time states to beat ${heard.times.at(-1)?.toFixed(2)}, and the Worker's first 2 s are the render's bits${heard.differ === -1 ? "" : heard.differ === -2 ? ": nothing was captured" : `: frame ${heard.differ} differs`}`);
+
+  const muting = await front.evaluate(async () => {
+    const p = globalThis.player;
+    const level = () => p.song.controls.find((c) => c.label === "keys.db")?.value;
+    const was = level();
+    document.querySelector("#song-lanes .row [data-do=mute]").click();
+    const muted = level();
+    document.querySelector("#song-lanes .row [data-do=mute]").click();
+    return { was, muted, back: level() };
+  });
+  check(muting.was === -3 && muting.muted === -60 && muting.back === -3, `Mute sets the track's level to the mixer's bottom and back: ${JSON.stringify(muting)}`);
+  const stopped = await front.evaluate(async () => {
+    const p = globalThis.player;
+    document.querySelector("#song-play").click();
+    const end = performance.now() + 5000;
+    while (!p.states.some((s) => s.why === "stop") && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+    return { stop: p.states.some((s) => s.why === "stop" && !s.playing), pressed: document.querySelector("#song-play").getAttribute("aria-pressed") };
+  });
+  check(stopped.stop && stopped.pressed === "false", `Play again pauses it (${JSON.stringify(stopped)})`);
   check(outside.length === 0, `no request leaves the site${outside.length ? `: ${outside.slice(0, 5).join(", ")}` : ""}`);
   await front.close();
+
+  // A connection that asks to save data: nothing of the song until Play, which opens and plays it.
+  {
+    const p = await page();
+    await p.evaluateOnNewDocument(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+    await p.goto(AT, { waitUntil: "load" });
+    served.length = 0;
+    await p.evaluate(() => document.querySelector("#song").scrollIntoView({ block: "center" }));
+    await new Promise((r) => setTimeout(r, 1500));
+    const before = { files: fetched().length, said: await p.evaluate(() => document.querySelector("#song-status").textContent) };
+    await p.click("#song-play");
+    const after = await p.waitForFunction(() => globalThis.player?.states?.some((s) => s.playing) || globalThis.player?.error, { timeout: 60_000 }).then(
+      () => p.evaluate(() => globalThis.player.error ?? ""),
+      (e) => `not in 60 s (${e.message})`,
+    );
+    check(before.files === 0 && /save data/.test(before.said) && !after && fetched().length > 0, `asked to save data, nothing of the song is fetched, in view, before Play (${before.files} files: "${before.said}"); Play opens and plays it${after ? `: ${after}` : ""}`);
+    await p.close();
+  }
+  // A browser that can't play music2 is told so, in words.
+  {
+    const p = await page();
+    await p.evaluateOnNewDocument(() => delete window.AudioWorkletNode);
+    await p.goto(AT, { waitUntil: "load" });
+    await p.evaluate(() => document.querySelector("#song").scrollIntoView({ block: "center" }));
+    const said = await p.waitForFunction(() => globalThis.player?.error, { timeout: 30_000 }).then(
+      () => p.evaluate(() => document.querySelector("#song-status").textContent),
+      () => "",
+    );
+    check(said.includes("This browser can't play music2 songs: it has no AudioWorklet."), `a browser with no AudioWorklet is told so, in words: "${said}"`);
+    await p.close();
+  }
+  // A song of synths alone, the starter, in its place: the same page plays it, and credits nothing.
+  // Its lanes are its tracks, in the order its code writes its mixer.
+  {
+    const made = bundles(CLI, path.join(HERE, "synths"), ["templates/starter"]);
+    const tracks = JSON.parse(fs.readFileSync(path.join(made, "templates-starter/m2web.json"), "utf8")).tracks;
+    const want = tracks.filter((t) => t.lanes.some((l) => l.kind === "notes") && !t.stinger).map((t) => t.label);
+    fs.renameSync(path.join(OUT, "music/song"), path.join(OUT, "music/stand-in"));
+    fs.cpSync(path.join(made, "templates-starter"), path.join(OUT, "music/song"), { recursive: true });
+    const p = await page();
+    await p.goto(AT, { waitUntil: "load" });
+    await p.evaluate(() => document.querySelector("#song").scrollIntoView({ block: "center" }));
+    const opened = await p.waitForFunction(() => globalThis.player?.song || globalThis.player?.error, { timeout: 60_000 }).then(
+      () => p.evaluate(() => globalThis.player.error ?? ""),
+      (e) => `not in 60 s (${e.message})`,
+    );
+    await p.click("#song-play");
+    const got = await p.evaluate(async () => {
+      const pl = globalThis.player;
+      const end = performance.now() + 20_000;
+      while (pl.states.filter((s) => s.why === "time").length < 5 && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
+      return {
+        name: pl.song?.name,
+        times: pl.states.filter((s) => s.why === "time").length,
+        lanes: [...document.querySelectorAll("#song-lanes .row .label")].map((e) => e.textContent),
+        owed: pl.song?.credits.filter((c) => c.credit).length,
+        credits: document.querySelector("#song-credits").hidden,
+      };
+    });
+    check(
+      !opened && got.name === "Starter beat" && got.times >= 5 && JSON.stringify([...got.lanes].sort()) === JSON.stringify([...want].sort()) && got.owed === 0 && got.credits,
+      `a song of synths alone in its place (the starter) opens and plays from a click (${got.times} time states), its lanes its tracks (${got.lanes.join(", ")}), with no credits shown${opened ? `: ${opened}` : ""}`,
+    );
+    await p.close();
+  }
 
   // ---------------------------------------------------------------------------- as a phone
   for (const [name, url] of [["the front page", AT], ["the guide's start page", `${AT}docs/`], ["404.html", `${AT}docs/no-such-page.html`]]) {

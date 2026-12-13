@@ -1,0 +1,16 @@
+{"clips": [
+  {"id": "toms1", "start": 0, "length": 163.5, "notes": [
+    {"pitch": 48, "start": 37.9919, "length": 0.2500, "velocity": 0.513},
+    {"pitch": 47, "start": 38.4999, "length": 0.2500, "velocity": 0.588},
+    {"pitch": 45, "start": 38.9930, "length": 0.2500, "velocity": 0.614},
+    {"pitch": 45, "start": 39.2505, "length": 0.2500, "velocity": 0.465},
+    {"pitch": 41, "start": 39.4989, "length": 0.2500, "velocity": 0.666},
+    {"pitch": 47, "start": 71.5046, "length": 0.2500, "velocity": 0.550},
+    {"pitch": 45, "start": 71.7514, "length": 0.2500, "velocity": 0.622},
+    {"pitch": 48, "start": 119.5001, "length": 0.2500, "velocity": 0.655},
+    {"pitch": 41, "start": 119.7447, "length": 0.2500, "velocity": 0.715},
+    {"pitch": 48, "start": 151.2511, "length": 0.2500, "velocity": 0.529},
+    {"pitch": 45, "start": 151.5004, "length": 0.2500, "velocity": 0.613},
+    {"pitch": 41, "start": 151.7568, "length": 0.2500, "velocity": 0.632}
+  ]}
+]}

@@ -30,6 +30,7 @@
 {"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "music2", "url": "{{HOME}}", "applicationCategory": "MultimediaApplication", "operatingSystem": "macOS, Linux", "license": "https://github.com/BreadBowlAI/music2-daw/blob/main/LICENSE-MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "description": "A music studio where a song is a small TypeScript program, and @music2/web, which plays its songs in a web game."}
 </script>
 <script type="module" src="assets/demo.mjs"></script>
+<script type="module" src="assets/song.mjs"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
@@ -38,6 +39,7 @@
   <div class="wrap bar">
     <a class="brand" href="./" aria-label="music2, the front page">music2</a>
     <nav class="nav" aria-label="Main">
+      <a class="wide" href="#listen">Listen</a>
       <a class="wide" href="#agents">For agents</a>
       <a class="wide" href="#studio">Studio</a>
       <a href="docs/">Docs</a>
@@ -86,6 +88,36 @@
           <pre class="calls" id="calls"><span class="line hint">// Press Play to see the calls.</span></pre>
         </div>
         <figcaption class="demo-note">Played live by <code>@music2/web</code>, with the example game's code: <a href="docs/games.html">Sound and music for a web game</a>.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="listen" aria-labelledby="listen-title">
+    <div class="wrap narrow center">
+      <h2 id="listen-title">A whole song, played live.</h2>
+      <p class="lede">Not a recording: music2&rsquo;s engine plays the song itself in this page, every note of every track, with the same sound as the studio.</p>
+    </div>
+    <div class="wrap">
+      <figure class="deck" id="song" aria-labelledby="song-title" data-size="{{SONG_SIZE}}">
+        <div class="deck-top">
+          <button class="deck-play" id="song-play" type="button" disabled aria-pressed="false" aria-label="Play {{SONG}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10.5-6.5z"/><path class="i-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+          <div class="deck-name">
+            <p id="song-title">{{SONG}}</p>
+            <p class="deck-meta">{{SONG_ABOUT}}</p>
+          </div>
+          <p class="deck-clock"><span id="song-part"></span> <span id="song-time">0:00</span><span class="of"> / {{SONG_LENGTH}}</span></p>
+        </div>
+        <div class="deck-load" id="song-load" role="progressbar" aria-label="The song's files, loaded" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+        <div class="deck-arrange" id="song-arrange" hidden>
+          <div class="deck-ruler"><span></span><div class="deck-marks" id="song-marks"></div></div>
+          <div class="deck-lanes" id="song-lanes"></div>
+          <div class="deck-head" aria-hidden="true"></div>
+        </div>
+        <p class="deck-status" id="song-status" role="status">The song loads when you scroll to it.</p>
+        <figcaption class="deck-note">
+          <p>A song is a small program, and <code>@music2/web</code> plays it from its web bundle ({{SONG_SIZE}}), the files a game would ship.</p>
+          <p class="deck-credits" id="song-credits" hidden></p>
+        </figcaption>
       </figure>
     </div>
   </section>

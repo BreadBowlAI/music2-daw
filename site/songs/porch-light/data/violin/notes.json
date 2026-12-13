@@ -1,0 +1,14 @@
+{"clips": [
+  {"id": "violin1", "start": 0, "length": 163.5, "notes": [
+    {"pitch": 76, "start": 120.0054, "length": 4.1000, "velocity": 0.489},
+    {"pitch": 74, "start": 124.0085, "length": 4.1000, "velocity": 0.498},
+    {"pitch": 72, "start": 127.9887, "length": 4.1000, "velocity": 0.524},
+    {"pitch": 74, "start": 131.9980, "length": 4.1000, "velocity": 0.530},
+    {"pitch": 76, "start": 135.9880, "length": 4.1000, "velocity": 0.564},
+    {"pitch": 78, "start": 140.0080, "length": 4.1000, "velocity": 0.573},
+    {"pitch": 79, "start": 144.0208, "length": 4.1000, "velocity": 0.646},
+    {"pitch": 76, "start": 147.9972, "length": 2.1000, "velocity": 0.601},
+    {"pitch": 75, "start": 150.0006, "length": 2.1000, "velocity": 0.564},
+    {"pitch": 74, "start": 151.9861, "length": 4.1000, "velocity": 0.465}
+  ]}
+]}

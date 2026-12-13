@@ -1,0 +1,12 @@
+{
+  "tempo": [
+    {"beat": 0, "bpm": 100},
+    {"beat": 152, "bpm": 98},
+    {"beat": 153, "bpm": 95},
+    {"beat": 154, "bpm": 92},
+    {"beat": 155, "bpm": 88},
+    {"beat": 156, "bpm": 80}
+  ],
+  "meter": [],
+  "key": {"root": "G", "scale": "major"}
+}
