@@ -311,7 +311,7 @@ jobs:
     if: needs.npm-ready.outputs.public == 'true'
     needs: [npm-ready]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment:
       name: npm
       url: https://www.npmjs.com/package/@music2/web/v/${{ needs.npm-ready.outputs.version }}
@@ -354,8 +354,10 @@ jobs:
       # npm serves a new version a little after it takes it, each package on its own. Publishing the
       # release starts the site's build (pages.yml), which installs @music2/web: too soon, and the
       # install leaves out its m2, the platform package being optional, and the build fails. So the
-      # job ends once the list of versions an install reads names this one for each package, 10
-      # minutes at most. It reads the lists and installs nothing.
+      # job waits until npm's own list of versions an install reads names this one for each package
+      # (10 minutes at most), then 5 minutes more: npm's servers near an install may each keep the
+      # list for 5 minutes (max-age=300), and 0.5.5's site build read one from before. It reads the
+      # lists and installs nothing.
       - env:
           VERSION: ${{ needs.npm-ready.outputs.version }}
         run: |
@@ -369,4 +371,6 @@ jobs:
             done
             echo "@music2/$name@$VERSION: npm serves it to an install"
           done
+          echo "npm has them: 5 minutes more, for the copies npm's servers keep of each list"
+          sleep 300
           echo "the release may be published"
