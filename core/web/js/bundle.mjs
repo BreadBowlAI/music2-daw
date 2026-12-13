@@ -18,12 +18,17 @@
 //               progress   (done, total) => …, in bytes, as they come
 //     files     [path, Uint8Array] pairs, m2web.json's first; fetched: how many requests it made
 
-/** The most a manifest may be: it has no size known before it comes (the starter's is 5 KB). */
-export const MANIFEST_LIMIT = 1 << 20;
+/** The most a manifest may be: it has no size known before it comes (the starter's is 5 KB; a
+ * recorded song's, a line in files, recordings and credits for each recording, 1.16 MB for 1,406
+ * files: WEB-8). */
+export const MANIFEST_LIMIT = 8_000_000;
 /** The most a whole bundle may be unless the page says otherwise (WEB-8 says why). */
 export const MAX_BYTES = 256_000_000;
 /** The most a song's recordings may hold unless the page says otherwise (WEB-58 says why). */
 export const MAX_MEMORY = 256_000_000;
+/** The most files fetched at a time (WEB-8 step 5): a browser fails a request it can't hold under
+ * way (Chrome, past about a thousand: net::ERR_INSUFFICIENT_RESOURCES). */
+export const AT_ONCE = 32;
 /** The Cache Storage that keeps checked files, by hash. */
 export const CACHE = "music2-web";
 /** A file's place in the cache: its hash alone, at an address that is never fetched. */
@@ -71,6 +76,21 @@ export function size(b) {
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha256 = async (b) => hex(await crypto.subtle.digest("SHA-256", b));
 const refused = (words) => new Error(words);
+
+/** `f` of each of `items`, AT_ONCE at a time, in order: rejects with the first that rejects; once
+ * `signal` is aborted, no other starts. */
+async function atOnce(items, f, signal) {
+  const out = new Array(items.length);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length && !signal.aborted) {
+      const i = next++;
+      out[i] = await f(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, run));
+  return out;
+}
 
 /** NET-7: the bundle's folder, or refused before any request. */
 function folder(url) {
@@ -336,10 +356,11 @@ async function fetchAll({ base, host, want, maxBytes, maxMemory, cache, reads, s
   done = bytes.length;
   progress?.(done, total);
 
-  // Steps 5 and 6: each file, from the cache or fetched, its hash checked, then kept. The first
-  // refusal stops the others.
-  const files = await Promise.all(
-    wanted.map(async (f) => {
+  // Steps 5 and 6: each file, from the cache or fetched, its hash checked, then kept, AT_ONCE at a
+  // time. The first refusal stops the others.
+  const files = await atOnce(
+    wanted,
+    async (f) => {
       try {
         const cached = await kept(f.hex, f.size);
         if (cached) {
@@ -357,7 +378,8 @@ async function fetchAll({ base, host, want, maxBytes, maxMemory, cache, reads, s
         stop.abort();
         throw e;
       }
-    }),
+    },
+    stop.signal,
   );
   return { manifest, files: [[MANIFEST, bytes], ...files], fetched };
 }

@@ -256,14 +256,14 @@ export const SUITES = [
   ["zoom-bench", "fix", { expect: 17, s: 90, tier: "nightly", why: "measure: it prints what each frame of a zoom costs, to compare builds by; it judges no speed, and a pull request gains nothing from its minute and a half" }],
   // Track web-chrome: the engine in a Chrome Worker: 24 of the 26 renders (examples/sounds is too big for a tab, gap 64), the stream, the worklet's copy (WEB-7, PLAT-4).
   ["web-renders", "web", { expect: 50, s: 40 }],
-  // Track web-net: how a page fetches a bundle: its paths, limits, hashes and cache, each refusal in words; no cookie, no referrer (NET-7, WEB-8).
-  ["web-net", "web", { expect: 36, s: 20 }],
+  // Track web-net: how a page fetches a bundle: its paths, limits, hashes and cache, each refusal in words; no cookie, no referrer (NET-7, WEB-8). Track site-recorded: a manifest of 1.5 MB opens, one over 8 MB is refused, and a bundle of 2,000 files opens, 32 fetched at a time.
+  ["web-net", "web", { expect: 39, s: 20 }],
   // Track web-player: @music2/web's API in a page with the browser's own autoplay rule: open, play from a click (outside one it waits for the next: track iphone-start), set, stop, seek, loop, the end, render, the MessagePort path, CORS; each refusal in words (WEB-9 to WEB-13).
   ["web-player", "web", { expect: 52, s: 45 }],
   // Track web-feeds: feeds in a page: the feed/1 fixture through song.feeds, the relay; low, empty and jump once each; a put while playing lands on its beats, bit for bit (FEED-8, WEB-14).
   ["web-feeds", "web", { expect: 47, s: 40 }],
-  // Track web-trim: a bundle cut to what the notes reach: a feed's open and a raised release or tune refused in WEB-57's words; a miss made on purpose told once as asset.cut, the song playing on, and render() failing in those words (WEB-56).
-  ["web-cut", "web", { expect: 14, s: 20 }],
+  // Track web-trim: a bundle cut to what the notes reach: a feed's open and a raised release or tune refused in WEB-57's words; a miss made on purpose told once as asset.cut, the song playing on, and render() failing in those words (WEB-56). Track web-credits: its song.credits, the test pack's line asking for a credit and std's not (WEB-59).
+  ["web-cut", "web", { expect: 15, s: 20 }],
   // Track web-bits: the 15 songs' bundles through @music2/web: render() is the record's 30; play() from beat 0 is the render's f32 bits for 10 s, shifted by the song's latency, isolated and through a MessagePort (RENDER-33).
   ["web-bits", "web", { expect: 79, s: 110 }],
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
@@ -289,8 +289,8 @@ export const SUITES = [
   ["web-load", "web", { expect: 48, s: 15 }],
   // Track any-bundler: @music2/web in a page built by Next.js, webpack, Parcel, Rollup and esbuild, and by none (from another site, as a CDN serves it): each plays from a click, isolated and not; Rollup's, esbuild's and the CDN's through engineFiles, the engine copied by npx @music2/web copy-engine; esbuild's without it fails in words; the guide's table of tools says what is tried (WEB-16, WEB-48, WEB-49, WEB-51, WEB-53).
   ["web-bundlers", "web", { expect: 23, s: 30, paths: ["core/web/", "e2e/web-bundlers.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs", "e2e/fixtures/web-bundlers/", "e2e/package.json", "e2e/package-lock.json", "docs/guide/web-page.md"] }],
-  // Track site: the website (SITE-1 to SITE-6), built by ci/site.sh from the tree as a release builds it from npm, served under /music2-daw/ as GitHub Pages serves it: the front page's title, card and files, the system's face (Inter from the site elsewhere), white in light and black in dark, the guide too, no request off the site; its demo plays the example game's music from a click and follows the game (danger, the fight part and back, the coins and the stinger); at 390 pixels wide nothing scrolls sideways; the guide under docs/ in the site's look; old addresses forward; llms.txt at the root; 404.html.
-  ["site", "web", { expect: 24, s: 15, paths: ["site/", "ci/site.sh", "ci/site.mjs", "ci/llms.mjs", "ci/guide.sh", "docs/book.toml", "docs/theme/", "docs/guide/SUMMARY.md", "core/web/", "e2e/site.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs"] }],
+  // Track site: the website (SITE-1 to SITE-6), built by ci/site.sh from the tree as a release builds it from npm, served under /music2-daw/ as GitHub Pages serves it: the front page's title, card and files, the system's face (Inter from the site elsewhere), white in light and black in dark, the guide too, no request off the site; its demo plays the example game's music from a click and follows the game (danger, the fight part and back, the coins and the stinger); its song (SITE-7), the one in site/songs/: fetched only once in view, its bar filled, a lane per track, no credit owed or shown, Play from a click with the render's bits, Mute, Pause; asked to save data, nothing until Play; no AudioWorklet, said in words; pack-cut in its place, its CC BY credit shown; at 390 pixels wide nothing scrolls sideways; the guide under docs/ in the site's look; old addresses forward; llms.txt at the root; 404.html.
+  ["site", "web", { expect: 35, s: 30, paths: ["site/", "ci/site.sh", "ci/site.mjs", "ci/llms.mjs", "ci/guide.sh", "docs/book.toml", "docs/theme/", "docs/guide/SUMMARY.md", "core/web/", "e2e/site.mjs", "e2e/vitelib.mjs", "e2e/weblib.mjs", "e2e/chrome.mjs", "core/session/tests/fixtures/pack-cut/", "core/session/tests/fixtures/packs/recorded/"] }],
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
@@ -299,7 +299,7 @@ export const SUITES = [
   ["web-rate", "firefox", { expect: 14, s: 30 }],
   ["web-life", "firefox", { expect: 21, s: 15 }],
   ["web-load", "firefox", { expect: 48, s: 15 }],
-  ["web-cut", "firefox", { expect: 14, s: 20 }],
+  ["web-cut", "firefox", { expect: 15, s: 20 }],
   ["web-renders", "webkit", { expect: 50, s: 30, os: "linux" }],
   ["web-bits", "webkit", { expect: 79, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],

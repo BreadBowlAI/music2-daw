@@ -132,6 +132,43 @@ p { margin: 0; }
 .calls .line:last-child:not(.hint) { color: var(--fg); }
 .demo-note { color: var(--fg-2); font-size: 13px; }
 
+/* The front page's song (SITE-7): its Play, its title, the part and the time; the bar of its bytes;
+   a lane per track, its notes lit as the playhead passes, with Mute and Solo; the credits under it. */
+.deck { display: grid; gap: 18px; padding: 24px; background: var(--raise); border-radius: 20px; }
+.deck-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.deck-play { flex: none; width: 52px; height: 52px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center; background: var(--pill-bg); color: var(--pill-fg); cursor: pointer; transition: opacity 150ms ease; }
+.deck-play:hover { opacity: 0.82; }
+.deck-play svg { width: 22px; height: 22px; fill: currentColor; }
+.deck-play .i-pause, .deck-play[aria-pressed="true"] .i-play { display: none; }
+.deck-play[aria-pressed="true"] .i-pause { display: inline; }
+.deck-play:disabled { opacity: 0.3; cursor: default; }
+#song-title { font-size: 21px; line-height: 1.25; letter-spacing: -0.02em; }
+.deck-meta { color: var(--fg-2); font-size: 14px; }
+.deck-clock { font: 400 13px / 1 var(--mono); color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#song-part { color: var(--fg); margin-right: 8px; }
+.deck-load { --done: 0; height: 2px; background: var(--line); border-radius: 1px; overflow: hidden; }
+.deck-load i { display: block; height: 100%; background: var(--fg); transform-origin: left; transform: scaleX(var(--done)); transition: transform 120ms linear, opacity 600ms ease; }
+.deck-load.done i { opacity: 0; }
+.deck-arrange { --p: 0; --head: 184px; position: relative; display: grid; gap: 4px; user-select: none; -webkit-user-select: none; }
+.deck-ruler, .deck .row { display: grid; grid-template-columns: calc(var(--head) - 12px) minmax(0, 1fr); gap: 12px; align-items: center; }
+.deck-ruler { margin-bottom: 2px; }
+.deck-marks { position: relative; height: 20px; cursor: pointer; }
+.deck-marks b { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); padding: 2px 0 0 6px; font: 400 12px / 1 var(--mono); color: var(--fg-2); overflow: hidden; white-space: nowrap; }
+.deck-marks b.on { color: var(--fg); border-left-color: var(--fg); }
+.deck-lanes { display: grid; gap: 3px; }
+.deck .ctl { display: flex; align-items: center; gap: 6px; font-size: 14px; min-width: 0; }
+.deck .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck .ms { flex: none; width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg-2); font: 500 11px / 1 var(--sans); cursor: pointer; padding: 0; }
+.deck .ms:hover { color: var(--fg); }
+.deck .ms[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.deck .roll { position: relative; height: 24px; background: var(--bg); border-radius: 6px; overflow: hidden; cursor: pointer; }
+.deck .roll canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.deck .roll .lit { clip-path: inset(0 calc((1 - var(--p)) * 100%) 0 0); }
+.deck .row.off .roll, .deck .row.off .label { opacity: 0.28; }
+.deck-head { position: absolute; top: 0; bottom: 0; left: calc(var(--head) + (100% - var(--head)) * var(--p)); width: 1px; background: var(--fg); pointer-events: none; }
+.deck-status { color: var(--fg-2); font-size: 14px; min-height: 1.6em; }
+.deck-note { display: grid; gap: 6px; max-width: 76ch; }
+
 /* Sections: space between them, no rules. */
 .band { padding-block: clamp(96px, 12vw, 168px) 0; }
 .band > .narrow.center { display: grid; gap: 18px; margin-bottom: clamp(40px, 5vw, 64px); }
@@ -201,6 +238,20 @@ figcaption { color: var(--fg-2); font-size: 13px; }
   .nav { gap: 18px; }
   .nav .wide { display: none; }
   .demo { padding: 12px; border-radius: 16px; gap: 14px; }
+  .deck { padding: 14px; border-radius: 16px; gap: 14px; }
+  .deck-top { gap: 12px; }
+  .deck-play { width: 44px; height: 44px; }
+  #song-title { font-size: 18px; }
+  .deck-meta { font-size: 13px; }
+  .deck-clock .of { display: none; }
+  .deck-arrange { --head: 104px; }
+  .deck .ctl { font-size: 13px; }
+  /* Mute and Solo are for a pointer: a row too small for a finger hides them. */
+  .deck .ms { display: none; }
+  .deck .roll { height: 20px; }
+  /* Too narrow for the parts' names, which would be cut ("Choru"): the lines stay, and the clock
+     names the part playing. */
+  .deck-marks b { font-size: 0; padding-left: 0; }
   .calls-list, .get { grid-template-columns: minmax(0, 1fr); }
   .call, .call:nth-child(even) { padding: 22px 0; border-left: 0; }
   .prompt { padding: 18px; }

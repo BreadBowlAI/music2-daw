@@ -5,21 +5,37 @@ design for whatever you pick up. Older versions of this page, with each track's 
 
 ## In short
 
+- **The front page plays a whole song live** (SITE-7, track `site-recorded`), and a page can credit the packs it gives
+  out (`song.credits`, WEB-59, track `web-credits`). The song is the one folder in `site/songs/`: Pop Star, the
+  owner's pick (48 s of club pop on music2's own synths and drums, 734 KB); swap the folder to change it. It loads as
+  its player comes into view (at Play when the browser asks to save data), with a bar, a lane per track with Mute and
+  Solo, and the credits a pack's licence asks for (none for Pop Star). It is built as the demo's songs are, in CI
+  and at a release; a song on the library's recorded packs would need them got first (gaps.md). A sketch on five
+  recorded packs, Porch Light (39.1 MB, 1,406 files), found two limits of `@music2/web`, both fixed (WEB-8): its
+  1.16 MB manifest (now up to 8 MB) and its files fetched all at once (now 32 at a time); its page held 519 to 589
+  MB in Chrome. Try the site on the owner's iPhone before it ships. **For the next release's CHANGELOG** of
+  `@music2/web` (written at release, as `ci/npm.mjs check` wants its first part to be the version): "`song.credits`:
+  a line per pack your page gives out, with its authors and licence, and whether the licence asks you to credit it
+  (CC BY); `m2 export --web` names those packs. A bundle may have up to 8 MB of manifest, and its files load 32 at a
+  time, so a song on recorded packs with thousands of files opens."
 - **Recorded packs play in a web page** (WEB-54 to WEB-58, the note
   [designs/live/web-packs.md](docs/designs/live/web-packs.md), tracks 1 to 3 of it): a page reads a pack's recordings
   from the bundle (no disk), `m2 export --web` keeps of each only what the song's notes reach (`--whole` keeps a
   track whole; a cut bundle is format 2), and a page holds each 16-bit recording once, as 16-bit numbers, counted
   against `maxMemory` (256 MB) before any fetch. The recorded kit's groove: 51.6 MB and 790 MB in Chrome whole, 14.7 MB
-  and 277 MB cut, the app's bits either way. Next: track 4 (music2's WAV packs as FLAC), then track 5, the website's
-  song played live, on the owner's pick of three pop sketches. The kit (`@m2/acoustic-drums` 0.1.0, Naked Drums,
-  CC-BY 4.0) and the grand piano (`@m2/grand-piano` 0.2.0, Salamander V3, CC-BY 3.0) are built but not yet in the
-  library.
+  and 277 MB cut, the app's bits either way. Tracks 5 and 6 are built (above). Track 4 is pack work outside this repo:
+  `@m2/guitars`, `@m2/basses` and `@m2/strings` 0.1.1 are released in BreadBowlAI/music2-packs. The kit (`@m2/acoustic-drums` 0.1.0, Naked Drums,
+  CC-BY 4.0) and the grand piano (`@m2/grand-piano` 0.2.0, Salamander V3, CC-BY 3.0) are released there too; the library lists all five
+  once BreadBowlAI/music2-registry's pull request 2 lands.
 - **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
   a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
   agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It went live with
   0.5.3 (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build` makes it; the
   browser suite `site` checks it. A domain of its own (`music2.breadbowl.ai`) waits for the owner's DNS record; then
   it is the Pages setting and one line each in `ci/llms.mjs`, `apps/m2/src/docs.rs` and `book.toml`.
+- **0.5.4 (2026-12-13)**: the front page plays Pop Star live; recorded packs play in a page (WEB-54 to WEB-59); the
+  library has `@m2/acoustic-drums` 0.1.0, `@m2/grand-piano` 0.2.0 and FLAC 0.1.1 of guitars, basses and strings.
+  Notes: [docs/releases/0.5.4.md](docs/releases/0.5.4.md).
 - **0.5.3 (2026-12-12)**: the website, and nothing else (the app, `m2` and `@music2/web` are 0.5.2's). Notes:
   [docs/releases/0.5.3.md](docs/releases/0.5.3.md).
 - **0.5.2 (2026-12-12)**: `@music2/web` with any build tool or none (track any-bundler: `engineFiles`, `npx @music2/web

@@ -303,6 +303,7 @@ function song(p, given, hidden, seed, output) {
     tracks,
     controls,
     parts,
+    credits: creditsOf(m),
 
     async play() {
       open();
@@ -519,6 +520,36 @@ function song(p, given, hidden, seed, output) {
     },
   });
   return s;
+}
+
+/** WEB-59: a line per pack the bundle gives out, from its manifest as it is: each of its `packs`,
+ * in order, then each other pack a note of the song's own recordings names, in the order `credits`
+ * first names it. Authors (and a licence `packs` lacks) come from the credits; `cut` from
+ * `recordings`. `m2 export` prints the same lines for the packs that ask (web::credits). */
+function creditsOf(m) {
+  const text = (v) => (typeof v === "string" ? v : null);
+  const lines = (m.packs ?? [])
+    .filter((p) => typeof p?.name === "string")
+    .map((p) => ({ name: p.name, version: text(p.version), authors: null, license: text(p.license), credit: false, cut: false }));
+  for (const c of m.credits ?? []) {
+    const from = c?.from;
+    if (from === null || typeof from !== "object" || typeof from.pack !== "string") continue;
+    const version = text(from.version);
+    let line = lines.find((l) => l.name === from.pack && l.version === version);
+    if (!line) {
+      line = { name: from.pack, version, authors: null, license: null, credit: false, cut: false };
+      lines.push(line);
+    }
+    line.authors ??= text(from.author);
+    line.license ??= text(from.license);
+  }
+  for (const r of m.recordings ?? []) {
+    if (!(r.kept > 0 && r.kept < r.frames)) continue;
+    for (const l of lines) if (l.version !== null && r.path.startsWith(`packs/${l.name}/${l.version}/`)) l.cut = true;
+  }
+  // A Creative Commons licence with attribution, any version or kind, asks for a credit.
+  for (const l of lines) l.credit = l.license !== null && /CC-BY/i.test(l.license);
+  return lines;
 }
 
 /** A 24-bit stereo WAV's samples, as numbers from -1 to 1: one Float32Array a channel. */

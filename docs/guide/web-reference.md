@@ -10,7 +10,7 @@ A page imports what it calls from `@music2/web` (`import { gameAudio } from "@mu
 
 ## Contents
 
-- [@music2/web](#music2web): [`open()`](#open), [`OpenOptions`](#openoptions), [`engineFiles()`](#enginefiles), [`EngineFiles`](#enginefiles-1), [`Song`](#song), [`Track`](#track), [`Part`](#part), [`Control`](#control), [`State`](#state), [`Fault`](#fault), [`Rendered`](#rendered), [`Note`](#note), [`FeedState`](#feedstate), [`PutAnswer`](#putanswer), [`Feed`](#feed), [`Relay`](#relay), [`gameAudio()`](#gameaudio), [`GameAudioOptions`](#gameaudiooptions), [`DistanceModel`](#distancemodel), [`GameAudio`](#gameaudio-1), [`Files`](#files), [`FileAddress`](#fileaddress), [`LoadItems`](#loaditems), [`LoadOptions`](#loadoptions), [`Loading`](#loading), [`LoadItem`](#loaditem), [`LoadError`](#loaderror), [`Level`](#level), [`Volume`](#volume), [`PlayOptions`](#playoptions), [`Position`](#position), [`Played`](#played)
+- [@music2/web](#music2web): [`open()`](#open), [`OpenOptions`](#openoptions), [`engineFiles()`](#enginefiles), [`EngineFiles`](#enginefiles-1), [`Song`](#song), [`Track`](#track), [`Part`](#part), [`Credit`](#credit), [`Control`](#control), [`State`](#state), [`Fault`](#fault), [`Rendered`](#rendered), [`Note`](#note), [`FeedState`](#feedstate), [`PutAnswer`](#putanswer), [`Feed`](#feed), [`Relay`](#relay), [`gameAudio()`](#gameaudio), [`GameAudioOptions`](#gameaudiooptions), [`DistanceModel`](#distancemodel), [`GameAudio`](#gameaudio-1), [`Files`](#files), [`FileAddress`](#fileaddress), [`LoadItems`](#loaditems), [`LoadOptions`](#loadoptions), [`Loading`](#loading), [`LoadItem`](#loaditem), [`LoadError`](#loaderror), [`Level`](#level), [`Volume`](#volume), [`PlayOptions`](#playoptions), [`Position`](#position), [`Played`](#played)
 - [@music2/web/vite](#music2webvite): [`Music2Options`](#music2options), [`music2()`](#music2)
 - [@music2/web/client](#music2webclient): [`*?music2`](#music2-1)
 
@@ -210,6 +210,14 @@ readonly parts: Part[];
 
 The song's parts, in order: each marker in the song names one, which runs to the next marker (or the end of the last bar that plays). Empty when the song has no markers (GAME-10).
 
+#### Song.credits
+
+```ts
+readonly credits: Credit[];
+```
+
+A line per pack whose work the page gives out: each package the bundle holds (its sounds' code, its recordings or both), then each pack a note of the song's own recordings names. Show near the player each line that says `credit`, as its licence asks (WEB-59): `m2 export` prints the same lines.
+
 #### Song.play()
 
 ```ts
@@ -407,6 +415,62 @@ end: number;
 ```
 
 The beat it ends on: the next marker's, or the end of the last bar that plays.
+
+### Credit
+
+```ts
+interface Credit
+```
+
+A pack whose work a page gives out, and what its licence asks (WEB-59).
+
+#### Credit.name
+
+```ts
+name: string;
+```
+
+The pack's name: "@m2/grand-piano", or the pack a recording's note names ("RPG Audio").
+
+#### Credit.version
+
+```ts
+version: string | null;
+```
+
+Its version; null when the note names none.
+
+#### Credit.authors
+
+```ts
+authors: string | null;
+```
+
+Who made it, as its pack says ("Alexander Holm (recordings), music2"); null when the bundle holds none of its recordings (a pack whose code alone the page runs).
+
+#### Credit.license
+
+```ts
+license: string | null;
+```
+
+Its licence, as an SPDX name ("CC-BY-3.0", "CC0-1.0", "MIT OR Apache-2.0"); null when none is on record.
+
+#### Credit.credit
+
+```ts
+credit: boolean;
+```
+
+Its licence asks whoever shares the work to credit it: a Creative Commons licence with attribution (CC BY, any version or kind). Then name the pack, its authors and its licence where the song plays.
+
+#### Credit.cut
+
+```ts
+cut: boolean;
+```
+
+The bundle holds some of its recordings only as far as the song's notes reach them (`m2 export` cut them): a changed work, so the credit says "cut by music2".
 
 ### Control
 

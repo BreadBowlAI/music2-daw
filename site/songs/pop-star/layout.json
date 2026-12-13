@@ -1,0 +1,82 @@
+{
+ "order": [
+  "voice",
+  "gang",
+  "shine",
+  "stabs",
+  "synths",
+  "bounce",
+  "sub",
+  "kick",
+  "clap",
+  "hats",
+  "perc",
+  "drums",
+  "room",
+  "echo"
+ ],
+ "tracks": {
+  "voice": {
+   "colour": "rose"
+  },
+  "gang": {
+   "colour": "coral"
+  },
+  "shine": {
+   "colour": "cyan"
+  },
+  "stabs": {
+   "colour": "violet"
+  },
+  "synths": {
+   "colour": "plum"
+  },
+  "bounce": {
+   "colour": "lime"
+  },
+  "sub": {
+   "colour": "green"
+  },
+  "kick": {
+   "colour": "amber"
+  },
+  "clap": {
+   "colour": "olive"
+  },
+  "hats": {
+   "colour": "teal"
+  },
+  "perc": {
+   "colour": "blue"
+  },
+  "drums": {
+   "colour": "indigo"
+  }
+ },
+ "markers": [
+  {
+   "beat": 0,
+   "name": "Intro"
+  },
+  {
+   "beat": 16,
+   "name": "Verse"
+  },
+  {
+   "beat": 48,
+   "name": "Pre-chorus"
+  },
+  {
+   "beat": 64,
+   "name": "Chorus"
+  },
+  {
+   "beat": 80,
+   "name": "Chorus again"
+  },
+  {
+   "beat": 96,
+   "name": "Last hit"
+  }
+ ]
+}

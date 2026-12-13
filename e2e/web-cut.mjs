@@ -2,6 +2,8 @@
 // track `web-trim`; WEB-55 to WEB-57). On a static server of its own, a page imports
 // core/web/js/index.mjs and opens core/session/tests/fixtures/pack-cut's web bundle, which holds the
 // first part of two of the test pack's recordings and leaves a third out, in headless Chrome:
+//   - its credits (WEB-59): the test pack's line, CC BY 4.0, asks for a credit and says it was cut;
+//     std's asks for none;
 //   - its track says `cut`, and the page refuses what could read past the cut, at the call, in
 //     WEB-57's words: a feed's open (`song.feed` and the relay's `open`), and a `set` that raises the
 //     sampler's release or tune; one that lowers them, or keeps them, is taken;
@@ -70,7 +72,7 @@ try {
           return String(e?.message ?? e);
         }
       };
-      const out = { tracks: s.tracks };
+      const out = { tracks: s.tracks, credits: s.credits };
       out.feed = await s.feed("keys").then(() => "opened", (e) => String(e?.message ?? e));
       out.relay = await s.feeds.handle("open", { track: "keys", as: "Claude" });
       out.status = await s.feeds.handle("status", {});
@@ -87,6 +89,14 @@ try {
     TUNE,
   );
   check(got.tracks?.[0]?.cut === true, `the song's track says cut: ${JSON.stringify(got.tracks)}`);
+  // WEB-59: a line per pack it gives out, from the manifest: the test pack (CC BY 4.0, cut) asks for
+  // a credit; std, whose code alone it carries, doesn't, and has no authors on record.
+  const std = JSON.parse(fs.readFileSync(path.join(dir, SONG, "m2web.json"), "utf8")).packs.find((p) => p.name === "std");
+  const credits = [
+    { name: "@test/recorded", version: "0.1.0", authors: "music2", license: "CC-BY-4.0", credit: true, cut: true },
+    { name: "std", version: std?.version, authors: null, license: "MIT OR Apache-2.0", credit: false, cut: false },
+  ];
+  check(JSON.stringify(got.credits) === JSON.stringify(credits), `song.credits is a line per pack, the CC BY one asking for a credit: ${JSON.stringify(got.credits)}`);
   check(got.feed === FEED, `song.feed("keys") is refused in WEB-57's words: "${got.feed}"`);
   check(got.relay?.error === FEED && JSON.stringify(got.status?.feeds) === "[]", `the relay's open is refused so too, and no feed opens: ${JSON.stringify(got.relay)}`);
   check(

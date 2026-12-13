@@ -90,8 +90,8 @@ From a CDN, with no build tool at all, as jsDelivr serves npm packages:
 
 ```html
 <script type="module">
-  import { engineFiles, open } from "https://cdn.jsdelivr.net/npm/@music2/web@0.5.3/js/index.mjs";
-  engineFiles("https://cdn.jsdelivr.net/npm/@music2/web@0.5.3/js/");
+  import { engineFiles, open } from "https://cdn.jsdelivr.net/npm/@music2/web@0.5.4/js/index.mjs";
+  engineFiles("https://cdn.jsdelivr.net/npm/@music2/web@0.5.4/js/");
 </script>
 ```
 
@@ -205,6 +205,15 @@ The song plays as written, the same sound as in the app: from any place, in a lo
 A track whose sampler something else moves (a note effect in front of it, or code that moves its pitch) can't be cut safely: export keeps it whole, and says so.
 
 **Memory.** A phone closes a page that takes too much memory, without a word. So before it fetches anything but the manifest, `open()` counts the memory the song's recordings will take, the number `m2 export` prints, and refuses a song over `maxMemory` (256 MB unless you give another): "This song needs 137 MB of memory to play; this page allows 128 MB." Cut what you can, or give a page that knows its songs a bigger `maxMemory`.
+
+**Credits.** Some packs' licences ask you to credit them where your page plays their sound: CC BY (Creative Commons Attribution), as the library's recorded drum kit and grand piano are. `m2 export` names each one after its list of samples, and the page reads the same lines as `song.credits`, one per pack: `name`, `version`, `authors`, `license`, `credit` (true when the licence asks) and `cut` (true when the bundle cut its recordings, which counts as a change).
+
+```js
+for (const c of song.credits.filter((c) => c.credit)) {
+  // "@m2/grand-piano 0.2.0 by Alexander Holm (recordings), music2. CC-BY-3.0, cut by music2."
+  credits.append(`${c.name} ${c.version} by ${c.authors}. ${c.license}${c.cut ? ", cut by music2" : ""}. `);
+}
+```
 
 | The host must | Why |
 |---|---|

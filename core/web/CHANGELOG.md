@@ -5,6 +5,19 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.5.4
+
+Nothing in your game's code needs to change. Songs with recorded instruments now play in a page.
+
+- **Songs with recorded instruments play in a page.** A pack's recordings (a piano, a drum kit) are read from the bundle.
+- **Smaller bundles.** `m2 export --web` keeps only the part of each recording the song's notes reach. A kit groove goes from 51.6 MB to 14.7 MB. Use `--whole <track>` to keep a track whole, for example one a feed plays.
+- **A cut bundle refuses what it can't play, in words.** It won't open a feed on a cut track, or take a `set` that raises a cut Sampler's `tune` or `release`.
+- **Less memory.** A page holds each recording once, and a 16-bit recording as 16-bit numbers. `render()` decodes nothing again. The groove's page uses 277 MB instead of 790 MB.
+- **`open(url, { maxMemory })`** refuses a song too big to hold before it fetches anything. The default is 256 MB.
+- **`song.credits`**: a line per pack your page gives out, with its authors and licence, and whether the licence asks you to credit it (CC BY). `m2 export --web` names those packs.
+- **Big bundles open.** A bundle may have up to 8 MB of manifest, and its files load 32 at a time, so a song on recorded packs with thousands of files opens.
+- **Bundle format 2.** A bundle that holds a cut recording is format 2. This version reads both formats; 0.5.3 refuses format 2 in words.
+
 ## 0.5.3
 
 Nothing in your game's code needs to change, and the package's code didn't change: this release puts music2's website live.

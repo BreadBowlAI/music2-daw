@@ -92,6 +92,11 @@ export interface Song {
   /** The song's parts, in order: each marker in the song names one, which runs to the next marker
    * (or the end of the last bar that plays). Empty when the song has no markers (GAME-10). */
   readonly parts: Part[];
+  /** A line per pack whose work the page gives out: each package the bundle holds (its sounds'
+   * code, its recordings or both), then each pack a note of the song's own recordings names. Show
+   * near the player each line that says `credit`, as its licence asks (WEB-59): `m2 export` prints
+   * the same lines. */
+  readonly credits: Credit[];
   /** Start playing, from where the song is (from beat 0 after it ended). Once sound runs on the
    * page (its context runs: after a click started it, or a game's `audio.start()`), it plays at
    * once, called from anywhere: a timer, a level's `ready()`, a `touchstart`. Before then, call it
@@ -194,6 +199,27 @@ export interface Part {
   start: number;
   /** The beat it ends on: the next marker's, or the end of the last bar that plays. */
   end: number;
+}
+
+/** A pack whose work a page gives out, and what its licence asks (WEB-59). */
+export interface Credit {
+  /** The pack's name: "@m2/grand-piano", or the pack a recording's note names ("RPG Audio"). */
+  name: string;
+  /** Its version; null when the note names none. */
+  version: string | null;
+  /** Who made it, as its pack says ("Alexander Holm (recordings), music2"); null when the bundle
+   * holds none of its recordings (a pack whose code alone the page runs). */
+  authors: string | null;
+  /** Its licence, as an SPDX name ("CC-BY-3.0", "CC0-1.0", "MIT OR Apache-2.0"); null when none
+   * is on record. */
+  license: string | null;
+  /** Its licence asks whoever shares the work to credit it: a Creative Commons licence with
+   * attribution (CC BY, any version or kind). Then name the pack, its authors and its licence
+   * where the song plays. */
+  credit: boolean;
+  /** The bundle holds some of its recordings only as far as the song's notes reach them (`m2
+   * export` cut them): a changed work, so the credit says "cut by music2". */
+  cut: boolean;
 }
 
 /** A knob of the song, a number it plays, as `m2 controls` lists it: what `set` takes. */

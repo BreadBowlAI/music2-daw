@@ -65,7 +65,7 @@ It refuses, and writes nothing, when the song:
 
 **Other people's packs.** A pack that isn't std or music2's own goes in too. A page plays it only when the page is served with the two headers for shared memory ([A song in your web page](web-page.md#when-a-sound-takes-too-long)): then the page can stop that pack's sound if it hangs, as the app does.
 
-**Samples' licences.** Anyone who opens the page can download every sample in the bundle. Many sample licences let you use a sample in your music but not hand out the file. So `m2 export` lists each sample with its credit: the pack, its version, its author and its licence, or "no licence on record" for your own recordings and bounces. It doesn't refuse: you decide. `m2web.json` keeps the credits too.
+**Samples' licences.** Anyone who opens the page can download every sample in the bundle. Many sample licences let you use a sample in your music but not hand out the file. So `m2 export` lists each sample with its credit: the pack, its version, its author and its licence, or "no licence on record" for your own recordings and bounces. It doesn't refuse: you decide. `m2web.json` keeps the credits too. Some licences (CC BY, as the library's recorded drum kit and grand piano have) ask to be credited where the page plays the song: `m2 export` names those packs last, and a page reads them as `song.credits` ([A song in your web page](web-page.md#recorded-instruments-only-what-the-song-plays)).
 
 ## Opening a song made with an older music2
 
