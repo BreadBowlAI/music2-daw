@@ -119,7 +119,7 @@ export function open(url, options) {
 
 /** `open`, the song playing into `output`, an AudioNode of its context (a game's music gain,
  * GAME-50); its context's output when null. */
-async function opening(url, { integrity, maxBytes, cache, context, signal, progress, hidden = "pause", seed } = {}, output = null) {
+async function opening(url, { integrity, maxBytes, maxMemory, cache, context, signal, progress, hidden = "pause", seed } = {}, output = null) {
   const missing = lacking();
   if (missing) throw fail(`This browser can't play music2 songs: it has no ${missing}.`);
   // GAME-14: what a stinger's take is drawn from.
@@ -127,7 +127,7 @@ async function opening(url, { integrity, maxBytes, cache, context, signal, progr
   if (signal?.aborted) throw fail("Opening the song was stopped.");
   const p = await player({ engine: engineAt(ENGINE) });
   try {
-    await p.open(url, { integrity, maxBytes, cache, signal, progress });
+    await p.open(url, { integrity, maxBytes, maxMemory, cache, signal, progress });
   } catch (e) {
     // WEB-15: a sound too slow to get ready, which the watchdog stopped: said by a new Worker,
     // which opens the song without building it.

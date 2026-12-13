@@ -453,12 +453,14 @@ fn a_bundle_keeps_what_the_notes_reach_of_each_recording() {
     ];
     let farthest = *high_reach.iter().max().unwrap();
     assert!(farthest > 6 * 4_096 && farthest <= 7 * 4_096, "the looped FLAC's reach is in its 7th frame: {high_reach:?}");
+    // WEB-2: it holds recordings in part, so an older @music2/web refuses it in words.
+    assert_eq!(m["format"], 2, "a bundle that holds a recording in part is format 2");
     for (f, frames, kept) in want {
         let r = recording(&m, &recorded(f));
         let whole = pack(f);
         assert_eq!(
-            (&r["frames"], &r["rate"], &r["channels"], &r["kept"]),
-            (&frames.into(), &24_000.into(), &1.into(), &kept.into()),
+            (&r["frames"], &r["rate"], &r["channels"], &r["bits"], &r["kept"]),
+            (&frames.into(), &24_000.into(), &1.into(), &16.into(), &kept.into()),
             "{f}: {r}"
         );
         assert_eq!(r["sha256"], serde_json::json!(m2_song::Sha::of(&whole)), "{f}: the pack file's own hash");
@@ -492,6 +494,12 @@ fn a_bundle_keeps_what_the_notes_reach_of_each_recording() {
         ]
     );
     assert!(printed.contains("Keys: 3 recordings: 2 cut, 1 left out:"), "{printed}");
+    // WEB-58's count: 16-bit mono, 2 bytes a frame held.
+    let memory = 2 * want.iter().map(|w| w.2).sum::<u64>();
+    assert!(
+        printed.contains(&format!("and {} KB of memory as a page plays them", (memory as f64 / 1000.0).round())),
+        "{memory}: {printed}"
+    );
     assert!(
         printed.contains("A page can't open a feed on Keys, nor raise its tune or release: export with --whole keys for that."),
         "{printed}"
@@ -507,6 +515,7 @@ fn a_bundle_keeps_what_the_notes_reach_of_each_recording() {
     });
     let sm: Value = serde_json::from_slice(&s["m2web.json"]).unwrap();
     assert_eq!((&sm["recordings"], &sm["limits"]), (&Value::Array(vec![]), &Value::Array(vec![])), "{sm:#}");
+    assert_eq!(sm["format"], 1, "one that holds none in part stays format 1");
     assert!(sm["tracks"].as_array().unwrap().iter().all(|t| t.get("cut").is_none()), "{sm:#}");
 }
 
@@ -528,6 +537,7 @@ fn whole_keeps_a_tracks_recordings_whole() {
             assert_eq!(recording(&m, &recorded(f))["kept"], recording(&m, &recorded(f))["frames"], "{args:?}: {f}");
         }
         assert!(m["tracks"][0].get("cut").is_none() && m["limits"] == Value::Array(vec![]), "{args:?}: {m:#}");
+        assert_eq!(m["format"], 1, "{args:?}: every recording whole, format 1 (WEB-2)");
         assert!(!said(&o).contains("A page can't"), "{}", said(&o));
     }
     let out = t.0.join("nope");
@@ -560,14 +570,14 @@ fn a_pack_silenced_past_each_cut_renders_the_same_bits() {
         }
         let f = r["path"].as_str().unwrap().strip_prefix("packs/@test/recorded/0.1.0/").unwrap();
         let file = song.join("../packs/recorded").join(f);
-        let a = m2_runtime::decode::load(&file).unwrap();
+        let a = m2_runtime::decode::load(&file).unwrap().floats();
         let h = m2_runtime::decode::header_of(&file).unwrap();
         assert_eq!(h.bits, 16, "{f}");
         let spec =
             hound::WavSpec { channels: h.channels, sample_rate: h.rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&file, spec).unwrap();
         for i in 0..frames as usize {
-            for c in &a.channels {
+            for c in &a {
                 let v = if (i as u64) < kept { (c[i] * 32_768.0) as i16 } else { 0 };
                 w.write_sample(v).unwrap();
             }

@@ -26,8 +26,11 @@ mod cut;
 
 pub use cut::{Whole, no_track};
 
-/// The bundle's format: `@music2/web` reads this one, and refuses another in words.
+/// The bundle's format (WEB-2): `@music2/web` reads this one, and refuses a newer in words.
 pub const FORMAT: u32 = 1;
+/// The format of a bundle that holds a recording only in part (WEB-2, WEB-56): an older
+/// `@music2/web`, which would read its cut as damaged, refuses it in words instead.
+pub const FORMAT_CUT: u32 = 2;
 /// The manifest's name, at the bundle's top.
 pub const MANIFEST: &str = "m2web.json";
 
@@ -225,7 +228,7 @@ pub fn plan(s: &Session, whole: &Whole) -> Result<Plan> {
     }
 
     let mut head = serde_json::Map::new();
-    head.insert("format".into(), json!(FORMAT));
+    head.insert("format".into(), json!(if trimmed.cuts() { FORMAT_CUT } else { FORMAT }));
     head.insert("music2".into(), json!(env!("CARGO_PKG_VERSION")));
     head.insert("ir".into(), json!(c.ir.ir));
     head.insert("abi".into(), json!(m2_runtime::packages::KERNEL_ABI));

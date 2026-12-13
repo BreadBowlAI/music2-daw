@@ -5,11 +5,12 @@
 //! [`header_of`] reads what a file's header says before a sample of it is decoded: the one place
 //! the budget of a whole decode is checked from ([`WHOLE`], [`budget`]), for a WAV as for a FLAC,
 //! since a FLAC of silence can say a long length in few bytes. [`load`] decodes a file whole (a
-//! kernel's: a Sampler's recording, a pack's), held to that budget. A FLAC is read by the `claxon`
-//! crate, block by block ([`Flac`]); its integers are scaled as a WAV's are ([`scale`]), so a FLAC
-//! gives the very bits of the WAV of its samples. A song's own clips stay WAV, which seeks exactly
-//! ([`crate::stream`], read in pieces there): a FLAC coming into a song is written as that WAV
-//! ([`write_wav`]).
+//! kernel's: a Sampler's recording, a pack's), held to that budget, into memory as big as its
+//! frames: a file of 16 bits or fewer as its integers, each scaled as a kernel reads it (ABI-2,
+//! WEB-58), another as floats. A FLAC is read by the `claxon` crate, block by block ([`Flac`]); its
+//! integers are scaled as a WAV's are ([`scale`]), so a FLAC gives the very bits of the WAV of its
+//! samples. A song's own clips stay WAV, which seeks exactly ([`crate::stream`], read in pieces
+//! there): a FLAC coming into a song is written as that WAV ([`write_wav`]).
 
 use std::io::{Chain, Cursor, Read, Seek, Write};
 use std::path::Path;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 
 use crate::audio::Asset;
-use crate::files::{Opened, Reads};
+use crate::files::{Files, Opened, Reads};
 
 /// What a file's first bytes say it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,10 +208,18 @@ pub fn load(path: &Path) -> Result<Asset> {
 /// ([`crate::files`]), decoded by the same code to the same bits; one given as a web bundle's cut, as
 /// [`load_cut`] decodes it.
 pub(crate) fn load_from(reads: &Reads, path: &Path) -> Result<Asset> {
-    let Some(bytes) = reads.bytes(path) else { return load(path) };
-    let bytes = bytes.with_context(|| format!("opening {}", path.display()))?;
+    match reads.files(path) {
+        None => load(path),
+        Some(files) => load_given(files, path),
+    }
+}
+
+/// [`load`] of the file at `path` among the bytes `files` were given; one given as a web bundle's
+/// cut, as [`load_cut`] decodes it.
+pub(crate) fn load_given(files: &Files, path: &Path) -> Result<Asset> {
+    let bytes = files.bytes(path).with_context(|| format!("opening {}", path.display()))?;
     // A web bundle's cut of a recording (WEB-56): its first part, as its manifest says.
-    if let Some(cut) = reads.cut(path) {
+    if let Some(cut) = files.cut_of(path) {
         return load_cut(bytes, cut, path);
     }
     match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(|| format!("opening {}", path.display()))? {
@@ -224,7 +233,7 @@ pub(crate) fn load_from(reads: &Reads, path: &Path) -> Result<Asset> {
 
 /// A recording a web bundle holds only the first part of (WEB-55, WEB-56), as its manifest says it:
 /// its whole length in frames, its rate and channels, and the frames the bundle holds of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cut {
     pub frames: u64,
     pub rate: u32,
@@ -459,8 +468,7 @@ pub fn load_cut(bytes: Arc<[u8]>, cut: Cut, name: &Path) -> Result<Asset> {
         }
     };
     let keep = (cut.channels as usize).min(2);
-    let mut channels: Vec<Vec<f32>> = vec![vec![]; keep];
-    match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(reading)? {
+    let asset = match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(reading)? {
         Some(Kind::Wav) => {
             let w = wav_data(&bytes).with_context(reading)?;
             let r = hound::WavReader::new(Cursor::new(bytes.clone())).with_context(reading)?;
@@ -474,51 +482,121 @@ pub fn load_cut(bytes: Arc<[u8]>, cut: Cut, name: &Path) -> Result<Asset> {
             }
             let ch = spec.channels.max(1) as usize;
             let n = cut.kept as usize * ch;
-            let interleaved: Vec<f32> = match spec.sample_format {
-                hound::SampleFormat::Float => r.into_samples::<f32>().take(n).map(|s| s.map(finite)).collect::<Result<_, _>>(),
+            let rate = spec.sample_rate as f64;
+            match spec.sample_format {
+                hound::SampleFormat::Float => {
+                    deal(r.into_samples::<f32>().take(n).map(|s| s.map(finite)), ch, keep, cut.kept).map(|c| Asset::new(c, rate))
+                }
+                hound::SampleFormat::Int if spec.bits_per_sample <= 16 => {
+                    deal(r.into_samples::<i32>().take(n).map(|s| s.map(|v| v as i16)), ch, keep, cut.kept)
+                        .map(|c| Asset::ints(boxed(c), spec.bits_per_sample, rate))
+                }
                 hound::SampleFormat::Int => {
                     let scale = scale(spec.bits_per_sample);
-                    r.into_samples::<i32>().take(n).map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>()
+                    deal(r.into_samples::<i32>().take(n).map(|s| s.map(|v| v as f32 * scale)), ch, keep, cut.kept)
+                        .map(|c| Asset::new(c, rate))
                 }
             }
             .map_err(|e| damaged(e.to_string()))
-            .with_context(reading)?;
-            for (c, o) in channels.iter_mut().enumerate() {
-                o.extend(interleaved.iter().skip(c).step_by(ch));
-            }
+            .with_context(reading)?
         }
         Some(Kind::Flac) => {
             let mut f = Flac::new(Cursor::new(bytes.clone())).with_context(reading)?;
             said(f.header()).with_context(reading)?;
-            let (scale, top) = (scale(f.bits), 1i32 << (f.bits - 1));
-            let mut buf = vec![];
-            let mut done = 0u64;
-            loop {
-                let block =
-                    f.reader.blocks().read_next_or_eof(buf).map_err(|e| damaged(claxon_said(e, "a frame of it is damaged").to_string()));
-                let Some(block) = block.with_context(reading)? else { break };
-                let n = block.duration() as u64;
-                if block.channels() != cut.channels as u32 || done + n > cut.kept {
-                    return Err(damaged(format!("it holds a frame past {done} frames"))).with_context(reading);
+            let rate = f.rate as f64;
+            match f.bits <= 16 {
+                true => {
+                    Asset::ints(boxed(flac_cut_samples::<i16>(&mut f, &bytes, cut, keep, &damaged).with_context(reading)?), f.bits, rate)
                 }
-                for (c, o) in channels.iter_mut().enumerate() {
-                    let samples = block.channel(c as u32);
-                    if samples.iter().any(|&v| v < -top || v >= top) {
-                        return Err(damaged(format!("a sample is outside its {} bits", f.bits))).with_context(reading);
-                    }
-                    o.extend(samples.iter().map(|&v| v as f32 * scale));
-                }
-                done += n;
-                buf = block.into_buffer();
-            }
-            // Its bytes end where its last frame does: nothing after it.
-            if done != cut.kept || flac_whole_frames(&bytes) != Some(done) {
-                return Err(damaged(format!("it holds {done} frames and doesn't end where its last frame does"))).with_context(reading);
+                false => Asset::new(flac_cut_samples::<f32>(&mut f, &bytes, cut, keep, &damaged).with_context(reading)?, rate),
             }
         }
         None => bail!("{} isn't a WAV or FLAC file", name.display()),
+    };
+    Ok(asset.cut(cut.frames as usize))
+}
+
+/// The samples of a web bundle's cut of a FLAC, `f` reading its `bytes`, its first `keep`
+/// channels, as `T`: exactly `cut.kept` frames, ending where its bytes end; else damaged, in
+/// `damaged`'s words.
+fn flac_cut_samples<T: Sample>(
+    f: &mut Flac<Cursor<Arc<[u8]>>>,
+    bytes: &[u8],
+    cut: Cut,
+    keep: usize,
+    damaged: &dyn Fn(String) -> anyhow::Error,
+) -> Result<Vec<Vec<T>>> {
+    let (scale, top) = (scale(f.bits), 1i32 << (f.bits - 1));
+    let mut channels = room::<T>(keep, cut.kept);
+    let mut buf = vec![];
+    let mut done = 0u64;
+    loop {
+        let block = f.reader.blocks().read_next_or_eof(buf).map_err(|e| damaged(claxon_said(e, "a frame of it is damaged").to_string()));
+        let Some(block) = block? else { break };
+        let n = block.duration() as u64;
+        if block.channels() != cut.channels as u32 || done + n > cut.kept {
+            return Err(damaged(format!("it holds a frame past {done} frames")));
+        }
+        for (c, o) in channels.iter_mut().enumerate() {
+            let samples = block.channel(c as u32);
+            if samples.iter().any(|&v| v < -top || v >= top) {
+                return Err(damaged(format!("a sample is outside its {} bits", f.bits)));
+            }
+            o.extend(samples.iter().map(|&v| T::of(v, scale)));
+        }
+        done += n;
+        buf = block.into_buffer();
     }
-    Ok(Asset::cut(channels, cut.rate as f64, cut.frames as usize))
+    // Its bytes end where its last frame does: nothing after it.
+    if done != cut.kept || flac_whole_frames(bytes) != Some(done) {
+        return Err(damaged(format!("it holds {done} frames and doesn't end where its last frame does")));
+    }
+    Ok(channels)
+}
+
+/// How a decoded sample is held (ABI-2): a file's integer of 16 bits or fewer as itself; any other
+/// as its float, scaled as [`scale`] says.
+trait Sample: Copy {
+    fn of(v: i32, scale: f32) -> Self;
+}
+
+impl Sample for i16 {
+    fn of(v: i32, _: f32) -> i16 {
+        v as i16
+    }
+}
+
+impl Sample for f32 {
+    fn of(v: i32, scale: f32) -> f32 {
+        v as f32 * scale
+    }
+}
+
+/// Frames a decode makes room for before it starts, at most, of the length its header says: a
+/// header can say any length in a few bytes (a FLAC of silence), so one longer grows as it decodes.
+const ROOM: u64 = 1 << 20;
+
+/// `keep` channels with room for the `frames` a header says, [`ROOM`] at most.
+fn room<T>(keep: usize, frames: u64) -> Vec<Vec<T>> {
+    (0..keep).map(|_| Vec::with_capacity(frames.min(ROOM) as usize)).collect()
+}
+
+/// Channels held in memory as big as their frames.
+fn boxed<T>(channels: Vec<Vec<T>>) -> Vec<Box<[T]>> {
+    channels.into_iter().map(Vec::into_boxed_slice).collect()
+}
+
+/// `samples`, interleaved in `ch` channels, dealt into their first `keep`, with room for the
+/// `frames` a header says.
+fn deal<T, E>(samples: impl Iterator<Item = Result<T, E>>, ch: usize, keep: usize, frames: u64) -> Result<Vec<Vec<T>>, E> {
+    let mut out = room::<T>(keep, frames);
+    for (i, s) in samples.enumerate() {
+        let s = s?;
+        if let Some(o) = out.get_mut(i % ch) {
+            o.push(s);
+        }
+    }
+    Ok(out)
 }
 
 /// A WAV or FLAC file given as its `bytes` (a download: `m2 check-address`, GAME-86), its header
@@ -549,16 +627,17 @@ fn load_wav<R: Read>(mut r: hound::WavReader<R>, path: &Path) -> Result<Asset> {
     let frames = r.len() as u64 / ch as u64;
     let h = Header { kind: Kind::Wav, channels: spec.channels, rate: spec.sample_rate, bits: spec.bits_per_sample, frames };
     budget(&h).with_context(|| format!("reading {}", path.display()))?;
-    let interleaved: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => r.samples::<f32>().map(|s| s.map(finite)).collect::<Result<_, _>>()?,
-        hound::SampleFormat::Int => {
-            let scale = scale(spec.bits_per_sample);
-            r.samples::<i32>().map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>()?
+    let (keep, rate, bits) = (ch.min(2), spec.sample_rate as f64, spec.bits_per_sample);
+    Ok(match spec.sample_format {
+        hound::SampleFormat::Float => Asset::new(deal(r.samples::<f32>().map(|s| s.map(finite)), ch, keep, frames)?, rate),
+        hound::SampleFormat::Int if bits <= 16 => {
+            Asset::ints(boxed(deal(r.samples::<i32>().map(|s| s.map(|v| v as i16)), ch, keep, frames)?), bits, rate)
         }
-    };
-    let keep = ch.min(2);
-    let channels = (0..keep).map(|c| interleaved.iter().skip(c).step_by(ch).copied().collect()).collect();
-    Ok(Asset::new(channels, spec.sample_rate as f64))
+        hound::SampleFormat::Int => {
+            let scale = scale(bits);
+            Asset::new(deal(r.samples::<i32>().map(|s| s.map(|v| v as f32 * scale)), ch, keep, frames)?, rate)
+        }
+    })
 }
 
 /// A FLAC's stream as claxon is given it: its Vorbis comment and application blocks read as padding,
@@ -713,16 +792,25 @@ fn load_flac(path: &Path) -> Result<Asset> {
 fn flac_whole<R: Read>(r: R, path: &Path) -> Result<Asset> {
     let mut f = Flac::new(r).with_context(|| format!("reading {}", path.display()))?;
     budget(&f.header()).with_context(|| format!("reading {}", path.display()))?;
-    let (keep, scale) = ((f.channels as usize).min(2), scale(f.bits));
-    // Grown as it decodes, never reserved on the header's word alone.
-    let mut channels: Vec<Vec<f32>> = vec![vec![]; keep];
+    let rate = f.rate as f64;
+    Ok(match f.bits <= 16 {
+        true => Asset::ints(boxed(flac_samples::<i16, R>(&mut f, path)?), f.bits, rate),
+        false => Asset::new(flac_samples::<f32, R>(&mut f, path)?, rate),
+    })
+}
+
+/// Every sample of the FLAC `f` reads, the file at `path`, its first two channels, as `T`: room
+/// made for what its header says, [`ROOM`] at most, never more on the header's word alone.
+fn flac_samples<T: Sample, R: Read>(f: &mut Flac<R>, path: &Path) -> Result<Vec<Vec<T>>> {
+    let scale = scale(f.bits);
+    let mut channels = room::<T>((f.channels as usize).min(2), f.frames);
     let mut block = vec![];
     while f.next(&mut block).with_context(|| format!("reading {}", path.display()))? > 0 {
         for (c, b) in channels.iter_mut().zip(&block) {
-            c.extend(b.iter().map(|&v| v as f32 * scale));
+            c.extend(b.iter().map(|&v| T::of(v, scale)));
         }
     }
-    Ok(Asset::new(channels, f.rate as f64))
+    Ok(channels)
 }
 
 /// Write `flac` to `out` as the WAV of its samples (FMT-24): its channels, its rate and its bits

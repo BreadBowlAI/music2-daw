@@ -180,13 +180,13 @@ It prints `integrity sha256-…`: give that to `open`, and the page plays exactl
 
 ### Recorded instruments: only what the song plays
 
-A recorded instrument (a piano, a drum kit, guitars, strings) is many recordings: every note, every velocity layer, every take. A song plays a few of them, and only the start of most. So the bundle keeps of each recording only what the song's notes reach: the first part of the pack's own file, and none of a recording no note plays. The kit's 41 s groove: 51.6 MB whole, 14.7 MB kept so, and a page holds it in 137 MB of memory instead of 462 MB.
+A recorded instrument (a piano, a drum kit, guitars, strings) is many recordings: every note, every velocity layer, every take. A song plays a few of them, and only the start of most. So the bundle keeps of each recording only what the song's notes reach: the first part of the pack's own file, and none of a recording no note plays. The kit's 41 s groove: 51.6 MB whole, 14.7 MB kept so, and a page holds it in 69 MB of memory instead of 231 MB (a 16-bit recording takes 2 bytes a sample).
 
 `m2 export` says what it kept, track by track:
 
 ```text
 Recordings, each kept as far as the song's notes reach it (--whole keeps them whole):
-  Drums: 540 recordings: 180 whole, 360 left out: 13.9 MB of 50.9 MB, and 137.3 MB of memory as a page plays them
+  Drums: 540 recordings: 180 whole, 360 left out: 13.9 MB of 50.9 MB, and 68.6 MB of memory as a page plays them
 A page can't open a feed on Drums: export with --whole drums for that.
 ```
 
@@ -203,6 +203,8 @@ The song plays as written, the same sound as in the app: from any place, in a lo
 | `--whole <track>` | the recordings of that track (its key, as `song.tracks` gives it); give it once for each track |
 
 A track whose sampler something else moves (a note effect in front of it, or code that moves its pitch) can't be cut safely: export keeps it whole, and says so.
+
+**Memory.** A phone closes a page that takes too much memory, without a word. So before it fetches anything but the manifest, `open()` counts the memory the song's recordings will take, the number `m2 export` prints, and refuses a song over `maxMemory` (256 MB unless you give another): "This song needs 137 MB of memory to play; this page allows 128 MB." Cut what you can, or give a page that knows its songs a bigger `maxMemory`.
 
 | The host must | Why |
 |---|---|
@@ -246,7 +248,7 @@ Each call's TypeScript, with every option, event and error: [@music2/web referen
 
 | Call | What it does |
 |---|---|
-| `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `seed` (a whole number: the stingers' takes in the same order each time), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
+| `open(url, options)` | fetches the bundle, checks every file's hash, and starts the engine. Options: `integrity`, `maxBytes` (256 MB unless given), `maxMemory` (the most memory the song's recordings may take: 256 MB unless given), `cache` (keep files by hash; true unless given), `context` (your own `AudioContext`, at any rate), `hidden` (`"play"` to play on while the page is hidden; it pauses unless given), `seed` (a whole number: the stingers' takes in the same order each time), `signal` (an `AbortSignal` that stops the downloads), `progress(done, total)` |
 | `song.name`, `sampleRate`, `seconds` | the song's name, its rate in Hz, and its length to the last clip's end |
 | `song.beats`, `song.bars` | its length in music: the beats to the end of its last bar, and how many bars. `song.loop({ start: 0, end: song.beats })` loops the whole song |
 | `song.tracks` | each track: `key`, `label`, `lanes`, and `feed` (the notes lane a feed plays, or null); and `stinger: true` for a stinger track |

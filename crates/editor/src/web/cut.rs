@@ -82,9 +82,10 @@ impl Recording {
         self.cut.as_ref().map_or(self.size, |c| c.len() as u64)
     }
 
-    /// What a page holds it in: each frame held, its channels (two at most), 4 bytes each.
+    /// What a page holds it in (WEB-58): each frame held, its channels (two at most), 2 bytes each
+    /// for a file of 16 bits or fewer, held as its numbers (ABI-2), else 4.
     fn memory(&self) -> u64 {
-        self.kept * u64::from(self.header.channels.min(2)) * 4
+        self.kept * u64::from(self.header.channels.min(2)) * if self.header.bits <= 16 { 2 } else { 4 }
     }
 }
 
@@ -242,7 +243,7 @@ impl Trimmed {
         let each = self.recordings.iter().map(|r| {
             json!({
                 "path": r.at, "frames": r.header.frames, "rate": r.header.rate, "channels": r.header.channels,
-                "kept": r.kept, "sha256": r.sha,
+                "bits": r.header.bits, "kept": r.kept, "sha256": r.sha,
             })
         });
         Value::Array(each.collect())

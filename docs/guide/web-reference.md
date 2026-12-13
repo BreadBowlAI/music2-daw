@@ -24,7 +24,7 @@ A music2 song in a web page: open a song's web bundle, play, stop, seek, loop, s
 function open(url: string, options?: OpenOptions): Promise<Song>;
 ```
 
-Open the song whose web bundle (what `m2 export <song> --web <folder>` writes) is at `url`, a folder: https://, or http:// to this computer for testing. Rejects in words: a browser without WebAssembly, Worker or AudioWorklet; an address, a manifest or a file the bundle check refuses; a stranger's pack (not std's or music2's own) on a page that isn't cross-origin isolated, which can't stop its code (WEB-4); a stranger's sound too slow to get ready (WEB-15).
+Open the song whose web bundle (what `m2 export <song> --web <folder>` writes) is at `url`, a folder: https://, or http:// to this computer for testing. Rejects in words: a browser without WebAssembly, Worker or AudioWorklet; an address, a manifest or a file the bundle check refuses; a song whose recordings would hold more memory than `maxMemory`, before any of them is fetched (WEB-58); a stranger's pack (not std's or music2's own) on a page that isn't cross-origin isolated, which can't stop its code (WEB-4); a stranger's sound too slow to get ready (WEB-15).
 
 ### OpenOptions
 
@@ -49,6 +49,14 @@ maxBytes?: number;
 ```
 
 The most bytes the whole bundle may be, as decoded: 256,000,000 unless given.
+
+#### OpenOptions.maxMemory
+
+```ts
+maxMemory?: number;
+```
+
+The most bytes of memory the song's recordings may hold as it plays, counted from the bundle's manifest before any of them is fetched (a 16-bit recording holds 2 bytes a sample, another 4): 256,000,000 unless given. Over it, open rejects: "This song needs 137 MB of memory to play; this page allows 128 MB."
 
 #### OpenOptions.cache
 

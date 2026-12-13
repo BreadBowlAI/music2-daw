@@ -195,7 +195,7 @@ fn extra_channels_are_counted() {
     let song = fixture("examples/resample");
     let (i, decoded) = audio(&song.0, bytes("six.wav", wav_bytes(6, 48_000, 0.1, |_, c| c as f32 / 10.0))).unwrap();
     assert_eq!(i.dropped_channels, 4);
-    assert_eq!(decoded.unwrap().channels.len(), 2);
+    assert_eq!(decoded.unwrap().channels(), 2);
 }
 
 // D2: a part file is locked from the moment it is made: a render's or another import's sweep of
@@ -379,7 +379,7 @@ fn flac(name: &str) -> Vec<u8> {
 
 /// Each channel's samples as their bits.
 fn bits(a: &m2_runtime::audio::Asset) -> Vec<Vec<u32>> {
-    a.channels.iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
+    a.floats().iter().map(|c| c.iter().map(|s| s.to_bits()).collect()).collect()
 }
 
 // FMT-24: a FLAC comes into a song as the WAV of its samples, with its bits (8, 16 or 24), named as
@@ -490,7 +490,7 @@ fn a_flac_is_read_once_for_its_wav_its_header_and_its_note() {
     DURING.with(|d| *d.borrow_mut() = None);
     let (i, decoded) = done.unwrap();
     assert_eq!((i.rate, i.seconds), (44_100, 4_800.0 / 44_100.0), "the header read with the audio");
-    assert_eq!(decoded.unwrap().channels.len(), 2);
+    assert_eq!(decoded.unwrap().channels(), 2);
     let note: serde_json::Value = serde_json::from_slice(&std::fs::read(song.0.join("assets/take.wav.json")).unwrap()).unwrap();
     assert_eq!(note["made_from"]["sha256"], m2_song::Sha::of(&then).hex(), "the bytes the WAV was made from");
     assert_eq!(hound::WavReader::open(song.0.join("assets/take.wav")).unwrap().spec().sample_rate, 44_100);

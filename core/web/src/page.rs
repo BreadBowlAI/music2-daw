@@ -12,7 +12,8 @@
 //! and bytes), `m2_forget` (every file and the song); `m2_open` (the bundle at a path, read from
 //! the files given) and `m2_render` (the song from a time, whole or for some seconds), each 0 when
 //! it worked and 1 with the words why not; `m2_out` and `m2_out_len` (what the last of those gave:
-//! a WAV's bytes, or the words); `m2_play` (the song from a time, as a stream: WEB-7) and
+//! a WAV's bytes, or the words), and `m2_out_done` (the page has copied it: its memory is let go);
+//! `m2_play` (the song from a time, as a stream: WEB-7) and
 //! `m2_next` (its next frames, planar `f32` at `m2_played`: the lefts, then the rights), each 0 or
 //! 1 as `m2_open` is; `m2_live` (the song ready to play as the app plays it: WEB-11, with the
 //! boxes the watchdog stopped left out: WEB-15), `m2_cmd` (a
@@ -35,7 +36,7 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::sync::{Arc, Once};
+use std::sync::Once;
 
 use m2_runtime::export::{Export, Length};
 use m2_runtime::files::Files;
@@ -193,8 +194,8 @@ pub extern "C" fn m2_forget() {
     FILES.set(Files::new());
 }
 
-/// Open the bundle at `root` (an [`m2_alloc`] buffer, which this takes), from the files given: 0, or 1
-/// with the words why not in [`m2_out`].
+/// Open the bundle at `root` (an [`m2_alloc`] buffer, which this takes), from the files given, which
+/// the song takes (give them again to open another): 0, or 1 with the words why not in [`m2_out`].
 ///
 /// # Safety
 /// `root` is from `m2_alloc(len)`, filled, and not given back already.
@@ -205,8 +206,8 @@ pub unsafe extern "C" fn m2_open(root: *mut u8, len: usize) -> u32 {
     LIVE.set(None);
     PLAYING.set(None);
     SONG.set(None);
-    let files = Arc::new(FILES.with_borrow(Files::clone));
-    out(Song::open(files, Path::new(&root)).map(|s| SONG.set(Some(s))).map(|()| vec![]))
+    // The song takes the files: once it holds its recordings, their bytes are let go (WEB-58).
+    out(Song::open(FILES.take(), Path::new(&root)).map(|s| SONG.set(Some(s))).map(|()| vec![]))
 }
 
 /// Render the song opened from `from` seconds: for `seconds`, or when that is below 0 the whole
@@ -707,6 +708,13 @@ pub extern "C" fn m2_out() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn m2_out_len() -> usize {
     OUT.with_borrow(Vec::len)
+}
+
+/// The page has copied what [`m2_out`] holds: let it go, so a render's WAV isn't held beside the
+/// next (WEB-58).
+#[unsafe(no_mangle)]
+pub extern "C" fn m2_out_done() {
+    OUT.set(Vec::new());
 }
 
 /// `done`'s bytes, or its error's words, into [`m2_out`]: 0, or 1 for the words.

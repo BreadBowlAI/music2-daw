@@ -10,6 +10,9 @@
 //     19,386, its manifest and hashes made to match) is told once, as `asset.cut` in words that name
 //     the track and say how to export it whole, while the song plays on; and `render()` fails in
 //     those words;
+//   - the memory its recordings will hold (WEB-58), counted from the manifest, which says format 2
+//     and each recording's bits: over the page's `maxMemory`, it is refused in words before any of
+//     its files but the manifest is fetched; at it, it opens;
 //   - no error on the page or in its Worker.
 //
 //   node e2e/web-cut.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
@@ -123,6 +126,27 @@ try {
   );
   check(missed.times > 20, `the song plays on after it (${missed.times} time states)`);
   check(missed.render === MISSED, `render() fails in those words: "${missed.render}"`);
+
+  // 3. WEB-58: what its recordings will hold, counted from the manifest before any fetch.
+  const m = JSON.parse(fs.readFileSync(path.join(dir, SONG, "m2web.json"), "utf8"));
+  check(m.format === 2 && m.recordings.length === 3 && m.recordings.every((r) => r.bits === 16), `the manifest says format 2 and each recording's bits: ${m.format}, ${JSON.stringify(m.recordings.map((r) => r.bits))}`);
+  const need = m.recordings.reduce((a, r) => a + r.kept * Math.min(r.channels, 2) * (r.bits <= 16 ? 2 : 4), 0);
+  const words = (b) => (b < 1000 ? `${b} bytes` : b < 1e6 ? `${Math.round(b / 1000)} KB` : `${(b / 1e6).toFixed(1).replace(/\.0$/, "")} MB`);
+  const opening = (most) =>
+    ev(async (song, most) => {
+      const { open } = await import("/js/index.mjs");
+      return open(`/bundles/${song}/`, { cache: false, maxMemory: most }).then(
+        async (s) => (await s.close(), "opened"),
+        (e) => String(e?.message ?? e),
+      );
+    }, SONG, most);
+  server.served.length = 0;
+  const half = Math.floor(need / 2);
+  const over = await opening(half);
+  const fetched = server.served.filter((u) => u.startsWith(`/bundles/${SONG}/`) && u !== `/bundles/${SONG}/m2web.json`);
+  check(over === `This song needs ${words(need)} of memory to play; this page allows ${words(half)}.`, `over maxMemory, refused in words: "${over}"`);
+  check(fetched.length === 0, `before any file but the manifest is fetched: ${fetched.length ? fetched.join(", ") : "none"}`);
+  check((await opening(need)) === "opened", `at maxMemory (${need} bytes) it opens`);
   check(errors.length === 0, `no error on the page or in its Worker${errors.length ? `: ${errors.join(" | ")}` : ""}`);
 } finally {
   await browser.close();
