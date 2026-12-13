@@ -2952,6 +2952,13 @@ impl Renderer {
         Renderer::build(flat, data, packages, sample_rate, cache, owner, Basis::Fresh, m2_plugins::RenderMode::Offline)
     }
 
+    /// [`Renderer::new`], reading every file from the disk but each that `cuts` holds, held as it
+    /// holds it: a web bundle's cuts, as a page holds them (WEB-55's check, [`export::check_cuts`]).
+    pub fn cutting(flat: &Flat, data: &DataSet, packages: &PackageSet, sample_rate: u32, cuts: Arc<files::Files>) -> Result<Renderer> {
+        let (cache, owner) = (&mut audio::Cache::cutting(cuts), &m2_plugins::Owner::discard());
+        Renderer::build(flat, data, packages, sample_rate, cache, owner, Basis::Fresh, m2_plugins::RenderMode::Offline)
+    }
+
     /// A renderer for the live engine, sharing decoded assets and clip renders with earlier ones
     /// through `cache` (a live session's), its new plugin instances reporting to `owner`. Against
     /// [`Basis::Keep`] it is a plan the engine activates in place of the one that plays: every
@@ -3362,6 +3369,7 @@ impl Renderer {
             sites: copy_sites,
             report,
             late_plugins,
+            cuts: assets.cuts(),
         };
         let mut r = Renderer {
             plan,
@@ -3611,6 +3619,8 @@ impl Renderer {
         let b = self.pre(clock, runner)?;
         let failed = run_graph(&mut self.plan.graph, &mut self.plan.schedule, &self.lanes.slots, &b, runner, &self.plan.report);
         self.post(&b, failed)?;
+        // A read past a web bundle's cut (WEB-56), told once: offline, it fails the render below.
+        self.plan.tell_misses();
         if let Some(c) = copies {
             c.copy(clock, &self.plan.graph.bufs, &self.frames);
         }

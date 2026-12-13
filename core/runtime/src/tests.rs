@@ -1249,7 +1249,7 @@ fn a_warped_clip_is_stretched_by_std_stretch() {
     );
     let out = render_audio(&ir, &tl, 3.5);
     let clip = tl.audio("song", "clips")[0].clone();
-    let asset = Arc::new(audio::Asset { channels: vec![src], sample_rate: SR as f64 });
+    let asset = Arc::new(audio::Asset::new(vec![src], SR as f64));
     let want = audio::render_clip(&clip, &asset, tl.tempo(), SR as f64, Some(&stream::stretch())).unwrap();
     // 120 bpm: beat 1 is frame 24 000; the clip is 3 beats, 72 000 frames.
     let (at, len) = (24_000, want[0].len());

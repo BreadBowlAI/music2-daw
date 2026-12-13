@@ -71,6 +71,9 @@ impl Song {
             other => bail!("This bundle is format {}; this engine reads format {FORMAT}", other.map_or("none".into(), |f| f.to_string())),
         }
 
+        // WEB-56: each recording the bundle holds only the first part of is read as that cut.
+        let files = with_cuts(&manifest, root, files.clone())?;
+
         // Its packages: each that runs code has its `m2pkg.toml`; one the song only reads files
         // of has those files alone (WEB-4).
         let mut packages = PackageSet::default().with_files(files.clone());
@@ -197,11 +200,33 @@ impl Song {
     }
 
     /// Render it from `from` seconds, for `length`, as `m2 render` does: a 24-bit stereo WAV, the
-    /// same bytes (RENDER-2, PLAT-4).
+    /// same bytes (RENDER-2, PLAT-4). A read past a recording the bundle holds in part fails it, in
+    /// WEB-56's words.
     pub fn render(&self, from: f64, length: Length) -> Result<Vec<u8>> {
         let mut wav = Cursor::new(vec![]);
-        Export::new(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, from, length)?.write(&mut wav, |_| {})?;
+        let made = Export::new(&self.flat, &self.data, &self.packages.viewing(&self.view), self.sample_rate, from, length)
+            .and_then(|e| e.write(&mut wav, |_| {}));
+        if let Err(e) = made {
+            let missed = e.downcast_ref::<m2_runtime::fault::Failed>().and_then(|f| match (f.fault.code, f.fault.subject) {
+                (m2_runtime::fault::Code::Cut, m2_runtime::fault::Subject::Asset { node, slot }) => self.missed(node, slot),
+                _ => None,
+            });
+            return Err(missed.map_or(e, |words| anyhow!("{words}")));
+        }
         Ok(wav.into_inner())
+    }
+
+    /// WEB-56's words for a read past the part the bundle holds of the file top-level node `node`
+    /// reads at place `slot` (a miss, `asset.cut`): the track, the file, and how to export it whole.
+    pub(crate) fn missed(&self, node: u32, slot: u32) -> Option<String> {
+        let n = self.flat.nodes.get(node as usize)?;
+        let file = m2_runtime::audio::assets_of(n).get(slot as usize).copied()?;
+        let label = self.ir.modules.iter().find(|m| m.key == n.module).map_or(n.module.as_str(), |m| m.label());
+        Some(format!(
+            "{label} read a recording past the part this bundle holds of it ({file}), so it was silent there. That is a bug in music2's \
+             export: please report it. Export with --whole {} to keep its recordings whole.",
+            n.module
+        ))
     }
 
     /// Play it from `from` seconds (replaying up to there first): the stream whose
@@ -236,6 +261,34 @@ fn shipped(files: &Files, dir: &Path, version: &str) -> Result<()> {
         true => Ok(()),
         false => Err(refused()),
     }
+}
+
+/// `files`, each recording the manifest's `recordings` says the bundle holds only the first part of
+/// (`kept` under `frames`, WEB-55) declared a cut of it, so it is read as one (WEB-56): its whole
+/// length given to the kernel, the frames it holds exactly those the manifest names. A bundle with
+/// no `recordings` (before track `web-trim`) holds every recording whole.
+fn with_cuts(manifest: &serde_json::Value, root: &Path, files: Arc<Files>) -> Result<Arc<Files>> {
+    let mut cuts = vec![];
+    for r in manifest.get("recordings").and_then(serde_json::Value::as_array).into_iter().flatten() {
+        let path = r.get("path").and_then(serde_json::Value::as_str).context("m2web.json: a recording without its path")?;
+        let n = |k: &str| r.get(k).and_then(serde_json::Value::as_u64).with_context(|| format!("m2web.json: {path} without its {k}"));
+        let (frames, rate, channels, kept) = (n("frames")?, n("rate")?, n("channels")?, n("kept")?);
+        if kept > frames {
+            bail!("m2web.json: {path} keeps {kept} of its {frames} frames");
+        }
+        if kept < frames {
+            let (rate, channels) = (u32::try_from(rate)?, u16::try_from(channels)?);
+            cuts.push((root.join(path), m2_runtime::decode::Cut { frames, rate, channels, kept }));
+        }
+    }
+    if cuts.is_empty() {
+        return Ok(files);
+    }
+    let mut cut = (*files).clone();
+    for (path, c) in cuts {
+        cut.cut(path, c);
+    }
+    Ok(Arc::new(cut))
 }
 
 /// The manifest's `parts` (GAME-10, WEB-2): each `{ name, start, end }`; none when it has none.

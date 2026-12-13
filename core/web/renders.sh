@@ -1,5 +1,5 @@
 #!/bin/bash
-# In short: the 28 renders through the web engine, in Node (PLAT-4; the web engine note, track
+# In short: the 30 renders through the web engine, in Node (PLAT-4; the web engine note, track
 # `web-node`). Each song e2e/baseline.sh renders is exported as a web bundle (core/web/bundles.sh:
 # `m2 export --web` with a scratch HOME), and given to the engine as bytes by
 # core/web/js/render-node.mjs, which renders it whole and 6 s from 4 s in and checks each WAV
@@ -10,7 +10,7 @@
 # M2 is any build of `m2` from this checkout; ENGINE is the engine module, built by
 #   cargo build --locked --release --target wasm32-unknown-unknown -p m2-web
 # (<target>/wasm32-unknown-unknown/release/m2_web.wasm). <out-dir> gets the bundles and the logs;
-# what was there is replaced. Needs Node 24. Exit 0 only when all 28 match. Written for bash 3.2.
+# what was there is replaced. Needs Node 24. Exit 0 only when all 30 match. Written for bash 3.2.
 set -eu
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)

@@ -1,5 +1,5 @@
 // The same bits (the web player note, section 5, track `web-bits`; RENDER-33, RENDER-19, WEB-7,
-// WEB-10, WEB-11). On a static server of its own, a page opens each of the 14 songs of
+// WEB-10, WEB-11). On a static server of its own, a page opens each of the 15 songs of
 // e2e/renders.sha256 from its web bundle (core/web/bundles.sh: `m2 export --web`) through
 // @music2/web's `open`, in headless Chrome (or Firefox or WebKit: the `firefox` and `webkit` kinds,
 // track `web-browsers`, WEB-20), and:
@@ -8,7 +8,7 @@
 //     there, before the worklet and the browser's resampling. Live is the render shifted by the
 //     song's latency L, as the engine reports it (RENDER-19): its first L frames are silence;
 //   - the offline render's stream from 0 is the record's WAV, each sample as its 24 bits hold it;
-//   - render() and render({ from: 4, seconds: 6 }) are the record's two files (28 checks);
+//   - render() and render({ from: 4, seconds: 6 }) are the record's two files (30 checks);
 //   - all of that on a cross-origin isolated page (the ring a SharedArrayBuffer), and the live
 //     check again on one that isn't (a MessagePort, WEB-10).
 // They play four at a time, each in its own Worker, through one AudioContext the page makes. Only

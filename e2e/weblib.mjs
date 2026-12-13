@@ -45,7 +45,7 @@ export const check = (ok, what) => {
 };
 export const counts = () => ({ pass, fail });
 
-/** The bundles of `songs` (paths in this checkout; all 14 of the record without), in `<out>/bundles`. */
+/** The bundles of `songs` (paths in this checkout; all 15 of the record without), in `<out>/bundles`. */
 export function bundles(cli, out, songs = []) {
   execFileSync("bash", [path.join(REPO, "core/web/bundles.sh"), out, ...songs], {
     env: { ...process.env, M2: cli },

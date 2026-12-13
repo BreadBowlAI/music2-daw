@@ -28,7 +28,7 @@ fn audio(dir: &Path, from: Source) -> Result<(Imported, Option<m2_runtime::audio
             c.extend_from_slice(p);
         }
     })?;
-    let decoded = (!i.reused).then_some(m2_runtime::audio::Asset { channels, sample_rate: i.rate as f64 });
+    let decoded = (!i.reused).then_some(m2_runtime::audio::Asset::new(channels, i.rate as f64));
     Ok((i, decoded))
 }
 

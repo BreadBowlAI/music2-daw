@@ -1,0 +1,25 @@
+# The instrument of core/session/tests/fixtures/pack-cut (WEB-55): three long made-up tones, whose
+# short notes in that song reach only their first part. A WAV for the low keys, a FLAC that loops
+# while a high key is held, and a FLAC for the top keys, which the song never plays.
+label = "Long keys"
+category = "Keys"
+description = "Three long made-up tones, a WAV and two FLACs, one of them looped"
+engine = "std:sampler"
+mode = "gate"
+release = 0.3
+
+[[region]]
+file = "samples/long-low.wav"
+root = 48
+keys = [36, 59]
+
+[[region]]
+file = "samples/long-high.flac"
+root = 72
+keys = [60, 83]
+loop = [6000, 17999]
+
+[[region]]
+file = "samples/long-top.flac"
+root = 96
+keys = [84, 108]

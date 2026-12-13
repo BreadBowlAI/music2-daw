@@ -13,13 +13,15 @@
 //! [`Export::next`] streams the same frames, a block at a time, as the web plays them (track
 //! `web-chrome`).
 
-use std::io::{Seek, Write};
+use std::io::{Seek, SeekFrom, Write};
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use m2_ir::Flat;
 use m2_pool::Runner;
 use m2_song::DataSet;
 
+use crate::files::Files;
 use crate::{PackageSet, Renderer};
 
 /// The longest render. A WAV file's sizes are 32-bit, so it can't hold much over 4 hours of
@@ -315,5 +317,52 @@ impl Export {
             non_finite: self.renderer.non_finite(),
             sounding: w.sounding,
         })
+    }
+}
+
+/// The check of a web bundle's cuts (WEB-55): the song rendered offline as [`Export::write`] renders
+/// it, the whole song and its tail, reading every file from the disk but each recording `cuts`
+/// holds, which is held as it holds it there: a web bundle's cut, its first part, as a page holds
+/// it (WEB-56). A frame read past one is a miss, and fails it as a fault (`Code::Cut`, of the first
+/// node that reads it); the frames go nowhere.
+pub fn check_cuts(flat: &Flat, data: &DataSet, packages: &PackageSet, sample_rate: u32, cuts: Arc<Files>) -> Result<()> {
+    let span = bounds(data, sample_rate, 0.0, Length::Song)?;
+    let mut renderer = Renderer::cutting(flat, data, packages, sample_rate, cuts)?;
+    renderer.set_strict(false);
+    let mut runner = Runner::one();
+    renderer.seek_on(span.0, &mut runner)?;
+    let mut out = Out::new(Nowhere::default(), sample_rate, false, None)?;
+    write(&mut out, Length::Song, span, sample_rate, &mut |f| renderer.process_on(f, &mut runner), &mut |_| {})?;
+    out.finish()?;
+    Ok(())
+}
+
+/// A file written nowhere: where [`check_cuts`] renders to.
+#[derive(Default)]
+struct Nowhere {
+    at: u64,
+    len: u64,
+}
+
+impl Write for Nowhere {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.at += b.len() as u64;
+        self.len = self.len.max(self.at);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for Nowhere {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.at = match to {
+            SeekFrom::Start(n) => n,
+            SeekFrom::End(d) => self.len.saturating_add_signed(d),
+            SeekFrom::Current(d) => self.at.saturating_add_signed(d),
+        };
+        Ok(self.at)
     }
 }

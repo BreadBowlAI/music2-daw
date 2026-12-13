@@ -393,6 +393,195 @@ fn samples_are_credited_and_said() {
     assert_eq!((&credits[1]["from"]["pack"], &credits[1]["from"]["license"]), (&"std".into(), &"MIT OR Apache-2.0".into()), "{m:#}");
 }
 
+/// `core/session/tests/fixtures/pack-cut`, with the test pack it plays from a folder beside it, as
+/// its `music2.toml` finds it, copied into `t`: the song's folder.
+fn pack_cut(t: &Temp) -> PathBuf {
+    let fx = repo().join("core/session/tests/fixtures");
+    copy(&fx.join("pack-cut"), &t.0.join("fx/pack-cut"));
+    copy(&fx.join("packs/recorded"), &t.0.join("fx/packs/recorded"));
+    t.0.join("fx/pack-cut")
+}
+
+/// The bundle's path of the test pack's file `f`.
+fn recorded(f: &str) -> String {
+    format!("packs/@test/recorded/0.1.0/{f}")
+}
+
+/// The manifest's `recordings` entry for `path`.
+fn recording<'a>(m: &'a Value, path: &str) -> &'a Value {
+    m["recordings"].as_array().unwrap().iter().find(|r| r["path"] == path).unwrap_or_else(|| panic!("no recording {path}: {m:#}"))
+}
+
+/// WEB-55's reach of a gated region a note matches, in frames: from the offset, (held + release) ×
+/// its speed, a looped one never past its loop's end + release × its speed, then (128 + 2) × its
+/// speed + 8 more. The fixture's song plays at 48 kHz, 120 bpm: a beat is 24,000 frames; its
+/// recordings are 24 kHz, their regions with no tune or offset; its release 0.3 s.
+fn reach(beats: f64, key: f64, root: f64, loop_end: Option<f64>) -> u64 {
+    let step = 2f64.powf((key - root) / 12.0) * 24_000.0 / 48_000.0;
+    let (held, release) = (beats * 24_000.0, 0.3 * 48_000.0);
+    let mut pos = (held + release) * step;
+    if let Some(end) = loop_end {
+        pos = pos.min(end + release * step);
+    }
+    (pos + 130.0 * step + 8.0).ceil() as u64
+}
+
+// WEB-55: a web bundle keeps of each pack recording what the song's notes reach, the first part of
+// the pack's own file: the WAV to the sample frame its farthest note reaches (B3, a quarter beat
+// held, then its release); the looped FLAC to the end of the FLAC frame that holds its loop's end
+// and release (C5 held 3 beats loops); the FLAC no note plays left out, its header alone. The
+// manifest lists each recording with its whole length, rate and channels, what it kept and the pack
+// file's own hash; the track says `cut`; its tune and release are limits, with WEB-57's words. The
+// export prints what it kept, its bytes and memory, and what a page can't do with it.
+#[test]
+fn a_bundle_keeps_what_the_notes_reach_of_each_recording() {
+    let t = Temp::new("export-cut");
+    let song = pack_cut(&t);
+    let out = t.0.join("web");
+    let printed = export(&song, &out);
+    let got = files(&out);
+    let m: Value = serde_json::from_slice(&got["m2web.json"]).unwrap();
+    let pack = |f: &str| std::fs::read(song.join("../packs/recorded").join(f)).unwrap();
+    let listed = |path: &str| m["files"].as_array().unwrap().iter().find(|f| f["path"] == path).cloned().unwrap();
+
+    let low_reach = [(0.25, 48.0), (0.5, 52.0), (0.25, 55.0), (0.25, 59.0)].map(|(b, k)| reach(b, k, 48.0, None));
+    let high_reach = [reach(3.0, 72.0, 72.0, Some(18_000.0)), reach(0.5, 76.0, 72.0, Some(18_000.0))];
+    let want = [
+        ("samples/long-low.wav", 28_800, *low_reach.iter().max().unwrap()),
+        ("samples/long-high.flac", 36_000, 7 * 4_096),
+        ("samples/long-top.flac", 7_200, 0),
+    ];
+    let farthest = *high_reach.iter().max().unwrap();
+    assert!(farthest > 6 * 4_096 && farthest <= 7 * 4_096, "the looped FLAC's reach is in its 7th frame: {high_reach:?}");
+    for (f, frames, kept) in want {
+        let r = recording(&m, &recorded(f));
+        let whole = pack(f);
+        assert_eq!(
+            (&r["frames"], &r["rate"], &r["channels"], &r["kept"]),
+            (&frames.into(), &24_000.into(), &1.into(), &kept.into()),
+            "{f}: {r}"
+        );
+        assert_eq!(r["sha256"], serde_json::json!(m2_song::Sha::of(&whole)), "{f}: the pack file's own hash");
+        let cut = &got[&recorded(f)];
+        assert!(cut.len() < whole.len() && whole.starts_with(cut), "{f}: the first part of the pack's own file");
+        assert_eq!(listed(&recorded(f))["sha256"], serde_json::json!(m2_song::Sha::of(cut)), "{f}: its files entry is the cut's");
+        assert_eq!(listed(&recorded(f))["size"], cut.len(), "{f}");
+    }
+    // The WAV on a sample frame: its 44 bytes of header, then 2 bytes a frame kept.
+    assert_eq!(got[&recorded("samples/long-low.wav")].len() as u64, 44 + 2 * want[0].2);
+    // The FLAC on a FLAC frame: the next frame's header is where the cut ends; left out, its header.
+    let high = pack("samples/long-high.flac");
+    let n = got[&recorded("samples/long-high.flac")].len();
+    assert!(high[n] == 0xFF && high[n + 1] & 0xFE == 0xF8, "a frame starts where the cut ends");
+    assert!(got[&recorded("samples/long-top.flac")].len() < 200, "its header alone");
+
+    let tracks = m["tracks"].as_array().unwrap();
+    assert_eq!(tracks[0]["cut"], true, "{m:#}");
+    let limits: Vec<(String, f64, String)> = m["limits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["control"].as_str().unwrap().into(), l["most"].as_f64().unwrap(), l["words"].as_str().unwrap().into()))
+        .collect();
+    let raise = "in this bundle, and its recordings are cut to fit it: it can go lower, not higher. Export with --whole keys to raise it.";
+    assert_eq!(
+        limits,
+        [
+            ("tracks/keys.ts#1/@release".into(), 0.3, format!("Keys's release is 0.3 s {raise}")),
+            ("tracks/keys.ts#1/@tune".into(), 0.0, format!("Keys's tune is 0 semitones {raise}")),
+        ]
+    );
+    assert!(printed.contains("Keys: 3 recordings: 2 cut, 1 left out:"), "{printed}");
+    assert!(
+        printed.contains("A page can't open a feed on Keys, nor raise its tune or release: export with --whole keys for that."),
+        "{printed}"
+    );
+
+    // A song with no recording has no limit and no cut track: the starter.
+    let starter_song = t.0.join("starter");
+    starter(&starter_song);
+    let s = files(&{
+        let o = t.0.join("starter-web");
+        export(&starter_song, &o);
+        o
+    });
+    let sm: Value = serde_json::from_slice(&s["m2web.json"]).unwrap();
+    assert_eq!((&sm["recordings"], &sm["limits"]), (&Value::Array(vec![]), &Value::Array(vec![])), "{sm:#}");
+    assert!(sm["tracks"].as_array().unwrap().iter().all(|t| t.get("cut").is_none()), "{sm:#}");
+}
+
+// WEB-55: `--whole` keeps every recording whole, the pack's own files, and `--whole <track>` those
+// of that track; a key the song hasn't got is refused before anything is written.
+#[test]
+fn whole_keeps_a_tracks_recordings_whole() {
+    let t = Temp::new("export-whole");
+    let song = pack_cut(&t);
+    let s = song.to_str().unwrap();
+    for (n, args) in [vec!["--whole"], vec!["--whole", "keys"]].into_iter().enumerate() {
+        let out = t.0.join(format!("web{n}"));
+        let o = m2(&[&["export", s, "--web", out.to_str().unwrap()], &args[..]].concat());
+        assert!(o.status.success(), "{}", said(&o));
+        let got = files(&out);
+        let m: Value = serde_json::from_slice(&got["m2web.json"]).unwrap();
+        for f in ["samples/long-low.wav", "samples/long-high.flac", "samples/long-top.flac"] {
+            assert!(got[&recorded(f)] == std::fs::read(song.join("../packs/recorded").join(f)).unwrap(), "{args:?}: {f} whole");
+            assert_eq!(recording(&m, &recorded(f))["kept"], recording(&m, &recorded(f))["frames"], "{args:?}: {f}");
+        }
+        assert!(m["tracks"][0].get("cut").is_none() && m["limits"] == Value::Array(vec![]), "{args:?}: {m:#}");
+        assert!(!said(&o).contains("A page can't"), "{}", said(&o));
+    }
+    let out = t.0.join("nope");
+    let o = m2(&["export", s, "--web", out.to_str().unwrap(), "--whole", "drums"]);
+    assert_eq!(o.status.code(), Some(2), "{}", said(&o));
+    assert!(said(&o).contains("This song has no track drums: --whole takes a track's key: keys."), "{}", said(&o));
+    assert!(!out.exists(), "nothing is written");
+}
+
+// WEB-55, the web packs note's proof: in a copy of the pack, every frame of each recording from what
+// the bundle keeps of it on set to silence (its length, rate, channels and bits kept; a FLAC's
+// numbers written as a WAV, which plays the same bits, FMT-24), the song renders the very file it
+// renders from the pack itself. So the cut keeps every frame the song plays.
+#[test]
+fn a_pack_silenced_past_each_cut_renders_the_same_bits() {
+    let t = Temp::new("export-silenced");
+    let song = pack_cut(&t);
+    let out = t.0.join("web");
+    export(&song, &out);
+    let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
+    let real = t.0.join("real.wav");
+    let o = m2(&["render", song.to_str().unwrap(), real.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", said(&o));
+
+    let mut silenced = 0;
+    for r in m["recordings"].as_array().unwrap() {
+        let (frames, kept) = (r["frames"].as_u64().unwrap(), r["kept"].as_u64().unwrap());
+        if kept == frames {
+            continue;
+        }
+        let f = r["path"].as_str().unwrap().strip_prefix("packs/@test/recorded/0.1.0/").unwrap();
+        let file = song.join("../packs/recorded").join(f);
+        let a = m2_runtime::decode::load(&file).unwrap();
+        let h = m2_runtime::decode::header_of(&file).unwrap();
+        assert_eq!(h.bits, 16, "{f}");
+        let spec =
+            hound::WavSpec { channels: h.channels, sample_rate: h.rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&file, spec).unwrap();
+        for i in 0..frames as usize {
+            for c in &a.channels {
+                let v = if (i as u64) < kept { (c[i] * 32_768.0) as i16 } else { 0 };
+                w.write_sample(v).unwrap();
+            }
+        }
+        w.finalize().unwrap();
+        silenced += 1;
+    }
+    assert_eq!(silenced, 3, "the cut WAV, the cut FLAC and the one left out");
+    let quiet = t.0.join("silenced.wav");
+    let o = m2(&["render", song.to_str().unwrap(), quiet.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(std::fs::read(&real).unwrap() == std::fs::read(&quiet).unwrap(), "the same file, bit for bit");
+}
+
 // GAME-41: the manifest says the song's length in music: `beats`, to the end of its last bar that
 // plays, and `bars`, counted by its meter: the parts' 24 beats are 6 bars of 4/4, 8 of 3/4, and in
 // 5/4 the fifth bar holds their end, so 25 beats; the starter is 8 bars.

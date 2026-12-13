@@ -8,7 +8,7 @@
 #   M2=<m2 binary> core/web/bundles.sh <out-dir> [song...]
 #
 # M2 is any build of `m2` from this checkout. The songs are paths in this checkout; without any,
-# the 14 the record renders. <out-dir> gets the bundles and a log of each export; what was there is
+# the 15 the record renders. <out-dir> gets the bundles and a log of each export; what was there is
 # replaced. Exit 0 only when every song was exported. Written for bash 3.2.
 set -eu
 
@@ -24,7 +24,7 @@ if [ $# -eq 0 ]; then
   set -- examples/arp examples/first-song examples/resample examples/sounds examples/sampler templates/starter templates/empty \
     core/session/tests/fixtures/sampler-regions core/session/tests/fixtures/meters core/session/tests/fixtures/clip \
     core/session/tests/fixtures/vocoder core/session/tests/fixtures/flanger core/session/tests/fixtures/grains \
-    core/session/tests/fixtures/pack-sampler
+    core/session/tests/fixtures/pack-sampler core/session/tests/fixtures/pack-cut
 fi
 # m2 installs the packs music2 ships into the scratch HOME's store, read-only (PACK-6, PACK-16).
 if [ -e "$OUT/home" ]; then chmod -R u+w "$OUT/home"; fi

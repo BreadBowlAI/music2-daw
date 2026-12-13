@@ -56,6 +56,9 @@ pub enum Code {
     /// A note effect gave notes no one can play, or more than its room holds: some were left out
     /// (`sound.notes-left-out`, RENDER-42).
     NotesLeftOut,
+    /// A page read a frame of a recording past the part its web bundle holds (WEB-56): a miss, a
+    /// bug in music2's export; the frame reads as silence (`asset.cut`).
+    Cut,
 }
 
 impl Code {
@@ -87,6 +90,7 @@ impl Code {
             Code::InputLost => "input.lost",
             Code::InputRefused => "input.refused",
             Code::NotesLeftOut => "sound.notes-left-out",
+            Code::Cut => "asset.cut",
         }
     }
 

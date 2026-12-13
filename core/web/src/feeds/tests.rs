@@ -55,6 +55,30 @@ fn an_open_is_checked_as_the_apps_is() {
     );
 }
 
+// WEB-57: no feed opens on a track whose recordings the bundle holds only in part (the manifest's
+// `cut`), in words that say why and how to export it whole; another track opens.
+#[test]
+fn no_feed_opens_on_a_cut_track() {
+    let mut f = Feeds::new(&json!({
+        "arrangement": {"tempo": [{"beat": 0, "bpm": 120}], "meter": []},
+        "sample_rate": 48000,
+        "parts": [],
+        "tracks": [
+            {"key": "drums", "label": "Drums", "cut": true, "lanes": [{"key": "hits", "kind": "notes"}]},
+            {"key": "bass", "label": "Bass", "lanes": [{"key": "notes", "kind": "notes"}]},
+        ],
+        "ring": 4096.0 / 48000.0,
+    }))
+    .unwrap();
+    assert_eq!(
+        act(&mut f, "open", json!({"track": "drums"}), ms(0))["error"],
+        "Drums play recordings this bundle holds only in part: the notes the song plays. A feed could play others, so it can't open on \
+         Drums here. Export with --whole drums to feed it any note."
+    );
+    assert_eq!(act(&mut f, "status", json!({}), ms(0))["feeds"], json!([]), "nothing opened");
+    assert_eq!(act(&mut f, "open", json!({"track": "bass"}), ms(0))["why"], "open");
+}
+
 // WEB-14, FEED-4: a put the Worker didn't take changes nothing, and says the Worker's words.
 #[test]
 fn a_put_the_worker_didnt_take_changes_nothing() {

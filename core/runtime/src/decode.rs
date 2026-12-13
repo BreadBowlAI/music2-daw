@@ -204,10 +204,15 @@ pub fn load(path: &Path) -> Result<Asset> {
 }
 
 /// [`load`] of the file at `path` as `reads` reads it: from the disk, or from the bytes given
-/// ([`crate::files`]), decoded by the same code to the same bits.
+/// ([`crate::files`]), decoded by the same code to the same bits; one given as a web bundle's cut, as
+/// [`load_cut`] decodes it.
 pub(crate) fn load_from(reads: &Reads, path: &Path) -> Result<Asset> {
     let Some(bytes) = reads.bytes(path) else { return load(path) };
     let bytes = bytes.with_context(|| format!("opening {}", path.display()))?;
+    // A web bundle's cut of a recording (WEB-56): its first part, as its manifest says.
+    if let Some(cut) = reads.cut(path) {
+        return load_cut(bytes, cut, path);
+    }
     match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(|| format!("opening {}", path.display()))? {
         Some(Kind::Wav) => {
             load_wav(hound::WavReader::new(Cursor::new(bytes)).with_context(|| format!("opening {}", path.display()))?, path)
@@ -215,6 +220,305 @@ pub(crate) fn load_from(reads: &Reads, path: &Path) -> Result<Asset> {
         Some(Kind::Flac) => flac_whole(Cursor::new(bytes), path),
         None => bail!("{} isn't a WAV or FLAC file", path.display()),
     }
+}
+
+/// A recording a web bundle holds only the first part of (WEB-55, WEB-56), as its manifest says it:
+/// its whole length in frames, its rate and channels, and the frames the bundle holds of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub frames: u64,
+    pub rate: u32,
+    pub channels: u16,
+    pub kept: u64,
+}
+
+/// Where to cut the WAV or FLAC file `bytes` so that it holds its first `reach` frames at least
+/// (WEB-55): how many of its first bytes, and how many frames they hold. A WAV's to the end of its
+/// sample frame `reach`; a FLAC's to the end of the FLAC frame that holds it (each FLAC frame decodes
+/// alone, so they are the file's own); for `reach` 0, its header alone, to its first audio frame.
+/// None when the cut would hold every frame: the whole file. Nothing is decoded.
+pub fn cut(bytes: &[u8], reach: u64) -> Result<Option<(usize, u64)>> {
+    match kind_of_opened(&Opened::Bytes(Arc::from(bytes)))? {
+        Some(Kind::Wav) => {
+            let w = wav_data(bytes)?;
+            if reach >= w.frames {
+                return Ok(None);
+            }
+            Ok(Some((w.start + (reach * w.align) as usize, reach)))
+        }
+        Some(Kind::Flac) => flac_cut(bytes, reach),
+        None => bail!("it isn't a WAV or FLAC file"),
+    }
+}
+
+/// Where a WAV's samples are: the first byte of its `data` chunk's, its sample frames (as its chunk's
+/// size says) and the bytes of one (its `fmt ` chunk's block align).
+struct WavData {
+    start: usize,
+    frames: u64,
+    align: u64,
+}
+
+/// [`WavData`] of the WAV `bytes`, from its chunks: `RIFF`, `WAVE`, then each chunk's id and size
+/// (an odd one padded to even), its `fmt ` chunk before its `data` chunk.
+fn wav_data(bytes: &[u8]) -> Result<WavData> {
+    let u16_at = |at: usize| bytes.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u64);
+    let u32_at = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64);
+    let (mut at, mut align) = (12usize, None);
+    loop {
+        let (Some(id), Some(size)) = (bytes.get(at..at + 4), u32_at(at + 4)) else { bail!("its header is damaged: it has no data chunk") };
+        if id == b"fmt " {
+            align = u16_at(at + 20).filter(|&a| a > 0);
+        }
+        if id == b"data" {
+            let align = align.ok_or_else(|| anyhow::anyhow!("its header is damaged: its data comes before its format"))?;
+            return Ok(WavData { start: at + 8, frames: size / align, align });
+        }
+        at = at.checked_add(8 + size as usize + (size as usize & 1)).ok_or_else(|| anyhow::anyhow!("its header is damaged"))?;
+    }
+}
+
+/// [`cut`] of a FLAC: from its first audio frame ([`flac_start`]), frame after frame
+/// ([`flac_end`]), until the one that holds frame `reach - 1` ends.
+fn flac_cut(bytes: &[u8], reach: u64) -> Result<Option<(usize, u64)>> {
+    let (mut at, total) = flac_start(bytes)?;
+    if reach >= total {
+        return Ok(None);
+    }
+    if reach == 0 {
+        return Ok(Some((at, 0)));
+    }
+    let (mut done, mut number) = (0u64, 0u64);
+    let mut frame = flac_frame(bytes, at, None).ok_or_else(|| anyhow::anyhow!("it is damaged: no audio frame where its header ends"))?;
+    loop {
+        let next = if frame.variable { done + frame.block } else { number + 1 };
+        let end = flac_end(bytes, at, &frame, next);
+        done += frame.block;
+        // Its last frame, or one whose end can't be found: the whole file.
+        let Some(end) = end.filter(|&e| e < bytes.len() && done < total) else { return Ok(None) };
+        if done >= reach {
+            return Ok(Some((end, done)));
+        }
+        (at, number) = (end, number + 1);
+        frame = flac_frame(bytes, at, Some(next)).expect("found by flac_end");
+    }
+}
+
+/// Where the FLAC `bytes`' first audio frame starts, past an ID3v2 tag, `fLaC` and its metadata
+/// blocks, and the frames its header says it holds.
+fn flac_start(bytes: &[u8]) -> Result<(usize, u64)> {
+    let start = id3v2_len(bytes).unwrap_or(0) as usize;
+    let info = bytes.get(start + 8..start + 42).ok_or_else(|| anyhow::anyhow!("its header is damaged"))?;
+    let total = (u64::from(info[13] & 0x0F) << 32) | u64::from(u32::from_be_bytes([info[14], info[15], info[16], info[17]]));
+    let mut at = start + 4;
+    loop {
+        let head = bytes.get(at..at + 4).ok_or_else(|| anyhow::anyhow!("its header is damaged"))?;
+        at += 4 + u32::from_be_bytes([0, head[1], head[2], head[3]]) as usize;
+        if head[0] & 0x80 != 0 {
+            return Ok((at, total));
+        }
+    }
+}
+
+/// Where the FLAC frame `frame` that starts at `at` in `bytes` ends: where the next frame's header
+/// is (its number `next`), the bytes since `at` checked by the frame's CRC-16; or the end of the
+/// bytes, when its CRC-16 holds there. None when neither is found.
+fn flac_end(bytes: &[u8], at: usize, frame: &FrameHead, next: u64) -> Option<usize> {
+    let mut crc = 0u16;
+    for (i, &b) in bytes.iter().enumerate().skip(at) {
+        if i > at + frame.head && crc == 0 && b == 0xFF && flac_frame(bytes, i, Some(next)).is_some() {
+            return Some(i);
+        }
+        crc = (crc << 8) ^ CRC16[((crc >> 8) as u8 ^ b) as usize];
+    }
+    (crc == 0 && bytes.len() > at + frame.head).then_some(bytes.len())
+}
+
+/// Whether the FLAC `bytes` end at the end of an audio frame, every frame found and checked as
+/// [`cut`] finds them, and how many frames they hold.
+fn flac_whole_frames(bytes: &[u8]) -> Option<u64> {
+    let (mut at, _) = flac_start(bytes).ok()?;
+    let (mut done, mut number, mut expect) = (0u64, 0u64, None);
+    while at < bytes.len() {
+        let frame = flac_frame(bytes, at, expect)?;
+        let next = if frame.variable { done + frame.block } else { number + 1 };
+        at = flac_end(bytes, at, &frame, next)?;
+        (done, number, expect) = (done + frame.block, number + 1, Some(next));
+    }
+    (at == bytes.len()).then_some(done)
+}
+
+/// A FLAC frame's header, as [`flac_frame`] reads it: its bytes, its samples, and whether its
+/// number is its first sample's (variable block sizes) or its own.
+struct FrameHead {
+    head: usize,
+    block: u64,
+    variable: bool,
+}
+
+/// The FLAC frame header at `at` in `bytes`, when one is there: its sync code, values none of which
+/// is reserved, its CRC-8, and, when `number` is given, that number (its own, or its first
+/// sample's).
+fn flac_frame(bytes: &[u8], at: usize, number: Option<u64>) -> Option<FrameHead> {
+    let b = bytes.get(at..)?;
+    if b.len() < 6 || b[0] != 0xFF || b[1] & 0xFE != 0xF8 {
+        return None;
+    }
+    let (size, rate, assign, bits) = (b[2] >> 4, b[2] & 0x0F, b[3] >> 4, (b[3] >> 1) & 7);
+    if size == 0 || rate == 15 || assign > 10 || bits == 3 || b[3] & 1 != 0 {
+        return None;
+    }
+    // Its number, UTF-8's way: one byte, or a first byte with as many high bits set as it has bytes.
+    let ones = b[4].leading_ones() as usize;
+    let n = match ones {
+        0 => 1,
+        2..=7 => ones,
+        _ => return None,
+    };
+    let mut value = u64::from(b[4] & (0x7Fu16 >> ones) as u8);
+    for &c in b.get(5..4 + n)? {
+        if c & 0xC0 != 0x80 {
+            return None;
+        }
+        value = (value << 6) | u64::from(c & 0x3F);
+    }
+    let mut i = 4 + n;
+    let block = match size {
+        1 => 192,
+        2..=5 => 576 << (size - 2),
+        6 => {
+            i += 1;
+            u64::from(*b.get(i - 1)?) + 1
+        }
+        7 => {
+            i += 2;
+            u64::from(u16::from_be_bytes([*b.get(i - 2)?, *b.get(i - 1)?])) + 1
+        }
+        _ => 256 << (size - 8),
+    };
+    i += match rate {
+        12 => 1,
+        13 | 14 => 2,
+        _ => 0,
+    };
+    let crc = b.get(..i)?.iter().fold(0u8, |c, &x| CRC8[(c ^ x) as usize]);
+    if *b.get(i)? != crc || number.is_some_and(|n| n != value) {
+        return None;
+    }
+    Some(FrameHead { head: i + 1, block, variable: b[1] & 1 == 1 })
+}
+
+/// FLAC's CRC-8 (polynomial x^8 + x^2 + x + 1, from 0), a byte at a time.
+const CRC8: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u8;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 0x80 != 0 { (c << 1) ^ 0x07 } else { c << 1 };
+            k += 1;
+        }
+        t[i] = c;
+        i += 1;
+    }
+    t
+};
+
+/// FLAC's CRC-16 (polynomial x^16 + x^15 + x^2 + 1, from 0), a byte at a time: over a frame and
+/// its own CRC-16, it is 0.
+const CRC16: [u16; 256] = {
+    let mut t = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = (i as u16) << 8;
+        let mut k = 0;
+        while k < 8 {
+            c = if c & 0x8000 != 0 { (c << 1) ^ 0x8005 } else { c << 1 };
+            k += 1;
+        }
+        t[i] = c;
+        i += 1;
+    }
+    t
+};
+
+/// A web bundle's cut of a recording (WEB-56), `bytes`, `name` naming it in an error's words: its
+/// header must say the frames, rate and channels `cut` says, and its bytes hold exactly `cut.kept`
+/// frames and end there (a FLAC at the end of a frame, a WAV at the end of a sample frame). Decoded
+/// as [`load`] decodes the whole file, to the same bits, and held to the same budget; its length is
+/// the whole file's, so a kernel plays it as the whole one. Anything else is damaged.
+pub fn load_cut(bytes: Arc<[u8]>, cut: Cut, name: &Path) -> Result<Asset> {
+    let reading = || format!("reading {}", name.display());
+    let damaged =
+        |why: String| anyhow::anyhow!("it is damaged: {why}, where its web bundle says it holds {} of {} frames", cut.kept, cut.frames);
+    let said = |h: Header| -> Result<()> {
+        match (h.frames, h.rate, h.channels) == (cut.frames, cut.rate, cut.channels) && cut.kept < cut.frames {
+            true => budget(&h),
+            false => Err(damaged(format!("its header says {} frames, {} Hz, {} channels", h.frames, h.rate, h.channels))),
+        }
+    };
+    let keep = (cut.channels as usize).min(2);
+    let mut channels: Vec<Vec<f32>> = vec![vec![]; keep];
+    match kind_of_opened(&Opened::Bytes(bytes.clone())).with_context(reading)? {
+        Some(Kind::Wav) => {
+            let w = wav_data(&bytes).with_context(reading)?;
+            let r = hound::WavReader::new(Cursor::new(bytes.clone())).with_context(reading)?;
+            let spec = r.spec();
+            let h =
+                Header { kind: Kind::Wav, channels: spec.channels, rate: spec.sample_rate, bits: spec.bits_per_sample, frames: w.frames };
+            said(h).with_context(reading)?;
+            let held = (bytes.len() - w.start.min(bytes.len())) as u64;
+            if held != cut.kept * w.align {
+                return Err(damaged(format!("it holds {held} bytes of samples, not {}", cut.kept * w.align))).with_context(reading);
+            }
+            let ch = spec.channels.max(1) as usize;
+            let n = cut.kept as usize * ch;
+            let interleaved: Vec<f32> = match spec.sample_format {
+                hound::SampleFormat::Float => r.into_samples::<f32>().take(n).map(|s| s.map(finite)).collect::<Result<_, _>>(),
+                hound::SampleFormat::Int => {
+                    let scale = scale(spec.bits_per_sample);
+                    r.into_samples::<i32>().take(n).map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>()
+                }
+            }
+            .map_err(|e| damaged(e.to_string()))
+            .with_context(reading)?;
+            for (c, o) in channels.iter_mut().enumerate() {
+                o.extend(interleaved.iter().skip(c).step_by(ch));
+            }
+        }
+        Some(Kind::Flac) => {
+            let mut f = Flac::new(Cursor::new(bytes.clone())).with_context(reading)?;
+            said(f.header()).with_context(reading)?;
+            let (scale, top) = (scale(f.bits), 1i32 << (f.bits - 1));
+            let mut buf = vec![];
+            let mut done = 0u64;
+            loop {
+                let block =
+                    f.reader.blocks().read_next_or_eof(buf).map_err(|e| damaged(claxon_said(e, "a frame of it is damaged").to_string()));
+                let Some(block) = block.with_context(reading)? else { break };
+                let n = block.duration() as u64;
+                if block.channels() != cut.channels as u32 || done + n > cut.kept {
+                    return Err(damaged(format!("it holds a frame past {done} frames"))).with_context(reading);
+                }
+                for (c, o) in channels.iter_mut().enumerate() {
+                    let samples = block.channel(c as u32);
+                    if samples.iter().any(|&v| v < -top || v >= top) {
+                        return Err(damaged(format!("a sample is outside its {} bits", f.bits))).with_context(reading);
+                    }
+                    o.extend(samples.iter().map(|&v| v as f32 * scale));
+                }
+                done += n;
+                buf = block.into_buffer();
+            }
+            // Its bytes end where its last frame does: nothing after it.
+            if done != cut.kept || flac_whole_frames(&bytes) != Some(done) {
+                return Err(damaged(format!("it holds {done} frames and doesn't end where its last frame does"))).with_context(reading);
+            }
+        }
+        None => bail!("{} isn't a WAV or FLAC file", name.display()),
+    }
+    Ok(Asset::cut(channels, cut.rate as f64, cut.frames as usize))
 }
 
 /// A WAV or FLAC file given as its `bytes` (a download: `m2 check-address`, GAME-86), its header
@@ -254,7 +558,7 @@ fn load_wav<R: Read>(mut r: hound::WavReader<R>, path: &Path) -> Result<Asset> {
     };
     let keep = ch.min(2);
     let channels = (0..keep).map(|c| interleaved.iter().skip(c).step_by(ch).copied().collect()).collect();
-    Ok(Asset { channels, sample_rate: spec.sample_rate as f64 })
+    Ok(Asset::new(channels, spec.sample_rate as f64))
 }
 
 /// A FLAC's stream as claxon is given it: its Vorbis comment and application blocks read as padding,
@@ -418,7 +722,7 @@ fn flac_whole<R: Read>(r: R, path: &Path) -> Result<Asset> {
             c.extend(b.iter().map(|&v| v as f32 * scale));
         }
     }
-    Ok(Asset { channels, sample_rate: f.rate as f64 })
+    Ok(Asset::new(channels, f.rate as f64))
 }
 
 /// Write `flac` to `out` as the WAV of its samples (FMT-24): its channels, its rate and its bits

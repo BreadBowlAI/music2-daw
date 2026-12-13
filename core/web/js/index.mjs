@@ -147,6 +147,8 @@ function song(p, given, hidden, seed, output) {
   const controls = listed.map(({ id, label, unit, value, range, log, default: d }) => ({ id, label, unit, value, range, log, default: d }));
   const origins = new Map(listed.map((c, i) => [c.id, { origin: c.origin, shown: controls[i] }]));
   const settings = new Map((p.controls.settings ?? []).map((s) => [s.id, s]));
+  // WEB-57: a cut sampler's tune and release, which can go lower, not higher.
+  const limits = new Map((m.limits ?? []).map((l) => [l.control, l]));
   const listeners = Object.fromEntries(EVENTS.map((e) => [e, new Set()]));
   // GAME-10: the song's parts, by its markers; GAME-13: its stinger tracks.
   const parts = (m.parts ?? []).map(({ name, start, end }) => ({ name, start, end }));
@@ -178,8 +180,15 @@ function song(p, given, hidden, seed, output) {
   /** The stream's start, while it starts: a second play() waits for it. */
   let starting = null;
   const sampleRate = m.song.sample_rate;
-  // A stinger track says so (GAME-13); no other track has the field.
-  const tracks = m.tracks.map(({ key, label, lanes, feed, stinger }) => ({ key, label, lanes, feed, ...(stinger === true ? { stinger } : {}) }));
+  // A stinger track says so (GAME-13), and a cut track (WEB-57); no other track has the field.
+  const tracks = m.tracks.map(({ key, label, lanes, feed, stinger, cut }) => ({
+    key,
+    label,
+    lanes,
+    feed,
+    ...(stinger === true ? { stinger } : {}),
+    ...(cut === true ? { cut } : {}),
+  }));
   // WEB-14: the song's feeds, on this thread.
   const feeds = feedsOf({ player: p, engine: engineAt(ENGINE), tracks, ring: RING / 48000 });
   // WEB-15: what a new Worker is given when the watchdog stopped one: each control's value set,
@@ -418,6 +427,9 @@ function song(p, given, hidden, seed, output) {
       const over = options?.over ?? 0;
       if (typeof over !== "number" || !Number.isFinite(over) || over < 0) throw fail(`over takes seconds: a number, 0 or more, not ${String(over)}.`);
       if (over > 0 && c.origin?.value === undefined) throw fail(`Set ${control} without over: only a game value glides.`);
+      // WEB-57: past what a cut sampler's recordings were kept for, it would read what isn't there.
+      const limit = limits.get(control);
+      if (limit && value > limit.most) throw fail(limit.words);
       c.shown.value = value;
       // A new Worker (WEB-15) is sent where a glide was going, as a step.
       sets.set(control, { origin: c.origin, value });

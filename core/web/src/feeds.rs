@@ -34,6 +34,9 @@ struct Song {
     arrangement: Arc<Arrangement>,
     /// Each track by key, with its notes lanes.
     tracks: BTreeMap<String, Vec<String>>,
+    /// Each track whose recordings the bundle holds only in part (the manifest's `cut`, WEB-55), by
+    /// key, with its label: no feed opens on one (WEB-57).
+    cut: BTreeMap<String, String>,
     /// The graph's modules that aren't tracks: no feed opens on one.
     parts: BTreeSet<String>,
     /// The lock's margin, in seconds (FEED-1's on the web: two of the ring's lengths).
@@ -96,13 +99,16 @@ fn range(v: &Value) -> Option<(f64, f64)> {
 impl Feeds {
     /// The feeds of a song, from what the page knows of it: `{"arrangement", "sample_rate",
     /// "parts"}` from the Worker's song ([`crate::Song::for_feeds`]), `"tracks"` the manifest's
-    /// (WEB-2: each `key` and its `lanes` by `key` and `kind`), and `"ring"`, the ring's length in
-    /// seconds. Stopped at beat 0 until told otherwise.
+    /// (WEB-2: each `key`, `label`, its `lanes` by `key` and `kind`, and `cut`), and `"ring"`, the
+    /// ring's length in seconds. Stopped at beat 0 until told otherwise.
     pub fn new(info: &Value) -> Result<Feeds> {
         let arrangement: Arrangement = serde_json::from_value(info["arrangement"].clone()).context("the song's arrangement")?;
-        let mut tracks = BTreeMap::new();
+        let (mut tracks, mut cut) = (BTreeMap::new(), BTreeMap::new());
         for t in info["tracks"].as_array().context("the manifest's tracks")? {
             let key = t["key"].as_str().context("a track's key")?.to_string();
+            if t["cut"] == true {
+                cut.insert(key.clone(), t["label"].as_str().unwrap_or(&key).to_string());
+            }
             let notes = t["lanes"].as_array().into_iter().flatten().filter(|l| l["kind"] == "notes");
             tracks.insert(key, notes.filter_map(|l| l["key"].as_str().map(String::from)).collect());
         }
@@ -111,6 +117,7 @@ impl Feeds {
             tempo: arrangement.tempo_map(),
             arrangement: Arc::new(arrangement),
             tracks,
+            cut,
             parts,
             margin: Now::margin(info["ring"].as_f64().unwrap_or(0.0)),
             rate: num(info, "sample_rate")?,
@@ -220,6 +227,14 @@ impl Feeds {
                     return Err(refuse::not_a_track(&o.track));
                 }
                 let notes = self.song.tracks.get(&o.track).ok_or_else(|| refuse::no_track(&o.track))?;
+                // WEB-57: its recordings are held only as far as the song's own notes reach.
+                if let Some(label) = self.song.cut.get(&o.track) {
+                    bail!(
+                        "{label} play recordings this bundle holds only in part: the notes the song plays. A feed could play others, so it \
+                         can't open on {label} here. Export with --whole {} to feed it any note.",
+                        o.track
+                    );
+                }
                 let lane = m2_feed::lane_of(&o.track, o.lane.as_deref(), notes)?;
                 if self.open.contains_key(&o.track) {
                     return Err(refuse::already_open(&o.track));

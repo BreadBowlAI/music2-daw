@@ -110,7 +110,10 @@ export interface Song {
    * (`value("danger", 0)` in the song's code) is set by its name: with `over`, in seconds, it glides
    * there in a straight line, a step each block, from where it is (GAME-6). Throws in words for a
    * setting, an id the song hasn't, a value that isn't a number, `over` that isn't seconds, or
-   * `over` on a control that isn't a game value. */
+   * `over` on a control that isn't a game value. A sampler's `tune` or `release` whose recordings
+   * the bundle holds only as far as the song's notes reach them (WEB-57) can go lower, not higher:
+   * "Piano's release is 1 s in this bundle, and its recordings are cut to fit it: it can go lower,
+   * not higher. Export with --whole piano to raise it." */
   set(control: string, value: number, options?: { over?: number }): void;
   /** Move to `part` (its name, as its marker says it) and loop it (GAME-12). `at`: "now" (the next
    * block, 2.7 ms), "beat" or "bar" (the next beat or bar line), or "end" (the end of the part that
@@ -150,7 +153,8 @@ export interface Song {
   on(event: "part", f: (part: string, time: number) => void): () => void;
   /** Open a feed on `track`'s notes lane (WEB-14): notes written ahead of the playhead, played as
    * the app plays a feed. `lowBars` is its low mark (4 unless given); `writer` the name its state
-   * gives, sent as `as` with each put. Rejects in feed/1's words. */
+   * gives, sent as `as` with each put. Rejects in feed/1's words, and on a track whose recordings
+   * the bundle holds only in part (its `cut`, WEB-57). */
   feed(track: string, options?: { lowBars?: number; writer?: string }): Promise<Feed>;
   /** feed/1 for a relay (WEB-14): the page passes its agent's messages in, and the events out. */
   readonly feeds: Relay;
@@ -170,6 +174,10 @@ export interface Track {
   feed: string | null;
   /** A stinger track (`stinger("win", …)` in the song's code): its clips play only as a stinger. */
   stinger?: true;
+  /** Its recordings are held only as far as the song's notes reach them (`m2 export` cut them,
+   * WEB-55): a feed doesn't open on it, and its sampler's tune and release go no higher. `m2 export
+   * --whole <track>` keeps them whole. */
+  cut?: true;
 }
 
 /** A part of the song (GAME-10): a marker's name, and its beats. */

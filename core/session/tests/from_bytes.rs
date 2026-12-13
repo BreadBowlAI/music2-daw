@@ -1,5 +1,5 @@
 //! The web engine's offline render (`docs/designs/live/web-engine.md`, track `runtime-web`; PLAT-3,
-//! RENDER-2, RENDER-30): the 28 renders of `e2e/renders.sha256`, each prepared and rendered from
+//! RENDER-2, RENDER-30): the 30 renders of `e2e/renders.sha256`, each prepared and rendered from
 //! files given as bytes, on this one thread with no pool, as the web renders them. Every file they
 //! came from is deleted before the first is rendered, and no file is read after: their WAV files
 //! are the record's, byte for byte.

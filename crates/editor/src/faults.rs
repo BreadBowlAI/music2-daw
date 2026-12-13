@@ -334,6 +334,8 @@ impl Namer {
                 };
                 format!("{} {what}, {not}", sound.unwrap_or(part))
             }
+            // WEB-56: only a page holds a recording in part; the app reads every one whole.
+            (Code::Cut, _) => format!("{part} read past what its web bundle holds of a file, {not}"),
             // No offline render reads the sound input.
             (Code::InputMissing | Code::InputLost | Code::InputRefused, _) => format!("The sound input stopped, {not}"),
         }

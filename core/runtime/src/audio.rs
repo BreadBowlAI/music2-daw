@@ -20,6 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use anyhow::{Context, Result};
@@ -38,17 +39,62 @@ use crate::transport::{Jump, Runs};
 /// Decoded audio, planar, at its own sample rate.
 #[derive(Clone, Debug)]
 pub struct Asset {
+    /// The frames it holds, a list for each channel.
     pub channels: Vec<Vec<f32>>,
     pub sample_rate: f64,
+    /// Its length, in frames: more than `channels` hold when it is a web bundle's cut (WEB-56).
+    frames: usize,
+    /// Whether a read asked for a frame of it past those held: a miss, told once.
+    missed: Missed,
+}
+
+/// Whether an asset held in part was read past what it holds (WEB-56): never, missed, or missed
+/// and told. Read and written with atomics alone, so a read on the audio thread may set it.
+#[derive(Debug, Default)]
+struct Missed(AtomicU8);
+
+impl Clone for Missed {
+    fn clone(&self) -> Missed {
+        Missed(AtomicU8::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 impl Asset {
+    /// Decoded audio, whole.
+    pub fn new(channels: Vec<Vec<f32>>, sample_rate: f64) -> Asset {
+        let frames = channels.first().map_or(0, Vec::len);
+        Asset { channels, sample_rate, frames, missed: Missed::default() }
+    }
+
+    /// The first part of a recording whose length is `frames` (a web bundle's cut, WEB-56): a read
+    /// of a frame past those `channels` hold, inside its length, is a miss.
+    pub fn cut(channels: Vec<Vec<f32>>, sample_rate: f64, frames: usize) -> Asset {
+        let frames = frames.max(channels.first().map_or(0, Vec::len));
+        Asset { channels, sample_rate, frames, missed: Missed::default() }
+    }
+
+    /// Its length, in frames: the whole recording's, as a kernel is told it.
     pub fn len(&self) -> usize {
-        self.channels.first().map_or(0, Vec::len)
+        self.frames
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// The frames it holds: all of them, but for a web bundle's cut.
+    pub fn held(&self) -> usize {
+        self.channels.first().map_or(0, Vec::len)
+    }
+
+    /// A read asked for a frame past those held (WEB-56). Never allocates or waits.
+    pub(crate) fn miss(&self) {
+        let _ = self.missed.0.compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    /// Whether it was missed and not yet told: true once, then never again.
+    pub(crate) fn tell_miss(&self) -> bool {
+        self.missed.0.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     }
 
     pub fn seconds(&self) -> f64 {
@@ -470,7 +516,15 @@ impl Cache {
         match &packages.reads {
             Reads::Given(files) => Cache::reading(files.clone()),
             Reads::Disk => Cache::default(),
+            Reads::Over(files) => Cache::cutting(files.clone()),
         }
+    }
+
+    /// An offline cache that reads the disk, as `m2 render`'s does, but each file `cuts` holds from
+    /// its bytes there: a web bundle's cuts of the recordings, its first parts (WEB-55), as a page
+    /// holds them. The export's checking render.
+    pub fn cutting(cuts: Arc<Files>) -> Cache {
+        Cache { reads: Reads::Over(cuts), ..Cache::default() }
     }
 
     /// An offline cache whose warped renders are kept in `folder` (tests); none, in memory.
@@ -644,14 +698,19 @@ impl Cache {
 /// part of its kernel's shape (RENDER-25), and its decoded audio, which its sandbox shares
 /// (`m2.asset_read`). `None` for one that is missing or can't be decoded: it reads silence.
 #[derive(Default)]
-pub(crate) struct KernelAssets(HashMap<String, Option<(Sha, Arc<Asset>)>>);
+pub(crate) struct KernelAssets {
+    by_name: HashMap<String, Option<(Sha, Arc<Asset>)>>,
+    /// Each held only in part, a web bundle's cut (WEB-56), with the first top-level node that
+    /// reads it and its place among that node's: who a miss on it is told of.
+    cuts: Vec<(Arc<Asset>, u32, u32)>,
+}
 
 impl KernelAssets {
     /// Every asset a kernel of `flat` names, voices' kernels included, through `cache`. One that is
     /// there but can't be read or decoded is reported through `report`, once per build, as the
     /// first node that reads it (`asset.unreadable`): it reads silence.
     pub(crate) fn of(flat: &m2_ir::Flat, data: &DataSet, cache: &mut Cache, report: &Reporter) -> KernelAssets {
-        let mut out = HashMap::new();
+        let (mut out, mut cuts) = (HashMap::new(), vec![]);
         for (i, n) in flat.nodes.iter().enumerate() {
             for (slot, a) in assets_of(n).into_iter().enumerate() {
                 if out.contains_key(a) {
@@ -666,20 +725,28 @@ impl KernelAssets {
                     }
                     Some(Found::Empty) | None => None,
                 };
+                if let Some((_, asset)) = found.as_ref().filter(|(_, x)| x.held() < x.len()) {
+                    cuts.push((asset.clone(), i as u32, slot as u32));
+                }
                 out.insert(a.to_string(), found);
             }
         }
-        KernelAssets(out)
+        KernelAssets { by_name: out, cuts }
     }
 
     /// The hash of the asset named `name`, when it plays.
     pub(crate) fn sha(&self, name: &str) -> Option<Sha> {
-        self.0.get(name)?.as_ref().map(|(sha, _)| *sha)
+        self.by_name.get(name)?.as_ref().map(|(sha, _)| *sha)
     }
 
     /// Its decoded audio, when it plays.
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Asset>> {
-        self.0.get(name)?.as_ref().map(|(_, a)| a.clone())
+        self.by_name.get(name)?.as_ref().map(|(_, a)| a.clone())
+    }
+
+    /// Each held only in part (WEB-56), with the first node that reads it and its place there.
+    pub(crate) fn cuts(&self) -> Box<[(Arc<Asset>, u32, u32)]> {
+        self.cuts.clone().into_boxed_slice()
     }
 }
 

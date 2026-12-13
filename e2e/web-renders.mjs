@@ -1,11 +1,11 @@
 // The web engine in Chrome (the web engine note, track `web-chrome`; WEB-7, PLAT-4, RENDER-33),
 // and in Firefox and WebKit, the same file (the `firefox` and `webkit` kinds, track `web-browsers`;
 // WEB-20): each JavaScript engine's own WebAssembly gives the record's bits. On a static server of its own, cross-origin isolated, a page starts the engine in a dedicated
-// Worker (core/web/js/player.mjs), which fetches each of the 14 songs' web bundles, checks every
+// Worker (core/web/js/player.mjs), which fetches each of the 15 songs' web bundles, checks every
 // file against its manifest's SHA-256, and:
-//   - renders it whole and 6 s from 4 s in: each WAV is e2e/renders.sha256's (28 checks);
+//   - renders it whole and 6 s from 4 s in: each WAV is e2e/renders.sha256's (30 checks);
 //   - streams it from 4 s in for 6 s, in 128-frame blocks, as it plays: each of those samples is
-//     the offline render's, as its WAV holds them (14 checks);
+//     the offline render's, as its WAV holds them (15 checks);
 //   - examples/sounds too, whose 139 sandboxes of kernels in the app are 4 on the web, one a
 //     package (RENDER-32; a Chrome tab holds about 125 WebAssembly memories, gap 64);
 // and a bundle with a changed byte is refused in words; and the worklet that copies the ring to

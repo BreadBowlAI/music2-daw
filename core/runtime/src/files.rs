@@ -17,10 +17,14 @@ use std::sync::Arc;
 
 use m2_song::Sha;
 
+use crate::decode::Cut;
+
 /// Files given as bytes, by path: what a render reads instead of the disk.
 #[derive(Clone, Debug, Default)]
 pub struct Files {
     by_path: BTreeMap<PathBuf, Given>,
+    /// The files that are a web bundle's cut of a recording, its first part (WEB-56): what each holds.
+    cuts: BTreeMap<PathBuf, Cut>,
 }
 
 /// One file's bytes, and their SHA-256.
@@ -40,6 +44,12 @@ impl Files {
         let bytes = bytes.into();
         let sha = Sha::of(&bytes);
         self.by_path.insert(path.into(), Given { bytes, sha });
+    }
+
+    /// The file at `path` is a web bundle's cut of a recording (WEB-56): its first part, as `cut`
+    /// says, read as [`crate::decode::load_cut`] reads it.
+    pub fn cut(&mut self, path: impl Into<PathBuf>, cut: Cut) {
+        self.cuts.insert(path.into(), cut);
     }
 
     /// The bytes of the file at `path`, when it was given.
@@ -68,28 +78,40 @@ impl Files {
     }
 }
 
-/// How the engine reads files: from the disk, or from the bytes given alone.
+/// How the engine reads files: from the disk, from the bytes given alone, or from the disk but for
+/// the files given, read from their bytes (the export's checking render, which plays a web bundle's
+/// cuts: WEB-55).
 #[derive(Clone, Debug, Default)]
 pub(crate) enum Reads {
     #[default]
     Disk,
     Given(Arc<Files>),
+    Over(Arc<Files>),
 }
 
 impl Reads {
+    /// The files given that a read of `path` reads: none when it reads the disk.
+    fn of(&self, path: &Path) -> Option<&Files> {
+        match self {
+            Reads::Disk => None,
+            Reads::Given(f) => Some(f),
+            Reads::Over(f) => f.by_path.contains_key(path).then_some(&**f),
+        }
+    }
+
     /// The whole file at `path`.
     pub(crate) fn read(&self, path: &Path) -> io::Result<Arc<[u8]>> {
-        match self {
-            Reads::Disk => std::fs::read(path).map(Arc::from),
-            Reads::Given(f) => Ok(f.given(path)?.bytes.clone()),
+        match self.of(path) {
+            None => std::fs::read(path).map(Arc::from),
+            Some(f) => Ok(f.given(path)?.bytes.clone()),
         }
     }
 
     /// The file at `path` as text: refused, as a file on the disk is, when it isn't UTF-8.
     pub(crate) fn read_to_string(&self, path: &Path) -> io::Result<String> {
-        match self {
-            Reads::Disk => std::fs::read_to_string(path),
-            Reads::Given(f) => String::from_utf8(f.given(path)?.bytes.to_vec())
+        match self.of(path) {
+            None => std::fs::read_to_string(path),
+            Some(f) => String::from_utf8(f.given(path)?.bytes.to_vec())
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8")),
         }
     }
@@ -97,25 +119,27 @@ impl Reads {
     /// The SHA-256 of the file at `path`: on the disk the hash cache's, a stamp lookup when it is
     /// unchanged; given, the hash of its bytes, worked out once.
     pub(crate) fn hash(&self, path: &Path) -> io::Result<Sha> {
-        match self {
-            Reads::Disk => m2_song::HashCache::global().hash(path),
-            Reads::Given(f) => Ok(f.given(path)?.sha),
+        match self.of(path) {
+            None => m2_song::HashCache::global().hash(path),
+            Some(f) => Ok(f.given(path)?.sha),
         }
     }
 
     /// The bytes of the file at `path` when they were given; none when it is read from the disk.
     pub(crate) fn bytes(&self, path: &Path) -> Option<io::Result<Arc<[u8]>>> {
-        match self {
-            Reads::Disk => None,
-            Reads::Given(f) => Some(f.given(path).map(|g| g.bytes.clone())),
-        }
+        self.of(path).map(|f| f.given(path).map(|g| g.bytes.clone()))
+    }
+
+    /// What a web bundle's cut at `path` holds (WEB-56), when the file there is one.
+    pub(crate) fn cut(&self, path: &Path) -> Option<Cut> {
+        self.of(path).and_then(|f| f.cuts.get(path).copied())
     }
 
     /// The file at `path`, open to be read in place.
     pub(crate) fn open(&self, path: &Path) -> io::Result<Opened> {
-        match self {
-            Reads::Disk => File::open(path).map(Opened::File),
-            Reads::Given(f) => Ok(Opened::Bytes(f.given(path)?.bytes.clone())),
+        match self.of(path) {
+            None => File::open(path).map(Opened::File),
+            Some(f) => Ok(Opened::Bytes(f.given(path)?.bytes.clone())),
         }
     }
 }

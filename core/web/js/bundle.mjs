@@ -132,6 +132,14 @@ function read(bytes, reads) {
   for (const list of ["tracks", "packs", "credits", "files"]) {
     if (!Array.isArray(m[list])) throw bad(`its ${list} isn't a list`);
   }
+  // WEB-55: a bundle from before track web-trim has neither.
+  for (const list of ["recordings", "limits"]) {
+    if (m[list] !== undefined && !Array.isArray(m[list])) throw bad(`its ${list} isn't a list`);
+  }
+  (m.limits ?? []).forEach((l, i) => {
+    if (l === null || typeof l !== "object" || typeof l.control !== "string") throw bad(`limits[${i}] names no control`);
+    if (typeof l.most !== "number" || typeof l.words !== "string") throw bad(`the limit of ${l.control} has no most and words`);
+  });
   m.files.forEach((f, i) => {
     if (f === null || typeof f !== "object" || typeof f.path !== "string") throw bad(`files[${i}] has no path`);
     if (!Number.isSafeInteger(f.size) || f.size < 0) throw bad(`the size of ${f.path} isn't a whole number of bytes`);

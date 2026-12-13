@@ -5,17 +5,17 @@
 #   e2e/baseline.sh --tree <checkout> <out-dir>     render with the checkout as it is on disk
 #   M2=<m2 binary> e2e/baseline.sh --tree <checkout> <out-dir>    ... with an m2 you already built
 #
-# Cases (twenty-eight): the full renders of examples/arp, examples/first-song, examples/resample,
+# Cases (thirty): the full renders of examples/arp, examples/first-song, examples/resample,
 # examples/sounds, examples/sampler, templates/starter, templates/empty,
 # core/session/tests/fixtures/sampler-regions, core/session/tests/fixtures/meters,
 # core/session/tests/fixtures/clip, core/session/tests/fixtures/vocoder,
-# core/session/tests/fixtures/flanger, core/session/tests/fixtures/grains and
-# core/session/tests/fixtures/pack-sampler (with the pack it plays from a folder,
-# core/session/tests/fixtures/packs/recorded), and `--from 4 --seconds 6` of each of them. A fixture
-# the commit doesn't have (examples/sounds before the sounds merge, sampler-regions before std 0.5.0,
-# examples/arp before @m2/notes, meters before track meters2, clip before track voice2, vocoder before
-# track vocoder, flanger and grains before track effects3, pack-sampler before track web-pack-read) is
-# skipped, and the script says so.
+# core/session/tests/fixtures/flanger, core/session/tests/fixtures/grains,
+# core/session/tests/fixtures/pack-sampler and core/session/tests/fixtures/pack-cut (with the pack they
+# play from a folder, core/session/tests/fixtures/packs/recorded), and `--from 4 --seconds 6` of each
+# of them. A fixture the commit doesn't have (examples/sounds before the sounds merge, sampler-regions
+# before std 0.5.0, examples/arp before @m2/notes, meters before track meters2, clip before track
+# voice2, vocoder before track vocoder, flanger and grains before track effects3, pack-sampler before
+# track web-pack-read, pack-cut before track web-trim) is skipped, and the script says so.
 # Each fixture is rendered from a fresh copy, with a scratch HOME, M2_AUDIO=none and the checkout's
 # own std and packs. <out-dir>/SHA256SUMS lists the WAVs; compare two folders with
 #   diff <a>/SHA256SUMS <b>/SHA256SUMS        (or: cd <b> && shasum -a 256 -c <a>/SHA256SUMS)
@@ -64,7 +64,7 @@ HAVE=()
 for f in examples/arp examples/first-song examples/resample examples/sounds examples/sampler templates/starter templates/empty \
   core/session/tests/fixtures/sampler-regions core/session/tests/fixtures/meters core/session/tests/fixtures/clip \
   core/session/tests/fixtures/vocoder core/session/tests/fixtures/flanger core/session/tests/fixtures/grains \
-  core/session/tests/fixtures/pack-sampler; do
+  core/session/tests/fixtures/pack-sampler core/session/tests/fixtures/pack-cut; do
   if [[ ! -d $SRC/$f ]]; then echo "skipped $f: ${COMMIT:-$SRC} doesn't have it" >&2; continue; fi
   mkdir -p "$OUT/fx/$(dirname $f)"; cp -R "$SRC/$f" "$OUT/fx/$f"; HAVE+=("$f")
   # A pack it plays from a folder (`{ path = "../packs/recorded" }` in its music2.toml) comes with

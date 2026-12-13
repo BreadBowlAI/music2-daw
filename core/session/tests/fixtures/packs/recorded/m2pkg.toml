@@ -2,7 +2,7 @@
 name = "@test/recorded"
 version = "0.1.0"
 license = "CC0-1.0"
-description = "A tiny recorded pack for music2's tests: one instrument in five short recordings, as WAV and as FLAC"
+description = "A tiny recorded pack for music2's tests: two instruments, made-up recordings as WAV and as FLAC"
 authors = ["music2"]
 tags = ["test"]
 

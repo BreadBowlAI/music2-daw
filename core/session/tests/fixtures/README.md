@@ -43,6 +43,15 @@ pack's recordings. It renders the very bits of `sampler-regions`: a FLAC gives t
 `e2e/baseline.sh`, `core/web/bundles.sh` and `core/session/tests/bytes/mod.rs` copy the pack with it:
 keep it beside, at that path.
 
+`packs/recorded` also holds Long keys (`instruments/long.toml`, WEB-55): three long made-up tones,
+`long-low.wav` (1.2 s), `long-high.flac` (1.5 s, looped while a key is held) and `long-top.flac`, for
+keys no note plays, made by `make-pack-sampler.py`. `pack-cut` plays short notes on it, and one held
+high note that loops: its web bundle keeps the first part of the WAV (to a sample frame) and of the
+looped FLAC (to a FLAC frame), and leaves the top keys' FLAC out, its header alone. It is one of the
+renders of `e2e/renders.sha256`, so the web suites play the cut bundle to the app's bits (WEB-56), and
+`apps/m2/tests/export.rs` holds the export's cut to WEB-55's reach and proves it: a copy of the pack
+silenced past each cut renders the same file.
+
 `layers` is a song for game values (GAME-1 to GAME-6): a pad whose filter opens, and a drum
 layer that comes in, as the game value `danger` rises, each track reading it from its own call,
 `value("danger", 0, { range: [0, 1] })`. `core/play/tests/values.rs` edits that text in both
