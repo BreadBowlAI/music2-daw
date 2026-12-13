@@ -10,15 +10,14 @@
 //     browser's own rule), its context running and its time moving in the explore part; the hunter
 //     held near sets danger and moves the music to its fight part, held far moves it back; a coin
 //     plays its sound, and the last coin the stinger win; each call is the page's own;
-//   - its song (SITE-7), here the stand-in that ci/site.sh build exports in the place of the song in
-//     site/songs/ (the fixture pack-cut, on the test pack: CI reaches no library, REG-11): nothing of it is
-//     fetched before its player is in view; in view it opens, its bar filling to the end; its lanes
-//     are its tracks, and its credits song.credits' lines that ask for one; Play from a click plays
-//     it, the Worker's first 2 s the offline render's, bit for bit; Mute sets its level to the
-//     mixer's bottom and back; Play again stops it. On a connection that asks to save data nothing
-//     of it is fetched, in view, before Play, which opens and plays it; and a browser with no
-//     AudioWorklet is told so in words; and the starter, synths alone, put in its place, plays from a
-//     click with its tracks' lanes and no credits shown;
+//   - its song (SITE-7), the one in site/songs/: nothing of it is fetched before its player is in
+//     view; in view it opens, its bar filling to the end, its title the song's; its lanes are its
+//     tracks; it owes no credit and shows none; Play from a click plays it, the Worker's first 2 s
+//     the offline render's, bit for bit; Mute sets a track's level to the mixer's bottom and back;
+//     Play again pauses it. On a connection that asks to save data nothing of it is fetched, in
+//     view, before Play, which opens and plays it; a browser with no AudioWorklet is told so in
+//     words; and with the fixture pack-cut (on the test pack, CC BY 4.0) put in its place, the
+//     credit song.credits asks for is shown, linked to its licence, and no other;
 //   - at 390 pixels wide, as a phone, the front page, the guide and 404.html don't scroll sideways;
 //   - the guide's start page: no error, the site's type, a link back to the front page;
 //   - with the system set light the front page and the guide are white, and set dark, black;
@@ -235,9 +234,12 @@ try {
   const coinCalls = coins.calls.filter((c) => c === 'audio.play("coin")').length;
   check(coins.n >= 3 && coinCalls === coins.n && coins.played.filter((x) => x === "coin").length === coins.n, `each coin plays the coin sound (${coins.n} coins, ${coinCalls} calls)`);
   check(coins.calls.includes('audio.music.stinger("win", { at: "bar" })') && coins.calls.includes('audio.play("explosion")'), `the last coin plays the stinger win and the explosion (${coins.calls.slice(-3).join("; ")})`);
-  // ------------------------------------------------------------------------ the recorded song
-  // SITE-7, on the stand-in: the same page and code, the fixture pack-cut's bundle in the song's place.
+  // ------------------------------------------------------------------------------ the song
+  // SITE-7: the one song in site/songs/, as ci/site.sh exported it.
   const SONG = `${BASE}music/song/`;
+  const MADE = JSON.parse(fs.readFileSync(path.join(OUT, "music/song/m2web.json"), "utf8"));
+  const sorted = (xs) => JSON.stringify([...xs].sort());
+  const TRACKS = MADE.tracks.filter((t) => t.lanes.some((l) => l.kind === "notes") && !t.stinger).map((t) => t.label);
   const fetched = () => served.filter((u) => u.startsWith(SONG));
   const unseen = await front.evaluate(() => ({ state: globalThis.player?.state, top: document.querySelector("#song").getBoundingClientRect().top, view: innerHeight }));
   check(unseen.top > unseen.view && unseen.state === "waiting" && fetched().length === 0, `the song's player is below the first screen (${Math.round(unseen.top)} px, the view ${unseen.view}), and nothing of the song is fetched before it is seen (${fetched().length} files; ${unseen.state})`);
@@ -257,21 +259,15 @@ try {
       fill: bar ? getComputedStyle(bar).getPropertyValue("--done").trim() : null,
       lanes: [...document.querySelectorAll("#song-lanes .row .label")].map((e) => e.textContent),
       credits: p.song?.credits ?? [],
-      said: document.querySelector("#song-credits")?.textContent.replace(/\s+/g, " ").trim() ?? "",
-      links: [...document.querySelectorAll("#song-credits a")].map((a) => a.href),
+      shown: !document.querySelector("#song-credits")?.hidden,
       button: document.querySelector("#song-play")?.disabled,
     };
   });
   const files = fetched();
-  check(!opened && shown.name === "pack-cut" && shown.title === "pack-cut" && files.includes(`${SONG}m2web.json`) && files.some((u) => u.startsWith(`${SONG}packs/`)), `in view, the song opens: ${opened || `${shown.name}, ${files.length} files fetched`}`);
+  check(!opened && shown.name === MADE.song.name && shown.title === MADE.song.name && files.includes(`${SONG}m2web.json`) && files.length >= MADE.files.length + 1, `in view, the song opens, its title the song's: ${opened || `"${shown.name}", ${files.length} files fetched`}`);
   check(shown.progress?.total > 0 && shown.progress.done === shown.progress.total && shown.bar === "100" && shown.fill === "1", `its bar fills to the end as its bytes come (${JSON.stringify(shown.progress)}, aria-valuenow ${shown.bar}, --done ${shown.fill})`);
-  check(JSON.stringify(shown.lanes) === JSON.stringify(["Keys"]) && shown.button === false, `a lane for each of its players, by their tracks: ${JSON.stringify(shown.lanes)}; Play ready`);
-  const owed = shown.credits.filter((c) => c.credit);
-  const credited = owed.every((c) => [c.name, c.version, c.authors, c.license.replace(/-/g, " ")].every((w) => shown.said.includes(w)) && shown.said.includes("cut by music2") === c.cut);
-  check(
-    owed.length === 1 && owed[0].name === "@test/recorded" && credited && !/\bstd\b/.test(shown.said) && shown.links.includes("https://creativecommons.org/licenses/by/4.0/"),
-    `the credits song.credits asks for are shown near the player, linked to the licence, and no other: "${shown.said}"`,
-  );
+  check(shown.lanes.length === TRACKS.length && sorted(shown.lanes) === sorted(TRACKS) && shown.button === false, `a lane for each of its tracks, by its name: ${shown.lanes.join(", ")}; Play ready`);
+  check(shown.credits.length > 0 && shown.credits.every((c) => !c.credit) && !shown.shown, `it owes no credit, and shows none (${shown.credits.map((c) => `${c.name} ${c.license}`).join("; ")})`);
 
   const frames = 2 * 48000;
   await front.evaluate((frames) => {
@@ -306,14 +302,15 @@ try {
 
   const muting = await front.evaluate(async () => {
     const p = globalThis.player;
-    const level = () => p.song.controls.find((c) => c.label === "keys.db")?.value;
+    const key = document.querySelector("#song-lanes .row").dataset.key;
+    const level = () => p.song.controls.find((c) => c.label === `${key}.db`)?.value;
     const was = level();
     document.querySelector("#song-lanes .row [data-do=mute]").click();
     const muted = level();
     document.querySelector("#song-lanes .row [data-do=mute]").click();
-    return { was, muted, back: level() };
+    return { key, was, muted, back: level() };
   });
-  check(muting.was === -3 && muting.muted === -60 && muting.back === -3, `Mute sets the track's level to the mixer's bottom and back: ${JSON.stringify(muting)}`);
+  check(typeof muting.was === "number" && muting.was > -60 && muting.muted === -60 && muting.back === muting.was, `Mute sets the track's level to the mixer's bottom and back: ${JSON.stringify(muting)}`);
   const stopped = await front.evaluate(async () => {
     const p = globalThis.player;
     document.querySelector("#song-play").click();
@@ -355,14 +352,12 @@ try {
     check(said.includes("This browser can't play music2 songs: it has no AudioWorklet."), `a browser with no AudioWorklet is told so, in words: "${said}"`);
     await p.close();
   }
-  // A song of synths alone, the starter, in its place: the same page plays it, and credits nothing.
-  // Its lanes are its tracks, in the order its code writes its mixer.
+  // A song on a recorded pack whose licence asks for a credit, the fixture pack-cut, in its place:
+  // the same page shows that credit, linked to its licence, and no other.
   {
-    const made = bundles(CLI, path.join(HERE, "synths"), ["templates/starter"]);
-    const tracks = JSON.parse(fs.readFileSync(path.join(made, "templates-starter/m2web.json"), "utf8")).tracks;
-    const want = tracks.filter((t) => t.lanes.some((l) => l.kind === "notes") && !t.stinger).map((t) => t.label);
-    fs.renameSync(path.join(OUT, "music/song"), path.join(OUT, "music/stand-in"));
-    fs.cpSync(path.join(made, "templates-starter"), path.join(OUT, "music/song"), { recursive: true });
+    const made = bundles(CLI, path.join(HERE, "credited"), ["core/session/tests/fixtures/pack-cut"]);
+    fs.renameSync(path.join(OUT, "music/song"), path.join(OUT, "music/the-song"));
+    fs.cpSync(path.join(made, "core-session-tests-fixtures-pack-cut"), path.join(OUT, "music/song"), { recursive: true });
     const p = await page();
     await p.goto(AT, { waitUntil: "load" });
     await p.evaluate(() => document.querySelector("#song").scrollIntoView({ block: "center" }));
@@ -370,22 +365,17 @@ try {
       () => p.evaluate(() => globalThis.player.error ?? ""),
       (e) => `not in 60 s (${e.message})`,
     );
-    await p.click("#song-play");
-    const got = await p.evaluate(async () => {
-      const pl = globalThis.player;
-      const end = performance.now() + 20_000;
-      while (pl.states.filter((s) => s.why === "time").length < 5 && performance.now() < end) await new Promise((r) => setTimeout(r, 20));
-      return {
-        name: pl.song?.name,
-        times: pl.states.filter((s) => s.why === "time").length,
-        lanes: [...document.querySelectorAll("#song-lanes .row .label")].map((e) => e.textContent),
-        owed: pl.song?.credits.filter((c) => c.credit).length,
-        credits: document.querySelector("#song-credits").hidden,
-      };
-    });
+    const got = await p.evaluate(() => ({
+      credits: globalThis.player.song?.credits ?? [],
+      said: document.querySelector("#song-credits").textContent.replace(/\s+/g, " ").trim(),
+      shown: !document.querySelector("#song-credits").hidden,
+      links: [...document.querySelectorAll("#song-credits a")].map((a) => a.href),
+    }));
+    const owed = got.credits.filter((c) => c.credit);
+    const named = owed.every((c) => [c.name, c.version, c.authors, c.license.replace(/-/g, " ")].every((w) => got.said.includes(w)) && got.said.includes("cut by music2") === c.cut);
     check(
-      !opened && got.name === "Starter beat" && got.times >= 5 && JSON.stringify([...got.lanes].sort()) === JSON.stringify([...want].sort()) && got.owed === 0 && got.credits,
-      `a song of synths alone in its place (the starter) opens and plays from a click (${got.times} time states), its lanes its tracks (${got.lanes.join(", ")}), with no credits shown${opened ? `: ${opened}` : ""}`,
+      !opened && got.shown && owed.length === 1 && owed[0].name === "@test/recorded" && named && !/\bstd\b/.test(got.said) && got.links.includes("https://creativecommons.org/licenses/by/4.0/"),
+      `a song on a pack that asks for a credit (pack-cut) in its place: that credit is shown near the player, linked to its licence, and no other: "${got.said}"${opened ? `: ${opened}` : ""}`,
     );
     await p.close();
   }

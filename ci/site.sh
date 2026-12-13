@@ -4,10 +4,11 @@
 #   ci/site.sh build <out> <m2> <web>
 #                       the guide first (ci/guide.sh check: its link check, mdBook, its Markdown,
 #                       llms.txt and llms-full.txt), then ci/site.mjs puts the site together in
-#                       <out>: the front page, the guide, the demo's songs exported by <m2>, and
-#                       @music2/web's js/ from <web>, an installed package's folder; and checks
-#                       every link and file of its pages. The browser suite site builds it with the
-#                       m2 and the engine this checkout built (SITE-6)
+#                       <out>: the front page, the guide, the demo's songs and the front page's
+#                       song (SITE-7) exported by <m2>, and @music2/web's js/ from <web>, an
+#                       installed package's folder; and checks every link and file of its pages.
+#                       The browser suite site builds it with the m2 and the engine this checkout
+#                       built (SITE-6)
 #   ci/site.sh release <out> <version>
 #                       build, with @music2/web <version> installed from npm into a scratch folder
 #                       (no install scripts run) and the m2 it brings for this computer: what

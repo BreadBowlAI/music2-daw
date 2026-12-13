@@ -1,0 +1,49 @@
+{
+ "clips": [
+  {
+   "id": "verse",
+   "start": 16.0,
+   "length": 32.0,
+   "notes": [
+    {
+     "pitch": 45,
+     "start": 0.0,
+     "length": 0.5,
+     "velocity": 0.85
+    }
+   ]
+  },
+  {
+   "id": "chorus",
+   "start": 64.0,
+   "length": 32.0,
+   "notes": [
+    {
+     "pitch": 45,
+     "start": 0.0,
+     "length": 0.5,
+     "velocity": 0.85
+    },
+    {
+     "pitch": 45,
+     "start": 16.0,
+     "length": 0.5,
+     "velocity": 0.85
+    }
+   ]
+  },
+  {
+   "id": "tag",
+   "start": 96.0,
+   "length": 8.0,
+   "notes": [
+    {
+     "pitch": 45,
+     "start": 0.0,
+     "length": 0.5,
+     "velocity": 0.85
+    }
+   ]
+  }
+ ]
+}

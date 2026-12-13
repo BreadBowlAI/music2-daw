@@ -1,8 +1,8 @@
 // The front page's song (SITE-7): the one song folder in site/songs/, exported by ci/site.mjs into
 // music/song/ and played live by @music2/web from the site's own copy of its js/ folder
 // (music2-web/, beside this file). Nothing here names the song: its title, tracks and length are
-// filled into the page as it is built, and the rest comes from its bundle, so a song of recorded
-// packs and one of synths alone play the same way. It opens once its player comes into view (on a
+// filled into the page as it is built, and the rest comes from its bundle, so a song of music2's
+// synths and one of recorded packs play the same way. It opens once its player comes into view (on a
 // connection that asks to save data, at Play's click, which makes the context), with a bar of the
 // bytes as they come. A lane for each track that plays notes, its notes drawn, with Mute and Solo
 // (the mixer's levels the song's code gives); a playhead, the part and the time; and the credits
@@ -14,13 +14,6 @@
 const SONG = new URL("../music/song/", import.meta.url).href;
 /** A muted track's level, and its sends': the bottom of the mixer's range. */
 const QUIET = -60;
-/** What a credited pack's recordings are, and where they came from, by the pack's name (not the
- * song's): a song that plays one of these credits the work by its title. Any other is credited by
- * what song.credits says alone. */
-const WORKS = {
-  "@m2/acoustic-drums": ["Naked Drums", "https://github.com/sfzinstruments/WilkinsonAudio.NakedDrums"],
-  "@m2/grand-piano": ["Salamander Grand Piano V3", "https://archive.org/details/SalamanderGrandPianoV3"],
-};
 
 const $ = (id) => document.getElementById(id);
 const box = $("song");
@@ -74,6 +67,7 @@ async function shape() {
   for (const t of manifest.tracks.filter((t) => t.lanes.some((l) => l.kind === "notes") && t.stinger !== true)) {
     const row = document.createElement("div");
     row.className = "row";
+    row.dataset.key = t.key;
     row.innerHTML = `<div class="ctl"><span class="label"></span><button class="ms" type="button" data-do="mute" aria-pressed="false">M</button><button class="ms" type="button" data-do="solo" aria-pressed="false">S</button></div><div class="roll"><canvas class="dim"></canvas><canvas class="lit"></canvas></div>`;
     row.querySelector(".label").textContent = t.label;
     for (const b of row.querySelectorAll(".ms")) b.setAttribute("aria-label", `${b.dataset.do === "mute" ? "Mute" : "Solo"} ${t.label}`);
@@ -101,14 +95,17 @@ async function shape() {
   );
 }
 
-/** The lanes in the order the song's code writes its mixer's channels, as the studio shows them
- * (std's mixer names each level `<key>.db`; its call's place in the code is its id's number); a
- * track with no such level after them, as the bundle lists it. Then shown. */
+/** The lanes in the order the studio shows the song's tracks (its layout.json's, which the build
+ * puts in data-order); the rest in the order its code writes its mixer's channels (std's mixer names
+ * each level `<key>.db`; its call's place in the code is its id's number); a track with neither
+ * last, as the bundle lists it. Then shown. */
 function order() {
+  const shown = (box.dataset.order ?? "").split(" ").filter(Boolean);
   const place = (key) => {
+    if (shown.includes(key)) return shown.indexOf(key);
     const c = song.controls.find((c) => c.label === `${key}.db`);
     const n = c && /#(\d+)\//.exec(c.id);
-    return n ? Number(n[1]) : Infinity;
+    return n ? 1e6 + Number(n[1]) : Infinity;
   };
   lanes.sort((a, b) => place(a.key) - place(b.key));
   lanesEl.append(...lanes.map((l) => l.row));
@@ -307,14 +304,7 @@ function credit(credits) {
   if (!owed.length) return;
   creditsEl.append("Credits: ");
   owed.forEach((c, i) => {
-    const pack = `${c.name}${c.version ? ` ${c.version}` : ""}`;
-    const work = WORKS[c.name];
-    if (work) {
-      const a = document.createElement("a");
-      a.href = work[1];
-      a.textContent = work[0];
-      creditsEl.append(a, ` (${pack})`);
-    } else creditsEl.append(pack);
+    creditsEl.append(`${c.name}${c.version ? ` ${c.version}` : ""}`);
     if (c.authors) creditsEl.append(` by ${c.authors}`);
     creditsEl.append(", ");
     const licence = c.license.replace(/-/g, " ");

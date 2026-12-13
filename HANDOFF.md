@@ -6,13 +6,14 @@ design for whatever you pick up. Older versions of this page, with each track's 
 ## In short
 
 - **The front page plays a whole song live** (SITE-7, track `site-recorded`), and a page can credit the packs it gives
-  out (`song.credits`, WEB-59, track `web-credits`). The song is the one folder in `site/songs/` (Porch Light, on the
-  library's recorded kit, piano, guitars, bass and strings, until the owner picks another: swap the folder, nothing
-  else). It loads as its player comes into view (at Play when the browser asks to save data), with a bar, a lane per
-  track with Mute and Solo, and the CC BY credits. `ci/site.sh release` gets its packs from the library by the lock's
-  hashes; CI plays a stand-in, `pack-cut`. Porch Light found two limits of `@music2/web`, both fixed (WEB-8): its
-  1.16 MB manifest (now up to 8 MB) and its 1,406 files fetched at once (now 32 at a time). Its page holds 519 to 589
-  MB in Chrome: try it on the owner's iPhone before the site ships it. **For the next release's CHANGELOG** of
+  out (`song.credits`, WEB-59, track `web-credits`). The song is the one folder in `site/songs/`: Pop Star, the
+  owner's pick (48 s of club pop on music2's own synths and drums, 734 KB); swap the folder to change it. It loads as
+  its player comes into view (at Play when the browser asks to save data), with a bar, a lane per track with Mute and
+  Solo, and the credits a pack's licence asks for (none for Pop Star). It is built as the demo's songs are, in CI
+  and at a release; a song on the library's recorded packs would need them got first (gaps.md). A sketch on five
+  recorded packs, Porch Light (39.1 MB, 1,406 files), found two limits of `@music2/web`, both fixed (WEB-8): its
+  1.16 MB manifest (now up to 8 MB) and its files fetched all at once (now 32 at a time); its page held 519 to 589
+  MB in Chrome. Try the site on the owner's iPhone before it ships. **For the next release's CHANGELOG** of
   `@music2/web` (written at release, as `ci/npm.mjs check` wants its first part to be the version): "`song.credits`:
   a line per pack your page gives out, with its authors and licence, and whether the licence asks you to credit it
   (CC BY); `m2 export --web` names those packs. A bundle may have up to 8 MB of manifest, and its files load 32 at a
