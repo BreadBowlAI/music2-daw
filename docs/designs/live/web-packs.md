@@ -5,12 +5,12 @@
 - **Today it doesn't play, at any size.** The orchestra showcase song exports to 741 files, 328.9 MB: 99.7% of it is 706 recordings, every recording of every instrument it plays, whole. A page refuses it at 256 MB ([WEB-8](../../architecture.md#the-web)). Under any limit, the web engine refuses every bundle that holds a pack's recording, as it opens: `Project::data` looks for a pack's files on a disk the page hasn't got. The new recorded kit, `@m2/acoustic-drums`, is refused the same way. This is what [gaps.md](../../gaps.md) #64 means by "a pack's own sample read on the web".
 - **Keep only what the song plays.** A note reaches only the recordings that match its key and velocity, and a held note only as far as it is held plus its release. Kept so, the orchestra's recordings go from 327.8 MB to 77.5 MB, a band played on the library's recorded piano, guitars, bass and strings from 496.4 MB to 41.2 MB, and the kit's groove from 50.9 MB to 13.9 MB. **Proved, not argued:** with every frame no note reaches set to silence, all three songs render the same bits as before, whole and from other places.
 - **FLAC needs nothing new.** The engine already decodes it, exactly (`claxon` 0.4.3, built into main's `engine.wasm`; [FMT-24](../../architecture.md#assets-and-hashes)). A pack that ships FLAC, as the kit and the coming piano do, goes into a bundle as it is: the same bytes the app plays, so the same bits. A cut is the first part of the pack's own file, ending on a FLAC frame: no encoder, no new crate. The library's WAV packs should move to FLAC in new versions; cut and FLAC, the recorded band is 15 to 17 MB. Opus would be 4 to 6 MB, but a browser's decoder gives other floats than the app, so it breaks [RENDER-33](../../architecture.md#the-bit-identity-test) and [WEB-20](../../architecture.md#the-web): not recommended.
-- **Memory, not download, is the wall.** Every recording is decoded whole into 32-bit floats. The kit is 51 MB to download and 462 MB in memory; the coming piano 54 MB and 606 MB. Cutting brings the kit, as the groove plays it, to 137 MB. Holding a 16-bit recording as 16-bit numbers, converted as each is read, halves that with the same bits; decoding as read (gap #22) would bring it near the download size. A page should refuse, in words and before any download, a song too big to hold.
+- **Memory, not download, is the wall.** Every recording was decoded whole into 32-bit floats. The kit is 51 MB to download and 462 MB in memory; the coming piano 54 MB and 606 MB. Cutting brings the kit, as the groove plays it, to 137 MB. Holding a 16-bit recording as 16-bit numbers, converted as each is read, halves that with the same bits (built, track 3: 69 MB); decoding as read (gap #22) would bring it near the download size. A page refuses, in words and before any download, a song too big to hold (`maxMemory`, track 3).
 - **What changes live is refused in words.** A cut bundle plays the song as written: seeks, loops, parts (`to()`), sound banks and `render()` are safe. A feed's new notes, or raising a sampler's `tune` or `release`, could need what was cut: refused, saying how to export a track whole (`--whole <track>`).
 - **Loading:** progress already counts bytes. Starting before every byte is in would cut a 25 s wait on a slow line to 7 s; it comes later, and it waits rather than play silence.
 - **Packs from elsewhere** (later): by hash from music2's library or a vendor, which needs CORS on the bucket (today it sends none); credits on the page for CC-BY packs (the kit and the piano are); and the plain truth that a page gives every visitor what it plays.
 - **The plan:** read a pack's recordings from the bundle, cut them, count and halve memory, the packs in FLAC, then the website's song. Later: start early, credits on the page, decode as read, packs by hash.
-- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Built: track 1 (`web-pack-read`, WEB-54) and track 2 (`web-trim`, WEB-55 to WEB-57).
+- Status: **a proposal, for the lead**, 2026-12-13. Not yet seen by the owner. Built: track 1 (`web-pack-read`, WEB-54), track 2 (`web-trim`, WEB-55 to WEB-57) and track 3 (`web-memory`, WEB-58 and ABI-2's integers): the cut groove's page 277 MB once open and 331 MB after a `render()`, where it was 359 and 561.
 
 ## Words used here
 
@@ -198,9 +198,46 @@ Measured in track 2, in headless Chrome 133 on the server, the page's renderer p
 | **cut** (14.7 MB) | **356 MB** | **348 MB** | **570 MB** |
 | whole (51.7 MB) | 789 MB | 795 MB | 1,357 MB |
 
-The page itself is about 180 MB; cut, the groove adds 170 MB, its 137 MB of floats and its bytes. Track 1 had the whole bundle at about 800 MB open and 1.8 GB at its peak after `render()`; here one whole `render()` peaks at 1.36 GB. A `render()` still builds a new engine whose cache decodes every recording again (track 3's).
+### Where it went (track 3)
 
-A page should know before it downloads: the manifest gives each recording's frames and channels, so `open` can refuse a song too big to hold, in words, before any file is fetched ("This song needs 137 MB of memory to play; this page allows 128 MB."), with `maxMemory` beside `maxBytes`. The default should be set from the owner's iPhone, measured with the iPhone check page ([WEB-45](../../architecture.md#the-web)): the website's song must open there.
+Measured again before changing anything, the same way, the Worker's heaps and WebAssembly memories read through Chrome's DevTools protocol; and the engine's own memory at each step in Node, where it is the same to the byte (its WebAssembly memory, which grows and is never given back):
+
+| The cut groove, once open | MB | How it was found |
+|---|---:|---|
+| Chrome's page, before anything opens | 78 | the page alone |
+| the Worker, the engine module compiled, std's sandbox (a kernel memory of 32 MB) and the song built | +103 | the bundle with every recording left out: 181 MB |
+| the recordings, decoded as floats | +137 | their frames × channels × 4 |
+| the room their decode grew and never gave back | +50 | each channel grown by doubling as it decoded, never trimmed: the engine's memory is 211 MB where 9 MB, the floats and the bytes make 161 |
+| the bundle's bytes, kept after decoding | +15 | every file stays in the engine, the recordings too, though nothing reads them again |
+| the fetched files, in the Worker's JavaScript | up to +27 | garbage once given to the engine, until the next collection: 359 MB, 332 after one |
+| **in all** | **359** | a page of the engine's memory never touched counts nothing, so the rows add up to a little more |
+
+- **No copy across the Worker boundary:** the Worker fetches the bundle itself (`bundle.mjs` runs there), and copies each file once, into the engine.
+- **The feeds' second engine module costs nothing here:** it is made at a feed's first act, and a cut track opens no feed. Made, it holds no file.
+- **`render()`** built a second engine whose cache decoded every recording again, with the same slack, into memory that is never given back: the engine's memory went from 211 to 437 MB, and from 437 to 455 MB at a second `render()` (its 13 MB WAV grown by doubling, and held until the next call). The page: 561 MB.
+- **Whole**, the same parts: the engine's memory 692 MB (462 of floats, 174 of slack, 52 of bytes), the JavaScript's garbage 63 MB.
+
+So the note was wrong in two ways: it counted each recording twice (its bytes and its floats), where the decode's slack was a third part, as big as a third of the floats; and it left out that the WebAssembly memory a `render()` grows is never given back.
+
+### What track 3 changed
+
+- **Held as the file's numbers, in memory as big as its frames** ([ABI-2](../../architecture.md#kernel-abi-reservations)): a 16-bit recording as 16-bit integers, each scaled to its float as `m2.asset_read` copies it, in the app and on the web. A decode makes room for the frames its header says (a million at most, as a header's word is cheap) and gives back what it didn't use. A read costs a multiply a frame: 24.3 ns for a read of 131 frames where floats take 18.6 ns, natively.
+- **Decoded once, as the song opens** ([WEB-58](../../architecture.md#the-web)), and shared, read-only, by the live engine, each `render()` and each take; the bytes of a pack's recording let go as it is decoded (a song's own file a clip plays keeps them). A `render()`'s WAV is made in room for its frames, and let go once the page has copied it.
+- **Counted before any fetch:** `open(url, { maxMemory })`, 256 MB unless the page gives another, refuses a song whose recordings would hold more, in words. A bundle that holds a recording in part is format 2, so an older `@music2/web` (0.5.3 and before) refuses it in words rather than read the cut as damaged ("This bundle is format 2 (music2 0.5.3 wrote it); this @music2/web reads format 1. …"); every other stays format 1.
+
+Measured after, the same way:
+
+| The groove's bundle | Once open | While it plays | After a whole `render()` | The engine's memory, open → after two `render()`s |
+|---|---:|---:|---:|---:|
+| every recording left out | 181 MB | 172 MB | 201 MB | 9 MB |
+| cut, before | 359 MB | 340 MB | 561 MB | 211 → 455 MB |
+| **cut, after** | **277 MB** | **259 MB** | **331 MB** | **77 → 97 MB** |
+| whole, before | 790 MB | 735 MB | 1,271 MB | 692 → 1,379 MB |
+| **whole, after** | **518 MB** | **462 MB** | **535 MB** | **241 → 259 MB** |
+
+Cut, the groove now adds 96 MB to the page once open: its 69 MB of recordings, about 9 MB of the engine's own, and the JavaScript's garbage until a collection (249 MB after one). What is left, in order of size: std's kernel memory, 32 MB for the song and 32 MB more for each `render()` until the page collects it, which is the sandboxes' (not this track's); the fetched files in JavaScript until a collection (2 × the bundle); and, at its peak as the song opens, the bundle's bytes beside the recordings decoded so far, which decoding each file as it arrives would save. Decoding as read (the third way above) is the next step after those.
+
+A page knows before it downloads: the manifest gives each recording's frames kept, channels and bits, so `open` refuses a song too big to hold, in words, before any file but the manifest is fetched ("This song needs 137 MB of memory to play; this page allows 128 MB."). The default, 256 MB, as `maxBytes`'s: with the page's own (about 180 MB in Chrome) a page stays under half a gigabyte, which an iPhone that plays music2 (iOS 16.4 and later, 2 GB of memory at the least) should have room for. It is to be checked on the owner's iPhone, with the iPhone check page ([WEB-45](../../architecture.md#the-web)), in track 5: the website's song must open there.
 
 ## 5. Loading
 
@@ -285,8 +322,8 @@ Each is one pull request with its test written first; the contract's edit comes 
 | WEB-55 | The web | What `m2 export --web` keeps of each recording: the regions a note reaches, every take, each cut to its reach by section 2's table, as the first part of the pack's own file; other kernels' files whole; `--whole`; the export checks its cut with a render, and prints what it cut |
 | WEB-56 | The web | A cut recording in the engine: its whole length to the kernel, the frames held exactly those the manifest names, silence past them, a miss told once as a fault in words. FMT-24 names this one exception to "shorter than its header is damaged", and kernel-abi.md's streaming paragraph names the web's cut |
 | WEB-57 | The web | What a page refuses on a cut track, in which words: a feed's open, a `set` that raises a gated Sampler's `tune` or `release`; a track whose Sampler other controls reach is kept whole |
-| WEB-58 | The web | `maxMemory`: what a song's recordings hold, counted from the manifest, refused before any fetch |
-| RENDER or kernel ABI | The asset import | A host may hold a recording as its file's integers, scaled as each is read: the kernel reads the same floats |
+| WEB-58 | The web | What a page holds of a song's recordings: decoded once as it opens, shared read-only by every renderer, a pack recording's bytes let go; `maxMemory`, counted from the manifest, refused before any fetch (built, track 3) |
+| ABI-2, amended | The asset import | A host may hold a recording as its file's integers (16 bits or fewer), scaled as each is read: the kernel reads the same floats (built, track 3) |
 | WEB-59 | The web | `song.credits`, and the export's credit lines |
 | SITE-4 | The website | Amended: the front page also plays a song with recorded instruments, live, served by the site itself |
 | Later | | WEB-60, starting early (waits, never misses); NET-7 amended and WEB-61, pack sources by hash; the bucket's CORS rule in REG-5's setting-up |
