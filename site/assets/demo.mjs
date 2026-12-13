@@ -328,14 +328,15 @@ function again() {
 }
 
 // ---------------------------------------------------------------------------- drawing
-// The page's own colours, light or dark as the system is set: read again when it changes.
+// The page's own colours, light or dark as the system is set or the visitor picked: read again
+// when it changes (theme.js says so).
 const C = {};
 function colours() {
   const css = getComputedStyle(document.documentElement);
   for (const k of ["bg", "fg", "fg-2", "line"]) C[k] = css.getPropertyValue(`--${k}`).trim();
 }
 colours();
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", colours);
+addEventListener("m2-theme", colours);
 
 function fit() {
   const r = canvas.getBoundingClientRect();

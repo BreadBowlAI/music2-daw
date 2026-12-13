@@ -10,7 +10,8 @@
 |---|---|
 | `index.html` | the front page; `{{HOME}}`, the site's address, and `{{SONG}}`, `{{SONG_ABOUT}}`, `{{SONG_LENGTH}}`, `{{SONG_SIZE}}` and `{{SONG_ORDER}}` (the song's title; its tracks and length; its length; its bundle's size; its tracks' order, from its `layout.json`), are filled in when the site is built |
 | `404.html` | the page for any address that isn't there; `{{BASE}}`, the site's path, is its `<base>` |
-| `assets/site.css` | the look: monochrome, white or black as the system is set, the system's own face |
+| `assets/site.css` | the look: monochrome, white or black as the system is set or the visitor picks, the system's own face |
+| `assets/theme.js` | the light/dark button: the visitor's pick, kept as the guide's own theme choice so the guide follows, set before the first paint |
 | `assets/demo.mjs` | the demo: a small game that steers the example game's music and sound bank with `@music2/web` |
 | `assets/song.mjs` | the song's player: loads the song as it comes into view, a lane per track with Mute and Solo, and the credits its packs' licences ask for (SITE-7). It names no song |
 | `songs/<one folder>/` | the front page's song, Pop Star now: its own files and its lock. A release whose music2 ships another version of a pack the song locks (`@m2/synths`, `@m2/drums`, `@m2/effects`, `@m2/mixing`) needs the song locked again (`m2 pack update`) |

@@ -21,6 +21,9 @@
 //   - at 390 pixels wide, as a phone, the front page, the guide and 404.html don't scroll sideways;
 //   - the guide's start page: no error, the site's type, a link back to the front page;
 //   - with the system set light the front page and the guide are white, and set dark, black;
+//   - the front page's light/dark button turns it the other way from the system, a reload keeps
+//     that, the guide follows (its own theme menu keeps the same choice), and turning it back to
+//     the system's own forgets the choice;
 //   - an old address (games.html#…) forwards to docs/games.html with its #heading, and links there
 //     with no script; llms.txt is at the root; a missing page is 404.html, status 404;
 //   - no error on any page or in its Workers.
@@ -421,6 +424,42 @@ try {
   check(
     JSON.stringify(grounds) === JSON.stringify(["light front rgb(255, 255, 255)", "light guide rgb(255, 255, 255)", "dark front rgb(0, 0, 0)", "dark guide rgb(0, 0, 0)"]),
     `with the system set light the front page and the guide are white, and set dark, black (${grounds.join("; ")})`,
+  );
+
+  const flips = [];
+  for (const scheme of ["light", "dark"]) {
+    const p = await page();
+    await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
+    const ground = () => p.evaluate(() => {
+      const bg = (e) => getComputedStyle(e).backgroundColor;
+      return bg(document.body) === "rgba(0, 0, 0, 0)" ? bg(document.documentElement) : bg(document.body);
+    });
+    await p.goto(AT, { waitUntil: "load" });
+    const button = await p.evaluate(() => {
+      const b = document.querySelector("#theme");
+      return b && !b.hidden && b.getBoundingClientRect().width > 0 ? `${b.getAttribute("aria-label")} ${b.getAttribute("aria-pressed")}` : "none";
+    });
+    if (button === "none") { flips.push(`${scheme}: no button`); await p.close(); continue; }
+    await p.click("#theme");
+    const turned = await ground();
+    await p.reload({ waitUntil: "load" });
+    const kept = await ground();
+    await p.goto(`${AT}docs/`, { waitUntil: "load" });
+    const guide = await ground();
+    await p.goto(AT, { waitUntil: "load" });
+    await p.click("#theme");
+    const back = await ground();
+    const left = await p.evaluate(() => localStorage.getItem("mdbook-theme"));
+    await p.evaluate(() => localStorage.clear());
+    flips.push(`${scheme}: ${button}, turned ${turned}, kept ${kept}, guide ${guide}, back ${back}, stored ${left}`);
+    await p.close();
+  }
+  check(
+    JSON.stringify(flips) === JSON.stringify([
+      "light: Dark mode false, turned rgb(0, 0, 0), kept rgb(0, 0, 0), guide rgb(0, 0, 0), back rgb(255, 255, 255), stored null",
+      "dark: Dark mode true, turned rgb(255, 255, 255), kept rgb(255, 255, 255), guide rgb(255, 255, 255), back rgb(0, 0, 0), stored null",
+    ]),
+    `the light/dark button turns the front page the other way from the system, a reload keeps it, the guide follows, and turning it back forgets the choice (${flips.join("; ")})`,
   );
 
   // ---------------------------------------------------------------------- old addresses, 404
