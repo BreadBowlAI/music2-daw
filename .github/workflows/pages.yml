@@ -6,10 +6,9 @@
 # what npm and the downloads don't have yet (AGENT-45). Publishing a release runs it (the dispatch
 # job: only main may deploy, so it runs this workflow again on main), and so do a push to main that
 # changes this file, and Actions → Pages → Run workflow. A tag with ci/site.sh builds the whole site
-# with it and that release's own @music2/web from npm, whose m2 exports the front page's demo songs,
-# and its recorded song once it has got that song's packs from music2's library by its lock's hashes
-# (SITE-5, SITE-7); a tag from before builds the guide alone with its ci/guide.sh check (the link
-# check, then mdBook, pinned in ci/tools.sh). Then it publishes it.
+# with it and that release's own @music2/web from npm, whose m2 exports the front page's demo songs
+# (SITE-5); a tag from before builds the guide alone with its ci/guide.sh check (the link check,
+# then mdBook, pinned in ci/tools.sh). Then it publishes it.
 # It never runs on a pull request: the docs job of ci.yml builds the same site there, so this file
 # is no part of ci-ok. While the repo is private the jobs are skipped (GitHub's free plan has Pages
 # only for public repos), so main shows no red cross before then. docs/designs/docs/design.md,
