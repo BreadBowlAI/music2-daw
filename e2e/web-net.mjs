@@ -4,7 +4,9 @@
 // server makes as it answers, each refused in words (or opened) as WEB-8 says:
 //   - a changed byte, a file one byte over its size, a file that never ends (stopped soon), one a
 //     byte short, a wrong `integrity`, a path with `..` (and the other paths that aren't plain),
-//     another format and IR version, a manifest that doesn't read, a bundle over `maxBytes`, an
+//     another format and IR version, a manifest that doesn't read, a manifest over 8 MB (one of
+//     1.5 MB, as a recorded song's, opens; so does a bundle of 2,000 files, fetched 32 at a time),
+//     a bundle over `maxBytes`, an
 //     address that isn't https, a redirect, a 404, a server that doesn't answer;
 //   - a std that isn't music2's, though the manifest lists its hash, is refused in words (WEB-4);
 //   - a gzip-compressed answer opens: its decoded bytes are counted and hashed;
@@ -60,6 +62,22 @@ const VARIANTS = {
   nofiles: { manifest: edited((m) => (m.files = "every file")) },
   redirect: { redirect: true },
 };
+/** The manifest with a credit for each of `n` recordings it doesn't hold, as a recorded song's has
+ * a line for each of its recordings: WEB-8's limit is on its bytes, whatever they say. */
+const credited = (n) =>
+  edited((m) => {
+    for (let i = 0; i < n; i++) {
+      const file = `samples/note-${String(i).padStart(5, "0")}.flac`;
+      m.credits.push({ path: `packs/@test/many/0.1.0/${file}`, from: { pack: "@test/many", version: "0.1.0", file, author: "music2", license: "CC0-1.0" } });
+    }
+  });
+// 1.5 MB, as a recorded song's 2,000 files make; and over 8 MB.
+VARIANTS.big = { manifest: credited(9_000) };
+VARIANTS.huge = { manifest: credited(50_000) };
+// 2,000 files more, each a few bytes, as a recorded song's recordings left out are its headers alone:
+// a browser can't hold them all under way at once.
+const MANY = Array.from({ length: 2000 }, (_, i) => ({ path: `assets/many/${i}.txt`, body: Buffer.from(`file ${i}\n`) }));
+VARIANTS.many = { manifest: edited((m) => m.files.push(...MANY.map((f) => ({ path: f.path, size: f.body.length, sha256: `sha256:${sha(f.body).toString("hex")}` })))) };
 // std with a custom section added to its module (still a valid module, as apps/m2/tests/export.rs's
 // a_changed_std_is_refused makes it), and a manifest that lists it: every hash right, but not std
 // as music2 ships it (WEB-4).
@@ -104,6 +122,7 @@ const server = http.createServer((req, res) => {
   let body;
   if (at === "m2web.json") body = v.manifest ?? MANIFEST;
   else if (at === ODD.path && variant === "odd") body = ODD.body;
+  else if (at.startsWith("assets/many/") && variant === "many") body = MANY.find((f) => f.path === at)?.body ?? null;
   else if (listed.some((f) => f.path === at)) body = fs.readFileSync(path.join(dir, at));
   else return send(404, {});
   if (v.file) body = v.file(at, body);
@@ -219,6 +238,17 @@ try {
   check(/^m2web\.json doesn't read: it isn't JSON/.test(got.error ?? ""), `a manifest that isn't JSON is refused in words: ${said(got)}`);
   got = await opening(`${BASE}/b/nofiles/`, { cache: false });
   check(got.error === "m2web.json doesn't read: its files isn't a list.", `a manifest whose files isn't a list is refused in words: ${said(got)}`);
+  // WEB-8 step 5: 2,000 files, fetched 32 at a time.
+  got = await opening(`${BASE}/b/many/`, { cache: false });
+  check(got.song?.name === "Starter beat" && got.asked.length === N + 2001, `a bundle of ${N + 2000} files opens, each fetched: ${said(got)}, ${got.asked.length} requests`);
+  // WEB-8 step 2: the manifest's limit, 8 MB.
+  got = await opening(`${BASE}/b/big/`, { cache: false });
+  check(VARIANTS.big.manifest.length > 1_400_000 && got.song?.name === "Starter beat", `a manifest of ${size(VARIANTS.big.manifest.length)}, as a recorded song's, opens: ${said(got)}`);
+  got = await opening(`${BASE}/b/huge/`, { cache: false });
+  check(
+    VARIANTS.huge.manifest.length > 8_000_000 && got.error === "m2web.json is bigger than a manifest may be (8 MB)." && got.asked.length === 1,
+    `one of ${size(VARIANTS.huge.manifest.length)} is refused in words, before any other fetch: ${said(got)}, ${got.asked.length} requests`,
+  );
 
   // WEB-8 step 3: the paths, before any file is fetched.
   for (const [name, [p, words]] of Object.entries(PATHS)) {
