@@ -248,20 +248,37 @@ impl DataSet {
     }
 }
 
-/// Where a package's file named `name` is (PACK-5): None when `name` is a song's asset; else the
-/// file, or why it can't be played. Only a package in `packages` (what the code was built with)
-/// has files, each found inside its folder byte for byte.
-fn package_asset(name: &str, packages: &BTreeMap<String, PathBuf>) -> Option<Result<PathBuf, String>> {
+/// Where a package's file named `name` is (PACK-5), and its hash: None when `name` is a song's
+/// asset; else the file, or why it can't be played. Only a package in `packages` (what the code was
+/// built with) has files, each found inside its folder byte for byte: on the disk, through the hash
+/// cache; or, for a project made from bytes, among `given`, the files given under the project's
+/// folder (`dir`), by path and hash, never on a disk (WEB-54).
+fn package_asset(
+    name: &str,
+    packages: &BTreeMap<String, PathBuf>,
+    dir: &Path,
+    given: Option<&BTreeMap<PathBuf, Sha>>,
+) -> Option<Result<(PathBuf, Sha), String>> {
     let (package, path) = match crate::pack::AssetRef::parse(name) {
         Ok(crate::pack::AssetRef::Song(_)) => return None,
         Ok(crate::pack::AssetRef::Package { package, path }) => (package, path),
         Err(why) if name.contains(':') => return Some(Err(format!("isn't a file a package can name: {why}"))),
         Err(_) => return None,
     };
-    let Some(dir) = packages.get(package.as_str()) else {
+    let Some(folder) = packages.get(package.as_str()) else {
         return Some(Err(format!("is in {package}, which this song doesn't list under [dependencies] in music2.toml")));
     };
-    Some(crate::pack::package_file(dir, path).map_err(|why| format!("isn't in {package}: {why}")))
+    let missing = |why: String| format!("isn't in {package}: {why}");
+    Some(match given {
+        // Given as bytes: the package's folder is one among them, or there is no such file.
+        Some(given) => match folder.strip_prefix(dir) {
+            Ok(folder) => crate::pack::given_file(given, folder, path).map(|(p, sha)| (dir.join(p), sha)).map_err(missing),
+            Err(_) => Err(missing("there is no such file".into())),
+        },
+        None => crate::pack::package_file(folder, path)
+            .map_err(missing)
+            .and_then(|p| HashCache::global().hash(&p).map(|sha| (p, sha)).map_err(|e| format!("can't be read ({e})"))),
+    })
 }
 
 /// A lane file no declared lane reads (DIAG-6).
@@ -652,7 +669,8 @@ impl Project {
     }
 
     /// The assets kernels read (kernel ABI v1), found by listing `assets/` as a clip's are
-    /// (FMT-15), or a package's folder for a package's file (PACK-5): the hash of each that may be
+    /// (FMT-15), or a package's folder for a package's file (PACK-5; for a project made from bytes,
+    /// among the files given, WEB-54): the hash of each that may be
     /// played, and where each package file is. One that may not is `asset.missing`, naming the
     /// track whose code reads it; its kernel reads silence, and the rest plays on.
     fn kernel_assets(&self, decls: &Decls, diags: &mut Vec<Diagnostic>) -> (BTreeMap<String, Sha>, BTreeMap<String, PathBuf>) {
@@ -661,8 +679,8 @@ impl Project {
         let read: BTreeSet<&AssetDecl> = decls.assets.iter().collect();
         for d in read {
             let name = &d.name;
-            if let Some(found) = package_asset(name, &decls.packages) {
-                match found.and_then(|p| HashCache::global().hash(&p).map(|sha| (p, sha)).map_err(|e| format!("can't be read ({e})"))) {
+            if let Some(found) = package_asset(name, &decls.packages, &self.dir, self.given.as_deref()) {
+                match found {
                     Ok((p, sha)) => {
                         out.insert(name.clone(), sha);
                         files.insert(name.clone(), p);

@@ -47,9 +47,9 @@ impl Files {
         self.by_path.get(path).map(|g| &*g.bytes)
     }
 
-    /// Every file, by path, in path order.
-    pub fn iter(&self) -> impl Iterator<Item = (&Path, &[u8])> {
-        self.by_path.iter().map(|(p, g)| (p.as_path(), &*g.bytes))
+    /// Every file, by path, in path order, with its SHA-256, worked out as it was given.
+    pub fn iter(&self) -> impl Iterator<Item = (&Path, &[u8], Sha)> {
+        self.by_path.iter().map(|(p, g)| (p.as_path(), &*g.bytes, g.sha))
     }
 
     /// How many files it holds.

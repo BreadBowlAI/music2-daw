@@ -77,6 +77,11 @@ pub struct Snapshot {
     /// The hash of the bytes of each text file that isn't UTF-8: its entry in `files` is read
     /// with the bad bytes replaced, for the build and the code editor, so it isn't its bytes.
     pub not_utf8: BTreeMap<PathBuf, Sha>,
+    /// When the snapshot was made from files given as bytes ([`Snapshot::given`]: the web, which
+    /// has no disk), every one of them by its path relative to `dir`, with its SHA-256: where a
+    /// package's files are found when its folder is among them (a web bundle's
+    /// `packs/<name>/<version>/`), never on a disk (WEB-54). None for one read from the disk.
+    pub given: Option<Arc<BTreeMap<PathBuf, Sha>>>,
 }
 
 /// What a snapshot knows of a binary file.
@@ -157,23 +162,26 @@ impl Snapshot {
         self.entry(rel, file, binaries, unknown);
     }
 
-    /// What a snapshot of the project in `dir` holds when its files are given as bytes, by path
-    /// relative to it (the web, which has no files to read: PLAT-3): each classed as
-    /// [`Snapshot::read`] classes the file it lists, but none in a folder a walk never enters,
-    /// with every asset hashed from its bytes. Nothing is read from the disk.
-    pub fn given<'a>(dir: &Path, files: impl IntoIterator<Item = (&'a Path, &'a [u8])>) -> Snapshot {
+    /// What a snapshot of the project in `dir` holds when its files are given as bytes, each by
+    /// its path relative to it, with the SHA-256 of its bytes (the web, which has no files to read:
+    /// PLAT-3): each classed as [`Snapshot::read`] classes the file it lists, but none in a folder
+    /// a walk never enters, with every asset hashed as given. Every file given is kept in `given`,
+    /// by its path and hash, where a package's files are found (WEB-54). Nothing is read from the
+    /// disk.
+    pub fn given<'a>(dir: &Path, files: impl IntoIterator<Item = (&'a Path, &'a [u8], Sha)>) -> Snapshot {
         let mut snap = Snapshot { dir: dir.to_path_buf(), ..Snapshot::default() };
-        let (mut binaries, mut unknown) = (BTreeMap::new(), BTreeSet::new());
-        for (rel, bytes) in files {
+        let (mut binaries, mut unknown, mut given) = (BTreeMap::new(), BTreeSet::new(), BTreeMap::new());
+        for (rel, bytes, sha) in files {
+            given.insert(rel.to_path_buf(), sha);
             let folders = rel.parent().into_iter().flat_map(Path::components);
             if folders.map(|c| c.as_os_str().to_string_lossy()).any(|n| n.starts_with('.') || n == "node_modules") {
                 continue;
             }
-            let hashed = || Stored::Hash(Sha::of(bytes));
+            let hashed = || Stored::Hash(sha);
             let file = Entry { read: &|| Ok(bytes.to_vec()), blob: &hashed, asset: &hashed, link: false };
             snap.entry(rel.to_path_buf(), file, &mut binaries, &mut unknown);
         }
-        (snap.binaries, snap.unknown) = (Arc::new(binaries), Arc::new(unknown));
+        (snap.binaries, snap.unknown, snap.given) = (Arc::new(binaries), Arc::new(unknown), Some(Arc::new(given)));
         snap
     }
 
@@ -453,6 +461,9 @@ pub struct Project {
     unknown: Arc<BTreeSet<PathBuf>>,
     /// Data files and folders that couldn't be read, with why (FMT-9).
     unreadable: BTreeMap<PathBuf, String>,
+    /// The snapshot's [`Snapshot::given`] files, by path and hash, when it was made from bytes:
+    /// then a package's files are found among them, never on a disk (WEB-54).
+    given: Option<Arc<BTreeMap<PathBuf, Sha>>>,
 }
 
 impl Project {
@@ -506,7 +517,8 @@ impl Project {
             }
         }
         let (binaries, unknown) = (snap.binaries.clone(), snap.unknown.clone());
-        Ok(Project { dir: snap.dir.clone(), manifest, lock, arrangement, code, lanes, sidecars, binaries, unknown, unreadable })
+        let given = snap.given.clone();
+        Ok(Project { dir: snap.dir.clone(), manifest, lock, arrangement, code, lanes, sidecars, binaries, unknown, unreadable, given })
     }
 
     /// The project a session opens with while its files don't build (WRITE-20): the manifest's
@@ -530,6 +542,7 @@ impl Project {
             binaries: Arc::default(),
             unknown: Arc::default(),
             unreadable: BTreeMap::new(),
+            given: snap.given.clone(),
         }
     }
 

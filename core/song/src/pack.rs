@@ -15,6 +15,8 @@
 //! ```
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -394,13 +396,45 @@ pub fn pack_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
 /// lists it, with no case folding and no part a symbolic link (PACK-5, FMT-6a): what every disk
 /// finds the same, and never anything outside the package.
 pub fn package_file(dir: &Path, path: &str) -> Result<PathBuf, String> {
+    let list = |at: &Path| Some(std::fs::read_dir(at).ok()?.flatten().map(|e| e.file_name()).collect());
+    let link = |at: &Path| std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink());
+    let at = walk(dir, path, list, link)?;
+    match at.is_file() {
+        true => Ok(at),
+        false => Err("it is a folder, not a file".into()),
+    }
+}
+
+/// [`package_file`] among files given as bytes, never on a disk (the web, which has none: WEB-54):
+/// `files` is every file given, by path, with its SHA-256, and `dir` the package's folder among
+/// them. Each part is found as a listing of the disk finds it, spelled exactly as the paths given
+/// spell it, and refused in the same words; the file comes with its hash as given.
+pub fn given_file(files: &BTreeMap<PathBuf, Sha>, dir: &Path, path: &str) -> Result<(PathBuf, Sha), String> {
+    // A folder's names: the first part of each path under it. A path orders by its parts, so
+    // everything under `at` comes right after it.
+    let list = |at: &Path| {
+        let under = files.range::<Path, _>((Bound::Excluded(at), Bound::Unbounded)).map(|(p, _)| p).take_while(|p| p.starts_with(at));
+        let names: Vec<OsString> =
+            under.filter_map(|p| Some(p.strip_prefix(at).ok()?.components().next()?.as_os_str().to_os_string())).collect();
+        (!names.is_empty()).then_some(names)
+    };
+    let at = walk(dir, path, list, |_| false)?;
+    match files.get(&at) {
+        Some(sha) => Ok((at, *sha)),
+        None => Err("it is a folder, not a file".into()),
+    }
+}
+
+/// Where `path` is inside the package's folder `dir` (PACK-5, FMT-6a): each part one of the names
+/// `list` gives of the folder it is in (none: there is no such folder), byte for byte, and none a
+/// symbolic link (`link`). Never anything outside the package.
+fn walk(dir: &Path, path: &str, list: impl Fn(&Path) -> Option<Vec<OsString>>, link: impl Fn(&Path) -> bool) -> Result<PathBuf, String> {
     if in_kernels_src(path) {
         return Err(NOT_IN_KERNELS_SRC.into());
     }
     let mut at = dir.to_path_buf();
     for part in path.split('/') {
-        let listed = std::fs::read_dir(&at).map_err(|_| "there is no such file".to_string())?;
-        let names: Vec<std::ffi::OsString> = listed.flatten().map(|e| e.file_name()).collect();
+        let names = list(&at).ok_or_else(|| "there is no such file".to_string())?;
         if !names.iter().any(|n| n == part) {
             return Err(match names.iter().find(|n| n.to_string_lossy().eq_ignore_ascii_case(part)) {
                 Some(n) => format!("it must be spelled as the package names it, `{}`, with the same capitals", n.to_string_lossy()),
@@ -408,14 +442,11 @@ pub fn package_file(dir: &Path, path: &str) -> Result<PathBuf, String> {
             });
         }
         at.push(part);
-        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+        if link(&at) {
             return Err(format!("`{part}` is a symbolic link, and a package's file is never read through one"));
         }
     }
-    match at.is_file() {
-        true => Ok(at),
-        false => Err("it is a folder, not a file".into()),
-    }
+    Ok(at)
 }
 
 /// The store (PACK-6): `<dir>/<name>/<version>/`, each version a pack with its listing.

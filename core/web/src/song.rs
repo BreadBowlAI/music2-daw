@@ -14,7 +14,7 @@ use m2_runtime::export::{Export, Length};
 use m2_runtime::files::Files;
 use m2_runtime::take::Take;
 use m2_runtime::{PackageSet, View};
-use m2_song::{DataSet, Project, Severity, Snapshot};
+use m2_song::{DataSet, Project, Severity, Sha, Snapshot};
 
 /// The bundle format this engine reads (WEB-2's `format`).
 pub const FORMAT: u64 = 1;
@@ -107,8 +107,10 @@ impl Song {
         // Its data, as the app reads it: the declarations of its graph, the files of the bundle.
         let mut decls = m2_runtime::decls(&ir);
         decls.packages = folders.into_iter().collect();
-        let under: Vec<(PathBuf, &[u8])> = files.iter().filter_map(|(p, b)| Some((p.strip_prefix(root).ok()?.to_path_buf(), b))).collect();
-        let snapshot = Snapshot::given(root, under.iter().map(|(p, b)| (p.as_path(), *b)));
+        // A pack's files too: its recordings are found among them, never on a disk (WEB-54).
+        let under: Vec<(PathBuf, &[u8], Sha)> =
+            files.iter().filter_map(|(p, b, sha)| Some((p.strip_prefix(root).ok()?.to_path_buf(), b, sha))).collect();
+        let snapshot = Snapshot::given(root, under.iter().map(|(p, b, sha)| (p.as_path(), *b, *sha)));
         let project = Project::from_snapshot(&snapshot).map_err(|d| said("The bundle's song doesn't open", &d))?;
         let (data, problems) = project.data(&decls, None);
         let errors: Vec<_> = problems.into_iter().filter(|d| d.severity == Severity::Error).collect();
