@@ -5,6 +5,10 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.6.0
+
+Nothing in your game's code needs to change, and the package's code didn't change: music2's website has its own address, [music2.breadbowl.ai](https://music2.breadbowl.ai/), and the docs in this package link there. Old links forward to it.
+
 ## 0.5.5
 
 Nothing in your game's code needs to change, and the package's code didn't change: this release gives music2's website a light/dark button.

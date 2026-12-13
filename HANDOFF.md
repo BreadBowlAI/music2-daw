@@ -13,11 +13,7 @@ design for whatever you pick up. Older versions of this page, with each track's 
   and at a release; a song on the library's recorded packs would need them got first (gaps.md). A sketch on five
   recorded packs, Porch Light (39.1 MB, 1,406 files), found two limits of `@music2/web`, both fixed (WEB-8): its
   1.16 MB manifest (now up to 8 MB) and its files fetched all at once (now 32 at a time); its page held 519 to 589
-  MB in Chrome. Try the site on the owner's iPhone before it ships. **For the next release's CHANGELOG** of
-  `@music2/web` (written at release, as `ci/npm.mjs check` wants its first part to be the version): "`song.credits`:
-  a line per pack your page gives out, with its authors and licence, and whether the licence asks you to credit it
-  (CC BY); `m2 export --web` names those packs. A bundle may have up to 8 MB of manifest, and its files load 32 at a
-  time, so a song on recorded packs with thousands of files opens."
+  MB in Chrome. Try the site on the owner's iPhone before it ships.
 - **Recorded packs play in a web page** (WEB-54 to WEB-58, the note
   [designs/live/web-packs.md](docs/designs/live/web-packs.md), tracks 1 to 3 of it): a page reads a pack's recordings
   from the bundle (no disk), `m2 export --web` keeps of each only what the song's notes reach (`--whole` keeps a
@@ -34,6 +30,9 @@ design for whatever you pick up. Older versions of this page, with each track's 
   browser suite `site` checks it. **It moves to `music2.breadbowl.ai` with 0.6.0** (SITE-2, track `site-domain`): the
   tree names that address and builds the site for the domain's root. Before 0.6.0's release is published, the
   owner's two steps in [docs/maintainers.md](docs/maintainers.md), part 8: the DNS record, then the Pages setting.
+- **0.6.0 (2026-12-13)**, the owner's first serious release: the website at its own address,
+  https://music2.breadbowl.ai/ (SITE-2); nothing else changed for songs or games. Notes:
+  [docs/releases/0.6.0.md](docs/releases/0.6.0.md).
 - **0.5.5 (2026-12-13)**: the front page's light/dark button, which the guide follows (SITE-3); the `npm` job ends once
   npm serves each package to an install. Notes: [docs/releases/0.5.5.md](docs/releases/0.5.5.md).
 - **0.5.4 (2026-12-13)**: the front page plays Pop Star live; recorded packs play in a page (WEB-54 to WEB-59); the
