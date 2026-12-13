@@ -36,7 +36,7 @@ license: MIT OR Apache-2.0
 | a game with `@music2/web` installed | `npx @music2/web`, typed where this page says `m2`, in the game's folder |
 
 `m2 --version` says which one you have. If music2 isn't installed, ask the musician to install it:
-[Install and run music2](https://breadbowlai.github.io/music2-daw/docs/install.html).
+[Install and run music2](https://music2.breadbowl.ai/docs/install.html).
 
 ## Make a song
 
@@ -111,8 +111,8 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 ## Everything else: m2 docs
 
 `m2 docs` lists the guide's pages, and `m2 docs <page>` prints one. Online, each page is Markdown,
-listed in [llms.txt](https://breadbowlai.github.io/music2-daw/llms.txt), and the whole guide is one
-file, [llms-full.txt](https://breadbowlai.github.io/music2-daw/llms-full.txt).
+listed in [llms.txt](https://music2.breadbowl.ai/llms.txt), and the whole guide is one
+file, [llms-full.txt](https://music2.breadbowl.ai/llms-full.txt).
 
 | Page | What it says |
 |---|---|

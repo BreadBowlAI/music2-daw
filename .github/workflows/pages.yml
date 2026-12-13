@@ -1,5 +1,5 @@
 # .github/workflows/pages.yml: music2's website on GitHub Pages, at
-# https://breadbowlai.github.io/music2-daw/: the front page (site/) and the guide (docs/guide/,
+# https://music2.breadbowl.ai/: the front page (site/) and the guide (docs/guide/,
 # built by mdBook) under docs/ (SITE-1).
 #
 # In short: the site is the latest release's, built from its tag, never main's: main's pages name

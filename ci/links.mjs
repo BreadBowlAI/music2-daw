@@ -46,6 +46,9 @@ const REPO = "https://github.com/BreadBowlAI/music2-daw/";
 // Until 2026-12-05 the org was BreadBowl-AI and the repo music2. GitHub forwards an old repo
 // address only until someone takes the old name, and an old site address not at all.
 const OLD = /^https?:\/\/(?:github\.com\/(?:BreadBowl-AI\/|BreadBowlAI\/music2(?![\w-]))|breadbowl-ai\.github\.io\/|breadbowlai\.github\.io\/music2(?![\w-]))/i;
+// From 0.6.0 the website is at its own address (SITE-2): GitHub forwards the github.io one there,
+// but a doc names the site by its address.
+const PAGES = /^https?:\/\/breadbowlai\.github\.io\/music2-daw(?:\/|$)/i;
 const GUIDE = "docs/guide/";
 const AGENTS = "templates/song-agents.md";
 const AGENTS_MAX = 80;
@@ -128,6 +131,10 @@ for (const file of [...markdown, ...forms]) {
     for (const link of linksOf(line)) {
       if (OLD.test(link)) {
         say(file, n, `${link}: an address from before the repo moved (the repo is ${REPO}, the guide ${SITE})`);
+        continue;
+      }
+      if (PAGES.test(link)) {
+        say(file, n, `${link}: the website's address is ${HOME} now (SITE-2)`);
         continue;
       }
       if (link.startsWith(SITE)) {

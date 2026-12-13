@@ -1,7 +1,7 @@
 # The website's front page
 
 **In short**
-- This folder is the front page of music2's website, https://breadbowlai.github.io/music2-daw/: plain HTML, CSS and one module, no framework ([the website note](../docs/designs/site/design.md), SITE-1 to SITE-6 in [the contract](../docs/architecture.md#the-website)).
+- This folder is the front page of music2's website, https://music2.breadbowl.ai/: plain HTML, CSS and one module, no framework ([the website note](../docs/designs/site/design.md), SITE-1 to SITE-6 in [the contract](../docs/architecture.md#the-website)).
 - `ci/site.sh build <out> <m2> <@music2/web folder>` puts the whole site together: this page, the guide under `docs/`, the demo's songs and the front page's song exported by `<m2>`, and the player's files.
 - **The front page's song** is the one folder in `songs/`. To change it, put another song's folder there in its place (its own files and its `music2.lock`; no `.music2/`): the page takes its title (its `music2.toml`'s `name`), tracks, length, size and credits from it. It is built as the demo's songs are, so it plays only what `m2` brings (std and music2's own packs): a song on the library's recorded packs would need them got first, which the build doesn't do yet.
 - The site goes live with each release, built from its tag ([AGENT-45](../docs/architecture.md#agents)): a change here shows on the website once a release has it.
@@ -21,4 +21,4 @@
 | `tools/card.mjs` | draws `assets/card.png` from `tools/card.html`: `node site/tools/card.mjs` |
 | `tools/shots.mjs` | takes the studio's picture of the app's own window on the headless server: `node site/tools/shots.mjs target/debug/examples/headless` |
 
-To see it while you work: build it (the m2 and the engine of your checkout, and `core/web/js`), then serve the folder under `/music2-daw/`, as `e2e/site.mjs` does. The browser suite `site` builds it and plays the demo and the song: `node e2e/run.mjs site`.
+To see it while you work: build it (the m2 and the engine of your checkout, and `core/web/js`), then serve the folder at its root, `/`, as `e2e/site.mjs` does. The browser suite `site` builds it and plays the demo and the song: `node e2e/run.mjs site`.

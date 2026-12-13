@@ -13,7 +13,7 @@ build-dir = "../target/guide"
 create-missing = false
 
 [output.html]
-site-url = "/music2-daw/docs/"
+site-url = "/docs/"
 # The website's look (SITE-3): the system's face (Inter, served by the site two folders up from
 # theme/ there, where there's none), white in light and black in dark (coal, which a dark system
 # gets), and music2's name a link to the front page.

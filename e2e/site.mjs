@@ -1,7 +1,7 @@
 // The website (track `site`; SITE-1 to SITE-6): the front page and the guide under docs/, built
 // from the tree as a release builds it from npm. @music2/web is installed in a scratch folder as
 // npm would (core/web's files, the engine module as js/engine.wasm), and `ci/site.sh build` makes
-// the site with it and the m2 this checkout built. It is served under /music2-daw/ as GitHub
+// the site with it and the m2 this checkout built. It is served at its root, /, as GitHub
 // Pages serves it (a folder's index.html; 404.html, with status 404, for what isn't there), and:
 //   - the front page: its title, description, canonical address and card (Open Graph and
 //     Twitter, the card a 1200 by 630 PNG); every link and file it names is there; its type is the
@@ -49,7 +49,7 @@ const OUT = path.join(HERE, "out");
 fs.rmSync(HERE, { recursive: true, force: true });
 fs.mkdirSync(HERE, { recursive: true });
 const { HOME: SITE_HOME } = await import("../ci/llms.mjs");
-const BASE = new URL(SITE_HOME).pathname; // "/music2-daw/"
+const BASE = new URL(SITE_HOME).pathname; // "/"
 
 // ------------------------------------------------------------------------------------------ build
 const web = installWeb(HERE, ENGINE);

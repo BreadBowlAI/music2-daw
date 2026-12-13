@@ -27,12 +27,13 @@ design for whatever you pick up. Older versions of this page, with each track's 
   `@m2/guitars`, `@m2/basses` and `@m2/strings` 0.1.1 are released in BreadBowlAI/music2-packs. The kit (`@m2/acoustic-drums` 0.1.0, Naked Drums,
   CC-BY 4.0) and the grand piano (`@m2/grand-piano` 0.2.0, Salamander V3, CC-BY 3.0) are released there too; the library lists all five
   once BreadBowlAI/music2-registry's pull request 2 lands.
-- **The website has a front page** (SITE-1 to SITE-6, track `site`): https://breadbowlai.github.io/music2-daw/ shows
+- **The website has a front page** (SITE-1 to SITE-6, track `site`): https://music2.breadbowl.ai/ shows
   a small game whose music, the example game's, follows it live (`@music2/web` with no build tool), the prompt for an
   agent, the studio and the downloads; the guide moved under `docs/`, and its old addresses forward. It went live with
   0.5.3 (AGENT-45): `pages.yml` builds it with that release's `@music2/web` from npm. `ci/site.sh build` makes it; the
-  browser suite `site` checks it. A domain of its own (`music2.breadbowl.ai`) waits for the owner's DNS record; then
-  it is the Pages setting and one line each in `ci/llms.mjs`, `apps/m2/src/docs.rs` and `book.toml`.
+  browser suite `site` checks it. **It moves to `music2.breadbowl.ai` with 0.6.0** (SITE-2, track `site-domain`): the
+  tree names that address and builds the site for the domain's root. Before 0.6.0's release is published, the
+  owner's two steps in [docs/maintainers.md](docs/maintainers.md), part 8: the DNS record, then the Pages setting.
 - **0.5.5 (2026-12-13)**: the front page's light/dark button, which the guide follows (SITE-3); the `npm` job ends once
   npm serves each package to an install. Notes: [docs/releases/0.5.5.md](docs/releases/0.5.5.md).
 - **0.5.4 (2026-12-13)**: the front page plays Pop Star live; recorded packs play in a page (WEB-54 to WEB-59); the
