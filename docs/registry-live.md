@@ -19,7 +19,7 @@
 
 ## Where things stand (2026-12-05)
 
-- **The repo moved on 2026-12-05.** It is `BreadBowlAI/music2-daw`: the org is named `BreadBowlAI` again (it was `BreadBowl-AI`), and the repo `music2-daw`. The guide's website is https://breadbowlai.github.io/music2-daw/.
+- **The repo moved on 2026-12-05.** It is `BreadBowlAI/music2-daw`: the org is named `BreadBowlAI` again (it was `BreadBowl-AI`), and the repo `music2-daw`. The guide's website is https://music2.breadbowl.ai/.
   - GitHub forwards the old repo addresses, but only until someone takes the free name `BreadBowl-AI`. Use only the new ones.
   - `OURS = "BreadBowlAI"` in `core/song/src/registry.rs` is right as it is: `@m2/` packs come from `https://github.com/BreadBowlAI/…`.
   - Merge `main` into this branch before you start.

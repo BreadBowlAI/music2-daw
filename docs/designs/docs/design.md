@@ -9,7 +9,7 @@
   the gap list stay where they are, for contributors.
 - The website is made with **mdBook**: one pinned binary, menus from `SUMMARY.md`, search built in. A new
   workflow builds it on every push to main and puts it on GitHub Pages, at
-  https://breadbowlai.github.io/music2-daw/ once the repo is public.
+  `breadbowlai.github.io/music2-daw/` once the repo is public (since 0.6.0, https://music2.breadbowl.ai/).
 - `m2 docs` prints the same pages, built into `m2`, so they match its version and work offline.
 - Two pages are made from code, so they can't drift: every `m2` command (from one new command table)
   and every API route (from the route table). A test fails when the committed page differs.
@@ -250,7 +250,7 @@ The keys are checked against the pinned version's own docs when it is pinned.
 3. Actions → Pages → **Run workflow**, once (or wait for the next push to main).
 4. Optional: on the repo's home page, the gear by About → tick "Use your GitHub Pages website".
 
-The site is then at **https://breadbowlai.github.io/music2-daw/**. No custom domain was found (no CNAME).
+The site is then at `breadbowlai.github.io/music2-daw/`. No custom domain was found (no CNAME). Since 0.6.0 it has one: **https://music2.breadbowl.ai/** (SITE-2).
 
 ## 5. Pages made from code
 
@@ -296,7 +296,7 @@ the WebSocket events, and std's sounds and their knobs.
 ```
 $ m2 docs
 music2's guide, built into this m2 (0.1.0). Print a page: m2 docs <topic>. All of it: m2 docs all.
-Online, for the newest music2: https://breadbowlai.github.io/music2-daw/
+Online, for the newest music2: https://music2.breadbowl.ai/
 
 Getting started
   welcome            Welcome to music2
@@ -341,7 +341,7 @@ prints its page with includes filled in; `all` prints them all; an unknown topic
 |---|---|
 | Every relative link names a file that is there, and every `#anchor` a heading in it (GitHub's ids; mdBook makes the same for plain headings) | every `.md` file git tracks |
 | A link to `https://github.com/BreadBowlAI/music2-daw/blob/main/<path>` (or `/tree/main/`) names a path in the tree | every `.md` file |
-| A `https://breadbowlai.github.io/music2-daw/docs/<page>.html` link names a page of the guide | every `.md` file, and `templates/song-agents.md` |
+| A `https://music2.breadbowl.ai/docs/<page>.html` link names a page of the guide | every `.md` file, and `templates/song-agents.md` |
 | A guide page links out of `docs/guide/` only by full URL | `docs/guide/` |
 | Every `.md` file in `docs/guide/` is in `SUMMARY.md` once; names are unique; each page starts with `# Title` and **In short**; an include names a file that is there | `docs/guide/` |
 | `templates/song-agents.md` has no relative link, and is 80 lines at most | that file |

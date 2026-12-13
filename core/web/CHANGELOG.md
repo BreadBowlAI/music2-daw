@@ -26,7 +26,7 @@ Nothing in your game's code needs to change. Songs with recorded instruments now
 
 Nothing in your game's code needs to change, and the package's code didn't change: this release puts music2's website live.
 
-- **The guide's address is now under `/docs/`**: [breadbowlai.github.io/music2-daw/docs/](https://breadbowlai.github.io/music2-daw/docs/). An old address takes you to the same page there. The front page, [breadbowlai.github.io/music2-daw](https://breadbowlai.github.io/music2-daw/), plays the example game's music live through this package, with no build tool.
+- **The guide's address is now under `/docs/`**: [music2.breadbowl.ai/docs/](https://music2.breadbowl.ai/docs/). An old address takes you to the same page there. The front page, [music2.breadbowl.ai](https://music2.breadbowl.ai/), plays the example game's music live through this package, with no build tool.
 
 ## 0.5.2
 

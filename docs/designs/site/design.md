@@ -3,7 +3,7 @@
 **In short**
 - **The aim.** music2's website gets a front page that shows what music2 is in five seconds: a small game you play, whose music follows it, live. The owner asked on 2026-12-12 for a website with the download and the docs, to "really make it look professional"; they approved a mock-up of it the same day.
 - **Who it's for, first:** people who make web games with a coding agent. The page leads with them (the game, the prompt to paste into an agent), and the studio comes second. It says plainly that music2 is an alpha, and that Windows isn't there yet.
-- **One site, two parts:** the front page at https://breadbowlai.github.io/music2-daw/, and the guide at `docs/` under it. `llms.txt` and `llms-full.txt` are at the site's root too, where agents look first.
+- **One site, two parts:** the front page at https://music2.breadbowl.ai/, and the guide at `docs/` under it. `llms.txt` and `llms-full.txt` are at the site's root too, where agents look first.
 - **Built from the release**, as the guide already is ([AGENT-45](../../architecture.md#agents)): the front page, its demo and the guide all come from the newest release's tag. The demo's songs are exported, and the player's files copied, by that release's own `@music2/web` from npm: the page plays what `npm install` gives.
 - **Plain files, no framework:** HTML, CSS and one small module. Fonts served by the site itself, no analytics, no request to any other site.
 - **The address is written once in each tool**, and every page links to the others by relative links. A later move to `music2.breadbowl.ai` is one line in each of four places, and a forward.
@@ -21,13 +21,13 @@
 
 ## 1. What is there today
 
-- The guide's website, built by mdBook from `docs/guide/` at the newest release's tag, at https://breadbowlai.github.io/music2-daw/ (`.github/workflows/pages.yml`, AGENT-45). Its first page is the guide's welcome page.
+- The guide's website, built by mdBook from `docs/guide/` at the newest release's tag, at https://music2.breadbowl.ai/ (`.github/workflows/pages.yml`, AGENT-45). Its first page is the guide's welcome page.
 - No front page. A visitor lands in the guide's welcome page, written for musicians and agents.
 - The example game, a three.js game whose music has two parts (explore, fight), a game value (`danger`) that brings its drums in, and a stinger (`win`); and a sound bank (jump, coin, hit, explosion). The browser suite `web-game` plays it.
 
 ## 2. The site
 
-| Address (under https://breadbowlai.github.io/music2-daw/) | What |
+| Address (under https://music2.breadbowl.ai/) | What |
 |---|---|
 | `/` | the front page |
 | `/docs/` | the guide, each page's Markdown beside its HTML (AGENT-17, AGENT-34) |

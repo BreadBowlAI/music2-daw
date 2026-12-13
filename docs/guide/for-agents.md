@@ -9,8 +9,8 @@
   it back.
 - Find your task in the first table, and read the one page it names.
 - `m2 docs <page>` prints any page of this guide, matched to the `m2` you have. Online, each page is
-  also Markdown, listed in `https://breadbowlai.github.io/music2-daw/llms.txt`, and the whole guide
-  is one file, `https://breadbowlai.github.io/music2-daw/llms-full.txt`.
+  also Markdown, listed in `https://music2.breadbowl.ai/llms.txt`, and the whole guide
+  is one file, `https://music2.breadbowl.ai/llms-full.txt`.
 - music2's Agent Skill sends an agent here whenever it is asked for music: [install it](#install-the-skill).
 
 ## Which task is yours?
@@ -101,8 +101,8 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 | Where | What |
 |---|---|
 | `m2 docs`, `m2 docs <page>` | this guide, built into `m2`, so it matches your version |
-| `https://breadbowlai.github.io/music2-daw/llms.txt` | the guide online: each page's Markdown, listed for agents |
-| `https://breadbowlai.github.io/music2-daw/llms-full.txt` | the whole guide in one file, to read or search at once |
+| `https://music2.breadbowl.ai/llms.txt` | the guide online: each page's Markdown, listed for agents |
+| `https://music2.breadbowl.ai/llms-full.txt` | the whole guide in one file, to read or search at once |
 | `node_modules/@music2/web/docs/` | a game's docs, matched to the package it installed, with their own `llms.txt` and `llms-full.txt` |
 | `m2 <command> --help`, [m2 commands](commands.md) | every command |
 | [The local API](api.md), [API routes](routes.md) | the app's API, and every route |

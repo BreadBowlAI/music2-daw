@@ -42,7 +42,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GUIDE = path.join(ROOT, "docs/guide");
 // The website's address, written here alone (SITE-2): ci/links.mjs and ci/site.mjs read it. The
 // guide is under docs/ (SITE-1).
-export const HOME = "https://breadbowlai.github.io/music2-daw/";
+export const HOME = "https://music2.breadbowl.ai/";
 export const SITE = `${HOME}docs/`;
 /** A link with a scheme (https:, mailto:) or to another host: a full address. */
 const full = (link) => /^[a-z][a-z0-9+.-]*:/i.test(link) || link.startsWith("//");

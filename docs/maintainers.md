@@ -5,6 +5,7 @@
 - Do part 1's steps before the repository is public. Parts 2 to 5 can follow in any order, but do them soon after.
 - Nothing here is done by the code or by an agent: each step changes a setting only the owner should change.
 - Part 7, publishing to npm, is done once, for 0.5.0, the first release of `@music2/web` on npm.
+- Part 8 moves the website to its own address, `music2.breadbowl.ai`, with 0.6.0.
 
 ## 1. Before it goes public
 
@@ -130,3 +131,15 @@ npm sets up a trusted publisher in a package's settings, so the package must exi
 From the next release on: step 8 within the 2 days before its tag, then the tag, then approve the `npm` job, which publishes the three packages with their provenance (a record, signed by GitHub, of the workflow run that built each) and links to the package's page at that version. 0.5.0, published by hand, has no provenance. The job needs npm 11.5.1 or newer and Node 22.14 or newer, which trusted publishing needs; it stops and says so on older ones.
 
 The website follows the releases, not main ([AGENT-45](architecture.md#agents)): publishing the GitHub release runs Actions → Pages, which puts that release's guide on the site in a few minutes. If it didn't, run it by hand (Actions → Pages → Run workflow, or `gh workflow run pages.yml --repo BreadBowlAI/music2-daw`). The release's pull request, which moves the version, also moves each `@music2/web@<version>` the guide names (a CDN's address): `ci/links.mjs` fails until it does.
+
+## 8. The website's own address
+
+The website is at https://music2.breadbowl.ai/ from 0.6.0 ([SITE-2](architecture.md#the-website)). The tree builds it for that address's root, so the domain goes on with the first release built from it, not before: the 0.5.x site, built for `/music2-daw/`, breaks at a domain's root.
+
+| When | Where | What |
+|---|---|---|
+| Any time before 0.6.0 | Porkbun, `breadbowl.ai` → DNS | A `CNAME` record: host `music2`, answer `breadbowlai.github.io`, TTL 600 |
+| Any time before 0.6.0 | GitHub, the org's Settings → Pages → Add a domain: `breadbowl.ai` | Its `TXT` record at Porkbun (host `_github-pages-challenge-breadbowlai`, the value GitHub shows), then Verify. Only the org's repos may then use the domain |
+| Right after 0.6.0's release is published | The repo's Settings → Pages → Custom domain: `music2.breadbowl.ai`, Save; then Enforce HTTPS once it may be ticked | Or `gh api -X PUT repos/BreadBowlAI/music2-daw/pages -f cname=music2.breadbowl.ai`. GitHub then forwards `breadbowlai.github.io/music2-daw/` there |
+| Then | Actions → Pages → Run workflow | So the site deploys once more, under the domain |
+
