@@ -219,6 +219,7 @@ The nightly runs and why:
 | `web-sfx-bake-web` | speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code |
 | `web-bits-webkit` | flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (see "WebKit and Firefox"); and it takes 5 min |
 | `web-rate-webkit` | flake: in WebKitGTK 2.52 the time states stop coming ("undefined s told") while a set's lead still measures, as when `web-bits-webkit`'s ring stopped; it passed only on a retry in three full checks and failed twice in a fourth, none touching it |
+| `web-life-webkit` | flake: in WebKitGTK 2.52 the time states stop coming while the context runs, as `web-rate-webkit`'s do ("its time states move on ( s)" after a click starts it, or "undefined s after it" once shown again); it failed once on the server and twice on GitHub, each time again alone in the same job, none touching it |
 
 ## Byte-identity of renders
 
@@ -504,7 +505,7 @@ certificate `openssl` makes for the Mac's address, and only on a private address
 | `web-bits` | firefox, webkit | 79 | the same file in Firefox and WebKit (WEB-20): play() from beat 0 the render's `f32` bits, through the shared ring and a MessagePort, `render()` the record's 30; in WebKit one song at a time, each in a page of its own (see "WebKit and Firefox"); WebKit's is nightly (a flake) |
 | `web-rate` | firefox, webkit | 14 | the same file in Firefox and WebKit (WEB-20): the 44.1 kHz ring the resampler's record, isolated, not, and isolated without the `SharedArrayBuffer` constructor; play() from a click at the device's rate (44.1 kHz in all three here) |
 | `web-life` | firefox | 21 | the same file in Firefox (WEB-18, WEB-19, WEB-21): BiDi's real taps, clicks and keys, scripts with no user activation, the page hidden by another tab in front |
-| `web-life` | webkit | 20 | the same file in WebKit with WebKit's own rule (`allow-without-sound`): XTest's clicks and keys, the page hidden by its window unmapped; no touch input on X, so a touchstart the page dispatches (it waits) and a click to start; the touchend resume is the iPhone check's |
+| `web-life` | webkit | 20 | the same file in WebKit with WebKit's own rule (`allow-without-sound`): XTest's clicks and keys, the page hidden by its window unmapped; no touch input on X, so a touchstart the page dispatches (it waits) and a click to start; the touchend resume is the iPhone check's; nightly (a flake) |
 | `web-load` | firefox | 47 | the same file in Firefox (GAME-80 to GAME-85): the MP3 decoded too, the file's size from `Content-Length` across origins |
 | `web-cut` | firefox | 14 | the same file in Firefox: the cut bundle's refusals in WEB-57's words, `render()` the record's file, a miss made on purpose told once while the song plays on, and `maxMemory` refusing before any fetch |
 | `web-load` | webkit | 47 | the same file in WebKit (GAME-80 to GAME-85): the MP3 decoded by WebKitGTK's GStreamer (its `mpg123` plugin, in Ubuntu's `gstreamer1.0-plugins-good`) |
