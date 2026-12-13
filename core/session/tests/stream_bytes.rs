@@ -1,5 +1,5 @@
 //! The web's stream (WEB-7, RENDER-33; the web engine note, track `web-chrome`): what a page plays
-//! is the offline render. Each of the 26 renders of `e2e/renders.sha256` is made twice from files
+//! is the offline render. Each of the 28 renders of `e2e/renders.sha256` is made twice from files
 //! given as bytes, on this one thread: once as the offline render makes it (`Export`'s frames in
 //! the chunks `export::write` asks for), and once streamed with `Export::next` in blocks of 1 to
 //! 4,096 frames, as a player pulls them. Both give the same `f32` bits, and the stream's file is the

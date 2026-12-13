@@ -12,7 +12,7 @@
 //! - `page` (built for the web alone): the module's exports, and its imports from the page's
 //!   JavaScript, which are the runtime's web kernel host (`m2_runtime::host::web`).
 //! - `js/engine.mjs`: the page's side, hand-written: it loads the module, and runs each kernel
-//!   with the browser's own `WebAssembly`. `js/render-node.mjs` renders the 26 renders in Node.
+//!   with the browser's own `WebAssembly`. `js/render-node.mjs` renders the 28 renders in Node.
 //! - `js/worker.mjs`, `ring.mjs`, `worklet.mjs` and `player.mjs`: the engine in a dedicated
 //!   Worker, streaming the song into a `SharedArrayBuffer` ring that an AudioWorklet copies to the
 //!   speakers (WEB-7), each file found by a bundler or loaded from a Blob (WEB-16); `js/life.mjs`,

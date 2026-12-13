@@ -255,15 +255,15 @@ export const SUITES = [
   // Track zoom-bench: what a zoom's frames cost, split into their parts (the zoom note's §6 step 1).
   ["zoom-bench", "fix", { expect: 17, s: 90, tier: "nightly", why: "measure: it prints what each frame of a zoom costs, to compare builds by; it judges no speed, and a pull request gains nothing from its minute and a half" }],
   // Track web-chrome: the engine in a Chrome Worker: 24 of the 26 renders (examples/sounds is too big for a tab, gap 64), the stream, the worklet's copy (WEB-7, PLAT-4).
-  ["web-renders", "web", { expect: 44, s: 40 }],
+  ["web-renders", "web", { expect: 47, s: 40 }],
   // Track web-net: how a page fetches a bundle: its paths, limits, hashes and cache, each refusal in words; no cookie, no referrer (NET-7, WEB-8).
   ["web-net", "web", { expect: 36, s: 20 }],
   // Track web-player: @music2/web's API in a page with the browser's own autoplay rule: open, play from a click (outside one it waits for the next: track iphone-start), set, stop, seek, loop, the end, render, the MessagePort path, CORS; each refusal in words (WEB-9 to WEB-13).
   ["web-player", "web", { expect: 52, s: 45 }],
   // Track web-feeds: feeds in a page: the feed/1 fixture through song.feeds, the relay; low, empty and jump once each; a put while playing lands on its beats, bit for bit (FEED-8, WEB-14).
   ["web-feeds", "web", { expect: 47, s: 40 }],
-  // Track web-bits: the 13 songs' bundles through @music2/web: render() is the record's 26; play() from beat 0 is the render's f32 bits for 10 s, shifted by the song's latency, isolated and through a MessagePort (RENDER-33).
-  ["web-bits", "web", { expect: 69, s: 110 }],
+  // Track web-bits: the 14 songs' bundles through @music2/web: render() is the record's 28; play() from beat 0 is the render's f32 bits for 10 s, shifted by the song's latency, isolated and through a MessagePort (RENDER-33).
+  ["web-bits", "web", { expect: 74, s: 110 }],
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
   ["web-watchdog", "web", { expect: 18, s: 50 }],
   // Track web-ground: a context at another rate than the song's (44.1 kHz for a 48 kHz song): the ring's frames are the app's resampler fed the live stream, by e2e/resampled.sha256, isolated and not; none converted at the song's rate; the ring about 85 ms at 44.1, 48 and 96 kHz; play()'s own context at the device's rate, its time and a set's lead in that context's frames (WEB-17).
@@ -292,13 +292,13 @@ export const SUITES = [
   ["web-sfx-bake", "web", { expect: 5, s: 40, tier: "nightly", why: "speed: a bank of 12 sound effects (16 takes) bakes in its Worker in under 3 s, and opens again from the cache in under 1.5 s; a busy machine is slower with correct code" }],
   ["web-play", "web", { expect: 8, s: 45, tier: "nightly", why: "speed: starter plays 30 s through the worklet in real time with no underrun; the engine's Worker isn't a real-time thread, so a busy machine underruns with correct code" }],
   // Track web-browsers: the same suite files in Firefox (puppeteer's, over WebDriver BiDi) and WebKit (WebKitGTK's MiniBrowser, Linux only): each JavaScript engine's own WebAssembly gives the record's bits, live and offline, through the ring and a MessagePort, at the device's rate; and a song follows the page's life (WEB-20, WEB-21).
-  ["web-renders", "firefox", { expect: 44, s: 35 }],
-  ["web-bits", "firefox", { expect: 69, s: 120 }],
+  ["web-renders", "firefox", { expect: 47, s: 35 }],
+  ["web-bits", "firefox", { expect: 74, s: 120 }],
   ["web-rate", "firefox", { expect: 14, s: 30 }],
   ["web-life", "firefox", { expect: 21, s: 15 }],
   ["web-load", "firefox", { expect: 48, s: 15 }],
-  ["web-renders", "webkit", { expect: 44, s: 30, os: "linux" }],
-  ["web-bits", "webkit", { expect: 69, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
+  ["web-renders", "webkit", { expect: 47, s: 30, os: "linux" }],
+  ["web-bits", "webkit", { expect: 74, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],
   // No touch input in WebKitGTK on X: its tap's end and the touchend resume are the iPhone check's.
   ["web-life", "webkit", { expect: 20, s: 10, os: "linux" }],

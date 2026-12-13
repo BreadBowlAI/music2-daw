@@ -96,7 +96,7 @@
 #                               paths the change touches none of is left out, and said (WEB-52):
 #                               the change is M2_CHANGED (changes' list, as CI hands it on; empty:
 #                               it couldn't say), else, by hand only, git's since main
-#   ci/pr.sh renders            the 26 offline renders, against e2e/renders.sha256: by m2, and by the
+#   ci/pr.sh renders            the 28 offline renders, against e2e/renders.sha256: by m2, and by the
 #                               web engine (m2-web built for wasm32) in Node, from the songs' web
 #                               bundles (core/web/renders.sh, PLAT-4)
 #   rust and suites take --all: the nightly-tagged tests too (the Mac's nightly job).
