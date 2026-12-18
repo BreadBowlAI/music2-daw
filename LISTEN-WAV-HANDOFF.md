@@ -114,7 +114,7 @@ Done by Claude Code (Opus 5.5) on the Linux server (Ubuntu 24.04, 32 threads), a
 | `ci/check.sh --pr` | **PASS; 1 passed only on a retry**: `web-load-web` ("a freed sound … its Worker ended (2, …)"), the known flake in HANDOFF.md's table (`web-load`). This branch changes no web code. Plugins ran (the builds `ci/plugins.sha256` records) |
 | Listening | **Not heard in this session.** Claude Code's Read tool showed `check.png`, but refused `check.before.wav` as a binary file. This host gave no audio input, so this review used the picture and the measurements. Hearing music2's WAVs directly stays verified for the Codex session above only |
 
-Small things, not fixed (no test asks for them):
+Small things, not fixed then (both fixed since, by the P0 work: AGENT-47, `f637e80b`):
 - The refusal of an existing WAV reads "…can't be written, so nothing was rendered. Give a new file name.: File exists (os error 17)". The `.:` comes from the context ending in a full stop.
 - An existing `--png` path that is a link into the song is still followed. That predates this branch (AGENT-25); `--wav` refuses any existing path.
 

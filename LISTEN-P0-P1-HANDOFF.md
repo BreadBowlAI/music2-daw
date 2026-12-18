@@ -2,7 +2,7 @@
 
 **In short**
 
-The owner wants the next agent to fix the output safety issues (P0), run a blind listening benchmark with GPT-6.3 Astra (P1), then commit and push the work to `codex/listen-wav` only. **Both tasks are open.** The previous review found a reproducible risk of losing song data. Do P0 first. No change to `main`, issue, PR, merge or force push. Keep the workflow entirely agent-driven, with no MCP, model integration in music2, automatic playback or uploads.
+The owner wants the next agent to fix the output safety issues (P0), run a blind listening benchmark with GPT-6.3 Astra (P1), then commit and push the work to `codex/listen-wav` only. **Status, 2026-12-18: P0 is done; P1's tools are built and dry-run, and its listening is still open** ([Status](#status-2026-12-18)). The previous review found a reproducible risk of losing song data. Do P0 first. No change to `main`, issue, PR, merge or force push. Keep the workflow entirely agent-driven, with no MCP, model integration in music2, automatic playback or uploads.
 
 ## Start on the right branch
 
@@ -85,3 +85,56 @@ git push origin HEAD:refs/heads/codex/listen-wav
 git rev-parse HEAD
 git ls-remote origin refs/heads/codex/listen-wav
 ```
+
+## Status (2026-12-18)
+
+Done by Claude Code (Opus 5.5) on the Linux server, on `codex/listen-wav` only.
+
+**P0: done.**
+
+| Commit | What |
+|---|---|
+| `21402554` | The contract first: AGENT-47, "nothing `m2 listen` writes may change what it reads". The WAV design's section 4 says how |
+| `f637e80b` | The fix, its tests and docs |
+
+How the fix works:
+- One check covers a song's listen and a file's, before anything renders.
+- WAVs are made new first.
+- Then the picture is checked, looking at the path itself (`m2_os::fs::entry`, a link not followed). It is refused if it is:
+  - a link or a hard link;
+  - not a file;
+  - an input or a preview, by id;
+  - the `--wav` name, in any spelling;
+  - an existing file that isn't a PNG.
+- The picture is drawn into a hidden file beside it, pushed to the disk, and renamed over the path only if nothing there changed. `png::draw` opens no path.
+- A failure keeps the old picture and leaves nothing new. The stray `.:` is gone.
+
+The evidence:
+
+| Check | Result |
+|---|---|
+| Test first | `listen_writes_through_no_link`, `a_file_listen_never_draws_over_what_it_measures`, `a_comparison_keeps_its_tx_and_its_wav_names` and `a_failed_listen_keeps_the_picture_it_would_redraw` failed on the old build. Each listen there succeeded and wrote over the file. All four pass now |
+| New unit tests | `a_picture_leaves_a_path_that_changed_as_it_is` and `a_failed_drawing_keeps_the_old_picture` (m2), `entry_tells_a_file_from_a_link` (core/os) |
+| Targeted | fmt. Skill test: 4. m2: 24 unit, 9 agents, 11 docs, 13 flags, 26 listen. m2-editor `listen::`: 16. m2-os: 65 unit and its two test files (PLAT-2's one place included). Clippy on m2, m2-editor and m2-os. `ci/guide.sh check`: 41 pages |
+| `ci/check.sh --pr` at `f637e80b` | **PASS**, no retries: quick, clippy, rust, suites and renders. The plugins ran (the builds `ci/plugins.sha256` records) |
+
+The read-only-folder case of `a_failed_listen_keeps_the_picture_it_would_redraw` is skipped where permissions don't hold (as root). It ran here.
+
+**P1: pending. Nobody has listened.** This session has no audio input (Claude Code's Read refuses a WAV) and no Astra. So, as this handoff says for that case, it built the blinded pack and the scorer and stopped there.
+
+| Commit | What |
+|---|---|
+| `d42cd38a` | [listen-bench](docs/designs/agents/listen-bench/README.md): the protocol, fixed before listening; `trials.mjs`, `build.mjs` and `score.mjs`; and [the record](docs/designs/agents/listen-bench/record.md) of one dry run |
+
+The dry run:
+- 24 trials, every check passed.
+- Non-balance trials moved the mix by at most 0.3 LU.
+- The pack and key hashes are committed. The seed and mapping are kept outside the repository, on the build server.
+- A rebuild with the same seed gave the same pack.
+
+What's left:
+1. **Build.** A builder who won't listen either builds a fresh pack with a new seed (README, "Run it"), or uses the dry run's pack as it is (its key stays with the owner). Commit the pack and key hashes before anyone listens.
+2. **Listen.** A fresh Astra session with audio input hears the pack, and only the pack, through the tested transport. It writes `answers.json`.
+3. **Freeze, score and record.** Freeze the answers' SHA-256 and commit it before the key is opened. Then run `score.mjs`, and record the results and an honest reading in the record.
+
+Optionally, a measurement-only baseline runs on `measures/`.
