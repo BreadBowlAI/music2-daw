@@ -71,21 +71,71 @@ writer opened the path a second time, which can open another file. So
 - **WAVs first,** each made new (`create_new`): an existing file or any link is refused,
   and nothing that was there is touched or removed.
 - **Then the picture.** Its folder must be there and outside the song. Its name may not
-  be the `--wav` name or either preview's, compared by real folder and file name. If
-  something is at the path, it is looked at itself, a link not followed: a link (even
-  to nowhere), a folder, a file with other names (a hard link), a file with the same id
-  as an input or a preview, or a file that doesn't start with PNG's signature is refused.
-  Only an ordinary PNG with one name may be drawn again.
-- **Drawn beside, then renamed.** A hidden file is made new beside the picture when
+  be the `--wav` name or either preview's, as the folder's volume compares names (see
+  below). If something is at the path, it is looked at itself, a link not followed: a
+  link (even to nowhere), a folder, a file with other names (a hard link), a file with
+  the same id as an input or a preview, or a file that doesn't start with PNG's signature
+  is refused. Only an ordinary PNG with one name may be drawn again.
+- **Drawn beside, then put in place.** A hidden file is made new beside the picture when
   outputs are reserved, which proves the folder can be written. The picture is drawn into
-  that file, written to disk, and renamed over the path only if what is there is still
-  what was checked (nothing, or the same PNG). The path is never opened to write, and a
-  rename replaces a link itself, never what it points at. A failure leaves the old
-  picture as it was and removes the hidden file.
+  that file, written to disk, and put at the path only if what is there is still what was
+  checked: nothing, or the same PNG with the same bytes (below). The path is never opened
+  to write, and a rename replaces a link itself, never what it points at. A failure
+  leaves the old picture as it was and removes the hidden file.
 - **Words:** each refusal names the flag, the path, why, and that nothing was rendered.
 
 The identity of what is at a path (its volume and index, whether it is a link, its
 number of names) is the OS's, so it is read in `core/os` (`m2_os::fs::entry`, PLAT-2).
+
+### What a second review found
+
+A second review, on a Mac, found two more ways to lose a file. Both were reproduced twice.
+
+**A picture edited in place.** A program rewrote the old PNG while the listen rendered:
+the same file, new bytes. Its id didn't change, so the last check passed, and the
+rename threw its bytes away. So the PNG checked is known by its id **and** a SHA-256 of
+its bytes, read through one open. Its size or time isn't enough: a rewrite of the same
+length keeps the size, and a volume's clock (1 or 2 seconds on HFS+ and FAT) can keep
+the time.
+
+- **Just before:** the path must still hold that file, with one name and the same bytes.
+- **Then a swap,** where the volume can swap two names in one step (`Rename::Swap`: APFS,
+  HFS+, ext4, btrfs, xfs, tmpfs). The PNG it replaced is then at the hidden name. It is
+  read again. If it isn't what was checked, the two are swapped back, and the listen
+  fails, saying so. If it is, it is removed. So a file put at the path in between, or an
+  edit made before that second read, is never lost.
+- **What is left.** A program that holds the old PNG open and writes to it after that
+  second read, in the instant before it is removed, loses that write. It would lose it to
+  any program that replaces a file. Only a lock both programs take could stop it, and an
+  image viewer takes none. So the contract states it as the guarantee's limit.
+- **Where a volume can't swap** (some network volumes), the check just before a plain
+  rename is the last one. A write in that instant is lost.
+- **Where nothing was:** the picture goes only where nothing is still (`Rename::Excl`).
+  Where the volume can't do that, it is copied into a file made new at the path
+  (`create_new`). That never replaces a file that came in the meantime, but a reader can
+  see it half written until the copy ends. The first build fell back to a plain rename,
+  which replaced such a file.
+
+**Names a volume treats as one.** A Mac's usual volume ignores capitals. Beside a
+comparison's `--wav mix.wav`, `--png MIX.wav` passed the comparison of spellings and
+drew at the name kept for the WAV. Only the two suffixed WAVs exist, so ids miss it too.
+Making every name lowercase would refuse different names on a volume that tells
+capitals apart. APFS also treats the two Unicode spellings of a name as one (é as one
+character, or as e and an accent). So the volume answers, never a guess from the OS:
+
+- The picture's hidden file, made new in its folder anyway, is a probe. For each name
+  kept for a WAV in the same folder, m2 looks up that name's hidden twin
+  (`.<name>.<pid>.listen.part`). If the lookup finds the picture's hidden file, the two
+  names are one there, and the picture is refused before anything renders.
+- Folders are compared by id, so two spellings of one folder are one. The song is found
+  among the output folder's parents by id too.
+- Limits: a name so long that its twin can't exist is compared by spelling. Windows'
+  trailing dots and short (8.3) names aren't handled; Windows isn't a platform yet.
+
+The tests ask the volume they run on how it compares names, and expect a refusal or a
+picture to match. On a volume that tells capitals apart (Linux's usual ones), a hard link
+stands in for one that doesn't: it makes the two hidden names one file, as such a volume
+would. Only a run on a case-insensitive Mac volume shows the real thing.
 
 ## Checks
 
@@ -95,7 +145,11 @@ renders. Cover a tempo change, a stale edit, unsafe paths, cleanup and file inpu
 For section 4: links, links to nowhere, hard links and `..` spellings into the song; a
 file listen's own WAV or FLAC by every name; the Tx, the `--wav` name and each preview's
 name as the picture; a failure after the reservations, a file that isn't a PNG and a
-folder that can't be written; and the redraw of an ordinary PNG.
+folder that can't be written; and the redraw of an ordinary PNG. From the second review:
+a PNG rewritten in place while the listen runs (other bytes, and another PNG of the same
+length), in a song's listen, a comparison and a file's listen, and after the swap; a new
+picture copied where a file came meanwhile; and the `--wav` names spelled in other
+capitals or another Unicode form, as the volume under the test compares them.
 
 What a listener can tell from the previews is measured apart, by hand, in a blind pilot:
 [listen-bench](listen-bench/README.md).
