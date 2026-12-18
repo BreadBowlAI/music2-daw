@@ -153,9 +153,9 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "listen",
         also: &[],
-        short: "measure how the song sounds: loudness, peaks, bands",
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
-        words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
+        short: "measure the song and optionally save a WAV preview",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--json]",
+        words: "measure loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
                 The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; \
@@ -166,7 +166,11 @@ pub const COMMANDS: &[Command] = &[
                 beat, over the music; `--to boss@bar` moves to a part as a game's `to()` does, asked just after the \
                 bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: \
                 a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, \
-                20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. Its own \
+                20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. \
+                `--wav out.wav` saves the bars of the mix it measures as 24-bit stereo at the song's rate. \
+                With `--with` it saves `out.before.wav` and `out.after.wav` instead, and the picture shows the change applied. \
+                Give new WAV names outside the song. No output may be a link, a hard link or a file it reads, \
+                and `--png` draws over only a PNG, beside it first. Its own \
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
                 place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
                 rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \

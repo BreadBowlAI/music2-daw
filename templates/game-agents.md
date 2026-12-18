@@ -4,9 +4,7 @@
 - This game plays its music and sound effects with `@music2/web`. Each is a music2 song: a folder in
   this repo, `audio/music` (the music) and `audio/sounds` (the sound bank: one track per sound
   effect). A song is TypeScript (`song.ts`, `tracks/*.ts`) and JSON (`data/`, `layout.json`).
-- music2 is new, and what you know of other audio libraries (Howler, Tone.js, three.js audio) is
-  wrong here. Read `node_modules/@music2/web/docs/games.md` before you write code for sound, and
-  trust it over what you remember.
+- Read `node_modules/@music2/web/docs/games.md` first. Other audio libraries work differently.
 - Edit a song with `npx @music2/web`, and run `npx @music2/web check <song>` after each edit.
 
 ### The API
@@ -59,7 +57,8 @@ await level.ready(); // load() needs no click; level.free() frees it; progress(p
 6. A song's code runs in `m2`, never in the game: import a song only as its folder with `?music2`,
    and keep songs outside `src/`. The page plays std and music2's own packs (`@m2/…`); no CLAP plugins.
 7. Never edit `music2.lock` or anything in `.music2/`.
-8. You can't hear. `npx @music2/web render` and `npx @music2/web listen` measure; then ask the person to listen.
+8. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the
+   measurements alone. Ask the person to listen in the game.
    A track's "as heard" compares with `listen`'s "before the master" line, not the mix. Keep the music
    about 6 dB under the sound effects heard most (games.md, "How loud").
    A sound in 3D is at its own level up to `refDistance` (10 unless given) from the camera: set it
@@ -73,8 +72,7 @@ await level.ready(); // load() needs no click; level.free() frees it; progress(p
 
 ### m2 commands
 
-`npx @music2/web` runs the `m2` that `@music2/web` installs (its one command): run it in the game's
-folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated package.
+After `npm install`, run `npx @music2/web` in the game folder. Never use the unrelated `npx m2`.
 
 | Command | What it does |
 |---|---|
@@ -86,7 +84,7 @@ folder, after `npm install`. Never write `npx m2`: npm's `m2` is an unrelated pa
 | `npx @music2/web write audio/music layout.json -` | write a whole file of the song, from standard input |
 | `npx @music2/web controls audio/music` | every knob and game value, with its id |
 | `npx @music2/web render audio/music mix.wav` | the song as a WAV |
-| `npx @music2/web listen audio/music` | measure how it sounds: loudness, peaks, bands |
+| `npx @music2/web listen audio/music --bars 1-2 --wav mix.wav --png bands.png --json` | loudness, peaks, bands and previews. Add `--with edit.json` for `mix.before.wav` and `mix.after.wav` without applying the edit |
 | `npx @music2/web listen audio/music --value danger=1` | measure it with a game value set, never written |
 | `npx @music2/web listen audio/music --bars 5 --stinger win` | measure a stinger's take, from bar 5, over the music |
 | `npx @music2/web listen audio/music --bars 3-10 --to boss@bar` | measure a move to a part, as `to()` makes it |

@@ -1,13 +1,13 @@
 # Listening
 
 **In short**
-- An agent can't hear the song, so `m2 listen` measures it: loudness, peaks, octave bands, stereo and masking.
+- `m2 listen` measures loudness, peaks, octave bands, stereo and masking. It can also save a [WAV preview](#preview-a-change) and a picture of the bands.
 - It renders in a program of its own, at background priority, and writes nothing into the song.
-- Say its numbers as numbers, then ask the musician to listen.
+- Report what you measured separately from what you heard. Ask the musician to listen.
 - A song meant for streaming aims at about −14 LUFS, its true peak at −1 dBTP or under: [How loud a song should be](#how-loud-a-song-should-be).
 - A track more than about 20 dB under the mix before the master is hardly heard: [Will a track be heard?](#will-a-track-be-heard)
 
-An agent can't hear the song, so `m2 listen` measures it. It renders the bars on its own, in a program of its own, never through the app's playback: at background priority (on a Mac the efficiency cores, which playback doesn't use; on Linux the lowest class there is, which gives a core to playback at once), its plugins in a program of their own at background priority too, and one at a time on the computer (a second waits for the first). With the app open it reads the song's saved files, as `m2 render` does. It asks the app only for what it needs, its loop (without `--bars`) and your mute and solo (with `--as-heard`), and waits 5 seconds at most: when the app doesn't answer, it reads the ones the song keeps in `.music2/` and says so (`app`). When a plugin's window changed its sound and it isn't saved yet, it names it (`unsaved_plugins`): the listen hears its saved state. It writes nothing into the song, and refuses a flag it doesn't know, or a picture in the song, before it renders anything.
+`m2 listen` renders the bars on its own, in a program of its own, never through the app's playback: at background priority (on a Mac the efficiency cores, which playback doesn't use; on Linux the lowest class there is, which gives a core to playback at once), its plugins in a program of their own at background priority too, and one at a time on the computer (a second waits for the first). With the app open it reads the song's saved files, as `m2 render` does. It asks the app only for what it needs, its loop (without `--bars`) and your mute and solo (with `--as-heard`), and waits 5 seconds at most: when the app doesn't answer, it reads the ones the song keeps in `.music2/` and says so (`app`). When a plugin's window changed its sound and it isn't saved yet, it names it (`unsaved_plugins`): the listen hears its saved state. It writes nothing into the song, and refuses a flag it doesn't know, or a picture in the song, before it renders anything.
 
 - **The range.** `--bars 9-16` (or `--bars 9`), counted from 1; without it, the loop when one is on, else the song to the end of its last clip. A song with no clips has no bars to listen to, and says so. It starts 2 bars early with nothing playing, as playback does after a jump, so a range from bar 4 on is approximate (notes held from before then and the tails of what played earlier are missing), and it says so; from the song's start it is exact, the export's sound. The second before the range only sets the meters going, so a range that starts on a loud note reads it as it is. A track that plays nothing in the bars can still read quiet, not silent: what it played in the 2 bars before rings on into them (an echo, a reverb's tail).
 - **The mix**: loudness in LUFS (integrated, and the loudest 3 seconds), as ITU-R BS.1770 and EBU R128 measure it; the true peak in dBTP, between samples too; the sample peak, RMS and crest (peak minus RMS) in dB; ten octave bands, 31.5 Hz to 16 kHz, in dBFS; stereo: how alike the two sides are (correlation, from −1 to 1), the side's level against the middle's (width, in dB), and whether the lows under 120 Hz are mono; samples over 0 dBFS; and samples that weren't numbers (NaN, infinity), counted and read as 0, for the mix and each track.
@@ -16,15 +16,51 @@ An agent can't hear the song, so `m2 listen` measures it. It renders the bars on
 - `--tracks kick,bass` measures those alone: every other track silent, as your solo of them makes it (a bus they reach still plays, and a sidechain still hears its track), so the mix lines are theirs too. With `--as-heard` your mute holds, and your solo keeps only the tracks both name.
 - **Masking**: which tracks cover each other, among what the master adds up (a group bus, not the tracks inside it), moment by moment, every 50 ms: two tracks mask each other in a band only in a moment where both sound, each has sound of its own in that band (louder than −60 dBFS, and not just what the band beside lets through), and each is within 6 dB of the loudest there. Each pair says its band, how much of the range they mask each other for (`share`, 0 to 1), and their levels then; two tracks that take turns never mask each other, and a bass ducked under the kick masks it only where the duck lets go. The words show the 12 pairs that mask the most; `--json` has them all (`jq '.masking[] | select(.share > 0.2)'`). Silent tracks are listed.
 - `--as-heard` hears what you hear: your listening mute and solo (the open app's, else the ones the song keeps in `.music2/`), by each track's key, in a change too. It says so (`"as_heard": true`, with what is muted and soloed). Without it, every track is heard, whatever you muted.
-- `--with tx.json` checks a Tx (as `m2 tx --check` does) and writes nothing: it measures the same bars of the song as it is and as it would be after the change, each at its own tempo (a change of tempo moves them, and it says so, `moved`), and says both and the difference: only what changed, tracks by key, what was measured and isn't now (a track gone silent: `"silent": {"was": false, "now": true}`), tracks added or taken out, and masking that began, ended or changed how long.
-- `--png out.png` draws the bands over time. Its blocks, top to bottom: the mix, then with `--tracks` one for each track, in that order, as heard. In each block, 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top; a column for each 50 ms, left to right (longer songs merge columns: `column_ms`). A cell's colour is its level: black at −80 dBFS or quieter, through violet, magenta and orange, to pale yellow at −10 dBFS or louder. The words and the JSON (`png`) say so too.
+- `--with tx.json` checks a Tx (as `m2 tx --check` does) and leaves the song alone. Then it measures the same bars of the song as it is and as it would be after the change, each at its own tempo (a change of tempo moves them, and it says so, `moved`), and says both and the difference: only what changed, tracks by key, what was measured and isn't now (a track gone silent: `"silent": {"was": false, "now": true}`), tracks added or taken out, and masking that began, ended or changed how long.
+- `--png out.png` draws the bands over time. With `--with`, it shows the proposed mix. Its blocks, top to bottom: the mix, then with `--tracks` one for each track, in that order, as heard. In each block, 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top; a column for each 50 ms, left to right (longer songs merge columns: `column_ms`). A cell's colour is its level: black at −80 dBFS or quieter, through violet, magenta and orange, to pale yellow at −10 dBFS or louder. The words and the JSON (`png`) say so too.
 - `--to boss@bar` plays the song with a move to a part, as a game's `to("boss", { at: "bar" })` makes it, asked just after the first of the bars starts: with `@bar` it lands on the next bar line (`@beat`, `@end`, `@now` as `to()` takes them). It measures the bars' time: before the move, the move, and the part after it, looping as a game's does, and says where it landed (`to`). The song needs markers ([games](games.md#music-parts-and-to)).
-- `--json` prints it all as one JSON object; without it, in words. These are numbers, not listening: an agent says them as numbers, and asks you to listen. With the app open, it can point at the bars (`m2 point <song> bars:9-16 "…"`) for you to play, and after its change you press V to hear before and after; its last line says so only then.
+- `--json` prints it all as one JSON object; without it, in words. The numbers describe the render. Only an agent that opened the audio can say what it heard. With the app open, it can point at the bars (`m2 point <song> bars:9-16 "…"`) for you to play, and after its change you press V to hear before and after; its last line says so only then.
 
 ```bash
 m2 listen ~/Music/music2/song --bars 9-16 --json | jq '.mix.lufs, .masking'
 m2 listen ~/Music/music2/song --bars 9-16 --with brighter-hats.json --json | jq .difference
 ```
+
+## Preview a change
+
+From the song folder, start with two bars. Pick fresh names in a folder outside the song.
+The first line saves the mix. The second checks a [proposed edit](api.md) in `../edit.json`
+and saves both versions without applying it.
+
+```bash
+m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json
+m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
+```
+
+- **One preview.** `../mix.wav` holds the mix after the master. Add `--tracks bass` to hear
+  just the bass through the same mixer and master. Add `--as-heard` to respect your mute and solo.
+  The WAV starts at the first sample of the range and stops at its end. Earlier bars warm up
+  the sound. For a later range check `exact` and `approximate` above.
+- **Before and after.** The second line writes `../try.before.wav` and `../try.after.wav` only.
+  A tempo change can make one longer. Check `before.seconds` and `after.seconds`.
+  If the command fails, it removes the new previews. It never replaces an existing WAV.
+- **Safe outputs.** Nothing `m2 listen` writes can change what it reads. It refuses, before it
+  renders, an output that is a link or a hard link, that is the file it measures or the change it
+  checks, or that shares a name with another output (in a comparison, the `--wav` name too). Names
+  count as the same the way the disk compares them: on a Mac's usual disk, `MIX.wav` and `mix.wav`
+  are one name.
+  `--png` may draw over only a PNG with one name. It draws beside it first, and replaces the old
+  picture only if no other program changed it in the meantime. If anything fails, the old picture
+  stays.
+- **What the numbers mean.** Look under `wav` in the JSON, or `before.wav` and `after.wav` for a
+  pair. Each gives the file's `path`, sample rate in Hz (`rate`), `channels` (2), `bits` (24)
+  and `frames` (pairs of samples). The meters read the mix before conversion to the WAV.
+  A sample above 0 dBFS is clipped in the file. The meters still report it.
+- **For agents.** Wait for success. With audio input, open the WAV as audio using your own tools.
+  Use the same playback level for both files. A file path or plain text alone gives you no sound.
+  With image input, open the PNG and read `png.blocks` for the track names. If you only have text,
+  use the measurements. Say which evidence you used. music2 itself plays and uploads nothing.
+  Remove temporary previews when you're done.
 
 ## How loud a song should be
 

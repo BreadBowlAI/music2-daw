@@ -1,5 +1,5 @@
-//! `m2 listen` (AGENT-7; track 5 of the agents design): what a song's bars measure, for an agent
-//! that can't hear them. An offline range render in this process, never the app's engine: at
+//! `m2 listen` (AGENT-7, AGENT-46): measures and optional previews of the same bars.
+//! An offline range render in this process, never the app's engine: at
 //! background priority with its plugin host, off the cores playback needs, one at a time on the
 //! machine. It reads the song's files (or a Tx it checks and never writes, `--with`), and writes
 //! nothing into the song.
@@ -13,17 +13,21 @@
 //! and never waited on for long: a song it holds that it doesn't answer for is read from its files,
 //! and the listen says so.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
+use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use m2_editor::clips::bar_start;
 use m2_editor::listen::{self, Ask, Heard, Overlaid};
 use m2_editor::render::Threads;
+use m2_os::fs::{FileId, Rename};
 use m2_server::graph::overlay::{self, Overlays};
 use m2_session::{Revision, Session};
+use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
@@ -52,6 +56,7 @@ struct Args {
     /// GAME-51: a move to a part, `<part>[@<at>]`, as written.
     to: Option<String>,
     png: Option<PathBuf>,
+    wav: Option<PathBuf>,
     json: bool,
 }
 
@@ -78,6 +83,7 @@ fn args(all: &[String]) -> Result<Args> {
         take: None,
         to: None,
         png: None,
+        wav: None,
         json: false,
     };
     let mut dir: Option<PathBuf> = None;
@@ -121,6 +127,7 @@ fn args(all: &[String]) -> Result<Args> {
             "--take" => a.take = Some(value()?),
             "--to" => a.to = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
+            "--wav" => a.wav = Some(PathBuf::from(value()?)),
             "--as-heard" => a.as_heard = true,
             "--json" => a.json = true,
             other => bail!("m2 listen doesn't know {other}: {}", usage()),
@@ -222,7 +229,7 @@ fn either(words: &[String]) -> String {
 }
 
 /// The flags of a song's listen, which a file's refuses (AGENT-33).
-const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to"];
+const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav"];
 
 /// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
 /// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
@@ -255,11 +262,12 @@ fn listen_file(all: &[String], file: &Path) -> Result<()> {
     if let Err(e) = m2_os::process::background() {
         eprintln!("m2: couldn't lower its priority ({e})");
     }
-    // The picture's path, before anything is decoded: one it can write.
-    let mut png = png.as_deref().map(|p| Claimed::new(p, None)).transpose()?;
+    // The picture's path, before anything is decoded: never the file measured (AGENT-47).
+    let inputs = Inputs::of(None, &[file])?;
+    let mut png = png.as_deref().map(|p| Picture::new(p, &inputs, &[], &[])).transpose()?;
     let h = m2_runtime::decode::header_of(file).with_context(|| format!("reading {name}"))?;
     let asset = m2_runtime::decode::load(file).with_context(|| format!("reading {name}"))?;
-    let (m, picture) = m2_editor::listen::measure(&asset, png.is_some());
+    let (m, bands) = m2_editor::listen::measure(&asset, png.is_some());
     let kind = match kind {
         m2_runtime::decode::Kind::Wav => "WAV",
         m2_runtime::decode::Kind::Flac => "FLAC",
@@ -274,11 +282,10 @@ fn listen_file(all: &[String], file: &Path) -> Result<()> {
         "bits": h.bits,
         "measures": m.json(),
     });
-    if let (Some(claimed), Some(picture)) = (&mut png, &picture) {
-        let drawn = listen::png::draw(&[picture], &claimed.path)?;
-        claimed.done = true;
+    if let (Some(picture), Some(bands)) = (&mut png, &bands) {
+        let drawn = picture.publish(|to| listen::png::draw(&[bands], to))?;
         out["png"] = json!({
-            "path": claimed.path,
+            "path": picture.path,
             "blocks": ["file"],
             "columns": drawn.columns,
             "column_ms": 50 * drawn.merged,
@@ -350,8 +357,26 @@ pub fn listen(all: &[String]) -> Result<()> {
         eprintln!("m2: couldn't lower its priority ({e})");
     }
     m2_plugins::background_host();
-    // The picture's path, before anything renders: never in the song, and one it can write.
-    let mut png = a.png.as_deref().map(|p| Claimed::new(p, Some(&a.dir))).transpose()?;
+    // Every output before anything renders, none of them what this listen reads (AGENT-47): the
+    // WAVs made new first, then the picture, which may take none of their names, the `--wav`
+    // name a comparison was given included.
+    let tx: Vec<&Path> = a.with.iter().filter(|w| *w != "-").map(Path::new).collect();
+    let inputs = Inputs::of(Some(&a.dir), &tx)?;
+    let claim = |p: &Path| NewWav::new(p, &inputs);
+    let (mut before_wav, mut wav) = match a.wav.as_deref() {
+        Some(p) if a.with.is_some() => (Some(claim(&p.with_extension("before.wav"))?), Some(claim(&p.with_extension("after.wav"))?)),
+        Some(p) => (None, Some(claim(p)?)),
+        None => (None, None),
+    };
+    let mut png = match a.png.as_deref() {
+        None => None,
+        Some(p) => {
+            let wavs: Vec<&NewWav> = before_wav.iter().chain(&wav).collect();
+            let mut names: Vec<Place> = wavs.iter().map(|w| w.place.clone()).collect();
+            names.extend(a.wav.as_deref().map(|w| place(w, "--wav", &inputs)).transpose()?);
+            Some(Picture::new(p, &inputs, &wavs, &names)?)
+        }
+    };
     // The open app, only for what the range or --as-heard need, before the lock: a busy app holds
     // up no other listen.
     let app = Asked::of(&a.dir, a.bars.is_none(), a.as_heard);
@@ -412,19 +437,21 @@ pub fn listen(all: &[String]) -> Result<()> {
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
     let (heard, preroll) = match &a.with {
         None => {
-            let heard = listen::hear(rev, &s.packages, &first)?;
-            merge(&mut out, heard.json());
+            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
+            merge(&mut out, report);
             (heard, (span.preroll_bar, span.first_bar))
         }
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
             let candidate = checked(&mut s, file)?;
             let (after_span, second) = ask(&candidate)?;
-            let before = listen::hear(rev, &s.packages, &first)?;
-            let after = listen::hear(candidate, &s.packages, &second)?;
-            merge(&mut out, json!({"before": before.json(), "after": after.json(), "difference": listen::difference(&before, &after)}));
+            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref())?;
+            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref())?;
+            out["before"] = was;
+            out["after"] = now;
+            out["difference"] = listen::difference(&before, &after);
             for k in ["exact", "reproducible", "seconds"] {
-                out[k] = after.json()[k].clone();
+                out[k] = out["after"][k].clone();
             }
             if (span.from - after_span.from).abs() > 5e-4 || (span.to - after_span.to).abs() > 5e-4 {
                 out["moved"] = json!(format!(
@@ -472,12 +499,11 @@ pub fn listen(all: &[String]) -> Result<()> {
     if let Asked::Answered(state) = &app {
         out["unsaved_plugins"] = json!(unsaved_plugins(state));
     }
-    if let Some(claimed) = &mut png {
+    if let Some(picture) = &mut png {
         let blocks: Vec<&listen::Picture> = heard.pictures.iter().map(|p| &p.1).collect();
-        let drawn = listen::png::draw(&blocks, &claimed.path)?;
-        claimed.done = true;
+        let drawn = picture.publish(|to| listen::png::draw(&blocks, to))?;
         out["png"] = json!({
-            "path": claimed.path,
+            "path": picture.path,
             "blocks": heard.pictures.iter().map(|p| &p.0).collect::<Vec<_>>(),
             "columns": drawn.columns,
             "column_ms": 50 * drawn.merged,
@@ -490,6 +516,10 @@ pub fn listen(all: &[String]) -> Result<()> {
             "colours": listen::png::COLOURS,
         });
     }
+    // Keep neither half of a comparison until both renders and any picture have succeeded.
+    for file in before_wav.iter_mut().chain(&mut wav) {
+        file.done = true;
+    }
     out["priority"] = priority();
     if a.json {
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -500,45 +530,313 @@ pub fn listen(all: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The picture's path, claimed before anything renders: outside the song, in a folder that is
-/// there, and writable. A file made for it is taken away again unless the picture is drawn.
-struct Claimed {
+/// AGENT-46: stream the mix as it reaches the meter, using the same conversion as export.
+fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav: Option<&NewWav>) -> Result<(Heard, Value)> {
+    let Some(wav) = wav else {
+        let heard = listen::hear(rev, packages, ask)?;
+        let report = heard.json();
+        return Ok((heard, report));
+    };
+    let rate = rev.project.sample_rate();
+    // RIFF counts bytes in a u32. A frame is two 24-bit samples, the header at most 68 bytes.
+    let frame = |s: f64| (s * rate as f64).round() as u64;
+    if frame(ask.to).saturating_sub(frame(ask.from)) > (u32::MAX as u64 - 68) / 6 {
+        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars.");
+    }
+    let writing = || format!("writing --wav {}", wav.path.display());
+    let mut writer = m2_runtime::export::Out::new(BufWriter::new(&wav.file), rate, false, None).with_context(writing)?;
+    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
+    let heard = listen::hear_with_mix(rev, packages, ask, |left, right| {
+        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
+            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
+        }
+        writer.push(&block[..left.len()]).with_context(writing)
+    })?;
+    let written = writer.finish().with_context(writing)?;
+    let mut report = heard.json();
+    report["wav"] = json!({"path":wav.path, "rate":rate, "channels":2, "bits":24, "frames":written.frames});
+    Ok((heard, report))
+}
+
+/// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
+/// files it measures or checks, by what they are, whatever names them.
+struct Inputs {
+    song: Option<FileId>,
+    files: Vec<FileId>,
+}
+
+impl Inputs {
+    fn of(song: Option<&Path>, files: &[&Path]) -> Result<Inputs> {
+        let song = song.map(|s| m2_os::fs::file_id(s).with_context(|| format!("reading {}", s.display()))).transpose()?;
+        // A file that can't be read is refused by what reads it, later.
+        let files = files.iter().filter_map(|f| m2_os::fs::file_id(f).ok()).collect();
+        Ok(Inputs { song, files })
+    }
+}
+
+/// Where an output goes (AGENT-47): its folder as the disk has it, outside the song, and known by
+/// what it is, so two spellings of one folder are one; and its name there.
+#[derive(Clone)]
+struct Place {
+    folder: PathBuf,
+    id: FileId,
+    name: OsString,
+}
+
+fn place(path: &Path, flag: &str, inputs: &Inputs) -> Result<Place> {
+    let said = path.display();
+    let Some(name) = path.file_name() else {
+        bail!("{flag} {said} names no file, so nothing was rendered. Name a new file");
+    };
+    let missing = || format!("{flag} {said}: its folder isn't there, so nothing was rendered");
+    let folder = m2_os::fs::folder_of(path).canonicalize().with_context(missing)?;
+    let id = m2_os::fs::file_id(&folder).with_context(missing)?;
+    // The song by what it is, among the folder and every folder above it, however they are spelled.
+    if inputs.song.is_some_and(|song| folder.ancestors().any(|f| m2_os::fs::file_id(f).is_ok_and(|f| f == song))) {
+        bail!("{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
+    }
+    Ok(Place { folder, id, name: name.to_os_string() })
+}
+
+/// The hidden name beside `name` that its picture is drawn into, byte for byte:
+/// `.<name>.<pid>.listen.part`.
+fn hidden_name(name: &OsStr) -> OsString {
+    let mut hidden = OsString::from(".");
+    hidden.push(name);
+    hidden.push(format!(".{}.listen.part", std::process::id()));
+    hidden
+}
+
+/// A WAV made new before anything renders (AGENT-46, AGENT-47): never a file or a link that was
+/// there. Removed again unless the listen succeeds.
+struct NewWav {
     path: PathBuf,
-    made: bool,
+    place: Place,
+    file: File,
+    id: FileId,
     done: bool,
 }
 
-impl Claimed {
-    /// `song`: the song listened to, whose folder the picture may not be in; none for a file.
-    fn new(path: &Path, song: Option<&Path>) -> Result<Claimed> {
+impl NewWav {
+    fn new(path: &Path, inputs: &Inputs) -> Result<NewWav> {
         let said = path.display();
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let folder = parent.canonicalize().with_context(|| format!("--png {said}: its folder isn't there, so nothing was rendered"))?;
-        if let Some(song) = song {
-            let song = song.canonicalize().with_context(|| format!("reading {}", song.display()))?;
-            if folder.starts_with(&song) {
-                bail!(
-                    "--png {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it"
-                );
+        let place = place(path, "--wav", inputs)?;
+        let file = match File::options().write(true).create_new(true).open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                bail!("--wav {said} is already there, and m2 listen never replaces a file: nothing was rendered. Name a new file")
             }
-        }
-        let made = !path.exists();
-        File::options()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .with_context(|| format!("--png {said} can't be written, so nothing was rendered"))?;
-        Ok(Claimed { path: path.to_path_buf(), made, done: false })
+            Err(e) => return Err(e).with_context(|| format!("--wav {said} can't be written, so nothing was rendered")),
+        };
+        let id = m2_os::fs::file_id_of(&file).with_context(|| format!("--wav {said} can't be read back, so nothing was rendered"))?;
+        Ok(NewWav { path: path.to_path_buf(), place, file, id, done: false })
     }
 }
 
-impl Drop for Claimed {
+impl Drop for NewWav {
     fn drop(&mut self) {
-        if self.made && !self.done {
+        // Only the file it made: a file someone put there since stays.
+        if !self.done && m2_os::fs::entry(&self.path).is_ok_and(|e| e.id == self.id) {
             let _ = std::fs::remove_file(&self.path);
         }
     }
+}
+
+/// PNG's first eight bytes.
+const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+/// A picture as m2 listen checked it (AGENT-47): which file, and the SHA-256 of its bytes, read
+/// through one open. An edit in place keeps the file and changes only its bytes: its size can stay
+/// the same, and so can its time on a volume whose clock counts whole seconds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Seen {
+    id: FileId,
+    sha: Sha,
+}
+
+impl Seen {
+    /// The file at `path` read whole, and whether it starts as a PNG does.
+    fn read(path: &Path) -> std::io::Result<(Seen, bool)> {
+        let f = File::open(path)?;
+        let id = m2_os::fs::file_id_of(&f)?;
+        let mut bytes = Sha::reading(f);
+        let mut head = [0u8; 8];
+        let png = match bytes.read_exact(&mut head) {
+            Ok(()) => head == *PNG_SIGNATURE,
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => false,
+            Err(e) => return Err(e),
+        };
+        std::io::copy(&mut bytes, &mut std::io::sink())?;
+        Ok((Seen { id, sha: bytes.sha() }, png))
+    }
+
+    /// Whether `path` itself, a link not followed, is still this picture: the same plain file,
+    /// with one name and the same bytes.
+    fn at(self, path: &Path) -> bool {
+        m2_os::fs::entry(path).is_ok_and(|e| e.file && !e.link && e.names == 1 && e.id == self.id)
+            && Seen::read(path).is_ok_and(|(now, _)| now == self)
+    }
+}
+
+/// The picture (AGENT-47): checked before anything renders, drawn into a hidden file made new
+/// beside it, then put at its path only if what is there is still what was checked. Its path is
+/// never opened to write, and a rename replaces a link itself, never what it points at. Until
+/// then the picture that was there stays as it was; the hidden file goes on failure.
+struct Picture {
+    path: PathBuf,
+    place: Place,
+    /// `path` in its folder as the disk has it.
+    target: PathBuf,
+    hidden: PathBuf,
+    file: Option<File>,
+    /// The hidden file made: the one file a failed listen removes.
+    drawing: FileId,
+    /// What was at the path when checked: nothing, or a PNG with one name.
+    was: Option<Seen>,
+    published: bool,
+}
+
+impl Picture {
+    /// `wavs`: this listen's new WAVs; `names`: every place a WAV takes or was given (a comparison's
+    /// `--wav` name too, though nothing is written there). The hidden file is made first: it proves
+    /// the folder can be written, and the volume tells by it which names are the picture's.
+    fn new(path: &Path, inputs: &Inputs, wavs: &[&NewWav], names: &[Place]) -> Result<Picture> {
+        let said = path.display();
+        let place = place(path, "--png", inputs)?;
+        let refuse = |why: &str| anyhow!("--png {said} {why}: nothing was rendered. Name a new file, or a picture m2 listen drew");
+        let hidden = place.folder.join(hidden_name(&place.name));
+        let unwritable = || format!("--png {said} can't be written, so nothing was rendered");
+        let file = File::options().write(true).create_new(true).open(&hidden).with_context(unwritable)?;
+        let drawing = match m2_os::fs::file_id_of(&file) {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = std::fs::remove_file(&hidden);
+                return Err(e).with_context(unwritable);
+            }
+        };
+        // From here a refusal removes the hidden file (`Drop`).
+        let target = place.folder.join(&place.name);
+        let mut picture =
+            Picture { path: path.to_path_buf(), place, target, hidden, file: Some(file), drawing, was: None, published: false };
+        if names.iter().any(|n| picture.takes(n)) {
+            return Err(refuse("is also a --wav name"));
+        }
+        picture.was = match m2_os::fs::entry(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("--png {said} can't be read, so nothing was rendered")),
+            Ok(e) if e.link => return Err(refuse("is a link, and m2 listen writes through none")),
+            Ok(e) if !e.file => return Err(refuse("isn't a file")),
+            Ok(e) if inputs.files.contains(&e.id) => return Err(refuse("is what this listen reads")),
+            Ok(e) if wavs.iter().any(|w| w.id == e.id) => return Err(refuse("is also a --wav file")),
+            Ok(e) if e.names > 1 => return Err(refuse("has other names (hard links), and m2 listen writes over none")),
+            Ok(e) => {
+                let (seen, png) = Seen::read(path).with_context(|| format!("--png {said} can't be read, so nothing was rendered"))?;
+                if seen.id != e.id {
+                    bail!("--png {said} changed while m2 listen looked at it, so nothing was rendered. Try again");
+                }
+                if !png {
+                    return Err(refuse("isn't a PNG, and m2 listen replaces only a picture"));
+                }
+                Some(seen)
+            }
+        };
+        Ok(picture)
+    }
+
+    /// Whether `n` is this picture's name, as the folder's volume compares names (AGENT-47): the
+    /// same folder, and the same name or one the volume treats as the same (other capitals, another
+    /// Unicode form), so that `n`'s hidden twin finds this picture's hidden file. The volume
+    /// answers, so a name no file has taken yet counts too.
+    fn takes(&self, n: &Place) -> bool {
+        n.id == self.place.id
+            && (n.name == self.place.name || m2_os::fs::entry(&n.folder.join(hidden_name(&n.name))).is_ok_and(|e| e.id == self.drawing))
+    }
+
+    /// Draw into the hidden file, push it to the disk, and put it at the path if what is there is
+    /// still what was checked; else leave that as it is and say so.
+    fn publish<T>(&mut self, draw: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
+        let said = self.path.display();
+        let file = self.file.take().context("a picture is drawn once")?;
+        let mut out = BufWriter::new(file);
+        let drawn = draw(&mut out).with_context(|| format!("drawing --png {said}"))?;
+        let file = out.into_inner().map_err(|e| e.into_error()).with_context(|| format!("writing --png {said}"))?;
+        m2_os::fs::push(&file).with_context(|| format!("writing --png {said}"))?;
+        drop(file);
+        match self.was {
+            None => self.put_new()?,
+            Some(seen) if !seen.at(&self.target) => return Err(self.changed()),
+            Some(seen) => self.put_over(seen)?,
+        }
+        self.published = true;
+        Ok(drawn)
+    }
+
+    fn changed(&self) -> anyhow::Error {
+        anyhow!("--png {} changed while m2 listen ran, so it was left as it is", self.path.display())
+    }
+
+    /// Where nothing was: only where nothing is still. Where the volume can't rename so, the
+    /// drawing is copied into a file made new at the path, never over one that came meanwhile.
+    fn put_new(&self) -> Result<()> {
+        let put = match m2_os::fs::rename(&self.hidden, &self.target, Rename::Excl) {
+            Err(e) if e.kind() == ErrorKind::Unsupported => copy_new(&self.hidden, &self.target).map(|()| {
+                let _ = std::fs::remove_file(&self.hidden);
+            }),
+            put => put,
+        };
+        match put {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(self.changed()),
+            put => put.with_context(|| format!("writing --png {}", self.path.display())),
+        }
+    }
+
+    /// Over the PNG checked: the two names swapped in one step where the volume can, so the PNG
+    /// replaced is then at the hidden name, read again, and swapped back if it changed since the
+    /// check; else removed. Where the volume can't swap, the check just made is the last.
+    fn put_over(&self, seen: Seen) -> Result<()> {
+        let writing = || format!("writing --png {}", self.path.display());
+        match m2_os::fs::rename(&self.hidden, &self.target, Rename::Swap) {
+            Ok(()) if seen.at(&self.hidden) => {
+                let _ = std::fs::remove_file(&self.hidden);
+                Ok(())
+            }
+            Ok(()) => match m2_os::fs::rename(&self.hidden, &self.target, Rename::Swap) {
+                Ok(()) => Err(self.changed()),
+                Err(e) => Err(e).with_context(|| {
+                    format!(
+                        "--png {} changed while m2 listen ran, and couldn't be put back: it is at {}, and the new picture at its path",
+                        self.path.display(),
+                        self.hidden.display()
+                    )
+                }),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => Err(self.changed()),
+            Err(e) if e.kind() == ErrorKind::Unsupported => std::fs::rename(&self.hidden, &self.target).with_context(writing),
+            Err(e) => Err(e).with_context(writing),
+        }
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        // Only the drawing: after a swap that couldn't be put back, the hidden name holds the PNG
+        // that was at the path.
+        if !self.published && m2_os::fs::entry(&self.hidden).is_ok_and(|e| e.id == self.drawing) {
+            let _ = std::fs::remove_file(&self.hidden);
+        }
+    }
+}
+
+/// `from`'s bytes in a file made new at `to`, pushed to the disk: never over a file there
+/// (`AlreadyExists`). What it made goes again if the copy fails.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut out = File::options().write(true).create_new(true).open(to)?;
+    let made = m2_os::fs::file_id_of(&out);
+    let copied = File::open(from).and_then(|mut f| std::io::copy(&mut f, &mut out)).and_then(|_| m2_os::fs::push(&out));
+    if copied.is_err() && made.is_ok_and(|id| m2_os::fs::entry(to).is_ok_and(|e| e.id == id)) {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
 }
 
 /// The open app, as far as a listen asked it.
@@ -850,6 +1148,11 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
     if with {
         println!("{}", listen::difference_words(&out["difference"]));
     }
+    for (label, result) in [("preview", out), ("before", &out["before"]), ("after", &out["after"])] {
+        if let Some(path) = result["wav"]["path"].as_str() {
+            println!("{label:<10}{path}");
+        }
+    }
     if let Some(p) = out["png"]["path"].as_str() {
         // AGENT-25: what the picture shows, so it can be read.
         let png = &out["png"];
@@ -877,6 +1180,201 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of its own for one test, removed after.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(tag: &str) -> Folder {
+            let d = std::env::temp_dir().join(format!("m2-listen-unit-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Folder(d)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut all: Vec<String> =
+                std::fs::read_dir(&self.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            all.sort();
+            all
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn picture(at: &Path) -> Result<Picture> {
+        Picture::new(at, &Inputs { song: None, files: vec![] }, &[], &[])
+    }
+
+    // AGENT-47: a picture is put in place only if what is at its path is still what was checked.
+    // A file that came where nothing was, and a new file in place of the PNG checked, stay as they
+    // are; the drawing is thrown away, and so is its hidden file. Unchanged, a redraw replaces the PNG.
+    #[test]
+    fn a_picture_leaves_a_path_that_changed_as_it_is() {
+        let f = Folder::new("changed");
+        let new = f.0.join("new.png");
+        let mut p = picture(&new).unwrap();
+        std::fs::write(&new, "theirs").unwrap();
+        let e = p.publish(|to| Ok(to.write_all(b"\x89PNG\r\n\x1a\nmine")?)).unwrap_err();
+        assert!(format!("{e:#}").contains("changed while m2 listen ran"), "{e:#}");
+        drop(p);
+        assert_eq!((std::fs::read(&new).unwrap(), f.names()), (b"theirs".to_vec(), vec!["new.png".to_owned()]));
+
+        let old = f.0.join("old.png");
+        std::fs::write(&old, b"\x89PNG\r\n\x1a\nold").unwrap();
+        let mut p = picture(&old).unwrap();
+        // Made before the old one goes, so it can't take the old one's index.
+        let swap = f.0.join("swap");
+        std::fs::write(&swap, b"\x89PNG\r\n\x1a\nanother").unwrap();
+        std::fs::rename(&swap, &old).unwrap();
+        assert!(p.publish(|to| Ok(to.write_all(b"\x89PNG\r\n\x1a\nmine")?)).is_err());
+        drop(p);
+        assert_eq!(std::fs::read(&old).unwrap(), b"\x89PNG\r\n\x1a\nanother");
+
+        let mut p = picture(&old).unwrap();
+        p.publish(|to| Ok(to.write_all(b"\x89PNG\r\n\x1a\nmine")?)).unwrap();
+        drop(p);
+        assert_eq!(
+            (std::fs::read(&old).unwrap(), f.names()),
+            (b"\x89PNG\r\n\x1a\nmine".to_vec(), vec!["new.png".to_owned(), "old.png".to_owned()])
+        );
+    }
+
+    // AGENT-47: a drawing that fails (an encoder's error, a disk's) leaves the PNG that was there
+    // as it was, and no hidden file.
+    #[test]
+    fn a_failed_drawing_keeps_the_old_picture() {
+        let f = Folder::new("failed");
+        let old = f.0.join("old.png");
+        std::fs::write(&old, b"\x89PNG\r\n\x1a\nold").unwrap();
+        let mut p = picture(&old).unwrap();
+        assert_eq!(f.names().len(), 2, "the hidden file, made before anything renders");
+        let e = p
+            .publish(|to| -> Result<()> {
+                to.write_all(b"\x89PNG half")?;
+                bail!("the encoder failed")
+            })
+            .unwrap_err();
+        assert!(format!("{e:#}").contains("the encoder failed"), "{e:#}");
+        drop(p);
+        assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nold".to_vec(), vec!["old.png".to_owned()]));
+    }
+
+    /// Write `bytes` into the file at `path` itself, as an editor saving in place does: the same
+    /// file, cut to nothing first, never renamed.
+    fn rewrite_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        File::options().write(true).truncate(true).open(path)?.write_all(bytes)
+    }
+
+    // AGENT-47 (the second review, reproduced twice on a Mac): a PNG rewritten in place while the
+    // listen draws keeps its id, and was replaced all the same, its writer's bytes lost and the
+    // listen said to succeed. Now it stays as its writer left it, whether its new bytes are no
+    // picture or another PNG of the same length; the drawing and its hidden file go.
+    #[test]
+    fn a_picture_edited_in_place_is_kept() {
+        let f = Folder::new("in-place");
+        let old = f.0.join("old.png");
+        for theirs in [&b"not a picture"[..], b"\x89PNG\r\n\x1a\nnew!"] {
+            std::fs::write(&old, b"\x89PNG\r\n\x1a\nold!").unwrap();
+            let id = m2_os::fs::file_id(&old).unwrap();
+            let mut p = picture(&old).unwrap();
+            let e = p
+                .publish(|to| {
+                    rewrite_in_place(&old, theirs)?;
+                    Ok(to.write_all(b"\x89PNG\r\n\x1a\nmine")?)
+                })
+                .unwrap_err();
+            assert!(format!("{e:#}").contains("changed while m2 listen ran"), "{e:#}");
+            assert_eq!(m2_os::fs::file_id(&old).unwrap(), id, "the same file");
+            drop(p);
+            assert_eq!((std::fs::read(&old).unwrap(), f.names()), (theirs.to_vec(), vec!["old.png".to_owned()]));
+        }
+    }
+
+    // AGENT-47: a PNG edited in place after the last check, just before the swap: the swap's own
+    // second read of what it replaced finds it, and swaps it back, as its writer left it; the
+    // drawing goes with its hidden file. Unedited, the swap puts the drawing in place, and the old
+    // PNG goes.
+    #[test]
+    fn a_swap_puts_back_a_picture_edited_after_the_check() {
+        let f = Folder::new("swap");
+        let old = f.0.join("old.png");
+        std::fs::write(&old, b"\x89PNG\r\n\x1a\nold!").unwrap();
+        let p = picture(&old).unwrap();
+        rewrite_in_place(&old, b"\x89PNG\r\n\x1a\nnew!").unwrap();
+        let e = p.put_over(p.was.unwrap()).unwrap_err();
+        assert!(format!("{e:#}").contains("changed while m2 listen ran"), "{e:#}");
+        drop(p);
+        assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nnew!".to_vec(), vec!["old.png".to_owned()]));
+
+        let mut p = picture(&old).unwrap();
+        p.file.take().unwrap().write_all(b"\x89PNG\r\n\x1a\nmine").unwrap();
+        p.put_over(p.was.unwrap()).unwrap();
+        p.published = true;
+        drop(p);
+        assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nmine".to_vec(), vec!["old.png".to_owned()]));
+    }
+
+    // AGENT-47: where a volume can't rename only where nothing is, a new picture is copied into a
+    // file made new at its path, and never over a file that came there meanwhile, which stays as
+    // it is. The first build renamed over it.
+    #[test]
+    fn a_new_picture_is_never_copied_over_a_file() {
+        let f = Folder::new("copy");
+        let (from, to) = (f.0.join("drawn"), f.0.join("new.png"));
+        std::fs::write(&from, b"\x89PNG\r\n\x1a\nmine").unwrap();
+        copy_new(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"\x89PNG\r\n\x1a\nmine");
+        std::fs::write(&to, b"theirs").unwrap();
+        assert_eq!(copy_new(&from, &to).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+    }
+
+    /// Whether the volume of `dir` treats capitals as the same letters: a probe file made there,
+    /// looked up in other capitals, then removed.
+    fn ignores_capitals(dir: &Path) -> bool {
+        let probe = dir.join("capitals-probe");
+        let made = m2_os::fs::file_id_of(&File::options().write(true).create_new(true).open(&probe).unwrap()).unwrap();
+        let one = m2_os::fs::entry(&dir.join("CAPITALS-PROBE")).is_ok_and(|e| e.id == made);
+        std::fs::remove_file(&probe).unwrap();
+        one
+    }
+
+    // AGENT-47 (the second review, reproduced twice on a Mac volume that ignores capitals):
+    // `--png MIX.wav` drew at a comparison's `--wav mix.wav`, a name no file had taken yet. A name
+    // is the picture's where its volume says so: the picture's hidden file answers to the other
+    // name's hidden twin. This volume is asked how it compares capitals; where it tells them apart,
+    // a hard link stands in for a volume that doesn't, making the two hidden names one file. The
+    // same name is the picture's in any spelling of its folder, and refused before anything
+    // renders, leaving nothing; another name, or the same in another folder, never is.
+    #[test]
+    fn a_picture_knows_the_names_its_volume_treats_as_one() {
+        let f = Folder::new("names");
+        std::fs::create_dir(f.0.join("x")).unwrap();
+        let inputs = Inputs { song: None, files: vec![] };
+        let at = |name: &str| place(&f.0.join(name), "--wav", &inputs).unwrap();
+        let p = picture(&f.0.join("MIX.wav")).unwrap();
+        assert!(p.takes(&at("MIX.wav")) && p.takes(&at("x/../MIX.wav")));
+        assert!(!p.takes(&at("other.wav")) && !p.takes(&at("x/MIX.wav")));
+        let folds = ignores_capitals(&f.0);
+        assert_eq!(p.takes(&at("mix.wav")), folds);
+        if !folds {
+            std::fs::hard_link(&p.hidden, f.0.join(hidden_name("mix.wav".as_ref()))).unwrap();
+            assert!(p.takes(&at("mix.wav")));
+            assert!(!p.takes(&at("max.wav")));
+        }
+        drop(p);
+        for name in ["mix.wav", "MIX.wav"] {
+            std::fs::remove_file(f.0.join(hidden_name(name.as_ref()))).ok();
+        }
+        let e = Picture::new(&f.0.join("y.png"), &inputs, &[], &[at("x/../y.png")]).err().unwrap();
+        assert!(format!("{e:#}").contains("is also a --wav name"), "{e:#}");
+        assert_eq!(f.names(), ["x"]);
+    }
 
     // The review of ag-listen, F12: the song, then flags it knows, each once, a value after each
     // that takes one; --tracks keeps each key once.
