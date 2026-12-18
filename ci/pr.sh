@@ -468,7 +468,6 @@ lint() {
   check skill skill-test.log node --test ci/skill-test.mjs
   check ci-ok ci-ok-test.log node --test ci/ci-ok-test.mjs
   check "rust times" rust-times-test.log node --test ci/rust-times-test.mjs
-  check "listen bench" listen-bench-test.log node --test docs/designs/agents/listen-bench-2/test.mjs
 }
 # models: the pool's models, in release, and their lint (the same commands as ci/check.sh's step
 # 6b). m2-pool needs only m2-os and libc, so this builds in seconds, with no system library.

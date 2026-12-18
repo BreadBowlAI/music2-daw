@@ -152,6 +152,7 @@ picture copied where a file came meanwhile; and the `--wav` names spelled in oth
 capitals or another Unicode form, as the volume under the test compares them.
 
 What a listener can tell from the previews is measured apart, by hand, in a blind pilot,
-[listen-bench](listen-bench/README.md), and then against music2's readings and both together,
-[listen-bench-2](listen-bench-2/README.md).
+listen-bench, and then against music2's readings and both together, listen-bench-2. Both stay on
+the branch `codex/listen-wav` until someone has listened: they are tools to judge the previews, no
+part of music2.
 Check the generated guide, the agent instructions and the old measurement-only calls.
