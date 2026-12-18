@@ -5,6 +5,13 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.6.1
+
+Nothing in your game's code needs to change. The `m2` it brings is new:
+- `npx @music2/web listen <song> --wav out.wav` saves a WAV of the bars it measures, and with `--with` the song before and after a change, so an agent can hear it. It never writes over the song or a file it reads.
+- `npx @music2/web check` warns (`control.out-of-range`) about a plain number far outside its knob's range, such as `brightness: 0.45` on a pluck: most likely the wrong unit. Write the unit, `hz(4500)`.
+- Run `npx @music2/web agents` to update music2's block in your `AGENTS.md`: it now tells agents about the WAV previews.
+
 ## 0.6.0
 
 Nothing in your game's code needs to change, and the package's code didn't change: music2's website has its own address, [music2.breadbowl.ai](https://music2.breadbowl.ai/), and the docs in this package link there. Old links forward to it.

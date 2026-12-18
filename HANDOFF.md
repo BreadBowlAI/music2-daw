@@ -30,6 +30,9 @@ design for whatever you pick up. Older versions of this page, with each track's 
   browser suite `site` checks it. **It moves to `music2.breadbowl.ai` with 0.6.0** (SITE-2, track `site-domain`): the
   tree names that address and builds the site for the domain's root. Before 0.6.0's release is published, the
   owner's two steps in [docs/maintainers.md](docs/maintainers.md), part 8: the DNS record, then the Pages setting.
+- **0.6.1 (2026-12-18)**: `m2 listen --wav` previews (AGENT-46, AGENT-47, from `codex/listen-wav`; its two listening
+  benchmarks stay on that branch until someone listens), the `control.out-of-range` warning (PKG-8), wasmtime 50.0.5
+  for RUSTSEC-2026-0693. Notes: [docs/releases/0.6.1.md](docs/releases/0.6.1.md).
 - **0.6.0 (2026-12-13)**, the owner's first serious release: the website at its own address,
   https://music2.breadbowl.ai/ (SITE-2); nothing else changed for songs or games. Notes:
   [docs/releases/0.6.0.md](docs/releases/0.6.0.md).
