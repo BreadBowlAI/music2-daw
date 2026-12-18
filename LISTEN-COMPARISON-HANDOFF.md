@@ -2,9 +2,117 @@
 
 **In short**
 
-On `codex/listen-wav`, fix two more ways preview outputs can go wrong, then set up a reproducible comparison of **audio alone**, **measurements alone** and **both together**. These tasks are open. The first listening pilot is complete. This note supersedes the pending-listening status in the [previous handoff](LISTEN-P0-P1-HANDOFF.md) and the original dry-run record.
+**Status, 2026-12-18: both fixes are done (the alias fix still needs a Mac run), and listen-bench-2 is built, tested and dry-run; nobody has judged** ([Status](#status-2026-12-18)).
+
+On `codex/listen-wav`, fix two more ways preview outputs can go wrong, then set up a reproducible comparison of **audio alone**, **measurements alone** and **both together**. These tasks were open when this note was written. The first listening pilot is complete. This note supersedes the pending-listening status in the [previous handoff](LISTEN-P0-P1-HANDOFF.md) and the original dry-run record.
 
 Keep music2 a local tool. The external agent chooses when to render and what to inspect. No MCP, embedded model, uploads, automatic playback or model calls from CI. The owner assigned this directly. Stay on this feature branch. No issue, PR, merge to main, rebase or force push.
+
+## Status (2026-12-18)
+
+**In short:** both fixes are done, and the three-way benchmark is built, tested and dry-run. Nobody
+has judged. Done by Claude Code (Opus 5.5) on the Linux build server, on `codex/listen-wav` only.
+
+| Commit | What |
+|---|---|
+| `9a83ff11` | Contract first: AGENT-47 tightened, and the WAV design's section 4, "What a second review found" |
+| `3acd647d` | Fix 1: a picture edited in place is kept |
+| `b41d4dcb` | Fix 2: names the volume treats as one |
+| `8374180b` | listen-bench-2's tools, tests and protocol; listen-bench-1's timing rows corrected and its record pointed to the pilot |
+| `8a14e289` | listen-bench-2's dry run |
+
+### 1. A picture edited in place: done
+
+- The PNG checked is known by its id and the SHA-256 of its bytes, read through one open
+  (`Seen`, with `m2_song::Sha::reading`: no new dependency). Just before it is replaced, the path
+  must still be that file, with one name and those bytes.
+- Then `Rename::Swap`. The PNG it replaced, now at the hidden name, is read again: if it changed,
+  the two are swapped back and the listen fails, saying so; else it is removed. Where a volume
+  can't swap, the check just before a plain rename is the last.
+- A new picture goes with `Rename::Excl`, or, where the volume can't, is copied into a file made
+  with `create_new` (`copy_new`). The plain-rename fallback that could replace a file that came
+  meanwhile is gone. `Drop` removes the hidden file only while it is still the drawing.
+- **The guarantee,** as AGENT-47 now states it: a program that holds the old PNG open and writes
+  to it after the last read, in the instant before it is removed, loses that write. Only a lock
+  both programs take could stop that.
+- **Seen failing first,** on Linux, each listen succeeding and replacing the writer's bytes:
+  `a_picture_edited_in_place_is_kept` (unit: other bytes, and another PNG of the same length);
+  `a_picture_edited_in_place_while_a_song_listens_is_kept` (a listen, and a comparison that
+  must leave neither preview, each paused deterministically by holding the listen's turn); and
+  `a_picture_edited_in_place_while_a_file_is_measured_is_kept` (a file's listen takes no turn,
+  so it is stopped with `SIGSTOP` once its hidden file is there, and the test checks it stopped
+  before its picture went in place). New steps, with nothing to fail before:
+  `a_swap_puts_back_a_picture_edited_after_the_check` and `a_new_picture_is_never_copied_over_a_file`.
+  Every volume here can rename exclusively, so the copy runs only in its unit test.
+- The four earlier data-loss tests, the WAV tests and the redraw of an unchanged PNG pass as they were.
+
+### 2. Names that alias: done on Linux; **a Mac run is still needed**
+
+- `Picture::new` makes its hidden file first. For each name kept for a WAV in the same folder
+  (the comparison's base name included), it looks up that name's hidden twin: if that finds its
+  own hidden file, the volume treats the two names as one, and the picture is refused before
+  anything renders. Folders are compared by id (`Place`), the song is found among the output
+  folder's parents by id, and hidden names are built byte for byte.
+- Tests: `a_picture_knows_the_names_its_volume_treats_as_one` (unit; a hard link stands in for a
+  volume that folds names) and `a_comparison_keeps_its_wav_names_as_the_volume_compares_them`
+  (a fresh base, an existing PNG at the base, both suffixes in other capitals, the other Unicode
+  form of é, exact names and a name of its own; it asks its volume with probe files and expects a
+  refusal or a picture to match).
+- **Volumes tested:** ext4 and tmpfs on Linux (`TMPDIR=/dev/shm`), both case- and form-sensitive.
+  There the old build was right, so the integration test passed before the fix as after; no red
+  was possible. No case-insensitive volume could be made here without root.
+- **To verify on a Mac,** on its usual APFS volume:
+  `cargo test --locked -p m2 --bin m2 listen::tests` and
+  `cargo test --locked -p m2 --test listen -- a_comparison_keeps a_picture_edited`.
+  Expect the capitals and é cases refused, the folder unchanged. Windows' trailing dots and 8.3
+  names aren't handled; Windows isn't a platform yet.
+
+### 3 and 4. listen-bench-2: built, tested, dry-run; not judged
+
+- [docs/designs/agents/listen-bench-2/](docs/designs/agents/listen-bench-2/README.md): the
+  protocol, `build.mjs` (wraps listen-bench-1's builder: one render of each pair),
+  `project.mjs` (three packs, allowlisted readings, an order per arm), `protocol.mjs` (the
+  question and fixed choices), `freeze.mjs`, `score.mjs` and `test.mjs`.
+- listen-bench-1's scripts are unchanged, so its record stays reproducible. Its protocol's two
+  subtle timing rows now say 1/16 of a beat, a 64th note. Its record keeps the dry run's text and
+  adds the first pilot, as section 3 above reports it: its key and answers aren't in the repo.
+- `test.mjs` (13 tests, made-up data) runs in CI's lint (`ci/pr.sh`). No judgment is in CI.
+- **The dry run** ([record](docs/designs/agents/listen-bench-2/record.md)): built at `8374180b`,
+  rebuilt with the same seed byte for byte, nothing of the key in any pack, the same evidence
+  across arms, freeze and score end to end on made-up answers. Its pack and key hashes are
+  committed there.
+- **Ready for fresh listeners:** the three packs. The key, seed and work folder stay with the
+  builder, outside the repository; the owner can fetch the packs from the build server. Follow
+  the README's "Run it", steps 2 to 5.
+- **Unverified:** that each WAV reaches the judging model as audio, whole. Mark any that don't.
+
+### Checks
+
+- On Linux (Ubuntu 24.04, x86_64): the targeted checks of
+  [LISTEN-WAV-HANDOFF](LISTEN-WAV-HANDOFF.md#test-environment-and-commands) all pass (`m2`'s
+  unit tests 28, agents 9, docs 11, flags 13 and listen 29; `m2-editor`'s listen 16; the skill's
+  4; fmt, clippy and the guide), with the bench's 13.
+- `ci/check.sh --pr` at `8a14e289`, no retries, the bench's tests in its lint (`listen bench PASS`):
+
+```
+music2 check --pr: PASS
+commit   8a14e289acf0 on codex/listen-wav (clean)
+machine  Ubuntu 24.04.5 LTS, x86_64, 32 threads
+tools    rustc 1.99.0, node v24.22.2, 20 min
+plugins  the builds ci/plugins.sha256 records
+
+changes          PASS  LISTEN-COMPARISON-HANDOFF.md changed since 9d7074a10b56, and it isn't documentation (ci/docs-only.sh's DOCS_FREE): the whole PR tier runs
+pr quick         PASS  2 min 6 s
+pr clippy        PASS  0 min 9 s
+pr rust          PASS  8 min 29 s
+pr suites        PASS  7 min 46 s
+pr renders       PASS  0 min 40 s
+repo unchanged   PASS
+```
+
+A first run of it, with the scratch HOME the targeted checks use, failed `pr rust` and `pr suites`
+at once: the check looks for the test plugins under HOME. `ci/check.sh` gives everything that runs
+music2 a scratch HOME of its own, so it runs with the real one, as above.
 
 ## Start here
 
