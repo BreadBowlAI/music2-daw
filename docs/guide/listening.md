@@ -47,8 +47,9 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
 - **Safe outputs.** Nothing `m2 listen` writes can change what it reads. It refuses, before it
   renders, an output that is a link or a hard link, that is the file it measures or the change it
   checks, or that shares a name with another output (in a comparison, the `--wav` name too).
-  `--png` may draw over only a PNG with one name. It draws beside it first, so if anything fails,
-  the old picture stays.
+  `--png` may draw over only a PNG with one name. It draws beside it first, and replaces the old
+  picture only if no other program changed it in the meantime. If anything fails, the old picture
+  stays.
 - **What the numbers mean.** Look under `wav` in the JSON, or `before.wav` and `after.wav` for a
   pair. Each gives the file's `path`, sample rate in Hz (`rate`), `channels` (2), `bits` (24)
   and `frames` (pairs of samples). The meters read the mix before conversion to the WAV.

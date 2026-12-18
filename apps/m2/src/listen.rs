@@ -27,6 +27,7 @@ use m2_editor::render::Threads;
 use m2_os::fs::{FileId, Rename};
 use m2_server::graph::overlay::{self, Overlays};
 use m2_session::{Revision, Session};
+use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
@@ -629,9 +630,42 @@ impl Drop for NewWav {
 /// PNG's first eight bytes.
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
+/// A picture as m2 listen checked it (AGENT-47): which file, and the SHA-256 of its bytes, read
+/// through one open. An edit in place keeps the file and changes only its bytes: its size can stay
+/// the same, and so can its time on a volume whose clock counts whole seconds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Seen {
+    id: FileId,
+    sha: Sha,
+}
+
+impl Seen {
+    /// The file at `path` read whole, and whether it starts as a PNG does.
+    fn read(path: &Path) -> std::io::Result<(Seen, bool)> {
+        let f = File::open(path)?;
+        let id = m2_os::fs::file_id_of(&f)?;
+        let mut bytes = Sha::reading(f);
+        let mut head = [0u8; 8];
+        let png = match bytes.read_exact(&mut head) {
+            Ok(()) => head == *PNG_SIGNATURE,
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => false,
+            Err(e) => return Err(e),
+        };
+        std::io::copy(&mut bytes, &mut std::io::sink())?;
+        Ok((Seen { id, sha: bytes.sha() }, png))
+    }
+
+    /// Whether `path` itself, a link not followed, is still this picture: the same plain file,
+    /// with one name and the same bytes.
+    fn at(self, path: &Path) -> bool {
+        m2_os::fs::entry(path).is_ok_and(|e| e.file && !e.link && e.names == 1 && e.id == self.id)
+            && Seen::read(path).is_ok_and(|(now, _)| now == self)
+    }
+}
+
 /// The picture (AGENT-47): checked before anything renders, drawn into a hidden file made new
-/// beside it, then renamed over its path only if what is there is still what was checked. Its path
-/// is never opened to write, and a rename replaces a link itself, never what it points at. Until
+/// beside it, then put at its path only if what is there is still what was checked. Its path is
+/// never opened to write, and a rename replaces a link itself, never what it points at. Until
 /// then the picture that was there stays as it was; the hidden file goes on failure.
 struct Picture {
     path: PathBuf,
@@ -639,8 +673,10 @@ struct Picture {
     target: PathBuf,
     hidden: PathBuf,
     file: Option<File>,
+    /// The hidden file made: the one file a failed listen removes.
+    drawing: FileId,
     /// What was at the path when checked: nothing, or a PNG with one name.
-    was: Option<FileId>,
+    was: Option<Seen>,
     published: bool,
 }
 
@@ -663,25 +699,31 @@ impl Picture {
             Ok(e) if wavs.iter().any(|w| w.id == e.id) => return Err(refuse("is also a --wav file")),
             Ok(e) if e.names > 1 => return Err(refuse("has other names (hard links), and m2 listen writes over none")),
             Ok(e) => {
-                let mut head = [0u8; 8];
-                let png = File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && head == *PNG_SIGNATURE;
+                let (seen, png) = Seen::read(path).with_context(|| format!("--png {said} can't be read, so nothing was rendered"))?;
+                if seen.id != e.id {
+                    bail!("--png {said} changed while m2 listen looked at it, so nothing was rendered. Try again");
+                }
                 if !png {
                     return Err(refuse("isn't a PNG, and m2 listen replaces only a picture"));
                 }
-                Some(e.id)
+                Some(seen)
             }
         };
         let hidden = folder.join(format!(".{}.{}.listen.part", name.to_string_lossy(), std::process::id()));
-        let file = File::options()
-            .write(true)
-            .create_new(true)
-            .open(&hidden)
-            .with_context(|| format!("--png {said} can't be written, so nothing was rendered"))?;
-        Ok(Picture { path: path.to_path_buf(), target: folder.join(name), hidden, file: Some(file), was, published: false })
+        let unwritable = || format!("--png {said} can't be written, so nothing was rendered");
+        let file = File::options().write(true).create_new(true).open(&hidden).with_context(unwritable)?;
+        let drawing = match m2_os::fs::file_id_of(&file) {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = std::fs::remove_file(&hidden);
+                return Err(e).with_context(unwritable);
+            }
+        };
+        Ok(Picture { path: path.to_path_buf(), target: folder.join(name), hidden, file: Some(file), drawing, was, published: false })
     }
 
-    /// Draw into the hidden file, push it to the disk, and rename it over the path if what is
-    /// there is still what was checked; else leave that as it is and say so.
+    /// Draw into the hidden file, push it to the disk, and put it at the path if what is there is
+    /// still what was checked; else leave that as it is and say so.
     fn publish<T>(&mut self, draw: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
         let said = self.path.display();
         let file = self.file.take().context("a picture is drawn once")?;
@@ -690,36 +732,81 @@ impl Picture {
         let file = out.into_inner().map_err(|e| e.into_error()).with_context(|| format!("writing --png {said}"))?;
         m2_os::fs::push(&file).with_context(|| format!("writing --png {said}"))?;
         drop(file);
-        let changed = || anyhow!("--png {said} changed while m2 listen ran, so it was left as it is");
-        let same = match (m2_os::fs::entry(&self.target), self.was) {
-            (Err(e), None) => e.kind() == ErrorKind::NotFound,
-            (Ok(e), Some(id)) => e.file && !e.link && e.names == 1 && e.id == id,
-            _ => false,
-        };
-        if !same {
-            return Err(changed());
+        match self.was {
+            None => self.put_new()?,
+            Some(seen) if !seen.at(&self.target) => return Err(self.changed()),
+            Some(seen) => self.put_over(seen)?,
         }
-        let put = match self.was {
-            // Only where nothing is; where the volume can't say so, nothing was there just now.
-            None => match m2_os::fs::rename(&self.hidden, &self.target, Rename::Excl) {
-                Err(e) if e.kind() == ErrorKind::Unsupported => std::fs::rename(&self.hidden, &self.target),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(changed()),
-                done => done,
-            },
-            Some(_) => std::fs::rename(&self.hidden, &self.target),
-        };
-        put.with_context(|| format!("writing --png {said}"))?;
         self.published = true;
         Ok(drawn)
+    }
+
+    fn changed(&self) -> anyhow::Error {
+        anyhow!("--png {} changed while m2 listen ran, so it was left as it is", self.path.display())
+    }
+
+    /// Where nothing was: only where nothing is still. Where the volume can't rename so, the
+    /// drawing is copied into a file made new at the path, never over one that came meanwhile.
+    fn put_new(&self) -> Result<()> {
+        let put = match m2_os::fs::rename(&self.hidden, &self.target, Rename::Excl) {
+            Err(e) if e.kind() == ErrorKind::Unsupported => copy_new(&self.hidden, &self.target).map(|()| {
+                let _ = std::fs::remove_file(&self.hidden);
+            }),
+            put => put,
+        };
+        match put {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(self.changed()),
+            put => put.with_context(|| format!("writing --png {}", self.path.display())),
+        }
+    }
+
+    /// Over the PNG checked: the two names swapped in one step where the volume can, so the PNG
+    /// replaced is then at the hidden name, read again, and swapped back if it changed since the
+    /// check; else removed. Where the volume can't swap, the check just made is the last.
+    fn put_over(&self, seen: Seen) -> Result<()> {
+        let writing = || format!("writing --png {}", self.path.display());
+        match m2_os::fs::rename(&self.hidden, &self.target, Rename::Swap) {
+            Ok(()) if seen.at(&self.hidden) => {
+                let _ = std::fs::remove_file(&self.hidden);
+                Ok(())
+            }
+            Ok(()) => match m2_os::fs::rename(&self.hidden, &self.target, Rename::Swap) {
+                Ok(()) => Err(self.changed()),
+                Err(e) => Err(e).with_context(|| {
+                    format!(
+                        "--png {} changed while m2 listen ran, and couldn't be put back: it is at {}, and the new picture at its path",
+                        self.path.display(),
+                        self.hidden.display()
+                    )
+                }),
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => Err(self.changed()),
+            Err(e) if e.kind() == ErrorKind::Unsupported => std::fs::rename(&self.hidden, &self.target).with_context(writing),
+            Err(e) => Err(e).with_context(writing),
+        }
     }
 }
 
 impl Drop for Picture {
     fn drop(&mut self) {
-        if !self.published {
+        // Only the drawing: after a swap that couldn't be put back, the hidden name holds the PNG
+        // that was at the path.
+        if !self.published && m2_os::fs::entry(&self.hidden).is_ok_and(|e| e.id == self.drawing) {
             let _ = std::fs::remove_file(&self.hidden);
         }
     }
+}
+
+/// `from`'s bytes in a file made new at `to`, pushed to the disk: never over a file there
+/// (`AlreadyExists`). What it made goes again if the copy fails.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut out = File::options().write(true).create_new(true).open(to)?;
+    let made = m2_os::fs::file_id_of(&out);
+    let copied = File::open(from).and_then(|mut f| std::io::copy(&mut f, &mut out)).and_then(|_| m2_os::fs::push(&out));
+    if copied.is_err() && made.is_ok_and(|id| m2_os::fs::entry(to).is_ok_and(|e| e.id == id)) {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
 }
 
 /// The open app, as far as a listen asked it.
@@ -1145,6 +1232,76 @@ mod tests {
         assert!(format!("{e:#}").contains("the encoder failed"), "{e:#}");
         drop(p);
         assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nold".to_vec(), vec!["old.png".to_owned()]));
+    }
+
+    /// Write `bytes` into the file at `path` itself, as an editor saving in place does: the same
+    /// file, cut to nothing first, never renamed.
+    fn rewrite_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        File::options().write(true).truncate(true).open(path)?.write_all(bytes)
+    }
+
+    // AGENT-47 (the second review, reproduced twice on a Mac): a PNG rewritten in place while the
+    // listen draws keeps its id, and was replaced all the same, its writer's bytes lost and the
+    // listen said to succeed. Now it stays as its writer left it, whether its new bytes are no
+    // picture or another PNG of the same length; the drawing and its hidden file go.
+    #[test]
+    fn a_picture_edited_in_place_is_kept() {
+        let f = Folder::new("in-place");
+        let old = f.0.join("old.png");
+        for theirs in [&b"not a picture"[..], b"\x89PNG\r\n\x1a\nnew!"] {
+            std::fs::write(&old, b"\x89PNG\r\n\x1a\nold!").unwrap();
+            let id = m2_os::fs::file_id(&old).unwrap();
+            let mut p = picture(&old).unwrap();
+            let e = p
+                .publish(|to| {
+                    rewrite_in_place(&old, theirs)?;
+                    Ok(to.write_all(b"\x89PNG\r\n\x1a\nmine")?)
+                })
+                .unwrap_err();
+            assert!(format!("{e:#}").contains("changed while m2 listen ran"), "{e:#}");
+            assert_eq!(m2_os::fs::file_id(&old).unwrap(), id, "the same file");
+            drop(p);
+            assert_eq!((std::fs::read(&old).unwrap(), f.names()), (theirs.to_vec(), vec!["old.png".to_owned()]));
+        }
+    }
+
+    // AGENT-47: a PNG edited in place after the last check, just before the swap: the swap's own
+    // second read of what it replaced finds it, and swaps it back, as its writer left it; the
+    // drawing goes with its hidden file. Unedited, the swap puts the drawing in place, and the old
+    // PNG goes.
+    #[test]
+    fn a_swap_puts_back_a_picture_edited_after_the_check() {
+        let f = Folder::new("swap");
+        let old = f.0.join("old.png");
+        std::fs::write(&old, b"\x89PNG\r\n\x1a\nold!").unwrap();
+        let p = picture(&old).unwrap();
+        rewrite_in_place(&old, b"\x89PNG\r\n\x1a\nnew!").unwrap();
+        let e = p.put_over(p.was.unwrap()).unwrap_err();
+        assert!(format!("{e:#}").contains("changed while m2 listen ran"), "{e:#}");
+        drop(p);
+        assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nnew!".to_vec(), vec!["old.png".to_owned()]));
+
+        let mut p = picture(&old).unwrap();
+        p.file.take().unwrap().write_all(b"\x89PNG\r\n\x1a\nmine").unwrap();
+        p.put_over(p.was.unwrap()).unwrap();
+        p.published = true;
+        drop(p);
+        assert_eq!((std::fs::read(&old).unwrap(), f.names()), (b"\x89PNG\r\n\x1a\nmine".to_vec(), vec!["old.png".to_owned()]));
+    }
+
+    // AGENT-47: where a volume can't rename only where nothing is, a new picture is copied into a
+    // file made new at its path, and never over a file that came there meanwhile, which stays as
+    // it is. The first build renamed over it.
+    #[test]
+    fn a_new_picture_is_never_copied_over_a_file() {
+        let f = Folder::new("copy");
+        let (from, to) = (f.0.join("drawn"), f.0.join("new.png"));
+        std::fs::write(&from, b"\x89PNG\r\n\x1a\nmine").unwrap();
+        copy_new(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"\x89PNG\r\n\x1a\nmine");
+        std::fs::write(&to, b"theirs").unwrap();
+        assert_eq!(copy_new(&from, &to).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
     }
 
     // The review of ag-listen, F12: the song, then flags it knows, each once, a value after each

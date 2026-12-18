@@ -397,6 +397,94 @@ fn a_failed_listen_keeps_the_picture_it_would_redraw() {
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Write `bytes` into the file at `path` itself, as an editor saving in place does: the same file
+/// (its index checked), cut to nothing first, never renamed.
+fn rewrite_in_place(path: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let ino = std::fs::metadata(path).unwrap().ino();
+    std::fs::OpenOptions::new().write(true).truncate(true).open(path).unwrap().write_all(bytes).unwrap();
+    assert_eq!(std::fs::metadata(path).unwrap().ino(), ino, "the same file");
+}
+
+// AGENT-47 (the second review, reproduced twice on a Mac): a picture rewritten in place while a
+// listen runs, the same file with new bytes, is kept as its writer left it, in a song's listen and
+// in a comparison, which leaves neither preview; the listen fails, saying so. Each listen here
+// reserves its outputs, then waits its turn (AGENT-7) while this test holds it, and the picture is
+// rewritten then. Before the fix both succeeded, and the writer's bytes were lost.
+#[test]
+fn a_picture_edited_in_place_while_a_song_listens_is_kept() {
+    let (temp, song, home) = first_song("listen-in-place");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let pic = out.join("drawing.png");
+    json_of(&listen(&home, &[dir, "--bars", "1", "--png", pic.to_str().unwrap(), "--json"]));
+    let drawn = std::fs::read(&pic).unwrap();
+    // Another PNG of the same length: only its bytes tell it from the one checked.
+    let mut same_length = drawn.clone();
+    *same_length.last_mut().unwrap() ^= 0xff;
+    let (tx, wav) = (hats_up(&song, &out), out.join("t.wav"));
+    let (at, was) = (pic.to_str().unwrap(), tree(&song));
+    for (args, theirs) in [
+        (vec![dir, "--bars", "1", "--png", at], b"not a picture".to_vec()),
+        (vec![dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", wav.to_str().unwrap(), "--png", at], same_length),
+    ] {
+        std::fs::write(&pic, &drawn).unwrap();
+        let seen = names(&out);
+        let turn = hold_the_lock(&home);
+        let (child, rx, _one) = spawn_listen(&home, &args, &[]);
+        until_said(&rx, "waiting for another m2 listen");
+        assert!(names(&out).contains(&format!(".drawing.png.{}.listen.part", child.id())), "{:?}", names(&out));
+        rewrite_in_place(&pic, &theirs);
+        drop(turn);
+        let o = child.wait_with_output().unwrap();
+        let text = the_rest(&rx).join("\n");
+        assert!(!o.status.success() && text.contains("changed while m2 listen ran"), "{args:?}: {text}");
+        assert_eq!((std::fs::read(&pic).unwrap(), names(&out), tree(&song)), (theirs, seen, was.clone()), "{args:?}");
+    }
+}
+
+/// Send `signal` (`STOP`, `CONT`) to the process `pid`.
+fn signal(signal: &str, pid: u32) {
+    let o = Command::new("kill").arg(format!("-{signal}")).arg(pid.to_string()).output().unwrap();
+    assert!(o.status.success(), "kill -{signal} {pid}: {}", said(&o));
+}
+
+// AGENT-47, AGENT-33: a file's listen puts its picture in place by the same steps. A picture
+// rewritten in place while the file is measured is kept, and the listen fails, saying so. A file's
+// listen takes no turn, so this one is stopped once its hidden file is there, checked to be stopped
+// before its picture went in place, and let go once the picture is rewritten.
+#[test]
+fn a_picture_edited_in_place_while_a_file_is_measured_is_kept() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = Temp::new("listen-file-in-place");
+    let (home, files) = (temp.0.join("home"), temp.0.join("files"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    // A minute of sound: long enough to measure that the test sees the hidden file in time.
+    let (wav, pic) = (files.join("long.wav"), files.join("pic.png"));
+    std::fs::write(&wav, sine_wav(60)).unwrap();
+    let args = [wav.to_str().unwrap(), "--png", pic.to_str().unwrap()];
+    json_of(&listen(&home, &[&args[..], &["--json"]].concat()));
+    let (seen, ino) = (names(&files), std::fs::metadata(&pic).unwrap().ino());
+    let (mut child, rx, _one) = spawn_listen(&home, &args, &[]);
+    let hidden = files.join(format!(".pic.png.{}.listen.part", child.id()));
+    let t = Instant::now();
+    while !hidden.exists() {
+        assert!(child.try_wait().unwrap().is_none() && t.elapsed() < Duration::from_secs(60), "no hidden file: {:?}", the_rest(&rx));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    signal("STOP", child.id());
+    assert!(hidden.exists() && std::fs::metadata(&pic).unwrap().ino() == ino, "it put its picture in place before it stopped");
+    rewrite_in_place(&pic, b"not a picture");
+    signal("CONT", child.id());
+    let o = child.wait_with_output().unwrap();
+    let text = the_rest(&rx).join("\n");
+    assert!(!o.status.success() && text.contains("changed while m2 listen ran"), "{text}");
+    assert_eq!((std::fs::read(&pic).unwrap(), names(&files)), (b"not a picture".to_vec(), seen));
+}
+
 /// A Tx that sets the hats' fader in song.ts from −6 dB to 0.
 fn hats_up(song: &Path, at: &Path) -> PathBuf {
     let text = std::fs::read_to_string(song.join("song.ts")).unwrap();
