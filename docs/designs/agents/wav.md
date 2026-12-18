@@ -51,14 +51,49 @@ same musical span at its own tempo and meter. Their lengths can differ. As today
 one PNG shows the result after the edit. Check the transaction once on the same
 read-only session and leave the song and its undo history alone.
 
-Use fresh WAV paths outside the song. Check the actual parent folder and reserve
-all outputs before rendering. Refuse a collision or existing WAV, including a link.
-If either side or the picture fails, remove new previews. Wait for the command to
-succeed before opening them. The caller owns the files and decides when to remove them.
+Use fresh WAV paths outside the song, and reserve all outputs before rendering
+(section 4). If either side or the picture fails, remove new previews. Wait for the
+command to succeed before opening them. The caller owns the files and decides when
+to remove them.
+
+## 4. Outputs never touch inputs
+
+A review of the first build found four ways a listen that said it succeeded wrote a
+picture over a file it should never touch: through a link or a hard link to `song.ts`,
+over the WAV or FLAC it measured, over the Tx it checked, and over the WAV named as
+`--wav` in a comparison (which writes only the two suffixed files). A check of the
+folder misses links, a comparison of names misses other spellings, and the picture's
+writer opened the path a second time, which can open another file. So
+([AGENT-47](../../architecture.md#agents)):
+
+- **One check for every output,** a song's listen and a file's alike, before anything
+  renders. The inputs are the song's folder, the file measured and the Tx (not stdin).
+- **WAVs first,** each made new (`create_new`): an existing file or any link is refused,
+  and nothing that was there is touched or removed.
+- **Then the picture.** Its folder must be there and outside the song. Its name may not
+  be the `--wav` name or either preview's, compared by real folder and file name. If
+  something is at the path, it is looked at itself, a link not followed: a link (even
+  to nowhere), a folder, a file with other names (a hard link), a file with the same id
+  as an input or a preview, or a file that doesn't start with PNG's signature is refused.
+  Only an ordinary PNG with one name may be drawn again.
+- **Drawn beside, then renamed.** A hidden file is made new beside the picture when
+  outputs are reserved, which proves the folder can be written. The picture is drawn into
+  that file, written to disk, and renamed over the path only if what is there is still
+  what was checked (nothing, or the same PNG). The path is never opened to write, and a
+  rename replaces a link itself, never what it points at. A failure leaves the old
+  picture as it was and removes the hidden file.
+- **Words:** each refusal names the flag, the path, why, and that nothing was rendered.
+
+The identity of what is at a path (its volume and index, whether it is a link, its
+number of names) is the OS's, so it is read in `core/os` (`m2_os::fs::entry`, PLAT-2).
 
 ## Checks
 
 Compare a preview with an exact export sample for sample, including a range after
 bar one. Check a solo against listening settings and both sides against independent
 renders. Cover a tempo change, a stale edit, unsafe paths, cleanup and file inputs.
+For section 4: links, links to nowhere, hard links and `..` spellings into the song; a
+file listen's own WAV or FLAC by every name; the Tx, the `--wav` name and each preview's
+name as the picture; a failure after the reservations, a file that isn't a PNG and a
+folder that can't be written; and the redraw of an ordinary PNG.
 Check the generated guide, the agent instructions and the old measurement-only calls.
