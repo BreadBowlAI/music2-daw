@@ -42,7 +42,7 @@ tails are approximate. Use `m2 render` for an exact export.
 ## 3. Compare a proposed edit
 
 ```sh
-m2 listen . --bars 3-4 --with edit.json --wav ../try.wav --json
+m2 listen . --bars 3-4 --with ../edit.json --wav ../try.wav --json
 ```
 
 Write `../try.before.wav` and `../try.after.wav` only. Report each under its own

@@ -1,5 +1,5 @@
-//! `m2 listen` (AGENT-7; track 5 of the agents design): what a song's bars measure, for an agent
-//! that can't hear them. An offline range render in this process, never the app's engine: at
+//! `m2 listen` (AGENT-7, AGENT-46): measures and optional previews of the same bars.
+//! An offline range render in this process, never the app's engine: at
 //! background priority with its plugin host, off the cores playback needs, one at a time on the
 //! machine. It reads the song's files (or a Tx it checks and never writes, `--with`), and writes
 //! nothing into the song.
@@ -14,6 +14,7 @@
 //! and the listen says so.
 
 use std::fs::File;
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +53,7 @@ struct Args {
     /// GAME-51: a move to a part, `<part>[@<at>]`, as written.
     to: Option<String>,
     png: Option<PathBuf>,
+    wav: Option<PathBuf>,
     json: bool,
 }
 
@@ -78,6 +80,7 @@ fn args(all: &[String]) -> Result<Args> {
         take: None,
         to: None,
         png: None,
+        wav: None,
         json: false,
     };
     let mut dir: Option<PathBuf> = None;
@@ -121,6 +124,7 @@ fn args(all: &[String]) -> Result<Args> {
             "--take" => a.take = Some(value()?),
             "--to" => a.to = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
+            "--wav" => a.wav = Some(PathBuf::from(value()?)),
             "--as-heard" => a.as_heard = true,
             "--json" => a.json = true,
             other => bail!("m2 listen doesn't know {other}: {}", usage()),
@@ -222,7 +226,7 @@ fn either(words: &[String]) -> String {
 }
 
 /// The flags of a song's listen, which a file's refuses (AGENT-33).
-const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to"];
+const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav"];
 
 /// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
 /// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
@@ -256,7 +260,7 @@ fn listen_file(all: &[String], file: &Path) -> Result<()> {
         eprintln!("m2: couldn't lower its priority ({e})");
     }
     // The picture's path, before anything is decoded: one it can write.
-    let mut png = png.as_deref().map(|p| Claimed::new(p, None)).transpose()?;
+    let mut png = png.as_deref().map(|p| Claimed::new(p, None, "--png")).transpose()?;
     let h = m2_runtime::decode::header_of(file).with_context(|| format!("reading {name}"))?;
     let asset = m2_runtime::decode::load(file).with_context(|| format!("reading {name}"))?;
     let (m, picture) = m2_editor::listen::measure(&asset, png.is_some());
@@ -350,8 +354,14 @@ pub fn listen(all: &[String]) -> Result<()> {
         eprintln!("m2: couldn't lower its priority ({e})");
     }
     m2_plugins::background_host();
-    // The picture's path, before anything renders: never in the song, and one it can write.
-    let mut png = a.png.as_deref().map(|p| Claimed::new(p, Some(&a.dir))).transpose()?;
+    // Claim the picture first so that even a WAV named by the same path fails before rendering.
+    let mut png = a.png.as_deref().map(|p| Claimed::new(p, Some(&a.dir), "--png")).transpose()?;
+    let claim = |p: &Path| Claimed::new(p, Some(&a.dir), "--wav");
+    let (mut before_wav, mut wav) = match a.wav.as_deref() {
+        Some(p) if a.with.is_some() => (Some(claim(&p.with_extension("before.wav"))?), Some(claim(&p.with_extension("after.wav"))?)),
+        Some(p) => (None, Some(claim(p)?)),
+        None => (None, None),
+    };
     // The open app, only for what the range or --as-heard need, before the lock: a busy app holds
     // up no other listen.
     let app = Asked::of(&a.dir, a.bars.is_none(), a.as_heard);
@@ -412,19 +422,21 @@ pub fn listen(all: &[String]) -> Result<()> {
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
     let (heard, preroll) = match &a.with {
         None => {
-            let heard = listen::hear(rev, &s.packages, &first)?;
-            merge(&mut out, heard.json());
+            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
+            merge(&mut out, report);
             (heard, (span.preroll_bar, span.first_bar))
         }
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
             let candidate = checked(&mut s, file)?;
             let (after_span, second) = ask(&candidate)?;
-            let before = listen::hear(rev, &s.packages, &first)?;
-            let after = listen::hear(candidate, &s.packages, &second)?;
-            merge(&mut out, json!({"before": before.json(), "after": after.json(), "difference": listen::difference(&before, &after)}));
+            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref())?;
+            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref())?;
+            out["before"] = was;
+            out["after"] = now;
+            out["difference"] = listen::difference(&before, &after);
             for k in ["exact", "reproducible", "seconds"] {
-                out[k] = after.json()[k].clone();
+                out[k] = out["after"][k].clone();
             }
             if (span.from - after_span.from).abs() > 5e-4 || (span.to - after_span.to).abs() > 5e-4 {
                 out["moved"] = json!(format!(
@@ -490,6 +502,10 @@ pub fn listen(all: &[String]) -> Result<()> {
             "colours": listen::png::COLOURS,
         });
     }
+    // Keep neither half of a comparison until both renders and any picture have succeeded.
+    for file in before_wav.iter_mut().chain(&mut wav) {
+        file.done = true;
+    }
     out["priority"] = priority();
     if a.json {
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -500,36 +516,64 @@ pub fn listen(all: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The picture's path, claimed before anything renders: outside the song, in a folder that is
-/// there, and writable. A file made for it is taken away again unless the picture is drawn.
+/// AGENT-46: stream the mix as it reaches the meter, using the same conversion as export.
+fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav: Option<&Claimed>) -> Result<(Heard, Value)> {
+    let Some(wav) = wav else {
+        let heard = listen::hear(rev, packages, ask)?;
+        let report = heard.json();
+        return Ok((heard, report));
+    };
+    let rate = rev.project.sample_rate();
+    // RIFF counts bytes in a u32. A frame is two 24-bit samples, the header at most 68 bytes.
+    let frame = |s: f64| (s * rate as f64).round() as u64;
+    if frame(ask.to).saturating_sub(frame(ask.from)) > (u32::MAX as u64 - 68) / 6 {
+        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars.");
+    }
+    let writing = || format!("writing --wav {}", wav.path.display());
+    let mut writer = m2_runtime::export::Out::new(BufWriter::new(&wav.file), rate, false, None).with_context(writing)?;
+    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
+    let heard = listen::hear_with_mix(rev, packages, ask, |left, right| {
+        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
+            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
+        }
+        writer.push(&block[..left.len()]).with_context(writing)
+    })?;
+    let written = writer.finish().with_context(writing)?;
+    let mut report = heard.json();
+    report["wav"] = json!({"path":wav.path, "rate":rate, "channels":2, "bits":24, "frames":written.frames});
+    Ok((heard, report))
+}
+
+/// Reserve outputs before rendering. Remove new files again on failure.
 struct Claimed {
     path: PathBuf,
+    file: File,
     made: bool,
     done: bool,
 }
 
 impl Claimed {
-    /// `song`: the song listened to, whose folder the picture may not be in; none for a file.
-    fn new(path: &Path, song: Option<&Path>) -> Result<Claimed> {
+    /// `song`: the folder no output may be in, absent when measuring a file.
+    fn new(path: &Path, song: Option<&Path>, flag: &str) -> Result<Claimed> {
         let said = path.display();
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let folder = parent.canonicalize().with_context(|| format!("--png {said}: its folder isn't there, so nothing was rendered"))?;
+        let folder = parent.canonicalize().with_context(|| format!("{flag} {said}: its folder isn't there, so nothing was rendered"))?;
         if let Some(song) = song {
             let song = song.canonicalize().with_context(|| format!("reading {}", song.display()))?;
             if folder.starts_with(&song) {
                 bail!(
-                    "--png {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it"
+                    "{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it"
                 );
             }
         }
-        let made = !path.exists();
-        File::options()
+        // A picture can be drawn again. A preview must be new, even at a dangling link.
+        let made = flag == "--wav" || !path.exists();
+        let file = File::options()
             .write(true)
-            .create(true)
-            .truncate(false)
+            .create_new(made)
             .open(path)
-            .with_context(|| format!("--png {said} can't be written, so nothing was rendered"))?;
-        Ok(Claimed { path: path.to_path_buf(), made, done: false })
+            .with_context(|| format!("{flag} {said} can't be written, so nothing was rendered. Give a new file name."))?;
+        Ok(Claimed { path: path.to_path_buf(), file, made, done: false })
     }
 }
 
@@ -849,6 +893,11 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
     println!("{}", heard.words());
     if with {
         println!("{}", listen::difference_words(&out["difference"]));
+    }
+    for (label, result) in [("preview", out), ("before", &out["before"]), ("after", &out["after"])] {
+        if let Some(path) = result["wav"]["path"].as_str() {
+            println!("{label:<10}{path}");
+        }
     }
     if let Some(p) = out["png"]["path"].as_str() {
         // AGENT-25: what the picture shows, so it can be read.

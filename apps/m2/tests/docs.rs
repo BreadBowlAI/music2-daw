@@ -71,6 +71,18 @@ fn stdout(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+// AGENT-46: give the agent a way to open what it can and measurements either way.
+#[test]
+fn wav_previews_are_in_the_agent_instructions() {
+    for file in ["skills/music2/SKILL.md", "templates/song-agents.md", "templates/game-song-agents.md", "templates/game-agents.md"] {
+        let page = std::fs::read_to_string(root().join(file)).unwrap();
+        for word in ["--wav", "--png", "--json", "audio input"] {
+            assert!(page.contains(word), "{file} should explain {word}");
+        }
+        assert!(!page.contains("You can't hear"), "{file}");
+    }
+}
+
 /// The pages `docs/guide/SUMMARY.md` names, in order: their topics.
 fn summary() -> Vec<String> {
     let text = std::fs::read_to_string(root().join("docs/guide/SUMMARY.md")).unwrap();

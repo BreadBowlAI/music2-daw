@@ -127,6 +127,103 @@ fn m2_listen_reports_every_track_and_the_mix() {
     assert_eq!(tree(&song), before, "listening writes nothing");
 }
 
+// AGENT-46: the same frames as export, even when the range starts halfway through a block.
+// The first bar warms the meters but must not be in the WAV.
+#[test]
+fn wav_preview_is_the_measured_range() {
+    let (temp, song, home) = first_song("listen-wav");
+    let dir = song.to_str().unwrap();
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let (wav, png, export) = (path("mix.wav"), path("mix.png"), path("export.wav"));
+    let plain = json_of(&listen(&home, &[dir, "--bars", "2", "--json"]));
+    assert!(plain.get("wav").is_none());
+    let v = json_of(&listen(&home, &["--wav", &wav, dir, "--bars", "2", "--png", &png, "--json"]));
+    assert_eq!(v["mix"], plain["mix"]);
+    assert_eq!(v["png"]["path"], png);
+    let bar = 4.0 * 60.0 / 124.0;
+    let frames = |bars: f64| (bars * bar * 48000.0).round() as u32;
+    let n = frames(2.0) - frames(1.0);
+    assert_eq!(v["wav"], json!({"path":wav,"rate":48000,"channels":2,"bits":24,"frames":n}));
+    let reader = hound::WavReader::open(&wav).unwrap();
+    let spec = reader.spec();
+    assert_eq!((spec.channels, spec.bits_per_sample, spec.sample_rate, reader.duration()), (2, 24, 48000, n));
+    let seconds = (n as f64 / 48000.0).to_string();
+    let o = app::m2_in(&home, &["render", dir, &export, "--from-bar", "2", "--seconds", &seconds], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(std::fs::read(&wav).unwrap() == std::fs::read(&export).unwrap(), "the exact same samples and header");
+
+    let (kick, solo) = (path("kick.wav"), path("solo.wav"));
+    let o = listen(&home, &[dir, "--bars", "2", "--tracks", "kick", "--wav", &kick]);
+    assert!(o.status.success() && said(&o).contains(&kick), "{}", said(&o));
+    std::fs::create_dir_all(song.join(".music2")).unwrap();
+    std::fs::write(song.join(".music2/overlays.json"), r#"{"mute": [], "solo": ["kick"]}"#).unwrap();
+    let o = listen(&home, &[dir, "--bars", "2", "--as-heard", "--wav", &solo]);
+    assert!(o.status.success(), "{}", said(&o));
+    let bytes = std::fs::read(&kick).unwrap();
+    assert!(bytes != std::fs::read(&wav).unwrap() && bytes == std::fs::read(&solo).unwrap(), "the kick alone");
+}
+
+// AGENT-46: each side uses its own tempo, compared against an independent export of each song.
+#[test]
+fn wav_previews_compare_without_applying() {
+    let (temp, song, home) = first_song("listen-pair");
+    let dir = song.to_str().unwrap();
+    let before = tree(&song);
+    let tx = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let base = temp.0.join("my.try.wav");
+    let v = json_of(&listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", base.to_str().unwrap(), "--json"]));
+    assert!(!base.exists() && v.get("wav").is_none() && v["difference"].is_object());
+    let slower = temp.0.join("slower");
+    copy(&song, &slower);
+    let data = slower.join("data/arrangement.json");
+    std::fs::write(&data, std::fs::read_to_string(&data).unwrap().replace("124", "62")).unwrap();
+    for (side, input, bpm) in [("before", dir, 124.0), ("after", slower.to_str().unwrap(), 62.0)] {
+        let wav = temp.0.join(format!("my.try.{side}.wav"));
+        assert_eq!(v[side]["wav"]["path"], json!(wav));
+        let seconds = 240.0_f64 / bpm;
+        assert_eq!(v[side]["wav"]["frames"], (seconds * 48000.0).round() as u64);
+        let export = temp.0.join(format!("{side}.wav"));
+        let o = app::m2_in(&home, &["render", input, export.to_str().unwrap(), "--seconds", &seconds.to_string()], &[]);
+        assert!(o.status.success(), "{}", said(&o));
+        assert!(std::fs::read(&wav).unwrap() == std::fs::read(&export).unwrap(), "{side} differs from its own export");
+    }
+    let o = listen(&home, &[dir, "--bars", "5", "--with", tx.to_str().unwrap(), "--wav", temp.0.join("x.wav").to_str().unwrap()]);
+    let text = said(&o);
+    assert!(o.status.success() && ["x.before.wav", "x.after.wav", "approximate"].iter().all(|s| text.contains(s)), "{text}");
+    assert_eq!(tree(&song), before);
+}
+
+// AGENT-46, AGENT-33: refuse unsafe paths before rendering. Leave no half of a failed pair.
+#[test]
+fn wav_preview_protects_the_song_and_existing_files() {
+    let (temp, song, home) = first_song("listen-paths");
+    let dir = song.to_str().unwrap();
+    let paths = tree(&song);
+    let wav = temp.0.join("try.wav");
+    let path = wav.to_str().unwrap();
+    let inside = song.join("in.wav");
+    let o = listen(&home, &[dir, "--wav", inside.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("in the song"), "{}", said(&o));
+    assert_eq!(tree(&song), paths);
+    let o = listen(&home, &[dir, "--png", path, "--wav", path]);
+    assert!(!o.status.success() && !wav.exists(), "{}", said(&o));
+    let tx = hats_up(&song, &temp.0);
+    let pair = || listen(&home, &[dir, "--with", tx.to_str().unwrap(), "--wav", path]);
+    let (before, after) = (temp.0.join("try.before.wav"), temp.0.join("try.after.wav"));
+    std::fs::write(&after, b"keep").unwrap();
+    let o = pair();
+    assert!(!o.status.success() && said(&o).contains("try.after.wav") && !before.exists(), "{}", said(&o));
+    assert_eq!(std::fs::read(&after).unwrap(), b"keep");
+    std::fs::remove_file(&after).unwrap();
+    std::fs::write(&tx, "{}").unwrap();
+    let o = pair();
+    assert!(!o.status.success() && said(&o).contains("--with") && !before.exists() && !after.exists(), "{}", said(&o));
+    let input = temp.0.join("input.wav");
+    std::fs::write(&input, sine_wav(1)).unwrap();
+    let o = listen(&home, &[input.to_str().unwrap(), "--wav", path]);
+    assert!(!o.status.success() && said(&o).contains("--wav is for a song") && !wav.exists(), "{}", said(&o));
+}
+
 /// A Tx that sets the hats' fader in song.ts from −6 dB to 0.
 fn hats_up(song: &Path, at: &Path) -> PathBuf {
     let text = std::fs::read_to_string(song.join("song.ts")).unwrap();
