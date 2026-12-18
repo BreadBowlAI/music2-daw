@@ -2,6 +2,8 @@
 
 **In short**
 
+- **Later on 2026-12-18, a first pilot ran:** see [The first pilot](#the-first-pilot). The rest
+  of this page is as written at the dry run, before it.
 - The tools ran once, as a dry run, on 2026-12-18, and every check passed.
 - **P1 is pending: nobody has listened.** This session was Claude Code (Opus 5.5), which has no
   audio input here: its Read tool refused a WAV as a binary file. It has no Astra session either.
@@ -60,12 +62,39 @@ Three earlier dry runs stopped, and each led to a fix:
 
 ## Results
 
-None yet. When a session has listened, record here:
+None at the dry run: the first pilot's are below. When a session has listened, record here:
 - the listener (model and host) and how the audio was delivered;
 - the answers file's SHA-256 before unblinding, and the answers;
 - the key, seed and file hashes;
 - `score.mjs`'s report;
 - what was heard reliably, what needed measurements, and what is inconclusive.
+
+## The first pilot
+
+Later the same day, a Codex session on another computer ran the pilot. What follows is as the
+[comparison handoff](../../../../LISTEN-COMPARISON-HANDOFF.md#3-what-the-first-audio-pilot-established)
+reports it. Its key, answers and report aren't in this repository, so nothing here re-scores it.
+
+- It built a fresh pack on macOS at `cbf249c8`, with a new seed: not the dry run's pack above.
+- It delivered all 48 WAVs, 24-bit stereo at 48 kHz as built, as typed audio, froze its 24
+  answers, then opened the key.
+- It had seen the fixtures' public descriptions (the protocol's table). The A/B order and which
+  pair was which stayed hidden. The model's exact build wasn't verified. One listener.
+
+| First pilot | Result |
+|---|---|
+| Detected any change | 10 of 18 changes |
+| Right class | 7 of 18 changes |
+| Right class, part and direction | 3 of 18 changes |
+| Controls said unchanged | 4 of 6 (2 false positives) |
+| Right class, controls included | 11 of 24 |
+| By category | timing and distortion 2 of 3 each; balance, arrangement and masking 1 of 3 each; pitch 0 of 3 |
+
+- Both timing changes it classed right had the direction the wrong way round.
+- In a masking pair it took a bright backing part for distortion.
+- Nothing measured what the readings alone would have told it. So
+  [listen-bench-2](../listen-bench-2/README.md) compares audio, readings and both, from one build,
+  and doesn't reuse these scores.
 
 ## Guidance for agents until then
 

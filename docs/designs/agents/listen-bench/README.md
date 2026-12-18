@@ -8,8 +8,9 @@
 - A listener with audio input says what changed from A to B. The intended listener is GPT-6.3
   Astra in an audio-capable Codex session. A script scores the answers against a key the
   listener never saw.
-- **Status, 2026-12-18:** the tools are built and a dry run passed every check. **Nobody has
-  listened yet.** See [the record](record.md).
+- **Status:** the tools were built, and a dry run passed every check, on 2026-12-18. A first
+  pilot then ran once, with audio alone: see [the record](record.md#the-first-pilot).
+  [listen-bench-2](../listen-bench-2/README.md) follows it, comparing audio, readings and both.
 - Not part of CI, and no model is part of music2: a listener uses its own tools, outside.
 
 ## The protocol, fixed before any listening
@@ -31,8 +32,8 @@ are in the record.
 | Fixture | Passage | Part | The change, original to edited |
 |---|---|---|---|
 | timing-1, obvious | starter 5–6 | clap | one hit a 16th later (129 ms) |
-| timing-2, subtle | starter 7–8 | clap | one hit 1/64 of a beat earlier (32 ms) |
-| timing-3, subtle | first-song 1–2 | kick | one hit 1/64 of a beat later (30 ms) |
+| timing-2, subtle | starter 7–8 | clap | one hit 1/16 of a beat earlier, a 64th note (32 ms) |
+| timing-3, subtle | first-song 1–2 | kick | one hit 1/16 of a beat later, a 64th note (30 ms) |
 | pitch-1, obvious | starter 5–6 | hook | one held note up a fifth (A4 to E5) |
 | pitch-2, subtle | starter 7–8 | hook | one note down a semitone (C5 to B4) |
 | pitch-3, subtle | first-song 1–2 | keys | one chord's top note up a semitone (E4 to F4) |
@@ -49,6 +50,9 @@ are in the record.
 | arrangement-2, subtle | starter 7–8 | clap | its fill at the end of bar 8 left out |
 | arrangement-3, subtle | first-song 1–2 | hats | a fill of three hits added at the end of bar 2 |
 | control-1 to 6 | each passage, two of them twice | — | none: one render, given as A and B |
+
+Corrected on 2026-12-18: the two subtle timing rows said "1/64 of a beat". The edits in
+[trials.mjs](trials.mjs) are, and always were, 0.0625 of a beat.
 
 **What the builder checks before a trial counts.**
 - Every changed pair differs in its bytes, and each song's files read the same after every listen.

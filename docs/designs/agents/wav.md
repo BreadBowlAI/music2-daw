@@ -151,6 +151,7 @@ length), in a song's listen, a comparison and a file's listen, and after the swa
 picture copied where a file came meanwhile; and the `--wav` names spelled in other
 capitals or another Unicode form, as the volume under the test compares them.
 
-What a listener can tell from the previews is measured apart, by hand, in a blind pilot:
-[listen-bench](listen-bench/README.md).
+What a listener can tell from the previews is measured apart, by hand, in a blind pilot,
+[listen-bench](listen-bench/README.md), and then against music2's readings and both together,
+[listen-bench-2](listen-bench-2/README.md).
 Check the generated guide, the agent instructions and the old measurement-only calls.
