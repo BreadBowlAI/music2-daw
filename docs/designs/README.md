@@ -18,7 +18,7 @@
 | `sounds/` | the sounds merge: std's new sounds |
 | `step8/` | rendering on several cores (8a), the producer features (8b), the taste guide, and the tracks after them |
 | `step9/` | one plan and one set of build notes per track (`io`, `ab`, `ph`, `sx`, `pm`, `ex`, `br`, `bus`) |
-| `agents/` | agents beside the musician, the build notes of its five tracks (`steps`, `fwd`, `see`, `routes`, `listen`) and [WAV previews](agents/wav.md) |
+| `agents/` | agents beside the musician, the build notes of its five tracks (`steps`, `fwd`, `see`, `routes`, `listen`) and [WAV previews](agents/wav.md), with a blind listening pilot ([listen-bench](agents/listen-bench/README.md)) |
 | `release/` | the first release, 0.1.0: the downloads for the Mac and Linux, and the workflow that makes them from a tag |
 | `packs/` | the proposal for packs: instruments, effects, sounds and samples anyone can publish; the registry; ⌘F search (a draft, not built) |
 | `cards/` | typed sounds: std a toolbox and its sounds in `@m2/` packs, cards drawn from each sound's type (menus, switches, views), taps for meters and scopes, kernels with a time limit and events |

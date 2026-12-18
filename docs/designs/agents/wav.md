@@ -96,4 +96,7 @@ For section 4: links, links to nowhere, hard links and `..` spellings into the s
 file listen's own WAV or FLAC by every name; the Tx, the `--wav` name and each preview's
 name as the picture; a failure after the reservations, a file that isn't a PNG and a
 folder that can't be written; and the redraw of an ordinary PNG.
+
+What a listener can tell from the previews is measured apart, by hand, in a blind pilot:
+[listen-bench](listen-bench/README.md).
 Check the generated guide, the agent instructions and the old measurement-only calls.
