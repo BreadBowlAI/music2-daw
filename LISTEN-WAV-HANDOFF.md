@@ -120,8 +120,7 @@ Small things, not fixed (no test asks for them):
 
 ## Next steps
 
-1. The owner decides whether to open a pull request from `codex/listen-wav`. Before merging, delete this file or fold what's useful into `HANDOFF.md`: it sits at the repo root, so a change to it runs the whole PR tier (`ci/docs-only.sh`).
-2. Optionally, hear both previews in a host with audio input, as described above. Say which evidence was used.
+Continue with the [P0 and P1 handoff](LISTEN-P0-P1-HANDOFF.md). A follow-up review reproduced data loss through PNG output paths. Fix that first, then run the blind listening benchmark with Astra. Keep all work on `codex/listen-wav`.
 
 ## Test environment and commands
 
