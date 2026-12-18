@@ -13,7 +13,7 @@
 //! and never waited on for long: a song it holds that it doesn't answer for is read from its files,
 //! and the listen says so.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -561,35 +561,50 @@ fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav
 /// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
 /// files it measures or checks, by what they are, whatever names them.
 struct Inputs {
-    song: Option<PathBuf>,
+    song: Option<FileId>,
     files: Vec<FileId>,
 }
 
 impl Inputs {
     fn of(song: Option<&Path>, files: &[&Path]) -> Result<Inputs> {
-        let song = song.map(|s| s.canonicalize().with_context(|| format!("reading {}", s.display()))).transpose()?;
+        let song = song.map(|s| m2_os::fs::file_id(s).with_context(|| format!("reading {}", s.display()))).transpose()?;
         // A file that can't be read is refused by what reads it, later.
         let files = files.iter().filter_map(|f| m2_os::fs::file_id(f).ok()).collect();
         Ok(Inputs { song, files })
     }
 }
 
-/// Where an output goes: its folder as the disk has it, outside the song, and its name there, so
-/// two spellings of one path are one place (AGENT-47).
-type Place = (PathBuf, OsString);
+/// Where an output goes (AGENT-47): its folder as the disk has it, outside the song, and known by
+/// what it is, so two spellings of one folder are one; and its name there.
+#[derive(Clone)]
+struct Place {
+    folder: PathBuf,
+    id: FileId,
+    name: OsString,
+}
 
 fn place(path: &Path, flag: &str, inputs: &Inputs) -> Result<Place> {
     let said = path.display();
     let Some(name) = path.file_name() else {
         bail!("{flag} {said} names no file, so nothing was rendered. Name a new file");
     };
-    let folder = m2_os::fs::folder_of(path)
-        .canonicalize()
-        .with_context(|| format!("{flag} {said}: its folder isn't there, so nothing was rendered"))?;
-    if inputs.song.as_ref().is_some_and(|song| folder.starts_with(song)) {
+    let missing = || format!("{flag} {said}: its folder isn't there, so nothing was rendered");
+    let folder = m2_os::fs::folder_of(path).canonicalize().with_context(missing)?;
+    let id = m2_os::fs::file_id(&folder).with_context(missing)?;
+    // The song by what it is, among the folder and every folder above it, however they are spelled.
+    if inputs.song.is_some_and(|song| folder.ancestors().any(|f| m2_os::fs::file_id(f).is_ok_and(|f| f == song))) {
         bail!("{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
     }
-    Ok((folder, name.to_os_string()))
+    Ok(Place { folder, id, name: name.to_os_string() })
+}
+
+/// The hidden name beside `name` that its picture is drawn into, byte for byte:
+/// `.<name>.<pid>.listen.part`.
+fn hidden_name(name: &OsStr) -> OsString {
+    let mut hidden = OsString::from(".");
+    hidden.push(name);
+    hidden.push(format!(".{}.listen.part", std::process::id()));
+    hidden
 }
 
 /// A WAV made new before anything renders (AGENT-46, AGENT-47): never a file or a link that was
@@ -669,6 +684,7 @@ impl Seen {
 /// then the picture that was there stays as it was; the hidden file goes on failure.
 struct Picture {
     path: PathBuf,
+    place: Place,
     /// `path` in its folder as the disk has it.
     target: PathBuf,
     hidden: PathBuf,
@@ -682,15 +698,30 @@ struct Picture {
 
 impl Picture {
     /// `wavs`: this listen's new WAVs; `names`: every place a WAV takes or was given (a comparison's
-    /// `--wav` name too, though nothing is written there).
+    /// `--wav` name too, though nothing is written there). The hidden file is made first: it proves
+    /// the folder can be written, and the volume tells by it which names are the picture's.
     fn new(path: &Path, inputs: &Inputs, wavs: &[&NewWav], names: &[Place]) -> Result<Picture> {
         let said = path.display();
-        let (folder, name) = place(path, "--png", inputs)?;
+        let place = place(path, "--png", inputs)?;
         let refuse = |why: &str| anyhow!("--png {said} {why}: nothing was rendered. Name a new file, or a picture m2 listen drew");
-        if names.iter().any(|n| *n == (folder.clone(), name.clone())) {
+        let hidden = place.folder.join(hidden_name(&place.name));
+        let unwritable = || format!("--png {said} can't be written, so nothing was rendered");
+        let file = File::options().write(true).create_new(true).open(&hidden).with_context(unwritable)?;
+        let drawing = match m2_os::fs::file_id_of(&file) {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = std::fs::remove_file(&hidden);
+                return Err(e).with_context(unwritable);
+            }
+        };
+        // From here a refusal removes the hidden file (`Drop`).
+        let target = place.folder.join(&place.name);
+        let mut picture =
+            Picture { path: path.to_path_buf(), place, target, hidden, file: Some(file), drawing, was: None, published: false };
+        if names.iter().any(|n| picture.takes(n)) {
             return Err(refuse("is also a --wav name"));
         }
-        let was = match m2_os::fs::entry(path) {
+        picture.was = match m2_os::fs::entry(path) {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e).with_context(|| format!("--png {said} can't be read, so nothing was rendered")),
             Ok(e) if e.link => return Err(refuse("is a link, and m2 listen writes through none")),
@@ -709,17 +740,16 @@ impl Picture {
                 Some(seen)
             }
         };
-        let hidden = folder.join(format!(".{}.{}.listen.part", name.to_string_lossy(), std::process::id()));
-        let unwritable = || format!("--png {said} can't be written, so nothing was rendered");
-        let file = File::options().write(true).create_new(true).open(&hidden).with_context(unwritable)?;
-        let drawing = match m2_os::fs::file_id_of(&file) {
-            Ok(id) => id,
-            Err(e) => {
-                let _ = std::fs::remove_file(&hidden);
-                return Err(e).with_context(unwritable);
-            }
-        };
-        Ok(Picture { path: path.to_path_buf(), target: folder.join(name), hidden, file: Some(file), drawing, was, published: false })
+        Ok(picture)
+    }
+
+    /// Whether `n` is this picture's name, as the folder's volume compares names (AGENT-47): the
+    /// same folder, and the same name or one the volume treats as the same (other capitals, another
+    /// Unicode form), so that `n`'s hidden twin finds this picture's hidden file. The volume
+    /// answers, so a name no file has taken yet counts too.
+    fn takes(&self, n: &Place) -> bool {
+        n.id == self.place.id
+            && (n.name == self.place.name || m2_os::fs::entry(&n.folder.join(hidden_name(&n.name))).is_ok_and(|e| e.id == self.drawing))
     }
 
     /// Draw into the hidden file, push it to the disk, and put it at the path if what is there is
@@ -1302,6 +1332,48 @@ mod tests {
         std::fs::write(&to, b"theirs").unwrap();
         assert_eq!(copy_new(&from, &to).unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+    }
+
+    /// Whether the volume of `dir` treats capitals as the same letters: a probe file made there,
+    /// looked up in other capitals, then removed.
+    fn ignores_capitals(dir: &Path) -> bool {
+        let probe = dir.join("capitals-probe");
+        let made = m2_os::fs::file_id_of(&File::options().write(true).create_new(true).open(&probe).unwrap()).unwrap();
+        let one = m2_os::fs::entry(&dir.join("CAPITALS-PROBE")).is_ok_and(|e| e.id == made);
+        std::fs::remove_file(&probe).unwrap();
+        one
+    }
+
+    // AGENT-47 (the second review, reproduced twice on a Mac volume that ignores capitals):
+    // `--png MIX.wav` drew at a comparison's `--wav mix.wav`, a name no file had taken yet. A name
+    // is the picture's where its volume says so: the picture's hidden file answers to the other
+    // name's hidden twin. This volume is asked how it compares capitals; where it tells them apart,
+    // a hard link stands in for a volume that doesn't, making the two hidden names one file. The
+    // same name is the picture's in any spelling of its folder, and refused before anything
+    // renders, leaving nothing; another name, or the same in another folder, never is.
+    #[test]
+    fn a_picture_knows_the_names_its_volume_treats_as_one() {
+        let f = Folder::new("names");
+        std::fs::create_dir(f.0.join("x")).unwrap();
+        let inputs = Inputs { song: None, files: vec![] };
+        let at = |name: &str| place(&f.0.join(name), "--wav", &inputs).unwrap();
+        let p = picture(&f.0.join("MIX.wav")).unwrap();
+        assert!(p.takes(&at("MIX.wav")) && p.takes(&at("x/../MIX.wav")));
+        assert!(!p.takes(&at("other.wav")) && !p.takes(&at("x/MIX.wav")));
+        let folds = ignores_capitals(&f.0);
+        assert_eq!(p.takes(&at("mix.wav")), folds);
+        if !folds {
+            std::fs::hard_link(&p.hidden, f.0.join(hidden_name("mix.wav".as_ref()))).unwrap();
+            assert!(p.takes(&at("mix.wav")));
+            assert!(!p.takes(&at("max.wav")));
+        }
+        drop(p);
+        for name in ["mix.wav", "MIX.wav"] {
+            std::fs::remove_file(f.0.join(hidden_name(name.as_ref()))).ok();
+        }
+        let e = Picture::new(&f.0.join("y.png"), &inputs, &[], &[at("x/../y.png")]).err().unwrap();
+        assert!(format!("{e:#}").contains("is also a --wav name"), "{e:#}");
+        assert_eq!(f.names(), ["x"]);
     }
 
     // The review of ag-listen, F12: the song, then flags it knows, each once, a value after each

@@ -46,7 +46,9 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
   If the command fails, it removes the new previews. It never replaces an existing WAV.
 - **Safe outputs.** Nothing `m2 listen` writes can change what it reads. It refuses, before it
   renders, an output that is a link or a hard link, that is the file it measures or the change it
-  checks, or that shares a name with another output (in a comparison, the `--wav` name too).
+  checks, or that shares a name with another output (in a comparison, the `--wav` name too). Names
+  count as the same the way the disk compares them: on a Mac's usual disk, `MIX.wav` and `mix.wav`
+  are one name.
   `--png` may draw over only a PNG with one name. It draws beside it first, and replaces the old
   picture only if no other program changed it in the meantime. If anything fails, the old picture
   stays.

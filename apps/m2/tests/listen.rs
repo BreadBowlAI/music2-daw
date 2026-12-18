@@ -359,6 +359,67 @@ fn a_comparison_keeps_its_tx_and_its_wav_names() {
     assert_eq!((tree(&song), names(&out), held(&[&tx, &existing])), (was, now, kept));
 }
 
+/// Whether the volume of `dir` treats `a` and `b` as one name: a probe file made as `a`, looked up
+/// as `b`, then removed.
+fn one_name(dir: &Path, a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let probe = dir.join(a);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).unwrap();
+    let ino = std::fs::symlink_metadata(&probe).unwrap().ino();
+    let one = std::fs::symlink_metadata(dir.join(b)).is_ok_and(|m| m.ino() == ino);
+    std::fs::remove_file(&probe).unwrap();
+    one
+}
+
+// AGENT-47 (the second review, reproduced twice on a Mac volume that ignores capitals): in a
+// comparison the picture never takes the `--wav` name or a preview's in a spelling the volume
+// treats as the same, whether a file is there or not: other capitals, or the other Unicode form of
+// é (one character, or e and an accent). Before the fix `--png MIX.wav` beside `--wav mix.wav`
+// drew there. The volume is asked, with probe files of its own. Where it treats the two as one,
+// each is refused before anything renders and leaves the folder as it was; where it tells them
+// apart, the picture is drawn at its own name and the previews beside it. The same name is
+// refused on every volume, and a name of its own is drawn.
+#[test]
+fn a_comparison_keeps_its_wav_names_as_the_volume_compares_them() {
+    let (temp, song, home) = first_song("listen-pair-spellings");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let tx = hats_up(&song, &out);
+    // A picture already at a comparison's `--wav` name.
+    let shot = out.join("shot.png");
+    std::fs::write(&shot, [PNG_SIGNATURE, b"mine"].concat()).unwrap();
+    let (capitals, forms) = (one_name(&out, "probe", "PROBE"), one_name(&out, "caf\u{e9}", "cafe\u{301}"));
+    let at = |name: &str| out.join(name).to_str().unwrap().to_owned();
+    for (wav, png, one) in [
+        ("mix.wav", "MIX.wav", capitals),
+        ("shot.png", "SHOT.png", capitals),
+        ("mix.wav", "MIX.BEFORE.WAV", capitals),
+        ("mix.wav", "Mix.After.wav", capitals),
+        ("caf\u{e9}.wav", "cafe\u{301}.wav", forms),
+        ("mix.wav", "mix.wav", true),
+        ("mix.wav", "mix.after.wav", true),
+        ("mix.wav", "mix.png", false),
+    ] {
+        let (seen, kept) = (names(&out), held(&[&tx, &shot]));
+        let o = listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at(wav), "--png", &at(png), "--json"]);
+        let previews = ["before", "after"].map(|side| Path::new(&at(wav)).with_extension(format!("{side}.wav")));
+        if one {
+            assert!(!o.status.success() && said(&o).contains("nothing was rendered"), "--wav {wav} --png {png}: {}", said(&o));
+            assert_eq!((names(&out), held(&[&tx, &shot])), (seen, kept), "--wav {wav} --png {png}");
+            continue;
+        }
+        let v = json_of(&o);
+        assert_eq!(v["png"]["path"], json!(at(png)), "--wav {wav} --png {png}");
+        assert!(std::fs::read(at(png)).unwrap().starts_with(PNG_SIGNATURE), "--wav {wav} --png {png}");
+        assert!(previews.iter().all(|p| p.exists()) && held(&[&tx, &shot]) == kept, "--wav {wav} --png {png}");
+        for made in previews.iter().chain([&PathBuf::from(at(png))]) {
+            std::fs::remove_file(made).unwrap();
+        }
+        assert_eq!(names(&out), seen, "--wav {wav} --png {png}: only the picture and the previews");
+    }
+}
+
 // AGENT-47: a listen that fails after its outputs are reserved (here at its Tx, which isn't one)
 // leaves the picture it would have redrawn as it was, and no preview or hidden file beside it. A
 // file that isn't a picture is never drawn over, and a folder it can't write in is refused before
