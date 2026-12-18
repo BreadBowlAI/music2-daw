@@ -2,6 +2,8 @@
 
 **In short**
 
+**Follow-up.** The audio pilot has since run. Continue with the [remaining output fixes and three-way benchmark](LISTEN-COMPARISON-HANDOFF.md). The status below describes the earlier review.
+
 The owner wants the next agent to fix the output safety issues (P0), run a blind listening benchmark with GPT-6.3 Astra (P1), then commit and push the work to `codex/listen-wav` only. **Status, 2026-12-18: P0 is done; P1's tools are built and dry-run, and its listening is still open** ([Status](#status-2026-12-18)). The previous review found a reproducible risk of losing song data. Do P0 first. No change to `main`, issue, PR, merge or force push. Keep the workflow entirely agent-driven, with no MCP, model integration in music2, automatic playback or uploads.
 
 ## Start on the right branch
