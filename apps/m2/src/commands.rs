@@ -169,7 +169,8 @@ pub const COMMANDS: &[Command] = &[
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. \
                 `--wav out.wav` saves the bars of the mix it measures as 24-bit stereo at the song's rate. \
                 With `--with` it saves `out.before.wav` and `out.after.wav` instead, and the picture shows the change applied. \
-                Give new WAV names outside the song. Its own \
+                Give new WAV names outside the song. No output may be a link, a hard link or a file it reads, \
+                and `--png` draws over only a PNG, beside it first. Its own \
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
                 place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
                 rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \

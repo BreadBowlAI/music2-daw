@@ -132,6 +132,12 @@ pub(crate) fn file_id_of(f: &File) -> io::Result<FileId> {
     Ok(id(&f.metadata()?))
 }
 
+pub(crate) fn entry(p: &Path) -> io::Result<crate::fs::Entry> {
+    let m = std::fs::symlink_metadata(p)?;
+    let kind = m.file_type();
+    Ok(crate::fs::Entry { id: id(&m), file: kind.is_file(), link: kind.is_symlink(), names: m.nlink() })
+}
+
 fn id(m: &Metadata) -> FileId {
     FileId { volume: m.dev(), index: m.ino() }
 }

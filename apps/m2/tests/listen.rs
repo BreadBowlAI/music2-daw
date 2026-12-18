@@ -224,6 +224,179 @@ fn wav_preview_protects_the_song_and_existing_files() {
     assert!(!o.status.success() && said(&o).contains("--wav is for a song") && !wav.exists(), "{}", said(&o));
 }
 
+/// The names in `dir`, sorted: what a refused listen leaves as it found it, hidden files too.
+fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    all.sort();
+    all
+}
+
+/// What each of `paths` holds (links followed) and where each link points.
+fn held(paths: &[&Path]) -> Vec<(Option<Vec<u8>>, Option<PathBuf>)> {
+    paths.iter().map(|p| (std::fs::read(p).ok(), std::fs::read_link(p).ok())).collect()
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+// AGENT-47: an output that names the song's own file through a link, through a link to nowhere,
+// as a hard link, or through a link spelled with `..`, is refused in words before anything
+// renders. The song, the links and their folder stay as they were, and no preview is left. On the
+// first build of `--wav`, each of these drew a picture over song.ts and said it had succeeded.
+#[test]
+fn listen_writes_through_no_link() {
+    let (temp, song, home) = first_song("listen-links");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(out.join("x")).unwrap();
+    let code = song.join("song.ts");
+    let (soft, nowhere, hard) = (out.join("alias.png"), out.join("nowhere.png"), out.join("hard.png"));
+    std::os::unix::fs::symlink(&code, &soft).unwrap();
+    std::os::unix::fs::symlink(out.join("missing.png"), &nowhere).unwrap();
+    std::fs::hard_link(&code, &hard).unwrap();
+    let (was, seen, links) = (tree(&song), names(&out), held(&[&soft, &nowhere, &hard]));
+    let mix = out.join("mix.wav");
+    let round = out.join("x/../alias.png");
+    for (png, says) in [(&soft, "is a link"), (&nowhere, "is a link"), (&hard, "other names"), (&round, "is a link")] {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", mix.to_str().unwrap(), "--png", png.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains(says) && said(&o).contains("nothing was rendered"), "{png:?}: {}", said(&o));
+        assert_eq!((tree(&song), names(&out), held(&[&soft, &nowhere, &hard])), (was.clone(), seen.clone(), links.clone()), "{png:?}");
+    }
+    for wav in [&soft, &hard] {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", wav.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains("is already there"), "{wav:?}: {}", said(&o));
+        assert_eq!((tree(&song), names(&out), held(&[&soft, &nowhere, &hard])), (was.clone(), seen.clone(), links.clone()), "{wav:?}");
+    }
+}
+
+// AGENT-47, AGENT-33: measuring a file never draws over it, whatever names it (itself, a link, a
+// hard link; a WAV or a FLAC), nor over another file with other names or that isn't a picture. A
+// picture of its own still draws, and draws again over itself.
+#[test]
+fn a_file_listen_never_draws_over_what_it_measures() {
+    let temp = Temp::new("listen-file-out");
+    let (home, files) = (temp.0.join("home"), temp.0.join("files"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    let (wav, flac) = (files.join("input.wav"), files.join("input.flac"));
+    std::fs::write(&wav, sine_wav(1)).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures/flac");
+    std::fs::copy(fixtures.join("16bit-stereo.flac"), &flac).unwrap();
+    let (soft, hard) = (files.join("alias.png"), files.join("hard.png"));
+    std::os::unix::fs::symlink(&wav, &soft).unwrap();
+    std::fs::hard_link(&flac, &hard).unwrap();
+    let notes = files.join("notes.txt");
+    std::fs::write(&notes, "mine").unwrap();
+    let (seen, kept) = (names(&files), held(&[&wav, &flac, &soft, &hard, &notes]));
+    for (input, png, says) in [
+        (&wav, &wav, "what this listen reads"),
+        (&flac, &flac, "what this listen reads"),
+        (&wav, &soft, "is a link"),
+        (&flac, &hard, "what this listen reads"),
+        (&wav, &hard, "other names"),
+        (&wav, &notes, "isn't a PNG"),
+    ] {
+        let o = listen(&home, &[input.to_str().unwrap(), "--png", png.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains(says), "{input:?} --png {png:?}: {}", said(&o));
+        assert_eq!((names(&files), held(&[&wav, &flac, &soft, &hard, &notes])), (seen.clone(), kept.clone()), "{input:?} --png {png:?}");
+    }
+    let pic = files.join("pic.png");
+    for _ in 0..2 {
+        let v = json_of(&listen(&home, &[wav.to_str().unwrap(), "--png", pic.to_str().unwrap(), "--json"]));
+        assert_eq!(v["png"]["path"], json!(pic), "{v:#}");
+        assert!(std::fs::read(&pic).unwrap().starts_with(PNG_SIGNATURE));
+    }
+    let mut now = seen.clone();
+    now.push("pic.png".to_owned());
+    now.sort();
+    assert_eq!((names(&files), held(&[&wav, &flac, &soft, &hard, &notes])), (now, kept));
+}
+
+// AGENT-47, AGENT-46: in a comparison the picture never takes the Tx's name, the `--wav` name it
+// was given (with a real WAV there or with none) or either preview's, spelled plainly or with
+// `..`: each is refused before anything renders and leaves the folder as it was. The first build
+// drew over the Tx, and over a WAV named as `--wav`, and made both previews beside it. A clean
+// comparison still writes all three.
+#[test]
+fn a_comparison_keeps_its_tx_and_its_wav_names() {
+    let (temp, song, home) = first_song("listen-pair-out");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(out.join("x")).unwrap();
+    let tx = hats_up(&song, &out);
+    let existing = out.join("existing.wav");
+    std::fs::write(&existing, sine_wav(1)).unwrap();
+    let (was, seen, kept) = (tree(&song), names(&out), held(&[&tx, &existing]));
+    let at = |name: &str| out.join(name).to_str().unwrap().to_owned();
+    for (wav, png) in [
+        ("trial.wav", "hats-up.json"),
+        ("existing.wav", "existing.wav"),
+        ("fresh.wav", "fresh.wav"),
+        ("trial.wav", "trial.before.wav"),
+        ("trial.wav", "trial.after.wav"),
+        ("existing.wav", "x/../existing.wav"),
+    ] {
+        let o = listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at(wav), "--png", &at(png)]);
+        assert!(!o.status.success() && said(&o).contains("nothing was rendered"), "--wav {wav} --png {png}: {}", said(&o));
+        assert!(!said(&o).contains(".:"), "{}", said(&o));
+        assert_eq!(
+            (tree(&song), names(&out), held(&[&tx, &existing])),
+            (was.clone(), seen.clone(), kept.clone()),
+            "--wav {wav} --png {png}"
+        );
+    }
+    let v = json_of(&listen(
+        &home,
+        &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at("ok.wav"), "--png", &at("ok.png"), "--json"],
+    ));
+    assert_eq!(
+        (&v["before"]["wav"]["path"], &v["after"]["wav"]["path"], &v["png"]["path"]),
+        (&json!(at("ok.before.wav")), &json!(at("ok.after.wav")), &json!(at("ok.png")))
+    );
+    assert!(std::fs::read(out.join("ok.png")).unwrap().starts_with(PNG_SIGNATURE));
+    let mut now = seen.clone();
+    now.extend(["ok.after.wav", "ok.before.wav", "ok.png"].map(String::from));
+    now.sort();
+    assert_eq!((tree(&song), names(&out), held(&[&tx, &existing])), (was, now, kept));
+}
+
+// AGENT-47: a listen that fails after its outputs are reserved (here at its Tx, which isn't one)
+// leaves the picture it would have redrawn as it was, and no preview or hidden file beside it. A
+// file that isn't a picture is never drawn over, and a folder it can't write in is refused before
+// anything renders.
+#[test]
+fn a_failed_listen_keeps_the_picture_it_would_redraw() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, song, home) = first_song("listen-keep");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let pic = out.join("pic.png");
+    json_of(&listen(&home, &[dir, "--bars", "1", "--png", pic.to_str().unwrap(), "--json"]));
+    let drawn = std::fs::read(&pic).unwrap();
+    let (bad, notes) = (out.join("bad.json"), out.join("notes.txt"));
+    std::fs::write(&bad, "{}").unwrap();
+    std::fs::write(&notes, "mine").unwrap();
+    let seen = names(&out);
+    let t = out.join("t.wav");
+    let o =
+        listen(&home, &[dir, "--bars", "1", "--with", bad.to_str().unwrap(), "--wav", t.to_str().unwrap(), "--png", pic.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("--with"), "{}", said(&o));
+    assert_eq!((std::fs::read(&pic).unwrap(), names(&out)), (drawn.clone(), seen.clone()));
+    let o = listen(&home, &[dir, "--bars", "1", "--png", notes.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("isn't a PNG"), "{}", said(&o));
+    assert_eq!((std::fs::read(&notes).unwrap(), names(&out)), (b"mine".to_vec(), seen.clone()));
+    let ro = out.join("ro");
+    std::fs::create_dir_all(&ro).unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where permissions don't hold (as root), there is nothing to refuse.
+    if std::fs::write(ro.join("probe"), b"").is_err() {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", t.to_str().unwrap(), "--png", ro.join("x.png").to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains("can't be written") && said(&o).contains("nothing was rendered"), "{}", said(&o));
+        assert!(names(&ro).is_empty() && !t.exists(), "{:?}", names(&ro));
+    }
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// A Tx that sets the hats' fader in song.ts from −6 dB to 0.
 fn hats_up(song: &Path, at: &Path) -> PathBuf {
     let text = std::fs::read_to_string(song.join("song.ts")).unwrap();
