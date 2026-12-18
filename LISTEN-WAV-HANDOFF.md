@@ -2,7 +2,7 @@
 
 **In short**
 
-- Phases 1–3 are implemented on `codex/listen-wav`. Start with review and verification. The full `ci/check.sh --pr` is still outstanding.
+- Phases 1–3 are implemented on `codex/listen-wav`. They were reviewed and verified on 2026-12-18 (see [Second review](#second-review-2026-12-18)). `ci/check.sh --pr` passed. Publication is the owner's call.
 - **GPT-6.3 Astra can listen to raw WAV files in an audio-capable Codex session.** This was tested with music2's unmodified 24-bit stereo previews. The agent must pass the file bytes through an audio-capable tool. A path or plain text alone won't deliver the sound.
 - Keep it entirely agent-driven. No MCP, AI inside music2, automatic playback or uploads. The owner assigned this directly and authorized pushing this branch for handoff. No issue or pull request was requested.
 
@@ -101,11 +101,27 @@ for (const side of ["before", "after"]) {
 | Other checks | Formatting and Clippy on m2 and m2-editor passed. The command guide was regenerated and the 41-page guide passed before the last example path edits. |
 | Smoke test | Both WAVs and the PNG reached the agent. Each WAV had 92,903 frames at 48 kHz. The keys changed from −23.3 to −53.3 LUFS as heard. The source hash stayed unchanged. |
 
+## Second review (2026-12-18)
+
+Done by Claude Code (Opus 5.5) on the Linux server (Ubuntu 24.04, 32 threads), at `93d5b2fd`. No code changed.
+
+| Step | Result |
+|---|---|
+| Review of the diff | **Output paths:** the parent is canonicalized and refused inside the song. WAVs use `create_new`, so an existing file or a dangling link is refused and left as it was. A failed claim builds no guard, so it never deletes a file it didn't make. **Pairs:** the guards remove both sides on any error, including the second claim failing. **Alignment:** only tap 0 (`TapAt::Out`, the mix after the master) and only the counted `first..end` span reach the writer. Slices never exceed `BLOCK`. No problem found |
+| Targeted checks | `cargo fmt --check`. `node --test ci/skill-test.mjs`: 4 passed. m2: 22 unit, 9 agents, 11 docs, 13 flags and 22 listen tests passed. m2-editor `listen::`: 16 passed. Clippy on m2 and m2-editor passed. `ci/guide.sh check`: 41 pages, every link good |
+| Smoke test (above) | The same as before: 92,903 frames a side at 48 kHz, keys −23.3 → −53.3 LUFS as heard, `exact` true, the song's hash unchanged, no unsuffixed WAV |
+| The instructions, run as written from a song folder | `--wav ../mix.wav --png ../bands.png --json`, `--tracks kick,bass --wav ../pair.wav`, the words form (`preview   ../words.wav`), an existing WAV refused, the `m2 render … --from-bar 1 --seconds 5` fallback, `m2 listen --help` and `m2 docs listening` ("Preview a change"): all as documented. `m2 focus .` answers only while the app has the song open, as the guide says |
+| `ci/check.sh --pr` | **PASS; 1 passed only on a retry**: `web-load-web` ("a freed sound … its Worker ended (2, …)"), the known flake in HANDOFF.md's table (`web-load`). This branch changes no web code. Plugins ran (the builds `ci/plugins.sha256` records) |
+| Listening | **Not heard in this session.** Claude Code's Read tool showed `check.png`, but refused `check.before.wav` as a binary file. This host gave no audio input, so this review used the picture and the measurements. Hearing music2's WAVs directly stays verified for the Codex session above only |
+
+Small things, not fixed (no test asks for them):
+- The refusal of an existing WAV reads "…can't be written, so nothing was rendered. Give a new file name.: File exists (os error 17)". The `.:` comes from the context ending in a full stop.
+- An existing `--png` path that is a link into the song is still followed. That predates this branch (AGENT-25); `--wav` refuses any existing path.
+
 ## Next steps
 
-1. Review the feature diff, especially output path safety, pair cleanup on failure and alignment of captured frames with the measured range. Verify the instructions with the binary built from this branch.
-2. Run the targeted checks and smoke test below. Use the host's available audio tool to hear both files. If audio is unavailable, state that explicitly and verify the image and measurements. Do not infer listening from file creation.
-3. Run `ci/check.sh --pr` before any PR. Record the exact result, including skipped plugin coverage for a PART result. Report any remaining gaps. Leave publication beyond this branch to the owner.
+1. The owner decides whether to open a pull request from `codex/listen-wav`. Before merging, delete this file or fold what's useful into `HANDOFF.md`: it sits at the repo root, so a change to it runs the whole PR tier (`ci/docs-only.sh`).
+2. Optionally, hear both previews in a host with audio input, as described above. Say which evidence was used.
 
 ## Test environment and commands
 
