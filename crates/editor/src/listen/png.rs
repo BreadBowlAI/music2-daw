@@ -5,8 +5,7 @@
 //!
 //! Written as an 8-bit RGB PNG, compressed, by the `png` crate.
 
-use std::io::BufWriter;
-use std::path::Path;
+use std::io::Write;
 
 use anyhow::{Context, Result};
 
@@ -38,8 +37,10 @@ pub struct Drawn {
     pub height: usize,
 }
 
-/// Draw `blocks` one above the other into a PNG at `path`.
-pub fn draw(blocks: &[&Picture], path: &Path) -> Result<Drawn> {
+/// Draw `blocks` one above the other as a PNG into `to`: a file its caller opened (AGENT-47), so
+/// no path is opened here. The caller buffers and flushes it, so an error writing the last bytes
+/// is seen.
+pub fn draw(blocks: &[&Picture], to: impl Write) -> Result<Drawn> {
     let columns = blocks.iter().map(|p| p.columns.len()).max().unwrap_or(0).max(1);
     let merged = columns.div_ceil(MOST);
     let shown = columns.div_ceil(merged);
@@ -63,7 +64,7 @@ pub fn draw(blocks: &[&Picture], path: &Path) -> Result<Drawn> {
             rows.extend(std::iter::repeat_n(row, ROW_PX));
         }
     }
-    write(path, width, height, &rows)?;
+    write(to, width, height, &rows)?;
     Ok(Drawn { columns, merged, column_px, width, height })
 }
 
@@ -78,9 +79,8 @@ fn colour(level: Option<f32>) -> [u8; 3] {
 }
 
 /// An 8-bit RGB PNG of `rows` (each `3 × width` bytes), compressed.
-fn write(path: &Path, width: usize, height: usize, rows: &[Vec<u8>]) -> Result<()> {
-    let file = std::fs::File::create(path).with_context(|| format!("couldn't write {}", path.display()))?;
-    let mut png = png::Encoder::new(BufWriter::new(file), width as u32, height as u32);
+fn write(to: impl Write, width: usize, height: usize, rows: &[Vec<u8>]) -> Result<()> {
+    let mut png = png::Encoder::new(to, width as u32, height as u32);
     png.set_color(png::ColorType::Rgb);
     png.set_depth(png::BitDepth::Eight);
     png.set_compression(png::Compression::Balanced);
@@ -88,7 +88,7 @@ fn write(path: &Path, width: usize, height: usize, rows: &[Vec<u8>]) -> Result<(
         w.write_image_data(&rows.concat())?;
         w.finish()
     });
-    written.with_context(|| format!("couldn't write {}", path.display()))
+    written.context("couldn't draw the picture")
 }
 
 #[cfg(test)]
@@ -104,10 +104,8 @@ mod tests {
         let level = |c: usize, b: usize| Some(FLOOR + ((c / 7 + 3 * b) % 75) as f32);
         let bands = Picture { columns: (0..1200).map(|c| std::array::from_fn(|b| level(c, b))).collect() };
         let silent = Picture { columns: vec![[None; 31]; 1200] };
-        let path = std::env::temp_dir().join(format!("m2-listen-png-{}.png", std::process::id()));
-        let drawn = draw(&[&bands, &silent], &path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let mut bytes = vec![];
+        let drawn = draw(&[&bands, &silent], &mut bytes).unwrap();
         assert_eq!((drawn.merged, drawn.column_px, drawn.width, drawn.height), (1, 1, 1200, 2 * 31 * ROW_PX + GAP_PX));
         let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes)).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];

@@ -652,7 +652,7 @@ Agents may keep writing files directly: that is the save path, and every problem
 
 ### Ears
 
-**Built in part**, as `m2 listen` ([Listening](guide/listening.md)): loudness and peak, octave bands, masking between tracks and stereo, for the mix and each track, and a picture of the bands over time. Key and onset detection, and `std/meters`, are not built. Agents can't listen, so they need another way to judge the result. `render` with `std/meters` taps, plus the host's analysis tool, gives them:
+**Built in part**, as `m2 listen` ([Listening](guide/listening.md)): loudness and peak, octave bands, masking between tracks and stereo, for the mix and each track, and a picture of the bands over time. Key and onset detection, and `std/meters`, are not built. Agents with audio input can open WAV previews of the same bars before and after an edit. Every agent can use the measurements. `render` with `std/meters` taps, plus the host's analysis tool, gives them:
 - loudness and peak per section
 - spectral balance
 - **masking between tracks** (e.g. "the bass is masking the kick at 60 Hz")

@@ -47,6 +47,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `npx @music2/web write . <file> -` | write a whole file, from standard input |
 | `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. When a track is heard in the mix: `node_modules/@music2/web/docs/listening.md` |
+| `npx @music2/web listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--with ../edit.json` for `../mix.before.wav` and `../mix.after.wav` without applying the edit |
 | `npx @music2/web listen . --bars 1-8 --value danger=1` | measure it with a game value set as the game sets it; nothing is written |
 | `npx @music2/web listen . --bars 3-4 --stinger win` | measure a stinger's take played over those bars, as the game plays it |
 | `npx @music2/web listen . --bars 3-10 --to boss@bar` | measure a move to a part, as the game's `to()` makes it, asked just after bar 3 starts |
@@ -67,8 +68,8 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 2. Run `npx @music2/web check .` after every edit, and fix what it says.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
-4. You can't hear. `listen` measures: say its numbers as numbers, then ask the person you work for to
-   listen in the game. Measure what the game plays: a game value with `--value`, a stinger with
+4. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the
+   measurements alone. Ask the person to listen in the game. Measure a game value with `--value`, a stinger with
    `--stinger`, a move with `--to`. None writes anything into the song. Compare a track's "as heard"
    with the line "before the master", not with the mix: the master comes after both.
 5. The game decides when things play, in its own code (`start()`, `play()`, `to()`, `set()`,
