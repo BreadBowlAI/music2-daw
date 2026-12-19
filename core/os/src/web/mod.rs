@@ -83,6 +83,10 @@ pub(crate) fn file_id_of(_f: &File) -> io::Result<FileId> {
     Err(crate::unsupported(NO_FILES))
 }
 
+pub(crate) fn entry(_p: &Path) -> io::Result<crate::fs::Entry> {
+    Err(crate::unsupported(NO_FILES))
+}
+
 pub(crate) fn make_writable(_p: &Path) -> io::Result<()> {
     Err(crate::unsupported(NO_FILES))
 }

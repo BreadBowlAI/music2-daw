@@ -9,8 +9,7 @@ license: MIT OR Apache-2.0
 **In short**
 - music2 is a music studio where a song is a folder, and the folder is a small TypeScript program:
   code says how it sounds, data files say what plays.
-- You work on a song from outside, with `m2`, its command line. You can't hear: `m2 listen`
-  measures, and the musician listens.
+- Work from outside with `m2`, its command line. Ask for a local preview when sound matters.
 - Find your task below, and read the one page it names. `m2 docs <page>` prints any page of the
   guide, matched to the `m2` you have.
 
@@ -55,17 +54,29 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 ## The loop
 
-Every change, the same steps:
-
 1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
 2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
-3. **Listen**: `m2 listen .` measures loudness, peaks, octave bands and masking (`--bars 9-16` for
-   some bars). Say its numbers as numbers.
+3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
+   bars as before the change. Say what you heard separately from what the meters measured.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
 
-What the numbers mean, how loud to aim (about −14 LUFS for a song meant for streaming), and when a
-track is heard in the mix: `m2 docs listening`.
+## Hear a short preview
+
+- Start with the bars in question (`m2 focus .` shows the selection in the open app).
+  Use fresh paths outside the song. From the song run
+  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json`. Omit files you won't use.
+- With audio input, open the WAV as audio in your own tools. A path or printed bytes won't do.
+  If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
+  file inside that tool. Don't print it. Check the result contains audio before judging sound.
+  With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
+- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying
+  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json` and compare
+  `../try.before.wav` and `../try.after.wav`. Check `exact` and `seconds` for each.
+- If `m2 listen --help` lacks `--wav`, open an existing WAV or use
+  `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.
+
+For levels, masking and streaming loudness (about −14 LUFS), see `m2 docs listening`.
 
 ## The rules that matter most
 
@@ -73,7 +84,7 @@ track is heard in the mix: `m2 docs listening`.
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
 3. Run `m2 check .` after every change, and fix what it says.
-4. You can't hear. Say what `m2 listen` measured as numbers, then ask the musician to listen.
+4. Only describe sound you received as audio. Label measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
    notes that play.

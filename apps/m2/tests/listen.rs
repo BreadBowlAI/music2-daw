@@ -127,6 +127,425 @@ fn m2_listen_reports_every_track_and_the_mix() {
     assert_eq!(tree(&song), before, "listening writes nothing");
 }
 
+// AGENT-46: the same frames as export, even when the range starts halfway through a block.
+// The first bar warms the meters but must not be in the WAV.
+#[test]
+fn wav_preview_is_the_measured_range() {
+    let (temp, song, home) = first_song("listen-wav");
+    let dir = song.to_str().unwrap();
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let (wav, png, export) = (path("mix.wav"), path("mix.png"), path("export.wav"));
+    let plain = json_of(&listen(&home, &[dir, "--bars", "2", "--json"]));
+    assert!(plain.get("wav").is_none());
+    let v = json_of(&listen(&home, &["--wav", &wav, dir, "--bars", "2", "--png", &png, "--json"]));
+    assert_eq!(v["mix"], plain["mix"]);
+    assert_eq!(v["png"]["path"], png);
+    let bar = 4.0 * 60.0 / 124.0;
+    let frames = |bars: f64| (bars * bar * 48000.0).round() as u32;
+    let n = frames(2.0) - frames(1.0);
+    assert_eq!(v["wav"], json!({"path":wav,"rate":48000,"channels":2,"bits":24,"frames":n}));
+    let reader = hound::WavReader::open(&wav).unwrap();
+    let spec = reader.spec();
+    assert_eq!((spec.channels, spec.bits_per_sample, spec.sample_rate, reader.duration()), (2, 24, 48000, n));
+    let seconds = (n as f64 / 48000.0).to_string();
+    let o = app::m2_in(&home, &["render", dir, &export, "--from-bar", "2", "--seconds", &seconds], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(std::fs::read(&wav).unwrap() == std::fs::read(&export).unwrap(), "the exact same samples and header");
+
+    let (kick, solo) = (path("kick.wav"), path("solo.wav"));
+    let o = listen(&home, &[dir, "--bars", "2", "--tracks", "kick", "--wav", &kick]);
+    assert!(o.status.success() && said(&o).contains(&kick), "{}", said(&o));
+    std::fs::create_dir_all(song.join(".music2")).unwrap();
+    std::fs::write(song.join(".music2/overlays.json"), r#"{"mute": [], "solo": ["kick"]}"#).unwrap();
+    let o = listen(&home, &[dir, "--bars", "2", "--as-heard", "--wav", &solo]);
+    assert!(o.status.success(), "{}", said(&o));
+    let bytes = std::fs::read(&kick).unwrap();
+    assert!(bytes != std::fs::read(&wav).unwrap() && bytes == std::fs::read(&solo).unwrap(), "the kick alone");
+}
+
+// AGENT-46: each side uses its own tempo, compared against an independent export of each song.
+#[test]
+fn wav_previews_compare_without_applying() {
+    let (temp, song, home) = first_song("listen-pair");
+    let dir = song.to_str().unwrap();
+    let before = tree(&song);
+    let tx = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let base = temp.0.join("my.try.wav");
+    let v = json_of(&listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", base.to_str().unwrap(), "--json"]));
+    assert!(!base.exists() && v.get("wav").is_none() && v["difference"].is_object());
+    let slower = temp.0.join("slower");
+    copy(&song, &slower);
+    let data = slower.join("data/arrangement.json");
+    std::fs::write(&data, std::fs::read_to_string(&data).unwrap().replace("124", "62")).unwrap();
+    for (side, input, bpm) in [("before", dir, 124.0), ("after", slower.to_str().unwrap(), 62.0)] {
+        let wav = temp.0.join(format!("my.try.{side}.wav"));
+        assert_eq!(v[side]["wav"]["path"], json!(wav));
+        let seconds = 240.0_f64 / bpm;
+        assert_eq!(v[side]["wav"]["frames"], (seconds * 48000.0).round() as u64);
+        let export = temp.0.join(format!("{side}.wav"));
+        let o = app::m2_in(&home, &["render", input, export.to_str().unwrap(), "--seconds", &seconds.to_string()], &[]);
+        assert!(o.status.success(), "{}", said(&o));
+        assert!(std::fs::read(&wav).unwrap() == std::fs::read(&export).unwrap(), "{side} differs from its own export");
+    }
+    let o = listen(&home, &[dir, "--bars", "5", "--with", tx.to_str().unwrap(), "--wav", temp.0.join("x.wav").to_str().unwrap()]);
+    let text = said(&o);
+    assert!(o.status.success() && ["x.before.wav", "x.after.wav", "approximate"].iter().all(|s| text.contains(s)), "{text}");
+    assert_eq!(tree(&song), before);
+}
+
+// AGENT-46, AGENT-33: refuse unsafe paths before rendering. Leave no half of a failed pair.
+#[test]
+fn wav_preview_protects_the_song_and_existing_files() {
+    let (temp, song, home) = first_song("listen-paths");
+    let dir = song.to_str().unwrap();
+    let paths = tree(&song);
+    let wav = temp.0.join("try.wav");
+    let path = wav.to_str().unwrap();
+    let inside = song.join("in.wav");
+    let o = listen(&home, &[dir, "--wav", inside.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("in the song"), "{}", said(&o));
+    assert_eq!(tree(&song), paths);
+    let o = listen(&home, &[dir, "--png", path, "--wav", path]);
+    assert!(!o.status.success() && !wav.exists(), "{}", said(&o));
+    let tx = hats_up(&song, &temp.0);
+    let pair = || listen(&home, &[dir, "--with", tx.to_str().unwrap(), "--wav", path]);
+    let (before, after) = (temp.0.join("try.before.wav"), temp.0.join("try.after.wav"));
+    std::fs::write(&after, b"keep").unwrap();
+    let o = pair();
+    assert!(!o.status.success() && said(&o).contains("try.after.wav") && !before.exists(), "{}", said(&o));
+    assert_eq!(std::fs::read(&after).unwrap(), b"keep");
+    std::fs::remove_file(&after).unwrap();
+    std::fs::write(&tx, "{}").unwrap();
+    let o = pair();
+    assert!(!o.status.success() && said(&o).contains("--with") && !before.exists() && !after.exists(), "{}", said(&o));
+    let input = temp.0.join("input.wav");
+    std::fs::write(&input, sine_wav(1)).unwrap();
+    let o = listen(&home, &[input.to_str().unwrap(), "--wav", path]);
+    assert!(!o.status.success() && said(&o).contains("--wav is for a song") && !wav.exists(), "{}", said(&o));
+}
+
+/// The names in `dir`, sorted: what a refused listen leaves as it found it, hidden files too.
+fn names(dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    all.sort();
+    all
+}
+
+/// What each of `paths` holds (links followed) and where each link points.
+fn held(paths: &[&Path]) -> Vec<(Option<Vec<u8>>, Option<PathBuf>)> {
+    paths.iter().map(|p| (std::fs::read(p).ok(), std::fs::read_link(p).ok())).collect()
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+// AGENT-47: an output that names the song's own file through a link, through a link to nowhere,
+// as a hard link, or through a link spelled with `..`, is refused in words before anything
+// renders. The song, the links and their folder stay as they were, and no preview is left. On the
+// first build of `--wav`, each of these drew a picture over song.ts and said it had succeeded.
+#[test]
+fn listen_writes_through_no_link() {
+    let (temp, song, home) = first_song("listen-links");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(out.join("x")).unwrap();
+    let code = song.join("song.ts");
+    let (soft, nowhere, hard) = (out.join("alias.png"), out.join("nowhere.png"), out.join("hard.png"));
+    std::os::unix::fs::symlink(&code, &soft).unwrap();
+    std::os::unix::fs::symlink(out.join("missing.png"), &nowhere).unwrap();
+    std::fs::hard_link(&code, &hard).unwrap();
+    let (was, seen, links) = (tree(&song), names(&out), held(&[&soft, &nowhere, &hard]));
+    let mix = out.join("mix.wav");
+    let round = out.join("x/../alias.png");
+    for (png, says) in [(&soft, "is a link"), (&nowhere, "is a link"), (&hard, "other names"), (&round, "is a link")] {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", mix.to_str().unwrap(), "--png", png.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains(says) && said(&o).contains("nothing was rendered"), "{png:?}: {}", said(&o));
+        assert_eq!((tree(&song), names(&out), held(&[&soft, &nowhere, &hard])), (was.clone(), seen.clone(), links.clone()), "{png:?}");
+    }
+    for wav in [&soft, &hard] {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", wav.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains("is already there"), "{wav:?}: {}", said(&o));
+        assert_eq!((tree(&song), names(&out), held(&[&soft, &nowhere, &hard])), (was.clone(), seen.clone(), links.clone()), "{wav:?}");
+    }
+}
+
+// AGENT-47, AGENT-33: measuring a file never draws over it, whatever names it (itself, a link, a
+// hard link; a WAV or a FLAC), nor over another file with other names or that isn't a picture. A
+// picture of its own still draws, and draws again over itself.
+#[test]
+fn a_file_listen_never_draws_over_what_it_measures() {
+    let temp = Temp::new("listen-file-out");
+    let (home, files) = (temp.0.join("home"), temp.0.join("files"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    let (wav, flac) = (files.join("input.wav"), files.join("input.flac"));
+    std::fs::write(&wav, sine_wav(1)).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures/flac");
+    std::fs::copy(fixtures.join("16bit-stereo.flac"), &flac).unwrap();
+    let (soft, hard) = (files.join("alias.png"), files.join("hard.png"));
+    std::os::unix::fs::symlink(&wav, &soft).unwrap();
+    std::fs::hard_link(&flac, &hard).unwrap();
+    let notes = files.join("notes.txt");
+    std::fs::write(&notes, "mine").unwrap();
+    let (seen, kept) = (names(&files), held(&[&wav, &flac, &soft, &hard, &notes]));
+    for (input, png, says) in [
+        (&wav, &wav, "what this listen reads"),
+        (&flac, &flac, "what this listen reads"),
+        (&wav, &soft, "is a link"),
+        (&flac, &hard, "what this listen reads"),
+        (&wav, &hard, "other names"),
+        (&wav, &notes, "isn't a PNG"),
+    ] {
+        let o = listen(&home, &[input.to_str().unwrap(), "--png", png.to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains(says), "{input:?} --png {png:?}: {}", said(&o));
+        assert_eq!((names(&files), held(&[&wav, &flac, &soft, &hard, &notes])), (seen.clone(), kept.clone()), "{input:?} --png {png:?}");
+    }
+    let pic = files.join("pic.png");
+    for _ in 0..2 {
+        let v = json_of(&listen(&home, &[wav.to_str().unwrap(), "--png", pic.to_str().unwrap(), "--json"]));
+        assert_eq!(v["png"]["path"], json!(pic), "{v:#}");
+        assert!(std::fs::read(&pic).unwrap().starts_with(PNG_SIGNATURE));
+    }
+    let mut now = seen.clone();
+    now.push("pic.png".to_owned());
+    now.sort();
+    assert_eq!((names(&files), held(&[&wav, &flac, &soft, &hard, &notes])), (now, kept));
+}
+
+// AGENT-47, AGENT-46: in a comparison the picture never takes the Tx's name, the `--wav` name it
+// was given (with a real WAV there or with none) or either preview's, spelled plainly or with
+// `..`: each is refused before anything renders and leaves the folder as it was. The first build
+// drew over the Tx, and over a WAV named as `--wav`, and made both previews beside it. A clean
+// comparison still writes all three.
+#[test]
+fn a_comparison_keeps_its_tx_and_its_wav_names() {
+    let (temp, song, home) = first_song("listen-pair-out");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(out.join("x")).unwrap();
+    let tx = hats_up(&song, &out);
+    let existing = out.join("existing.wav");
+    std::fs::write(&existing, sine_wav(1)).unwrap();
+    let (was, seen, kept) = (tree(&song), names(&out), held(&[&tx, &existing]));
+    let at = |name: &str| out.join(name).to_str().unwrap().to_owned();
+    for (wav, png) in [
+        ("trial.wav", "hats-up.json"),
+        ("existing.wav", "existing.wav"),
+        ("fresh.wav", "fresh.wav"),
+        ("trial.wav", "trial.before.wav"),
+        ("trial.wav", "trial.after.wav"),
+        ("existing.wav", "x/../existing.wav"),
+    ] {
+        let o = listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at(wav), "--png", &at(png)]);
+        assert!(!o.status.success() && said(&o).contains("nothing was rendered"), "--wav {wav} --png {png}: {}", said(&o));
+        assert!(!said(&o).contains(".:"), "{}", said(&o));
+        assert_eq!(
+            (tree(&song), names(&out), held(&[&tx, &existing])),
+            (was.clone(), seen.clone(), kept.clone()),
+            "--wav {wav} --png {png}"
+        );
+    }
+    let v = json_of(&listen(
+        &home,
+        &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at("ok.wav"), "--png", &at("ok.png"), "--json"],
+    ));
+    assert_eq!(
+        (&v["before"]["wav"]["path"], &v["after"]["wav"]["path"], &v["png"]["path"]),
+        (&json!(at("ok.before.wav")), &json!(at("ok.after.wav")), &json!(at("ok.png")))
+    );
+    assert!(std::fs::read(out.join("ok.png")).unwrap().starts_with(PNG_SIGNATURE));
+    let mut now = seen.clone();
+    now.extend(["ok.after.wav", "ok.before.wav", "ok.png"].map(String::from));
+    now.sort();
+    assert_eq!((tree(&song), names(&out), held(&[&tx, &existing])), (was, now, kept));
+}
+
+/// Whether the volume of `dir` treats `a` and `b` as one name: a probe file made as `a`, looked up
+/// as `b`, then removed.
+fn one_name(dir: &Path, a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let probe = dir.join(a);
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&probe).unwrap();
+    let ino = std::fs::symlink_metadata(&probe).unwrap().ino();
+    let one = std::fs::symlink_metadata(dir.join(b)).is_ok_and(|m| m.ino() == ino);
+    std::fs::remove_file(&probe).unwrap();
+    one
+}
+
+// AGENT-47 (the second review, reproduced twice on a Mac volume that ignores capitals): in a
+// comparison the picture never takes the `--wav` name or a preview's in a spelling the volume
+// treats as the same, whether a file is there or not: other capitals, or the other Unicode form of
+// é (one character, or e and an accent). Before the fix `--png MIX.wav` beside `--wav mix.wav`
+// drew there. The volume is asked, with probe files of its own. Where it treats the two as one,
+// each is refused before anything renders and leaves the folder as it was; where it tells them
+// apart, the picture is drawn at its own name and the previews beside it. The same name is
+// refused on every volume, and a name of its own is drawn.
+#[test]
+fn a_comparison_keeps_its_wav_names_as_the_volume_compares_them() {
+    let (temp, song, home) = first_song("listen-pair-spellings");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let tx = hats_up(&song, &out);
+    // A picture already at a comparison's `--wav` name.
+    let shot = out.join("shot.png");
+    std::fs::write(&shot, [PNG_SIGNATURE, b"mine"].concat()).unwrap();
+    let (capitals, forms) = (one_name(&out, "probe", "PROBE"), one_name(&out, "caf\u{e9}", "cafe\u{301}"));
+    let at = |name: &str| out.join(name).to_str().unwrap().to_owned();
+    for (wav, png, one) in [
+        ("mix.wav", "MIX.wav", capitals),
+        ("shot.png", "SHOT.png", capitals),
+        ("mix.wav", "MIX.BEFORE.WAV", capitals),
+        ("mix.wav", "Mix.After.wav", capitals),
+        ("caf\u{e9}.wav", "cafe\u{301}.wav", forms),
+        ("mix.wav", "mix.wav", true),
+        ("mix.wav", "mix.after.wav", true),
+        ("mix.wav", "mix.png", false),
+    ] {
+        let (seen, kept) = (names(&out), held(&[&tx, &shot]));
+        let o = listen(&home, &[dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", &at(wav), "--png", &at(png), "--json"]);
+        let previews = ["before", "after"].map(|side| Path::new(&at(wav)).with_extension(format!("{side}.wav")));
+        if one {
+            assert!(!o.status.success() && said(&o).contains("nothing was rendered"), "--wav {wav} --png {png}: {}", said(&o));
+            assert_eq!((names(&out), held(&[&tx, &shot])), (seen, kept), "--wav {wav} --png {png}");
+            continue;
+        }
+        let v = json_of(&o);
+        assert_eq!(v["png"]["path"], json!(at(png)), "--wav {wav} --png {png}");
+        assert!(std::fs::read(at(png)).unwrap().starts_with(PNG_SIGNATURE), "--wav {wav} --png {png}");
+        assert!(previews.iter().all(|p| p.exists()) && held(&[&tx, &shot]) == kept, "--wav {wav} --png {png}");
+        for made in previews.iter().chain([&PathBuf::from(at(png))]) {
+            std::fs::remove_file(made).unwrap();
+        }
+        assert_eq!(names(&out), seen, "--wav {wav} --png {png}: only the picture and the previews");
+    }
+}
+
+// AGENT-47: a listen that fails after its outputs are reserved (here at its Tx, which isn't one)
+// leaves the picture it would have redrawn as it was, and no preview or hidden file beside it. A
+// file that isn't a picture is never drawn over, and a folder it can't write in is refused before
+// anything renders.
+#[test]
+fn a_failed_listen_keeps_the_picture_it_would_redraw() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, song, home) = first_song("listen-keep");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let pic = out.join("pic.png");
+    json_of(&listen(&home, &[dir, "--bars", "1", "--png", pic.to_str().unwrap(), "--json"]));
+    let drawn = std::fs::read(&pic).unwrap();
+    let (bad, notes) = (out.join("bad.json"), out.join("notes.txt"));
+    std::fs::write(&bad, "{}").unwrap();
+    std::fs::write(&notes, "mine").unwrap();
+    let seen = names(&out);
+    let t = out.join("t.wav");
+    let o =
+        listen(&home, &[dir, "--bars", "1", "--with", bad.to_str().unwrap(), "--wav", t.to_str().unwrap(), "--png", pic.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("--with"), "{}", said(&o));
+    assert_eq!((std::fs::read(&pic).unwrap(), names(&out)), (drawn.clone(), seen.clone()));
+    let o = listen(&home, &[dir, "--bars", "1", "--png", notes.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("isn't a PNG"), "{}", said(&o));
+    assert_eq!((std::fs::read(&notes).unwrap(), names(&out)), (b"mine".to_vec(), seen.clone()));
+    let ro = out.join("ro");
+    std::fs::create_dir_all(&ro).unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where permissions don't hold (as root), there is nothing to refuse.
+    if std::fs::write(ro.join("probe"), b"").is_err() {
+        let o = listen(&home, &[dir, "--bars", "1", "--wav", t.to_str().unwrap(), "--png", ro.join("x.png").to_str().unwrap()]);
+        assert!(!o.status.success() && said(&o).contains("can't be written") && said(&o).contains("nothing was rendered"), "{}", said(&o));
+        assert!(names(&ro).is_empty() && !t.exists(), "{:?}", names(&ro));
+    }
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Write `bytes` into the file at `path` itself, as an editor saving in place does: the same file
+/// (its index checked), cut to nothing first, never renamed.
+fn rewrite_in_place(path: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let ino = std::fs::metadata(path).unwrap().ino();
+    std::fs::OpenOptions::new().write(true).truncate(true).open(path).unwrap().write_all(bytes).unwrap();
+    assert_eq!(std::fs::metadata(path).unwrap().ino(), ino, "the same file");
+}
+
+// AGENT-47 (the second review, reproduced twice on a Mac): a picture rewritten in place while a
+// listen runs, the same file with new bytes, is kept as its writer left it, in a song's listen and
+// in a comparison, which leaves neither preview; the listen fails, saying so. Each listen here
+// reserves its outputs, then waits its turn (AGENT-7) while this test holds it, and the picture is
+// rewritten then. Before the fix both succeeded, and the writer's bytes were lost.
+#[test]
+fn a_picture_edited_in_place_while_a_song_listens_is_kept() {
+    let (temp, song, home) = first_song("listen-in-place");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let pic = out.join("drawing.png");
+    json_of(&listen(&home, &[dir, "--bars", "1", "--png", pic.to_str().unwrap(), "--json"]));
+    let drawn = std::fs::read(&pic).unwrap();
+    // Another PNG of the same length: only its bytes tell it from the one checked.
+    let mut same_length = drawn.clone();
+    *same_length.last_mut().unwrap() ^= 0xff;
+    let (tx, wav) = (hats_up(&song, &out), out.join("t.wav"));
+    let (at, was) = (pic.to_str().unwrap(), tree(&song));
+    for (args, theirs) in [
+        (vec![dir, "--bars", "1", "--png", at], b"not a picture".to_vec()),
+        (vec![dir, "--bars", "1", "--with", tx.to_str().unwrap(), "--wav", wav.to_str().unwrap(), "--png", at], same_length),
+    ] {
+        std::fs::write(&pic, &drawn).unwrap();
+        let seen = names(&out);
+        let turn = hold_the_lock(&home);
+        let (child, rx, _one) = spawn_listen(&home, &args, &[]);
+        until_said(&rx, "waiting for another m2 listen");
+        assert!(names(&out).contains(&format!(".drawing.png.{}.listen.part", child.id())), "{:?}", names(&out));
+        rewrite_in_place(&pic, &theirs);
+        drop(turn);
+        let o = child.wait_with_output().unwrap();
+        let text = the_rest(&rx).join("\n");
+        assert!(!o.status.success() && text.contains("changed while m2 listen ran"), "{args:?}: {text}");
+        assert_eq!((std::fs::read(&pic).unwrap(), names(&out), tree(&song)), (theirs, seen, was.clone()), "{args:?}");
+    }
+}
+
+/// Send `signal` (`STOP`, `CONT`) to the process `pid`.
+fn signal(signal: &str, pid: u32) {
+    let o = Command::new("kill").arg(format!("-{signal}")).arg(pid.to_string()).output().unwrap();
+    assert!(o.status.success(), "kill -{signal} {pid}: {}", said(&o));
+}
+
+// AGENT-47, AGENT-33: a file's listen puts its picture in place by the same steps. A picture
+// rewritten in place while the file is measured is kept, and the listen fails, saying so. A file's
+// listen takes no turn, so this one is stopped once its hidden file is there, checked to be stopped
+// before its picture went in place, and let go once the picture is rewritten.
+#[test]
+fn a_picture_edited_in_place_while_a_file_is_measured_is_kept() {
+    use std::os::unix::fs::MetadataExt;
+    let temp = Temp::new("listen-file-in-place");
+    let (home, files) = (temp.0.join("home"), temp.0.join("files"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&files).unwrap();
+    // A minute of sound: long enough to measure that the test sees the hidden file in time.
+    let (wav, pic) = (files.join("long.wav"), files.join("pic.png"));
+    std::fs::write(&wav, sine_wav(60)).unwrap();
+    let args = [wav.to_str().unwrap(), "--png", pic.to_str().unwrap()];
+    json_of(&listen(&home, &[&args[..], &["--json"]].concat()));
+    let (seen, ino) = (names(&files), std::fs::metadata(&pic).unwrap().ino());
+    let (mut child, rx, _one) = spawn_listen(&home, &args, &[]);
+    let hidden = files.join(format!(".pic.png.{}.listen.part", child.id()));
+    let t = Instant::now();
+    while !hidden.exists() {
+        assert!(child.try_wait().unwrap().is_none() && t.elapsed() < Duration::from_secs(60), "no hidden file: {:?}", the_rest(&rx));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    signal("STOP", child.id());
+    assert!(hidden.exists() && std::fs::metadata(&pic).unwrap().ino() == ino, "it put its picture in place before it stopped");
+    rewrite_in_place(&pic, b"not a picture");
+    signal("CONT", child.id());
+    let o = child.wait_with_output().unwrap();
+    let text = the_rest(&rx).join("\n");
+    assert!(!o.status.success() && text.contains("changed while m2 listen ran"), "{text}");
+    assert_eq!((std::fs::read(&pic).unwrap(), names(&files)), (b"not a picture".to_vec(), seen));
+}
+
 /// A Tx that sets the hats' fader in song.ts from −6 dB to 0.
 fn hats_up(song: &Path, at: &Path) -> PathBuf {
     let text = std::fs::read_to_string(song.join("song.ts")).unwrap();

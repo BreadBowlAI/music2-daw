@@ -187,6 +187,24 @@ pub fn file_id_of(f: &File) -> io::Result<FileId> {
     os::file_id_of(f)
 }
 
+/// What is at a path itself, a link not followed (AGENT-47): what a program about to write there
+/// checks, so a link or a second name never leads it to another file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Entry {
+    /// The link's own id for a link, else the file's or folder's.
+    pub id: FileId,
+    /// A plain file: not a link, a folder or a device.
+    pub file: bool,
+    pub link: bool,
+    /// How many names the file has: 1 unless it has hard links.
+    pub names: u64,
+}
+
+/// What is at `p`, a link not followed; `NotFound` when nothing is, a link to nowhere included.
+pub fn entry(p: &Path) -> io::Result<Entry> {
+    os::entry(p)
+}
+
 /// Whether a rename from `a` to `b` stays on one volume (WRITE-15 step 3).
 pub fn same_volume(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(file_id(a)?.volume == file_id(b)?.volume)
@@ -264,6 +282,29 @@ mod tests {
         assert!(replace(&t.0.join("gone/index.json"), b"x").is_err());
         let names: Vec<String> = std::fs::read_dir(&t.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["index.json"]);
+    }
+
+    // AGENT-47: `entry` looks at a path itself: a file with one name, then two once hard linked, the
+    // same id by either; a link is a link with its own id, even to nowhere; a folder is no file;
+    // nothing there is `NotFound`.
+    #[test]
+    fn entry_tells_a_file_from_a_link() {
+        let t = Temp::new("entry");
+        let (f, hard, soft, nowhere) = (t.0.join("f"), t.0.join("hard"), t.0.join("soft"), t.0.join("nowhere"));
+        std::fs::write(&f, b"x").unwrap();
+        let one = entry(&f).unwrap();
+        assert!(one.file && !one.link && one.names == 1, "{one:?}");
+        std::fs::hard_link(&f, &hard).unwrap();
+        let (a, b) = (entry(&f).unwrap(), entry(&hard).unwrap());
+        assert!(a.names == 2 && a == b && a.id == one.id, "{a:?} {b:?}");
+        std::os::unix::fs::symlink(&f, &soft).unwrap();
+        std::os::unix::fs::symlink(t.0.join("missing"), &nowhere).unwrap();
+        for l in [&soft, &nowhere] {
+            let e = entry(l).unwrap();
+            assert!(e.link && !e.file && e.id != one.id, "{e:?}");
+        }
+        assert!(!entry(&t.0).unwrap().file);
+        assert_eq!(entry(&t.0.join("missing")).unwrap_err().kind(), ErrorKind::NotFound);
     }
 
     // RENDER-30: a read at an offset reads those bytes, leaves the file's position alone, and
