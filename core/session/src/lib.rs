@@ -25,6 +25,8 @@ pub mod tx;
 pub mod unclaimed;
 pub mod watch;
 
+mod ranges;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -87,7 +89,7 @@ pub struct Code {
     /// What the code declares that reads data: lanes and stateful plugins.
     pub decls: m2_song::Decls,
     /// Build problems that don't stop the song: a plugin that isn't installed, a parameter the
-    /// plugin renamed (FMT-18, FMT-18a).
+    /// plugin renamed (FMT-18, FMT-18a), a plain number far outside its control's range (PKG-8).
     pub kept: Vec<Diagnostic>,
 }
 
@@ -243,6 +245,9 @@ pub fn build_code(project: &Project, packages: &mut PackageSet) -> Result<Arc<Co
     }
     let flat = m2_ir::check(&ir, &*packages.viewing(&view))
         .map_err(|e| e.into_iter().map(|d| at_project_call(d, &ir, &sites, project)).collect::<Vec<_>>())?;
+    // A plain number far outside its control's range plays as written, and is said (PKG-8).
+    let mut kept = kept;
+    kept.extend(ranges::far_outside(&ir, &sites, &components, project));
     let mut decls = m2_runtime::decls(&ir);
     // A package's own files are read from the packages it was built with (PACK-5).
     decls.packages = view.packages().map(|p| (p.name.clone(), p.dir.clone())).collect();
@@ -787,6 +792,44 @@ export default song(() => sum(k.out, s.out));
         let found: Vec<_> = c.problems.iter().map(|d| (d.severity, d.code, d.module.as_deref())).collect();
         assert_eq!(found, [(m2_song::Severity::Error, "plugin.missing", Some("synth"))]);
         assert!(c.problems[0].src.as_deref().is_some_and(|s| s.starts_with("song.ts:6:")), "{:?}", c.problems[0]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    // PKG-8: a plain number far outside a control's range is most likely in another unit than the
+    // control reads (`brightness: 0.45` on a cutoff in hz): a Warning at the number, which plays as
+    // written. Its unit written out, or a number only a little outside, says nothing.
+    #[test]
+    fn a_plain_number_far_outside_its_range_is_a_warning() {
+        let src = r#"import { hz, song, track } from "@m2/core";
+import { synth } from "@m2/synths";
+import { sum } from "std/math";
+const a = track("a", ({ lane }) =>
+  synth.pluck(lane.notes("notes"), { brightness: 0.45 }));
+const b = track("b", ({ lane }) => synth.pluck(lane.notes("notes"), { brightness: hz(0.45) }));
+const c = track("c", ({ lane }) => synth.pluck(lane.notes("notes"), { brightness: 3000, attack: 12, spread: 1.4 }));
+const d = track("d", ({ lane }) => synth.pluck(lane.notes("notes"), { release: 500, spread: 50 }));
+export default song(() => sum(a.out, b.out, c.out, d.out));
+"#;
+        let dir = project(&[("song.ts", src)]);
+        let c = compile_dir(&dir).unwrap_or_else(|e| panic!("{e:?}"));
+        let found: Vec<_> = c.problems.iter().map(|d| (d.severity, d.code, d.module.as_deref(), d.src.as_deref().unwrap_or(""))).collect();
+        assert_eq!(
+            found,
+            [
+                (m2_song::Severity::Warning, "control.out-of-range", Some("a"), "song.ts:5:50"),
+                (m2_song::Severity::Warning, "control.out-of-range", Some("d"), "song.ts:8:80"),
+                (m2_song::Severity::Warning, "control.out-of-range", Some("d"), "song.ts:8:93"),
+            ]
+        );
+        let words = |i: usize| c.problems[i].message.as_str();
+        assert_eq!(
+            words(0),
+            "synth.pluck's brightness 0.45 is 0.45 hz, far under its range of 200 to 20000 hz: a plain number is read in \
+             hz. Write its unit to say what you mean, such as hz(0.45)"
+        );
+        assert!(words(1).contains("release 500 is 500 seconds, far over its range of 0.001 to 10 seconds"), "{}", words(1));
+        assert!(words(1).ends_with("such as secs(500)"), "{}", words(1));
+        assert_eq!(words(2), "synth.pluck's spread 50 is far over its range of 0 to 1. Write frac(50) to say it is what you mean");
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -176,7 +176,7 @@ Automation and mask clips hold `points` instead of notes: `[beat, value]` pairs,
 
 ## Units
 
-A number in the code can carry a unit, written as a function. Plugging a value with the wrong unit into an input is an error. A plain number fits any unit.
+A number in the code can carry a unit, written as a function. Plugging a value with the wrong unit into an input is an error. A plain number fits any unit, and is read in the unit the input takes: `brightness: 4500` on a pluck is 4500 Hz. A plain number far outside a knob's range, such as `brightness: 0.45`, is most likely in the wrong unit: `m2 check` warns (`control.out-of-range`), and the song plays it as written. Write the unit to say what you mean: `hz(4500)`, `ms(300)`.
 
 | Write | Means |
 |---|---|
