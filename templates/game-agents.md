@@ -59,7 +59,7 @@ await level.ready(); // load() needs no click; level.free() frees it; progress(p
 6. A song's code runs in `m2`, never in the game: import a song only as its folder with `?music2`,
    and keep songs outside `src/`. The page plays std and music2's own packs (`@m2/…`); no CLAP plugins.
 7. Never edit `music2.lock` or anything in `.music2/`.
-8. You can't hear. `npx @music2/web render` and `npx @music2/web listen` measure; then ask the person to listen.
+8. With audio input, listen to the WAV from `npx @music2/web listen` with `--audio`. Otherwise report the numbers and ask the person to listen.
    A track's "as heard" compares with `listen`'s "before the master" line, not the mix. Keep the music
    about 6 dB under the sound effects heard most (games.md, "How loud").
    A sound in 3D is at its own level up to `refDistance` (10 unless given) from the camera: set it

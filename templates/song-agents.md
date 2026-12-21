@@ -66,7 +66,8 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
 3. Run `m2 check .` after every edit, and fix what it says.
-4. You can't hear. `m2 listen` measures: say its numbers as numbers, then ask the musician to listen.
+4. With audio input, hear the WAV from `m2 listen . --bars 1-4 --audio ../part.wav`. For a pair,
+   use `--with ../idea.json --compare ../takes`. Without audio input, report measurements only.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.
 6. Exit status 3 means the musician is busy with that part: wait, then try again. Exit status 2 means

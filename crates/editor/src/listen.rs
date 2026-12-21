@@ -33,7 +33,8 @@ mod hear;
 pub mod png;
 
 pub use hear::{
-    Ask, Heard, Landed, Move, Overlaid, Stinger, Tapped, TrackHeard, difference, difference_words, hear, stinger_takes, tapped,
+    Ask, Heard, Landed, MixSink, Move, Overlaid, Stinger, Tapped, TrackHeard, difference, difference_words, hear, hear_with_mix,
+    stinger_takes, tapped,
 };
 
 /// The ten octave bands' centres, as they are named, in Hz: each is 1 kHz times a power of two

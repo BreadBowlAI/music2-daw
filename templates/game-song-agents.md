@@ -67,8 +67,8 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 2. Run `npx @music2/web check .` after every edit, and fix what it says.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
-4. You can't hear. `listen` measures: say its numbers as numbers, then ask the person you work for to
-   listen in the game. Measure what the game plays: a game value with `--value`, a stinger with
+4. With audio input, try `npx @music2/web listen . --audio ../part.wav` and listen to that WAV.
+   Otherwise report the numbers and ask the person to listen in the game. Measure what the game plays: a game value with `--value`, a stinger with
    `--stinger`, a move with `--to`. None writes anything into the song. Compare a track's "as heard"
    with the line "before the master", not with the mix: the master comes after both.
 5. The game decides when things play, in its own code (`start()`, `play()`, `to()`, `set()`,

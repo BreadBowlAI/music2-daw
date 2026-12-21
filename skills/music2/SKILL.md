@@ -9,8 +9,8 @@ license: MIT OR Apache-2.0
 **In short**
 - music2 is a music studio where a song is a folder, and the folder is a small TypeScript program:
   code says how it sounds, data files say what plays.
-- You work on a song from outside, with `m2`, its command line. You can't hear: `m2 listen`
-  measures, and the musician listens.
+- You work on a song from outside, with `m2`, its command line. Use `m2 listen` to
+  measure a passage and save its audio. The musician controls playback.
 - Find your task below, and read the one page it names. `m2 docs <page>` prints any page of the
   guide, matched to the `m2` you have.
 
@@ -60,8 +60,13 @@ Every change, the same steps:
 1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
 2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
-3. **Listen**: `m2 listen .` measures loudness, peaks, octave bands and masking (`--bars 9-16` for
-   some bars). Say its numbers as numbers.
+3. **Listen** with `m2 listen . --bars 9-12 --audio ../hook.wav --json`. If your tools accept
+   audio, pass the WAV to your audio input. Start with a short passage. Name what you hear,
+   where it happens and one change to try. Check loudness, peaks and masking separately.
+   For a proposed edit (a Tx, see `m2 docs api`), try
+   `m2 listen . --bars 9-12 --with ../idea.json --compare ../takes --json`. Use a new folder
+   outside the song. Compare before.wav and after.wav at similar playback levels. Check the
+   transition too. The edit stays unwritten. Apply a chosen edit with `m2 tx` and check again.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
 
 What the numbers mean, how loud to aim (about −14 LUFS for a song meant for streaming), and when a
@@ -73,7 +78,8 @@ track is heard in the mix: `m2 docs listening`.
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
 3. Run `m2 check .` after every change, and fix what it says.
-4. You can't hear. Say what `m2 listen` measured as numbers, then ask the musician to listen.
+4. Only say you heard audio you actually received. If you cannot take audio, give the
+   measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
    notes that play.

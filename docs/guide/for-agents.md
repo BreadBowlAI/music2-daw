@@ -47,7 +47,7 @@ m2 new ~/Music/music2/rainy-day             # a new song: the starter beat, with
 cd ~/Music/music2/rainy-day
 m2 tempo . 80 --as agent --why "slower and calmer"
 m2 check .                                  # builds the song, and says what's wrong
-m2 listen .                                 # loudness, peaks, bands: numbers, since you can't hear
+m2 listen .                                 # loudness, peaks, bands: measurements
 m2 render . ../rainy-day.wav                # the whole song as a WAV, outside its folder
 ```
 
@@ -86,13 +86,15 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 | You can | With |
 |---|---|
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
-| measure what you can't hear | `m2 listen`: loudness, peaks, bands, stereo, masking ([Listening](listening.md)) |
+| measure or hear a passage | `m2 listen`: loudness, peaks, bands, stereo, masking ([Listening](listening.md)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |
 
 - Playing, recording, mute and solo, and what the window shows are the musician's. Ask them.
-- You can't hear. Say what `m2 listen` measured as numbers, then ask the musician to listen.
+- If your tools accept audio, use `m2 listen . --bars 1-4 --audio ../part.wav` and pass the WAV to
+  your audio input. [Listening](listening.md) explains how to compare a proposed edit. Otherwise
+  report measurements and ask the musician to listen.
 - Change a song only with `m2`, never by editing its files yourself, and never touch its `.music2/`
   folder or `music2.lock`.
 

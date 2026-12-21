@@ -907,3 +907,80 @@ fn the_starters_true_peak_is_at_most_minus_1_dbtp() {
     let mix = number(&whole["mix"]["true_peak"], "the mix's true peak");
     assert!(mix <= -1.0, "the starter's mix peaks at {mix:.2} dBTP, over -1");
 }
+
+// AGENT-7, RENDER-19: the WAV contains just the metered frames, with latency removed.
+// A staged change and a solo must reach that same tap without touching the song.
+#[test]
+fn listen_audio_is_the_measured_range() {
+    let (temp, song, home) = first_song("listen-wav");
+    let dir = song.to_str().unwrap();
+    let original = tree(&song);
+    let wav = temp.0.join("range.wav");
+    let path = wav.to_str().unwrap();
+    let v = json_of(&listen(&home, &[dir, "--bars", "2", "--audio", path, "--json"]));
+    assert_eq!(v["audio"]["path"], path);
+    let mut reader = hound::WavReader::open(&wav).unwrap();
+    let spec = reader.spec();
+    assert_eq!((spec.channels, spec.bits_per_sample, spec.sample_rate), (2, 24, 48000));
+    let first = (4.0_f64 * 60.0 / 124.0 * 48000.0).round() as usize;
+    let end = (8.0_f64 * 60.0 / 124.0 * 48000.0).round() as usize;
+    assert_eq!(reader.duration() as usize, end - first);
+    assert_eq!(v["audio"]["frames"], end - first);
+    assert_eq!(v["audio"]["rate"], spec.sample_rate);
+    let reference = temp.0.join("reference.wav");
+    let o = app::m2_in(&home, &["render", dir, reference.to_str().unwrap(), "--seconds", "4"], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    let mut render = hound::WavReader::open(reference).unwrap();
+    render.seek(first as u32).unwrap();
+    assert!(reader.samples::<i32>().map(Result::unwrap).eq(render.samples::<i32>().take(2 * (end - first)).map(Result::unwrap)));
+    let tx = hats_up(&song, &temp.0);
+    let pair = temp.0.join("pair");
+    let v = json_of(&listen(
+        &home,
+        &[dir, "--bars", "5", "--tracks", "hats", "--with", tx.to_str().unwrap(), "--compare", pair.to_str().unwrap(), "--json"],
+    ));
+    let mut levels = vec![];
+    for side in ["before", "after"] {
+        let file = pair.join(format!("{side}.wav"));
+        assert_eq!(v[side]["audio"]["path"], file.to_str().unwrap());
+        assert_eq!(v[side]["exact"], false);
+        let read = json_of(&listen(&home, &[file.to_str().unwrap(), "--json"]));
+        assert_eq!(read["measures"]["peak"], v[side]["mix"]["peak"]);
+        levels.push(number(&read["measures"]["peak"], side));
+    }
+    assert!((levels[1] - levels[0] - 6.0).abs() < 0.11, "{levels:?}");
+    let solo = temp.0.join("candidate.wav");
+    let v = json_of(&listen(
+        &home,
+        &[dir, "--bars", "5", "--tracks", "hats", "--with", tx.to_str().unwrap(), "--audio", solo.to_str().unwrap(), "--json"],
+    ));
+    assert!(v["before"].get("audio").is_none());
+    assert_eq!(v["after"]["audio"]["path"], solo.to_str().unwrap());
+    assert_eq!(std::fs::read(solo).unwrap(), std::fs::read(pair.join("after.wav")).unwrap());
+    assert_eq!(tree(&song), original);
+}
+
+// AGENT-7: an audition never overwrites a file or leaves half a comparison.
+#[test]
+fn listen_audio_refuses_conflicts_and_cleans_up() {
+    let (temp, song, home) = first_song("listen-bad-wav");
+    let dir = song.to_str().unwrap();
+    let original = tree(&song);
+    let path = temp.0.join("keep.wav");
+    std::fs::write(&path, "keep").unwrap();
+    let pair = temp.0.join("pair");
+    let cmp = pair.to_str().unwrap();
+    for args in [
+        vec![dir, "--audio", song.join("inside.wav").to_str().unwrap()],
+        vec![dir, "--audio", path.to_str().unwrap()],
+        vec![dir, "--compare", cmp],
+        vec![dir, "--with", "missing.json", "--compare", cmp],
+        vec![dir, "--with", "missing.json", "--compare", song.join("bad").to_str().unwrap()],
+    ] {
+        let o = listen(&home, &args);
+        assert!(!o.status.success(), "{}", said(&o));
+        assert!(!pair.exists() && !song.join("bad").exists());
+    }
+    assert_eq!(std::fs::read(path).unwrap(), b"keep");
+    assert_eq!(tree(&song), original);
+}

@@ -150,8 +150,8 @@ pub const COMMANDS: &[Command] = &[
         name: "listen",
         also: &[],
         short: "measure how the song sounds: loudness, peaks, bands",
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--json]",
-        words: "measure the song as an agent can't hear it: loudness (LUFS), true peak, crest, ten octave bands, \
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--audio out.wav] [--compare <folder>] [--png out.png] [--json]",
+        words: "measure the song and optionally save what plays: loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
                 The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; \
@@ -160,7 +160,10 @@ pub const COMMANDS: &[Command] = &[
                 before and after; `--value danger=1` with a game value set, never written (once for each value); \
                 `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) from the bars' first \
                 beat, over the music; `--to boss@bar` moves to a part as a game's `to()` does, asked just after the \
-                bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: \
+                bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given). `--audio out.wav` saves the mix \
+                (the proposed mix with `--with`) as a new stereo 24-bit WAV. `--compare folder` with `--with` saves \
+                both mixes as `before.wav` and `after.wav` in a new folder. Save these files outside the song. \
+                `--png` draws the bands over time: \
                 a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, \
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. Its own \
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \

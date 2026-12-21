@@ -216,10 +216,18 @@ pub struct Heard {
     pub pictures: Vec<(String, Picture)>,
 }
 
+/// One block of the mix, left and right.
+pub type MixSink<'a> = dyn FnMut(&[f32], &[f32]) -> Result<()> + 'a;
+
 /// Listen to `ask`'s range of `rev`: render it with copy taps, and measure them. It runs the
 /// kernels of the packages `rev` was built with (PACK-9), whatever `packages` shows: a candidate
 /// (`m2 listen --with`) with its own.
 pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Heard> {
+    hear_with_mix(rev, packages, ask, &mut |_, _| Ok(()))
+}
+
+/// AGENT-7: receive the two sides of the metered mix, after latency and without the warm-up.
+pub fn hear_with_mix(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask, mix: &mut MixSink<'_>) -> Result<Heard> {
     let all = tapped(&rev);
     let tracks: Vec<Tapped> = match &ask.tracks {
         None => all,
@@ -316,7 +324,7 @@ pub fn hear(rev: Arc<Revision>, packages: &PackageSet, ask: &Ask) -> Result<Hear
         let n = if asked.is_some() { 1 } else { (deliver - done).min(CHUNK as u64) as usize };
         c.process_on(&mut scratch[..n], &mut runner).map_err(|e| namer.faulted(e))?;
         done += n as u64;
-        feed(c.copies(), &late, (first - warm, first, end), &mut meters);
+        feed(c.copies(), &late, (first - warm, first, end), &mut meters, mix)?;
         c.copies().clear();
         if let Some(mv) = asked
             && c.renderer().transport().pos() > first
@@ -406,7 +414,7 @@ fn before_master(rev: &Revision) -> Before {
 
 /// Hand each tap's copied blocks to its meter: the samples that carry song frames `warm` to
 /// `first` warm it, and those from `first` to `end` are the range.
-fn feed(c: &Copies, late: &[u64], (warm, first, end): (u64, u64, u64), meters: &mut [Meter]) {
+fn feed(c: &Copies, late: &[u64], (warm, first, end): (u64, u64, u64), meters: &mut [Meter], mix: &mut MixSink<'_>) -> Result<()> {
     for (k, &at) in c.blocks().iter().enumerate() {
         for (t, m) in meters.iter_mut().enumerate() {
             // The song frame the block's first sample carries.
@@ -422,10 +430,18 @@ fn feed(c: &Copies, late: &[u64], (warm, first, end): (u64, u64, u64), meters: &
                     continue;
                 }
                 let (left, right) = side((lo - song) as usize, (hi - song) as usize);
-                if count { m.push(left, right) } else { m.warm(left, right) }
+                if count {
+                    m.push(left, right);
+                    if t == 0 {
+                        mix(left, right)?;
+                    }
+                } else {
+                    m.warm(left, right);
+                }
             }
         }
     }
+    Ok(())
 }
 
 /// `x` to one decimal: dB.
