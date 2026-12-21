@@ -1,0 +1,3 @@
+{"clips": [{"id": "cho1", "start": 48, "length": 16, "asset": "prism.wav", "hash": "02d826f0bb73647f", "offset": 0.0, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": -3},
+  {"id": "cho2", "start": 64, "length": 32, "asset": "prism.wav", "hash": "02d826f0bb73647f", "offset": 7.2727273, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 0},
+  {"id": "cho3", "start": 192, "length": 32, "asset": "prism.wav", "hash": "02d826f0bb73647f", "offset": 21.8181818, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 0}]}

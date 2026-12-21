@@ -1,0 +1,10 @@
+{"order": ["signal", "choir", "ghost", "kick", "snap", "hats", "open", "rim", "platform", "rails", "bass", "wire", "keys", "glow", "blink", "flare", "silk", "drops", "chrome", "hall", "echo"], "tracks": {"signal": {"colour": "rose"}, "choir": {"colour": "coral"}, "ghost": {"colour": "plum"}, "kick": {"colour": "amber"}, "snap": {"colour": "amber"}, "hats": {"colour": "olive"}, "open": {"colour": "olive"}, "rim": {"colour": "lime"}, "platform": {"colour": "green"}, "rails": {"colour": "teal"}, "bass": {"colour": "indigo"}, "wire": {"colour": "violet"}, "keys": {"colour": "cyan"}, "glow": {"colour": "blue"}, "blink": {"colour": "cyan"}, "flare": {"colour": "violet"}, "hall": {"colour": "plum"}, "echo": {"colour": "plum"}, "silk": {"colour": "teal"}, "drops": {"colour": "cyan"}, "chrome": {"colour": "coral"}}, "markers": [{"beat": 0, "name": "Doors closing"},
+  {"beat": 16, "name": "Blue seats"},
+  {"beat": 48, "name": "One two three four"},
+  {"beat": 64, "name": "Leave the light on"},
+  {"beat": 96, "name": "Passing windows"},
+  {"beat": 128, "name": "Same seat"},
+  {"beat": 160, "name": "Fifth floor"},
+  {"beat": 192, "name": "The answer"},
+  {"beat": 224, "name": "Last train"},
+  {"beat": 256, "name": "Twice"}]}

@@ -1,0 +1,7 @@
+{"clips": [{"id": "sig1", "start": 16, "length": 32, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 0.0, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 1.6},
+  {"id": "sig2", "start": 48, "length": 16, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 14.5454545, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 0.19999999999999996},
+  {"id": "sig3", "start": 64, "length": 32, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 21.8181818, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 1.85},
+  {"id": "sig4", "start": 128, "length": 32, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 36.3636364, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 1.6},
+  {"id": "sig5", "start": 160, "length": 32, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 50.9090909, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 1.8},
+  {"id": "sig6", "start": 192, "length": 32, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 65.4545455, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 1.85},
+  {"id": "sig7", "start": 256, "length": 8, "asset": "hush.wav", "hash": "4a4335d1f1d58763", "offset": 80.0, "pitch": 0, "reverse": false, "fade_in": 0.004, "fade_out": 0.013, "gain_db": 0.30000000000000004}]}
