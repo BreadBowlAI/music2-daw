@@ -35,6 +35,7 @@ mod agents;
 mod app;
 mod call;
 mod commands;
+mod compare;
 mod docs;
 mod edits;
 mod export;
@@ -1532,6 +1533,7 @@ fn run(args: Vec<String>) -> Result<()> {
             println!("undid {} (revision {})", name.unwrap_or_default(), e.revision);
         }
         Some("listen") => listen::listen(&args)?,
+        Some("compare") => compare::compare(&args)?,
         Some("markers") => markers::run(&args)?,
         Some("focus") => see::focus(&args)?,
         Some("watch") => see::watch(&args)?,
