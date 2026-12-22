@@ -21,7 +21,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, other_music2};
 use crate::path::{DataPath, MANIFEST};
 
 /// The file layout this app reads and writes.
@@ -120,7 +120,9 @@ impl Manifest {
     pub fn read(text: &str) -> Result<Manifest, Diagnostic> {
         check_format(text)?;
         let invalid = |message: String| Diagnostic::error("manifest.invalid", message).file(MANIFEST);
-        let raw: RawManifest = toml::from_str(text).map_err(|e| invalid(format!("{MANIFEST} can't be read: {}", e.message())))?;
+        let raw: RawManifest = toml::from_str(text).map_err(|e| {
+            invalid(format!("{MANIFEST} can't be read: {}", other_music2(e.message()).unwrap_or_else(|| e.message().into())))
+        })?;
         let mut dependencies = BTreeMap::new();
         for (name, value) in &raw.dependencies {
             let dep = Dependency::read(name, value).map_err(|e| invalid(format!("{MANIFEST}: {e}")))?;

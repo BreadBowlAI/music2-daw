@@ -111,3 +111,13 @@ It refuses, and writes nothing, when the song:
 - It says, and changes nothing, where it can't carry the sound exactly: a knob your code works out, a knob's lane that moves two of the new drums, one lane two knobs read, a level on a lane, hats whose lengths one `decay` can't keep. Change those by hand first.
 - The track can be in its own file or in `song.ts`. The new tracks' imports and mixer channels go right after the bus's.
 - The card of a drum machine has the same button. The drum machine stays in `@m2/drums` until music2 1.0, so a song that plays it keeps working.
+
+## Opening a song made with another music2
+
+**In short**
+- A part that says `unknown field` may come from a music2 with something this one lacks. Nothing in it is lost.
+- Open the song in the music2 that made it. Don't delete the field.
+
+- A field is one named value in a song's file, like `velocity`. A music2's number doesn't say what it can do: a test build called 0.6.1 can know a field that 0.6.2 doesn't. So the message gives this music2's number and the field's name, and says to keep it.
+- Until then, a part with such a field plays nothing here, and music2 leaves its file as it is.
+- If you typed the field yourself and it is a slip, fix it: the message lists the fields music2 knows.

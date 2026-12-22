@@ -83,7 +83,7 @@ For levels, masking and streaming loudness (about −14 LUFS), see `m2 docs list
 1. Change a song only with `m2`, never by editing its files yourself. Never touch its `.music2/`
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
-3. Run `m2 check .` after every change, and fix what it says.
+3. Run `m2 check .` after every change, and fix what it says. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask first.
 4. Only describe sound you received as audio. Label measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
