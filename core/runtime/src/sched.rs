@@ -1833,6 +1833,27 @@ mod bend_tests {
         assert!(p.run(100).is_empty());
     }
 
+    // RENDER-44, RENDER-26a: a scheduler that grows at an activation takes over where each sounding
+    // note's bend is: unchanged, it goes on with nothing sent; changed, it goes to the new one.
+    #[test]
+    fn a_grown_scheduler_goes_on_with_its_notes_bends() {
+        let line = json!([[0, 0], [0.5, 2], [1, 1]]);
+        let grown = |bend: Value| {
+            let mut p = Play::new(data(json!([note(60, 0, 2, line.clone())])));
+            p.run(50);
+            let mut ns: Vec<Value> = (0..300).map(|k| note((k % 100) as u8, 8, 1, json!([[0, 1]]))).collect();
+            ns.push(note(60, 0, 2, bend));
+            let mut big = NoteScheduler::new(data(json!(ns)));
+            assert!(big.caps().bends > p.s.caps().bends);
+            big.take_state(&p.s);
+            p.s = big;
+            p.t.enter();
+            p.run(375)
+        };
+        assert_eq!(grown(line.clone()), ["12000: bend 1 to 1 in 12000", "48000: off 1"]);
+        assert_eq!(grown(json!([[0, -1]])), ["6400: bend 1 to -1", "48000: off 1"]);
+    }
+
     // RENDER-44, the design's test 9: a tempo change written inside a bent note, a step and a ramp of
     // steps: the bend has a point at the change, on the line in beats, so it is straight in beats.
     #[test]
