@@ -645,9 +645,26 @@ fn a_sampler_given_no_bend_keeps_what_the_bent_pitch_picks() {
 #[test]
 fn a_pack_silenced_past_each_cut_renders_the_same_bits() {
     let t = Temp::new("export-silenced");
+    renders_the_same_silenced_past_each_cut(&t, &pack_cut(&t));
+}
+
+// WEB-55, FMT-26: the same proof for a song with a bend up of an octave on three of its notes: both C3s,
+// which play the WAV from its root, and the held C5, which loops.
+#[test]
+fn a_pack_silenced_past_each_cut_renders_a_bend_up_the_same() {
+    let t = Temp::new("export-silenced-bent");
     let song = pack_cut(&t);
+    for k in [0, 4, 6] {
+        bend_note(&song, k, &serde_json::json!([[0, 0], [0.05, 12]]));
+    }
+    renders_the_same_silenced_past_each_cut(&t, &song);
+}
+
+/// Exports `song`, a copy of `pack-cut` with a pack of its own beside it, silences each recording of
+/// that pack from what the bundle keeps of it on, and checks that `song` renders the same file.
+fn renders_the_same_silenced_past_each_cut(t: &Temp, song: &Path) {
     let out = t.0.join("web");
-    export(&song, &out);
+    export(song, &out);
     let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
     let real = t.0.join("real.wav");
     let o = m2(&["render", song.to_str().unwrap(), real.to_str().unwrap()]);

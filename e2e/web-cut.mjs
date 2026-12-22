@@ -8,6 +8,9 @@
 //     WEB-57's words: a feed's open (`song.feed` and the relay's `open`), and a `set` that raises the
 //     sampler's release or tune; one that lowers them, or keeps them, is taken;
 //   - the song as written plays to the record's bits (the web suites hold that; here `render()`);
+//   - a song with a bend up of 12 (WEB-55, FMT-26): the same song, three of its notes going up an octave.
+//     Its bundle keeps more of the recording they play, plays through with no miss, and `render()` is
+//     the file `m2 render` writes of it;
 //   - a miss made on purpose (the same bundle, its WAV cut to 1,000 frames where the notes read
 //     19,386, its manifest and hashes made to match) is told once, as `asset.cut` in words that name
 //     the track and say how to export it whole, while the song plays on; and `render()` fails in
@@ -18,10 +21,11 @@
 //   - no error on the page or in its Worker.
 //
 //   node e2e/web-cut.mjs <root> <home> <m2 cli> <engine>     (the `web` kind)
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { bundles, check, counts, open, record, serve } from "./weblib.mjs";
+import { bundles, check, counts, open, record, REPO, serve } from "./weblib.mjs";
 
 const [ROOT, , CLI, ENGINE] = process.argv.slice(2);
 if (!fs.existsSync(ENGINE ?? "")) {
@@ -30,6 +34,7 @@ if (!fs.existsSync(ENGINE ?? "")) {
 }
 const SONG = "core-session-tests-fixtures-pack-cut";
 const SHORT = "pack-cut-short";
+const BENT = "pack-cut-bent";
 const WAV = "packs/@test/recorded/0.1.0/samples/long-low.wav";
 const RELEASE = "tracks/keys.ts#1/@release";
 const TUNE = "tracks/keys.ts#1/@tune";
@@ -51,6 +56,31 @@ const dir = bundles(CLI, path.join(ROOT, "web-cut"), ["core/session/tests/fixtur
   m.recordings.find((r) => r.path === WAV).kept = 1000;
   Object.assign(m.files.find((f) => f.path === WAV), { size: bytes.length, sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}` });
   fs.writeFileSync(path.join(dir, SHORT, "m2web.json"), JSON.stringify(m, null, 2));
+}
+const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+// The same song with an octave's bend up on both its C3s, which play the WAV from its root, and on its
+// held C5, which loops; exported as any bundle is (core/web/bundles.sh's way, with a scratch HOME), and
+// rendered by the app.
+let bent;
+{
+  const fx = path.join(ROOT, "web-cut", "fx");
+  const [song, home, wav] = [path.join(fx, "pack-cut"), path.join(fx, "home"), path.join(fx, "bent.wav")];
+  if (fs.existsSync(home)) execFileSync("chmod", ["-R", "u+w", home]);
+  fs.rmSync(fx, { recursive: true, force: true });
+  fs.mkdirSync(home, { recursive: true });
+  for (const f of ["pack-cut", "packs/recorded"]) fs.cpSync(path.join(REPO, "core/session/tests/fixtures", f), path.join(fx, f), { recursive: true });
+  const file = path.join(song, "data/keys/notes.json");
+  const lane = JSON.parse(fs.readFileSync(file, "utf8"));
+  const up = lane.clips[0].notes.filter((n) => n.pitch === "C3" || n.pitch === "C5");
+  if (up.length !== 3) throw new Error("pack-cut's lane has two C3s and a C5");
+  for (const n of up) n.bend = [[0, 0], [0.05, 12]];
+  fs.writeFileSync(file, JSON.stringify(lane, null, 2));
+  const env = { ...process.env, HOME: home, M2_AUDIO: "none", M2_MIDI: "none", M2_STD: path.join(REPO, "std"), M2_PACKS: path.join(REPO, "packs") };
+  execFileSync(CLI, ["export", song, "--web", path.join(dir, BENT)], { env, stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(CLI, ["render", song, wav], { env, stdio: ["ignore", "ignore", "inherit"] });
+  bent = sha256(wav);
+  // m2 installs the packs music2 ships into the scratch HOME's store, read-only (PACK-6, PACK-16).
+  execFileSync("chmod", ["-R", "u+w", home]);
 }
 const want = record();
 
@@ -137,7 +167,31 @@ try {
   check(missed.times > 20, `the song plays on after it (${missed.times} time states)`);
   check(missed.render === MISSED, `render() fails in those words: "${missed.render}"`);
 
-  // 3. WEB-58: what its recordings will hold, counted from the manifest before any fetch.
+  // 3. A bend up of 12: more of the WAV kept, no miss as it plays, and the app's own bits.
+  const kept = (song) => JSON.parse(fs.readFileSync(path.join(dir, song, "m2web.json"), "utf8")).recordings.find((r) => r.path === WAV);
+  const [flat, high] = [kept(SONG), kept(BENT)];
+  check(high.kept > flat.kept && high.kept < high.frames, `bent up an octave, more of the WAV is kept, not all: ${flat.kept}, then ${high.kept} of ${high.frames} frames`);
+  const up = await ev(async (song) => {
+    const { open } = await import("/js/index.mjs");
+    const s = await open(`/bundles/${song}/`, { cache: false });
+    const faults = [];
+    s.on("fault", (f) => faults.push(f.code));
+    let beat = 0;
+    s.on("state", (st) => (beat = Math.max(beat, st.beat ?? 0)));
+    await s.play();
+    // Past the last bent note, on beat 9.
+    const t0 = performance.now();
+    while (performance.now() - t0 < 15_000 && !(beat > 9.5 || faults.length)) await new Promise((r) => setTimeout(r, 20));
+    s.stop();
+    const r = await s.render().then((r) => r.wav().arrayBuffer(), (e) => String(e?.message ?? e));
+    const render = typeof r === "string" ? r : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", r)), (b) => b.toString(16).padStart(2, "0")).join("");
+    await s.close();
+    return { faults, beat, render };
+  }, BENT);
+  check(up.beat > 9.5 && !up.faults.includes("asset.cut"), `it plays to beat ${up.beat.toFixed(1)} and reads nothing past the part it holds: ${JSON.stringify(up.faults)}`);
+  check(up.render === bent, `render() of it is the file m2 render writes (${up.render.slice(0, 40)})`);
+
+  // 4. WEB-58: what its recordings will hold, counted from the manifest before any fetch.
   const m = JSON.parse(fs.readFileSync(path.join(dir, SONG, "m2web.json"), "utf8"));
   check(m.format === 2 && m.recordings.length === 3 && m.recordings.every((r) => r.bits === 16), `the manifest says format 2 and each recording's bits: ${m.format}, ${JSON.stringify(m.recordings.map((r) => r.bits))}`);
   const need = m.recordings.reduce((a, r) => a + r.kept * Math.min(r.channels, 2) * (r.bits <= 16 ? 2 : 4), 0);
