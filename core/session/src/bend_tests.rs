@@ -1,9 +1,13 @@
-//! Where a note's bend isn't heard (DIAG-7): `bend.unheard`, read from the graph and the lanes.
+//! Where a note's bend isn't heard (DIAG-7): `bend.unheard`, read from the graph and the lanes; and
+//! which recording a Sampler plays for a bent note (RENDER-43).
 
 use std::path::Path;
 
 use crate::compile;
 use crate::gate_tests::{Fixture, std_packages};
+use m2_runtime::{PackageSet, Renderer};
+use m2_script::Descriptor;
+use m2_script::component::PortKind;
 use m2_song::{Diagnostic, Project, Severity};
 
 /// A manifest that asks for every pack these songs play.
@@ -27,11 +31,16 @@ fn note(start: f64, bend: &str) -> String {
 
 /// A WAV file: a tenth of a second of a tone.
 fn wav() -> Vec<u8> {
+    tone(460.0, 4800)
+}
+
+/// A WAV file: `frames` of a tone of `hz`.
+fn tone(hz: f64, frames: u32) -> Vec<u8> {
     let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let mut bytes = std::io::Cursor::new(vec![]);
     let mut w = hound::WavWriter::new(&mut bytes, spec).unwrap();
-    for i in 0..4800 {
-        w.write_sample(((i as f64 * 0.06).sin() * 16_000.0) as i16).unwrap();
+    for i in 0..frames {
+        w.write_sample(((i as f64 * hz / 48_000.0 * std::f64::consts::TAU).sin() * 16_000.0) as i16).unwrap();
     }
     w.finalize().unwrap();
     bytes.into_inner()
@@ -255,4 +264,156 @@ fn a_drawn_bend_is_said_and_an_erased_one_no_longer() {
     f.write("data/keys/notes.json", clip(&note(0.0, "[]")));
     assert!(s.refresh());
     assert_eq!(said(s.problems()), [] as [&str; 0]);
+}
+
+/// Each component of std and the packs that plays notes, called on the lane `n`: an instrument
+/// alone, a note effect into a synth that plays bends. `DRUMS` is every sound of the Drum's menu.
+const PLAYERS: [(&str, &str); 30] = [
+    ("@m2/drums:drum", "sum(...DRUMS.map((drum) => drums.drum(n, { drum })))"),
+    ("@m2/drums:drum-kit", "drums.kit(n)"),
+    ("@m2/keys:clav", "clav.vintage(n)"),
+    ("@m2/keys:clav-custom", "clav.custom(n)"),
+    ("@m2/keys:epiano", "epiano.vintage(n)"),
+    ("@m2/keys:epiano-custom", "epiano.custom(n)"),
+    ("@m2/keys:epiano-reed", "epiano.reed(n)"),
+    ("@m2/keys:organ", "organ.vintage(n)"),
+    ("@m2/keys:organ-custom", "organ.custom(n)"),
+    ("@m2/notes:arp", "synth.lead(arp(n))"),
+    ("@m2/notes:chord", "synth.lead(chord(n))"),
+    ("@m2/notes:echo", "synth.lead(echo(n))"),
+    ("@m2/notes:lock-to-key", "synth.lead(lockToKey(n))"),
+    ("@m2/synths:bass", "bass(n)"),
+    ("@m2/synths:fm-bell", "fm.bell(n)"),
+    ("@m2/synths:fm-custom", "fm.custom(n)"),
+    ("@m2/synths:fm-keys", "fm.keys(n)"),
+    ("@m2/synths:fm-metal", "fm.metal(n)"),
+    ("@m2/synths:pad", "pad(n)"),
+    ("@m2/synths:pluck", "pluck(n)"),
+    ("@m2/synths:synth-bass", "synth.bass(n)"),
+    ("@m2/synths:synth-custom", "synth.custom(n)"),
+    ("@m2/synths:synth-lead", "synth.lead(n)"),
+    ("@m2/synths:synth-pad", "synth.pad(n)"),
+    ("@m2/synths:synth-pluck", "synth.pluck(n)"),
+    ("@m2/synths:synth-strings", "synth.strings(n)"),
+    ("@m2/synths:synth-sub", "synth.sub(n)"),
+    ("@m2/synths:synth-supersaw", "synth.supersaw(n)"),
+    ("@m2/wavetable:wavetable", "wavetable(n)"),
+    ("std:sampler", "sampler(n, { sample: \"a.wav\" })"),
+];
+
+/// What `call` plays of the lane `notes`, a second and a half of it, and what is said of its bends.
+fn played(packages: &mut PackageSet, call: &str, drums: &str, notes: &str) -> (Vec<[u32; 2]>, Vec<String>) {
+    let f = Fixture::new();
+    f.write("music2.toml", format!("{MANIFEST}\"@m2/wavetable\" = \"1\"\n"));
+    f.write(
+        "song.ts",
+        format!(
+            "import {{ song, track }} from \"@m2/core\";\nimport {{ sum }} from \"std/math\";\nimport {{ sampler }} from \"std/sampler\";\n\
+             import {{ drums }} from \"@m2/drums\";\nimport {{ clav, epiano, organ }} from \"@m2/keys\";\n\
+             import {{ arp, chord, echo, lockToKey }} from \"@m2/notes\";\nimport {{ bass, fm, pad, pluck, synth }} from \"@m2/synths\";\n\
+             import {{ wavetable }} from \"@m2/wavetable\";\n\nconst DRUMS = {drums} as const;\n\
+             const t = track(\"t\", ({{ lane }}) => {{\n  const n = lane.notes(\"notes\");\n  return {call};\n}});\nexport default song(() => t.out);\n"
+        ),
+    );
+    f.write("data/t/notes.json", clip(notes));
+    f.write("assets/a.wav", wav());
+    let built = compile(&Project::open(&f.0).unwrap(), packages).unwrap_or_else(|d| panic!("{call}: {d:?}"));
+    let sound = Renderer::new(&built.flat, &built.data, packages, 48_000).unwrap().render(1.5).unwrap();
+    (sound.iter().map(|f| f.map(f32::to_bits)).collect(), said(&built.problems))
+}
+
+// DIAG-7: the notice is true. A bent note through every instrument of std and the packs, and through
+// each note effect: a notice, by the name the app shows, exactly where the bend changes no bit of
+// the sound. A new component that plays notes fails here until PLAYERS has it.
+#[test]
+fn a_notice_is_said_exactly_where_a_bend_changes_no_bit() {
+    let mut packages = std_packages();
+    let components = crate::catalog(&packages).components;
+    let plays_notes = |d: &Descriptor| d.inputs.iter().any(|i| i.kind == PortKind::Notes && !i.sidechain);
+    let all: Vec<&str> = components.iter().filter(|(_, d)| plays_notes(d)).map(|(id, _)| id.as_str()).collect();
+    assert_eq!(all, PLAYERS.map(|(id, _)| id), "every component that plays notes is here");
+    let menu = components["@m2/drums:drum"].controls.iter().find(|c| c.name == "drum").unwrap().options().unwrap();
+    let menu = format!("{:?}", menu.names());
+    // The kit plays each drum on its own key (KIT-2); all else plays middle C.
+    let keys = |id: &str| if id == "@m2/drums:drum-kit" { (36..=75).collect() } else { vec![60] };
+    let notes = |id: &str, bend: &str| -> String {
+        let of = |(i, key): (usize, u32)| format!(r#"{{"pitch": {key}, "start": {}, "length": 1, "bend": {bend}}}"#, i as f64 * 0.05);
+        keys(id).into_iter().enumerate().map(of).collect::<Vec<_>>().join(", ")
+    };
+    for (id, call) in PLAYERS {
+        let (straight, none) = played(&mut packages, call, &menu, &notes(id, "[]"));
+        assert!(straight.iter().any(|f| f.map(f32::from_bits).iter().any(|x| x.abs() > 0.01)), "{id} sounds");
+        assert_eq!(none, [] as [&str; 0], "{id}: with no bend, nothing is said");
+        let (bent, says) = played(&mut packages, call, &menu, &notes(id, "[[0, -0.6], [0.5, 2]]"));
+        let d = &components[id];
+        let does = if d.output.as_ref().is_some_and(|o| o.kind == PortKind::Notes) { "pass on" } else { "play" };
+        let heard = bent != straight;
+        assert_eq!(says.len(), usize::from(!heard), "{id}: the bend changes the sound: {heard}; said: {says:?}");
+        assert!(says.iter().all(|w| w.contains(&format!("a bend that {} can't {does}.", d.label))), "{id}: {says:?}");
+    }
+}
+
+// RENDER-43, PKG-16 rule 1: a Sampler with a recording for each octave, C2 to C6, plays a bent note
+// with its written pitch's recording, at the bent speed: also where the note starts bent into the
+// next octave's keys, or a whole octave down, or on a quarter tone. With regions that take turns, the
+// turn too. Each recording is a tone of its own, so the tone heard says which it is and how fast.
+#[test]
+fn a_bent_note_plays_its_own_octaves_recording_at_the_bent_speed() {
+    let octaves = [(36, [300.0, 370.0]), (48, [430.0, 530.0]), (60, [650.0, 790.0]), (72, [970.0, 1190.0]), (84, [1450.0, 1770.0])];
+    // The ends of the octaves' keys, and quarter tones by them.
+    let keys = [48.0, 59.0, 59.5, 60.0, 60.5, 71.0];
+    // Each bend, and how far up it is over the note's last half.
+    let bends = [
+        ("[]", 0.0),
+        ("[[0, -12]]", -12.0),
+        ("[[0, -0.6]]", -0.6),
+        ("[[0, 0.6]]", 0.6),
+        ("[[0, 0.5]]", 0.5),
+        ("[[0, -12], [0.5, 0]]", 0.0),
+    ];
+    let bent: Vec<_> = keys.iter().flat_map(|k| bends.map(|(bend, up)| (*k, bend, up))).collect();
+    let zones = octaves.map(|(root, _)| format!("{root}: \"{root}-0.wav\"")).join(", ");
+    let region = |root: i32, turn: usize| {
+        format!("{{ file: \"{root}-{turn}.wav\", root: {root}, keys: [{root}, {}], round_robin: [{}, 2] }}", root + 11, turn + 1)
+    };
+    let regions = octaves.map(|(root, _)| format!("{}, {}", region(root, 0), region(root, 1))).join(", ");
+    for (how, turns) in [(format!("zones: {{ {zones} }}"), 1), (format!("regions: [{regions}]"), 2)] {
+        // A beat each, half a second.
+        let note = |(i, (key, bend, _)): (usize, &(f64, &str, f64))| {
+            format!(r#"{{"pitch": {key}, "start": {i}, "length": 0.95, "velocity": 1, "bend": {bend}}}"#)
+        };
+        let notes = bent.iter().enumerate().map(note).collect::<Vec<_>>().join(", ");
+        let clips = format!(r#"{{"clips": [{{"id": "a", "start": 0, "length": {}, "notes": [{notes}]}}]}}"#, bent.len());
+        let body = format!(
+            "const t = track(\"t\", ({{ lane }}) => sampler(lane.notes(\"notes\"), {{ {how}, mode: \"gate\" }}));\nexport default song(() => t.out);\n"
+        );
+        let f = song(&body, &[("data/t/notes.json", clips)]);
+        for (root, tones) in octaves {
+            for (turn, hz) in tones.into_iter().enumerate() {
+                f.write(&format!("assets/{root}-{turn}.wav"), tone(hz, 60_000));
+            }
+        }
+        let mut packages = std_packages();
+        let built = compile(&Project::open(&f.0).unwrap(), &mut packages).unwrap_or_else(|d| panic!("{how}: {d:?}"));
+        assert_eq!(said(&built.problems), [] as [&str; 0]);
+        let sound = Renderer::new(&built.flat, &built.data, &packages, 48_000).unwrap().render(bent.len() as f64 / 2.0).unwrap();
+        for (i, (key, bend, up)) in bent.iter().enumerate() {
+            let heard = hz_of(&sound[i * 24_000 + 13_000..i * 24_000 + 22_000]);
+            // A quarter tone is the key above's, as with no bend (PKG-16, rule 1).
+            let (root, tones) = octaves.iter().rev().find(|(root, _)| f64::from(*root) <= key.round()).unwrap();
+            let want = tones[i % turns] * f64::exp2((key + up - f64::from(*root)) / 12.0);
+            let cents = 1200.0 * f64::log2(heard / want);
+            assert!(cents.abs() < 1.0, "{}: note {key} bent {bend}: {heard:.2} Hz, not {want:.2}", how.split(':').next().unwrap());
+        }
+    }
+}
+
+/// How many times a second the tone `sound` goes round, from its first rise through 0 to its last.
+fn hz_of(sound: &[[f32; 2]]) -> f64 {
+    let rise = |(i, w): (usize, &[[f32; 2]])| {
+        let (a, b) = (w[0][0], w[1][0]);
+        (a < 0.0 && b >= 0.0).then(|| i as f64 + f64::from(-a / (b - a)))
+    };
+    let rises: Vec<f64> = sound.windows(2).enumerate().filter_map(rise).collect();
+    (rises.len() - 1) as f64 * 48_000.0 / (rises[rises.len() - 1] - rises[0])
 }
