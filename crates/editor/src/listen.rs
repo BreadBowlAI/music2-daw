@@ -31,11 +31,13 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 mod hear;
 pub mod png;
+mod range;
 
 pub use hear::{
     Ask, Heard, Landed, Move, Overlaid, Stinger, Tapped, TrackHeard, difference, difference_words, hear, hear_with_mix, stinger_takes,
     tapped,
 };
+pub use range::{Named, Range, Span};
 
 /// The ten octave bands' centres, as they are named, in Hz: each is 1 kHz times a power of two
 /// (31.25, 62.5…), named as ISO 266 names it.

@@ -43,6 +43,7 @@ mod get;
 mod listen;
 mod markers;
 mod npx;
+mod outputs;
 mod search;
 mod see;
 mod text;

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use m2_editor::clips::bar_start;
-use m2_editor::listen::{self, Ask, Heard, Overlaid};
+use m2_editor::listen::{self, Ask, Heard, Named, Overlaid, Range, Span};
 use m2_editor::render::Threads;
 use m2_os::fs::{FileId, Rename};
 use m2_server::graph::overlay::{self, Overlays};
@@ -31,13 +31,12 @@ use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
+use crate::outputs::{Inputs, NewWav, Place, place};
 
 /// How `m2 listen` is called: its usage in the one table (AGENT-12).
 fn usage() -> &'static str {
     crate::commands::find("listen").map_or("", |c| c.usage)
 }
-/// Bars rendered before the range and dropped (RENDER-4).
-const PREROLL_BARS: u64 = 2;
 /// How long `m2 listen` waits for the open app's answer before it reads the song's files instead.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -416,7 +415,7 @@ pub fn listen(all: &[String]) -> Result<()> {
     };
     let overlays: Option<Overlaid> = set.map(|set| Arc::new(move |rev: &Revision| values(rev, &set)) as Overlaid);
     let ask = |rev: &Revision| -> Result<(Span, Ask)> {
-        let span = span(rev, &range);
+        let span = range.span(rev);
         let ask = Ask {
             from: span.from,
             to: span.to,
@@ -434,12 +433,12 @@ pub fn listen(all: &[String]) -> Result<()> {
     let (span, first) = ask(&rev)?;
     // Where a move lands is said in the song as it is (GAME-51).
     let arrangement = rev.project.arrangement.clone();
-    let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
-    let (heard, preroll) = match &a.with {
+    let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.named.word()});
+    let (heard, heard_span) = match &a.with {
         None => {
             let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
             merge(&mut out, report);
-            (heard, (span.preroll_bar, span.first_bar))
+            (heard, span)
         }
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
@@ -453,23 +452,15 @@ pub fn listen(all: &[String]) -> Result<()> {
             for k in ["exact", "reproducible", "seconds"] {
                 out[k] = out["after"][k].clone();
             }
-            if (span.from - after_span.from).abs() > 5e-4 || (span.to - after_span.to).abs() > 5e-4 {
-                out["moved"] = json!(format!(
-                    "the change moves these bars from {:.3}-{:.3} s to {:.3}-{:.3} s: its tempo or meter changed, and both measure the same bars",
-                    span.from, span.to, after_span.from, after_span.to
-                ));
+            if let Some(moved) = span.moved(&after_span) {
+                out["moved"] = json!(moved);
             }
-            (after, (after_span.preroll_bar, after_span.first_bar))
+            (after, after_span)
         }
     };
     if !heard.exact {
         // AGENT-32: why, and where it started.
-        let (from, first) = preroll;
-        out["approximate"] = json!(format!(
-            "it played from bar {from}, {} bars before bar {first}, so what rings on into bar {first} is heard; nothing before bar {from} \
-             played, so a note held from before then, and the tails of what played earlier, are missing",
-            first - from
-        ));
+        out["approximate"] = json!(heard_span.approximate());
     }
     if !a.values.is_empty() {
         out["values"] = Value::Object(a.values.iter().map(|(n, v)| (n.clone(), json!(v))).collect());
@@ -558,46 +549,6 @@ fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav
     Ok((heard, report))
 }
 
-/// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
-/// files it measures or checks, by what they are, whatever names them.
-struct Inputs {
-    song: Option<FileId>,
-    files: Vec<FileId>,
-}
-
-impl Inputs {
-    fn of(song: Option<&Path>, files: &[&Path]) -> Result<Inputs> {
-        let song = song.map(|s| m2_os::fs::file_id(s).with_context(|| format!("reading {}", s.display()))).transpose()?;
-        // A file that can't be read is refused by what reads it, later.
-        let files = files.iter().filter_map(|f| m2_os::fs::file_id(f).ok()).collect();
-        Ok(Inputs { song, files })
-    }
-}
-
-/// Where an output goes (AGENT-47): its folder as the disk has it, outside the song, and known by
-/// what it is, so two spellings of one folder are one; and its name there.
-#[derive(Clone)]
-struct Place {
-    folder: PathBuf,
-    id: FileId,
-    name: OsString,
-}
-
-fn place(path: &Path, flag: &str, inputs: &Inputs) -> Result<Place> {
-    let said = path.display();
-    let Some(name) = path.file_name() else {
-        bail!("{flag} {said} names no file, so nothing was rendered. Name a new file");
-    };
-    let missing = || format!("{flag} {said}: its folder isn't there, so nothing was rendered");
-    let folder = m2_os::fs::folder_of(path).canonicalize().with_context(missing)?;
-    let id = m2_os::fs::file_id(&folder).with_context(missing)?;
-    // The song by what it is, among the folder and every folder above it, however they are spelled.
-    if inputs.song.is_some_and(|song| folder.ancestors().any(|f| m2_os::fs::file_id(f).is_ok_and(|f| f == song))) {
-        bail!("{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
-    }
-    Ok(Place { folder, id, name: name.to_os_string() })
-}
-
 /// The hidden name beside `name` that its picture is drawn into, byte for byte:
 /// `.<name>.<pid>.listen.part`.
 fn hidden_name(name: &OsStr) -> OsString {
@@ -605,41 +556,6 @@ fn hidden_name(name: &OsStr) -> OsString {
     hidden.push(name);
     hidden.push(format!(".{}.listen.part", std::process::id()));
     hidden
-}
-
-/// A WAV made new before anything renders (AGENT-46, AGENT-47): never a file or a link that was
-/// there. Removed again unless the listen succeeds.
-struct NewWav {
-    path: PathBuf,
-    place: Place,
-    file: File,
-    id: FileId,
-    done: bool,
-}
-
-impl NewWav {
-    fn new(path: &Path, inputs: &Inputs) -> Result<NewWav> {
-        let said = path.display();
-        let place = place(path, "--wav", inputs)?;
-        let file = match File::options().write(true).create_new(true).open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                bail!("--wav {said} is already there, and m2 listen never replaces a file: nothing was rendered. Name a new file")
-            }
-            Err(e) => return Err(e).with_context(|| format!("--wav {said} can't be written, so nothing was rendered")),
-        };
-        let id = m2_os::fs::file_id_of(&file).with_context(|| format!("--wav {said} can't be read back, so nothing was rendered"))?;
-        Ok(NewWav { path: path.to_path_buf(), place, file, id, done: false })
-    }
-}
-
-impl Drop for NewWav {
-    fn drop(&mut self) {
-        // Only the file it made: a file someone put there since stays.
-        if !self.done && m2_os::fs::entry(&self.path).is_ok_and(|e| e.id == self.id) {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
 }
 
 /// PNG's first eight bytes.
@@ -916,14 +832,6 @@ fn one_at_a_time() -> Result<File> {
     Ok(f)
 }
 
-/// What a listen renders, in music: its bars (from 1), its beats, and where it came from: `bars`,
-/// `loop` or `song`. Each revision turns it into seconds of its own ([`span`]).
-struct Range {
-    bars: (u64, u64),
-    beats: (f64, f64),
-    from: &'static str,
-}
-
 /// A song with no clips has no bars to listen to.
 const NO_CLIPS: &str = "the song has no clips, so it has no bars to listen to: m2 listen measures a song's bars up to the end of its last \
                         clip, or the loop when one is on";
@@ -938,7 +846,7 @@ fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) ->
     while count < 100_000 && bar_start(arr, count) < end - 1e-9 {
         count += 1;
     }
-    let ((first, last), beats, from) = match bars {
+    let ((first, last), beats, named) = match bars {
         Some(_) if count == 0 => bail!("{NO_CLIPS}"),
         Some(text) => {
             let bar = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n >= 1);
@@ -957,48 +865,18 @@ fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) ->
                 let one = if count == 1 { "bar" } else { "bars" };
                 bail!("the song has {count} {one}, so --bars {text} is past its end");
             }
-            ((a, b), (bar_start(arr, a - 1), bar_start(arr, b)), "bars")
+            ((a, b), (bar_start(arr, a - 1), bar_start(arr, b)), Named::Bars)
         }
         None => match looped(app, dir) {
             Some((start, stop)) => {
                 let bar = |beat: f64| arr.bar_at(beat).0 + 1;
-                ((bar(start), bar((stop - 1e-9).max(start))), (start, stop), "loop")
+                ((bar(start), bar((stop - 1e-9).max(start))), (start, stop), Named::Loop)
             }
             None if count == 0 => bail!("{NO_CLIPS}"),
-            None => ((1, count), (0.0, end), "song"),
+            None => ((1, count), (0.0, end), Named::Song),
         },
     };
-    Ok(Range { bars: (first, last), beats, from })
-}
-
-/// A range in one revision's seconds: where its render starts (its preroll), and the range.
-struct Span {
-    start: f64,
-    from: f64,
-    to: f64,
-    preroll_bar: u64,
-    /// The first bar of the range, counted from 1: the preroll ends where it starts.
-    first_bar: u64,
-}
-
-/// `r` in `rev`'s own tempo and meter: bars named are those bars of it, and a loop or the whole
-/// song the same beats.
-fn span(rev: &Revision, r: &Range) -> Span {
-    let data = &rev.compiled.data;
-    let arr = &data.arrangement;
-    let (beats, first) = match r.from {
-        "bars" => ((bar_start(arr, r.bars.0 - 1), bar_start(arr, r.bars.1)), r.bars.0),
-        _ => (r.beats, arr.bar_at(r.beats.0).0 + 1),
-    };
-    let preroll_bar = first.saturating_sub(PREROLL_BARS).max(1);
-    let tempo = data.tempo();
-    Span {
-        start: tempo.seconds_at(bar_start(arr, preroll_bar - 1)),
-        from: tempo.seconds_at(beats.0),
-        to: tempo.seconds_at(beats.1),
-        preroll_bar,
-        first_bar: first,
-    }
+    Ok(Range { bars: (first, last), beats, named })
 }
 
 /// The loop's beats when one is on: the open app's, else the one `.music2/view.json` keeps.

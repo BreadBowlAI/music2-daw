@@ -77,6 +77,13 @@ impl Revision {
         }
     }
 
+    /// The song's files it was built from, as one hash: what tells two builds apart where their
+    /// numbers don't, as a candidate, or a Before made from history, can have the numbers of
+    /// another. Two builds of the same files have the same.
+    pub fn content(&self) -> Sha {
+        crate::history::song(&self.snapshot)
+    }
+
     /// Whether code has ever compiled into it: a project opened broken has none until it does.
     pub fn has_code(&self) -> bool {
         self.code_rev > 0
