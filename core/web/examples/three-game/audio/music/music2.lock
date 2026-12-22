@@ -3,7 +3,7 @@
 [[pack]]
 name = "@m2/drums"
 version = "2.3.0"
-hash = "sha256:59ffd809a2d46dd6895ea0865eeb2fa03d693ef025e441112a919cbd6af7d382"
+hash = "sha256:bb47456ba14ceaba748d62423ed306a199a5cbde44cb6915a64c11a7fffabc0e"
 
 [[pack]]
 name = "@m2/synths"

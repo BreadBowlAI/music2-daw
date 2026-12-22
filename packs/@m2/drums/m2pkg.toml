@@ -63,6 +63,7 @@ inputs = [
   "bend: audio<1> = 0",
 ]
 outputs = ["out: audio<1>"]
+bends = false
 
 [[kernel]]
 name = "one"
@@ -103,3 +104,4 @@ inputs = [
   "bend: audio<1> = 0",
 ]
 outputs = ["out: audio<1>"]
+bends = false
