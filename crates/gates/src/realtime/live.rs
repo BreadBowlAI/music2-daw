@@ -54,26 +54,42 @@ pub struct Asked {
     pub audible: bool,
     /// Another song than the reference project (`--song`).
     pub song: Option<PathBuf>,
-    /// G13 (`--beside agents`): agents listen and edit beside the run ([`super::beside`]).
-    pub beside: bool,
+    /// Who works beside the run (`--beside`).
+    pub beside: Beside,
+}
+
+/// Who works beside a live run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Beside {
+    #[default]
+    Nobody,
+    /// G13: agents listen and edit ([`super::beside`]).
+    Agents,
+    /// G14 live: V's measurement, back to back ([`crate::compare`]). Each run is played alone first.
+    Compare,
 }
 
 impl Default for Asked {
     fn default() -> Asked {
-        Asked { frames: 128, counts: None, between: vec![BETWEEN], audible: false, song: None, beside: false }
+        Asked { frames: 128, counts: None, between: vec![BETWEEN], audible: false, song: None, beside: Beside::Nobody }
     }
 }
 
-/// `--beside`: who works beside the live run; `agents` only (G13).
-pub fn beside(text: &str) -> Result<bool> {
+/// `--beside`: who works beside the live run: `agents` (G13) or `compare` (G14 live).
+pub fn beside(text: &str) -> Result<Beside> {
     match text.trim() {
-        "agents" => Ok(true),
-        other => bail!("--beside takes agents: not `{other}`"),
+        "agents" => Ok(Beside::Agents),
+        "compare" => Ok(Beside::Compare),
+        other => bail!("--beside takes agents or compare: not `{other}`"),
     }
 }
 
 /// Why G13's timings aren't judged on a Mac yet (the agents design, section 7).
 const G13_RECORDED: &str = "recorded, not judged yet: G13's first runs on the Mac are recorded, then judged (the agents design, section 7)";
+
+/// Why G14's aren't: they are for a decision, not a bound.
+const G14_RECORDED: &str =
+    "recorded, not judged: the numbers decide whether a change is measured before V (docs/designs/compare/design.md)";
 
 /// `--frames`: a device buffer of 16 to 4096 frames.
 pub fn frames(text: &str) -> Result<u32> {
@@ -409,6 +425,24 @@ fn engines_said(t: &Timing) -> String {
     )
 }
 
+/// What V's measurement cost playback: its dropouts and its callback alone, then beside it (G14).
+fn cost(alone: &Found, beside: &Found) -> String {
+    let (a, b) = (alone.whole.dropouts(), beside.whole.dropouts());
+    let p99 = |f: &Found| shown(f.steady.quantile(0.99).map_or(f64::NAN, |d| d.as_secs_f64() * 1e6), past(&f.steady));
+    format!(
+        "{} (alone {a} in {} callbacks, beside it {b} in {}); p99 {} µs alone, {} beside it",
+        match b.checked_sub(a) {
+            Some(0) => "not one more late block".to_string(),
+            Some(n) => format!("{n} more late block{}", if n == 1 { "" } else { "s" }),
+            None => "fewer late blocks than alone".to_string(),
+        },
+        alone.whole.callbacks,
+        beside.whole.callbacks,
+        p99(alone),
+        p99(beside)
+    )
+}
+
 /// A base M1 judges gate 8; any other Mac stands in, provisionally (design-8a Q1).
 fn stand_in(machine: &str) -> Option<String> {
     let parts: Vec<&str> = machine.split(", ").collect();
@@ -431,8 +465,9 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
         Place::Clock => format!("the silent clock on {name}, {} frames", asked.frames),
     };
     let mut out = match asked.beside {
-        false => Outcome::new("G12 live", "RENDER-28, RENDER-28a", &rig),
-        true => Outcome::new("G13", "AGENT-7, RENDER-28", &format!("{rig}, agents beside it")),
+        Beside::Nobody => Outcome::new("G12 live", "RENDER-28, RENDER-28a", &rig),
+        Beside::Agents => Outcome::new("G13", "AGENT-7, RENDER-28", &format!("{rig}, agents beside it")),
+        Beside::Compare => Outcome::new("G14 live", "AGENT-50, RENDER-28", &format!("{rig}, alone and with V's measurement beside it")),
     };
     let cores = m2_os::process::cores();
     out.info("cores", format!("{} fast ({} per cache), {} slow", cores.fast, cores.per_cache, cores.slow));
@@ -456,7 +491,7 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
     // G13: the agents start before the first run and stop after the last; every other listen is of
     // the song with plugins, when the test plugins are there, so its plugin host runs beside it.
     let plugins = match asked.beside {
-        true => {
+        Beside::Agents => {
             let p = lab.copy(&crate::fixture("examples/with-plugins"), "g13-with-plugins")?;
             let missing = lab.session(&p)?.problems().iter().find(|d| d.code == "plugin.missing").map(|d| d.to_string());
             match missing {
@@ -470,11 +505,11 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
                 }
             }
         }
-        false => None,
+        _ => None,
     };
     let agents = match asked.beside {
-        true => Some(super::beside::start(&dir, &lab.work, plugins.as_deref())?),
-        false => None,
+        Beside::Agents => Some(super::beside::start(&dir, &lab.work, plugins.as_deref())?),
+        _ => None,
     };
     if let Some(a) = &agents {
         let also = match &plugins {
@@ -490,15 +525,34 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
             ),
         );
     }
+    // G14: the pair V would flip between, measured on V's bars; each run is played alone, then again
+    // with it, on the same machine in the same minutes.
+    let sides = match asked.beside {
+        Beside::Compare => Some(crate::compare::change(lab, &dir)?),
+        _ => None,
+    };
+    let turns: &[bool] = if sides.is_some() { &[false, true] } else { &[false] };
+    let mut compared = vec![];
     let mut rows = vec![];
     for count in counts {
         let ways = if count == Some(1) { &asked.between[..1] } else { &asked.between[..] };
-        for &between in ways {
+        for (&between, &with) in ways.iter().flat_map(|b| turns.iter().map(move |w| (b, w))) {
+            let compares = match &sides {
+                Some(s) if with => Some(crate::compare::start(s.clone(), lab.packages.clone(), crate::compare::bars(s))?),
+                _ => None,
+            };
             let f = play(lab, &song, place, asked, LiveThreads { count, between }, o.loop_minutes)?;
-            let label = format!("{} thread{}, {}", f.threads.count, if f.threads.count == 1 { "" } else { "s" }, way(between));
-            for mut c in verdict(&f, asked.frames, place == Place::Device && !asked.beside) {
-                if asked.beside && place == Place::Device {
-                    c.detail = c.detail.replace("not judged on Linux (PLAT-1)", G13_RECORDED);
+            let mut label = format!("{} thread{}, {}", f.threads.count, if f.threads.count == 1 { "" } else { "s" }, way(between));
+            if sides.is_some() {
+                label += if with { ", beside it" } else { ", alone" };
+            }
+            if let Some(c) = compares {
+                compared.push(c.stop());
+            }
+            for mut c in verdict(&f, asked.frames, place == Place::Device && asked.beside == Beside::Nobody) {
+                if place == Place::Device {
+                    let recorded = if sides.is_some() { G14_RECORDED } else { G13_RECORDED };
+                    c.detail = c.detail.replace("not judged on Linux (PLAT-1)", recorded);
                 }
                 out.checks.push(Check { name: format!("{label}: {}", c.name), ..c });
             }
@@ -541,6 +595,17 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
                     hosted.len()
                 ),
             });
+        }
+    }
+    for (ok, said) in compared {
+        out.check("measurements beside it", ok, said);
+    }
+    if sides.is_some() {
+        for pair in rows.chunks_exact(2) {
+            out.info(
+                format!("{} {}: what it cost playback", pair[0].threads.count, way(pair[0].threads.between)),
+                cost(&pair[0], &pair[1]),
+            );
         }
     }
     // Each count's back-to-back p99 (offline, plain threads) beside its live one: what pacing and
@@ -617,6 +682,22 @@ mod tests {
         let linux = verdict(&clean(), 128, false);
         assert!(linux.iter().filter(|c| c.verdict == Verdict::Info).all(|c| c.detail.ends_with("not judged on Linux (PLAT-1)")));
         assert_eq!(linux.iter().filter(|c| c.verdict == Verdict::Pass).count(), 2, "crashes and frames, judged everywhere");
+    }
+
+    // G14: what the measurement cost is said against the same run without it.
+    #[test]
+    fn what_a_measurement_cost_playback_is_said() {
+        let with = |late: u64| {
+            let mut f = clean();
+            f.whole.late = late;
+            f
+        };
+        assert!(cost(&with(0), &with(0)).starts_with("not one more late block (alone 0 in 22000 callbacks, beside it 0 in 22000)"));
+        assert!(cost(&with(2), &with(2)).starts_with("not one more late block (alone 2"));
+        assert!(cost(&with(0), &with(1)).starts_with("1 more late block (alone 0"));
+        assert!(cost(&with(1), &with(4)).starts_with("3 more late blocks (alone 1"));
+        assert!(cost(&with(3), &with(1)).starts_with("fewer late blocks than alone (alone 3"));
+        assert!(cost(&clean(), &clean()).ends_with("p99 804 µs alone, 804 beside it"), "{}", cost(&clean(), &clean()));
     }
 
     // G12 (8a's live half; design-8a §9.2): each cause alone fails the judged verdict, and is named.

@@ -151,6 +151,15 @@ If music2 measured as soon as a change lands, the first flip could already be ma
 | Processor time and memory for each change that lands | Agents can land many changes a minute, and most are never compared |
 | How often the bars it guessed are the bars V asks for | A wrong guess is wasted work |
 
+Two commands time it (gate G14, [`crates/gates/README.md`](../../../crates/gates/README.md)):
+
+```sh
+cargo run -p m2-gates --release -- compare
+cargo run -p m2-gates --release -- realtime --reference 50 --minutes 1 --beside compare
+```
+
+The last row needs no clock. V measures the loop when one is on, so there a guess is right until the loop moves. With no loop it measures 8 bars from where you press V, so while the song plays a guess is nearly always wrong. Without a loop, only the idea below can help.
+
 - **One idea to test with it:** keep each side's loudness in small steps (the meter already works in 0.4 s steps), so one measurement of a longer stretch answers for any bars inside it. Then moving the loop needs no new wait.
 - **Where:** GitHub's Mac for numbers that can be repeated, on three songs. It has no real speakers and no other apps, so **the owner's Mac has the last word**.
 - **Yes only if** the first flip is matched most of the time, and there is not one more late block. The numbers and the decision are written here.
