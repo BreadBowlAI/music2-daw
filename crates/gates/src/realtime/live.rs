@@ -601,11 +601,8 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
         out.check("measurements beside it", ok, said);
     }
     if sides.is_some() {
-        for pair in rows.chunks_exact(2) {
-            out.info(
-                format!("{} {}: what it cost playback", pair[0].threads.count, way(pair[0].threads.between)),
-                cost(&pair[0], &pair[1]),
-            );
+        for [without, with] in rows.as_chunks().0 {
+            out.info(format!("{} {}: what it cost playback", without.threads.count, way(without.threads.between)), cost(without, with));
         }
     }
     // Each count's back-to-back p99 (offline, plain threads) beside its live one: what pacing and

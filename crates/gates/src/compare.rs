@@ -175,8 +175,7 @@ impl Compares {
 /// `--reference`'s small one.
 fn songs(lab: &Lab, o: &Opts) -> Result<Vec<(String, std::path::PathBuf)>> {
     let mut all = vec![("first-song".to_string(), lab.copy(&crate::fixture("examples/first-song"), "first-song")?)];
-    let references =
-        if o.reference.tracks < Reference::P16.tracks { vec![o.reference.clone()] } else { vec![Reference::P16, Reference::P50] };
+    let references = if o.reference.tracks < Reference::P16.tracks { vec![o.reference] } else { vec![Reference::P16, Reference::P50] };
     for r in references {
         all.push((r.name(), lab.reference(&r)?));
     }
