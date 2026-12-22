@@ -214,9 +214,10 @@ Make a track that plays the drum machine a drum kit: the track becomes the kit's
 
 ```
 m2 import <project> <file.wav|file.flac>… [--track ID] [--at BAR]
+m2 import <project> <file.wav|file.flac>… --files-only [--json]
 ```
 
-Bring WAV or FLAC files into `assets/` (a copy, or the same bytes already there; a taken name numbered; a FLAC as the WAV of its samples, with a note of what it was made from) and place their clips from bar BAR (1 if not given): on a track's audio lane one after another, or without `--track` each on a new audio track named after it, at the end; one edit that undo takes back. With the song open in the app, the app brings them in, as one undo step, and nothing is copied while the musician holds the song (a take, V's Compare): it waits, as every write does.
+Bring WAV or FLAC files into `assets/` (a copy, or the same bytes already there; a taken name numbered; a FLAC as the WAV of its samples, with a note of what it was made from) and place their clips from bar BAR (1 if not given): on a track's audio lane one after another, or without `--track` each on a new audio track named after it, at the end; one edit that undo takes back. With `--files-only`, into `assets/` and nowhere else, for an instrument's recordings: it says each file's asset, seconds, sample rate and SHA-256. A file that can't come in leaves nothing of the others, and files with the same bytes are one asset. With the song open in the app, the app brings them in, as one undo step, and nothing is copied while the musician holds the song (a take, V's Compare): it waits, as every write does. `--files-only` makes no undo step, as nothing else in the song changes, and works while the code doesn't build; `m2 delete-data` takes out an asset nothing names. With `--json` it prints one object, `files`, in the order given: each `name`, `asset`, `path` (`assets/C4.wav`, what a Sampler's `regions` name), `sha256`, `seconds`, `rate` and `reused` (the same bytes were there).
 
 ## m2 add-sample
 

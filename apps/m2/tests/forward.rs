@@ -549,3 +549,44 @@ fn m2_import_while_comparing_copies_nothing() {
     assert_eq!((&top["by"], &top["name"]), (&json!("Claude"), &json!("importing tone.wav")), "{top}");
     assert_eq!(assets(&a), ["tone.wav"]);
 }
+
+// AGENT-53, AGENT-3: `m2 import --files-only` with the song open in the app: the app brings the
+// files in, with no undo step and nothing of the song changed; while the musician compares it is
+// busy, and nothing is copied.
+#[test]
+fn m2_import_files_only_in_the_app_makes_no_step() {
+    let a = App::open("first-song", |_| {});
+    let files = a.temp.0.join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let (tone, same) = (files.join("tone.wav"), files.join("same.wav"));
+    wav(&tone, 0.5);
+    std::fs::copy(&tone, &same).unwrap();
+    let (tone, same) = (tone.to_str().unwrap(), same.to_str().unwrap());
+    ok(&a, &["title", a.dir(), "Night Drive", "--as", "Claude"]);
+    let (top, song, step) = (a.top(), a.read("song.ts"), step(&a));
+    let graph = &a.running.state.graph;
+    graph.compare(a.session, step, true, Some("w1".into())).unwrap();
+    let import = ["import", a.dir(), tone, same, "--files-only", "--as", "Claude"];
+    let o = a.m2_with(&import, &[("M2_BUSY_WAIT", "1")]);
+    assert_eq!(o.status.code(), Some(3), "{}", said(&o));
+    assert_eq!(assets(&a), Vec::<String>::new(), "nothing was copied into the song");
+    assert_eq!(graph.comparing()["step"], json!(step), "the pill stays open");
+    graph.close_compare(a.session, false).unwrap();
+    let out = ok(&a, &import);
+    assert!(
+        out.contains("imported tone.wav as assets/tone.wav")
+            && out.contains("imported same.wav as assets/tone.wav (the same bytes were there)"),
+        "{out}"
+    );
+    assert!(out.contains("nothing else in the song changed") && !out.contains("undo step"), "{out}");
+    assert_eq!((a.top(), a.read("song.ts")), (top, song), "the step on top is still the title's");
+    assert_eq!(assets(&a), ["tone.wav"]);
+    // As a program reads it, the same as with the app closed.
+    let out = a.m2(&["import", a.dir(), same, "--files-only", "--json"]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&out)));
+    let sha = m2_song::Sha::of(&std::fs::read(same).unwrap()).hex();
+    assert_eq!(
+        v,
+        json!({"files": [{"name": "same.wav", "asset": "tone.wav", "path": "assets/tone.wav", "sha256": sha, "seconds": 0.5, "rate": 48_000, "reused": true}]})
+    );
+}

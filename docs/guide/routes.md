@@ -72,7 +72,7 @@ The open song as the app shows it: its session, the graph view with its revision
 
 ### `POST /api/graph/audio/import`
 
-Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below. It writes the song: one undo step. Bodies up to 1024 MiB.
+Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below; or, with `to` {"kind": "files"}, into assets/ and nowhere else, with no undo step. Each of `files` says its asset, path, sha256, seconds and rate. It writes the song: one undo step. Bodies up to 1024 MiB.
 
 An example body:
 

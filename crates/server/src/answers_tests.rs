@@ -439,6 +439,9 @@ fn every_change_answers_its_revision_step_and_moved() {
         json!({"paths": [files.join("tone.wav")], "to": {"kind": "below", "beat": 0}}),
         Made::Revision(Some(true)),
     );
+    // AGENT-53: placed nowhere, its bytes there already: nothing written, so no revision and no step.
+    let nowhere = json!({"paths": [files.join("tone.wav")], "to": {"kind": "files"}});
+    r.change("POST", "/api/graph/audio/import", PAGE, nowhere, Made::Nothing);
     r.change("POST", "/api/graph/audio/track", PAGE, json!({"label": "Vox"}), Made::Revision(Some(true)));
     // RENDER-40: a bounce in place, its render done before it answers.
     r.change("POST", "/api/graph/bounce", PAGE, json!({"track": "bass"}), Made::Revision(Some(true)));
