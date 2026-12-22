@@ -1384,23 +1384,24 @@ pub struct AbsNote {
 /// A notes lane's notes in song time, cut to their clips, in a total order: by start, pitch,
 /// end and velocity.
 pub fn notes(clips: &[NoteClip]) -> Vec<AbsNote> {
-    notes_keyed(clips).into_iter().map(|(n, _)| n).collect()
+    notes_keyed(clips).into_iter().map(|(n, ..)| n).collect()
 }
 
-/// [`notes`], each with the index in `clips` of the clip it comes from: the live engine names a
-/// sounding note by its clip (RENDER-26a). One function, so the two orders can't drift apart.
-pub fn notes_keyed(clips: &[NoteClip]) -> Vec<(AbsNote, usize)> {
+/// [`notes`], each with the index in `clips` of the clip it comes from and its own in that clip's
+/// notes: the live engine names a sounding note by its clip (RENDER-26a) and plays its bend
+/// (RENDER-44). One function, so the two orders can't drift apart.
+pub fn notes_keyed(clips: &[NoteClip]) -> Vec<(AbsNote, usize, usize)> {
     let mut out = vec![];
     for (i, c) in clips.iter().enumerate() {
-        for n in &c.notes {
+        for (k, n) in c.notes.iter().enumerate() {
             let (s, e) = (n.start.max(0.0), (n.start + n.length).min(c.length));
             if e > s {
-                out.push((AbsNote { start: c.start + s, end: c.start + e, pitch: n.pitch, velocity: n.velocity.clamp(0.0, 1.0) }, i));
+                out.push((AbsNote { start: c.start + s, end: c.start + e, pitch: n.pitch, velocity: n.velocity.clamp(0.0, 1.0) }, i, k));
             }
         }
     }
     // Stable: equal notes keep their clips' order, as before.
-    out.sort_by(|(a, _), (b, _)| {
+    out.sort_by(|(a, ..), (b, ..)| {
         a.start.total_cmp(&b.start).then(a.pitch.total_cmp(&b.pitch)).then(a.end.total_cmp(&b.end)).then(a.velocity.total_cmp(&b.velocity))
     });
     out

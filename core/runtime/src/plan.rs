@@ -664,7 +664,8 @@ impl LanePlan {
             let fan = m2_ir::Kernels::kernel(packages, kernel).map_or(1, |s| s.fan as usize);
             let room = |x: usize, floor: usize| ((x + LIVE_ROOM) * fan).min((x + LIVE_ROOM).max(8 * floor));
             let c = self.room(from);
-            let caps = Caps { sounding: room(c.sounding, Caps::FLOOR.sounding), ons: room(c.ons, Caps::FLOOR.ons) };
+            // It gives no bends (RENDER-41).
+            let caps = Caps { sounding: room(c.sounding, Caps::FLOOR.sounding), ons: room(c.ons, Caps::FLOOR.ons), bends: 0 };
             // Its address: its source's, then its own shape, its source's room and its own, and its
             // place among equals (RENDER-26a).
             let mut h = DefaultHasher::new();

@@ -253,6 +253,45 @@ fn notes_too_dense_for_the_tempo_are_sent_empty_and_say_so() {
     assert!(silent.is_some_and(|w| w.contains("at once")));
 }
 
+// FEED-2, RENDER-44: a feed has room for so many bends: a put that needs more is refused, and one that
+// needs more at a new tempo is sent empty, each in words that say it is the bends, not the notes.
+#[test]
+fn bends_too_many_for_a_feed_are_said_in_words() {
+    let bent = |n: usize| (0..n).map(|k| json!({"pitch": 40 + k, "start": k, "length": 16, "bend": [[0, 1]]})).collect::<Vec<_>>();
+    let mut f = Feed::new("notes".into(), None, LOW_BARS);
+    let mut said = |n: usize| {
+        let p: Put = serde_json::from_value(json!({"feed": "bass", "from": 0, "to": 32, "notes": bent(n)})).unwrap();
+        write(&mut f, &p, &now(false, 0.0, None)).map_err(|e| e.to_string())
+    };
+    assert!(said(15).is_ok(), "15 sound at once, and one starts at a time");
+    assert_eq!(
+        said(16).unwrap_err(),
+        "That's more bends at once than a feed plays: it has room for 32, two for each bent note that sounds and one for each point of a bend \
+         within 128 samples. Write fewer bent notes, or fewer points."
+    );
+    assert_eq!(f.notes().len(), 15, "nothing changed");
+    // A bend whose points come a sixty-fourth of a beat apart: at 120 bpm one every 375 samples, and at
+    // 6 000 one every 7.5.
+    let shake = |p: usize| Note {
+        pitch: p as f64,
+        start: 1.0,
+        length: 4.0,
+        velocity: 0.8,
+        bend: (0..256).map(|k| (k as f64 / 64.0, (k % 2) as f64)).collect(),
+    };
+    let notes = [shake(40), shake(50)];
+    assert_eq!(engine_data(&notes, &TempoMap::constant(120.0), 48_000.0, None).1, None);
+    let (data, silent) = engine_data(&notes, &TempoMap::constant(6_000.0), 48_000.0, None);
+    assert!(data.is_empty());
+    assert_eq!(
+        silent.as_deref(),
+        Some(
+            "too many bends at once at this tempo: a feed has room for 32, two for each bent note that sounds and one for each point of a bend \
+             within 128 samples. Write them again, fewer."
+        )
+    );
+}
+
 // FEED-7, NOTE-10: what played keeps each note's bend, and a note written since that differs only in
 // its bend isn't the one Keep took: it stays in the feed.
 #[test]

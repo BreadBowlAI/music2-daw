@@ -487,6 +487,49 @@ fn a_note_struck_with_the_wheel_up_plays_its_own_recording() {
     }
 }
 
+// Information only (PLAT-1): what bends cost std's Sampler, whose reading of its file is what costs. 32
+// voices sound for 8 seconds, on one thread: unbent, each bent by the same amount all along, and each
+// moving all along, a point every sixteenth of a beat. `cargo test --release -p m2-play --test
+// bit_identity bent_sampler_voices_report -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints a measurement; run with --ignored --nocapture"]
+fn bent_sampler_voices_report() {
+    let keys = "import { track } from \"@m2/core\";\nimport { sampler } from \"std/sampler\";\n\
+                export default track(\"keys\", { name: \"Keys\" }, ({ lane }) => sampler(lane.notes(\"notes\"), { sample: \"long.wav\", mode: \"gate\", voices: 32 }));\n";
+    let tone: Vec<f32> = (0..60 * 44_100).map(|i| (i as f32 * 0.037).sin() * 0.02).collect();
+    let song = |bend: &dyn Fn(usize) -> Value| {
+        let notes: Vec<Value> = (0..32).map(|k| json!({"pitch": 44 + k, "start": 0, "length": 16, "bend": bend(k)})).collect();
+        let notes = json!({"clips": [{"id": "bentcost", "start": 0, "length": 16, "notes": notes}]}).to_string();
+        let dir = temp("bent-cost");
+        copy(&repo().join("core/session/tests/fixtures/sampler-regions"), &dir);
+        m2_runtime::audio::write_wav(&dir.join("assets/long.wav"), &[tone.clone(), tone.clone()], 44_100).unwrap();
+        std::fs::write(dir.join("tracks/keys.ts"), keys).unwrap();
+        std::fs::write(dir.join("data/keys/notes.json"), notes).unwrap();
+        compile(dir)
+    };
+    let moving = |k: usize| (0..=255).map(|i| json!([i as f64 / 16.0, 0.3 * ((i + k) as f64 * 0.8).sin()])).collect::<Value>();
+    let songs = [("unbent", song(&|_| json!([]))), ("held", song(&|_| json!([[0, 0.25]]))), ("moving", song(&moving))];
+    let frames = (8.0 * songs[0].1.rate as f64) as usize;
+    let mut quickest = [f64::MAX; 3];
+    // Turn about, so that a busy machine slows them alike; the quickest of each is what it costs.
+    for _ in 0..15 {
+        for ((_, song), best) in songs.iter().zip(&mut quickest) {
+            let (mut r, mut out) = (song.renderer(), vec![[0.0; 2]; frames]);
+            let t = std::time::Instant::now();
+            r.process(&mut out).unwrap();
+            *best = best.min(t.elapsed().as_secs_f64());
+            assert!(peak(&out[frames - 4_800..]) > 0.05, "they sound to the end");
+        }
+    }
+    let blocks = frames as f64 / BLOCK as f64;
+    for ((name, song), s) in songs.iter().zip(quickest) {
+        println!("32 Sampler voices, {name}: {:.1} us a block, {:.1} times real time", s * 1e6 / blocks, 8.0 / s);
+        let needs = m2_runtime::notes_data(&song.data, "keys", "notes", song.rate as f64).needs();
+        assert_eq!(needs.sounding, 32);
+        println!("  its lane needs room for {needs:?}");
+    }
+}
+
 // KIT-20, RENDER-43: a drum is the one its note was written as, tuned as written, wherever the wheel
 // is: the kit's every drum, a snare roll and the hats, all with the wheel held up, are the export.
 #[test]
@@ -640,6 +683,29 @@ fn an_identity_arrangement_activation_changes_no_bit() {
     let reread = song.with_data(Project::open(&song.dir).unwrap().data(&decls, None).0);
     let heard = activated(&song, frames, &points(&song), &|info| reread.against(&song, info, &Continues::identity(&song.flat)));
     assert_eq!(first_diff(&heard, &export), None, "an arrangement read again changed the output");
+}
+
+// RENDER-44, RENDER-33, RENDER-26, RENDER-25: songs whose every note bends, played by std's synths, its
+// Sampler and regions, live in odd buffers, are the export; a swap of the same data and three
+// activations of the same plan, in the middle of their bends, change no bit; and nor do more threads.
+#[test]
+fn bent_notes_are_the_same_bits_live_swapped_and_on_threads() {
+    for name in
+        ["examples/first-song", "examples/sounds", "examples/sampler", "templates/starter", "core/session/tests/fixtures/sampler-regions"]
+    {
+        let song = bent(name);
+        let frames = (song.seconds().min(9.0) * song.rate as f64) as usize;
+        let export = offline(&song, frames);
+        assert!(first_diff(&export, &offline(&fixture(name), frames)).is_some(), "{name}: its bends are heard");
+        for swap in [None, Some(frames / 3), Some(frames / 2 + 777)] {
+            check(&format!("{name}, bent, a swap at {swap:?}"), &song, frames, swap);
+        }
+        let heard = activated(&song, frames, &points(&song), &|info| song.against(&song, info, &Continues::identity(&song.flat)));
+        assert_eq!(first_diff(&heard, &export), None, "{name}: a no-op activation moved a bend");
+        for (n, diff, ..) in on_threads(&song, frames, &[2, 4], &export) {
+            assert_eq!(diff, None, "{name}, bent, on {n} threads");
+        }
+    }
 }
 
 // RENDER-33 (G7c) on all of p50 (4:02), recorded: `cargo test -p m2-play --release --test
