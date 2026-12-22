@@ -141,42 +141,64 @@ fn unmatched(found: &Matching) -> Option<String> {
     }
 }
 
-/// Measurements at work beside a live run, one after another.
+/// Measurements at work beside a live run, one after another. Letting go of it ends them too, as a
+/// run that fails does.
 pub struct Compares {
     stop: Arc<AtomicBool>,
-    thread: JoinHandle<Runs>,
+    /// None once it was waited for.
+    thread: Option<JoinHandle<Runs>>,
 }
 
-/// Measure `sides` over `range` again and again until [`Compares::stop`].
+/// Measure `sides` over `range` again and again until [`Compares::stop`], or until one isn't a match.
 pub fn start(sides: Sides, packages: Arc<PackageSet>, range: Range) -> Result<Compares> {
+    begin(move |stop| as_v(&sides, &packages, range, stop))
+}
+
+/// [`work`] on a thread of its own.
+fn begin(measure: impl FnMut(&AtomicBool) -> Option<Matching> + Send + 'static) -> Result<Compares> {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
-    let thread = std::thread::Builder::new().name("m2-match".into()).spawn(move || {
-        let mut ran = vec![];
-        loop {
-            let t = Instant::now();
-            let Some(found) = as_v(&sides, &packages, range, &stopped) else { return (ran, Some(t.elapsed().as_secs_f64())) };
-            let why = unmatched(&found);
-            ran.push(Ran {
-                ok: why.is_none(),
-                seconds: t.elapsed().as_secs_f64(),
-                said: why.unwrap_or_default(),
-                background: None,
-                host: None,
-            });
+    let thread = std::thread::Builder::new().name("m2-match".into()).spawn(move || work(measure, &stopped))?;
+    Ok(Compares { stop, thread: Some(thread) })
+}
+
+/// One measurement after another, until `stop` is set or one isn't a match: what each found, and how
+/// long the one at work at the stop had run. What V says no to it says no to every time, at once, so
+/// going on would only fill the memory, and nothing would be at work beside the run.
+fn work(mut measure: impl FnMut(&AtomicBool) -> Option<Matching>, stop: &AtomicBool) -> Runs {
+    let mut ran = vec![];
+    loop {
+        let t = Instant::now();
+        let found = if stop.load(Ordering::Relaxed) { None } else { measure(stop) };
+        let Some(found) = found else { return (ran, Some(t.elapsed().as_secs_f64())) };
+        let (why, seconds) = (unmatched(&found), t.elapsed().as_secs_f64());
+        let ok = why.is_none();
+        ran.push(Ran { ok, seconds, said: why.unwrap_or_default(), background: None, host: None });
+        if !ok {
+            return (ran, None);
         }
-    })?;
-    Ok(Compares { stop, thread })
+    }
 }
 
 impl Compares {
     /// Stop: the one at work is ended; whether one was at work to the end and every one before it
     /// ended with a match, and what they did in words. That none landed is an answer too: on slow
     /// cores V's bars can take longer than the run.
-    pub fn stop(self) -> (bool, String) {
-        self.stop.store(true, Ordering::Relaxed);
-        let (ran, cut) = self.thread.join().unwrap_or_default();
+    pub fn stop(mut self) -> (bool, String) {
+        let (ran, cut) = self.end();
         (cut.is_some() && ran.iter().all(|r| r.ok), Did::said(&ran, cut))
+    }
+
+    /// Set the stop and wait for the thread's end; what it did, the first time.
+    fn end(&mut self) -> Runs {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.take().and_then(|t| t.join().ok()).unwrap_or_default()
+    }
+}
+
+impl Drop for Compares {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 
@@ -262,6 +284,8 @@ fn tell(out: &mut Outcome, label: &str, sides: &Sides, range: Range, costs: &[Co
 mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc;
     use std::time::SystemTime;
 
     use super::*;
@@ -476,5 +500,165 @@ mod tests {
         let compares = start(sides, lab.packages.clone(), silent).unwrap();
         std::thread::sleep(Duration::from_secs_f64(one * 4.0 + 0.5));
         assert!(!compares.stop().0);
+    }
+
+    /// How long a test waits for what should come at once, on a machine with much else to do.
+    const SOON: Duration = Duration::from_secs(60);
+    /// More measurements than any test here needs: one that makes this many has run away, and ends
+    /// there instead of filling the memory.
+    const MANY: usize = 100;
+
+    /// `measure`, counted, and a channel that closes when the worker that has it ends.
+    fn counted(
+        mut measure: impl FnMut(&AtomicBool) -> Option<Matching> + Send + 'static,
+    ) -> (impl FnMut(&AtomicBool) -> Option<Matching> + Send + 'static, Arc<AtomicUsize>, mpsc::Receiver<()>) {
+        let (count, (ends, ended)) = (Arc::new(AtomicUsize::new(0)), mpsc::channel());
+        let made = count.clone();
+        let counted = move |stop: &AtomicBool| {
+            let _ends = &ends;
+            assert!(made.fetch_add(1, Ordering::Relaxed) < MANY, "it measures for ever");
+            measure(stop)
+        };
+        (counted, count, ended)
+    }
+
+    /// Whether the worker behind `ended` ended.
+    fn has_ended(ended: &mpsc::Receiver<()>) -> bool {
+        ended.recv_timeout(SOON) == Err(mpsc::RecvTimeoutError::Disconnected)
+    }
+
+    /// `c` stopped, by a thread of its own so that one that never ends fails the test.
+    fn stopped(c: Compares) -> (bool, String) {
+        let (tell, told) = mpsc::channel();
+        std::thread::spawn(move || tell.send(c.stop()));
+        told.recv_timeout(SOON).expect("it stopped")
+    }
+
+    /// The example before and after, and the match V finds.
+    fn a_match(lab: &Lab) -> (Sides, Matching) {
+        let sides = change(&lab.copy(&crate::fixture("examples/first-song"), "song").unwrap()).unwrap();
+        let found = as_v(&sides, &lab.packages, bars(&sides), &AtomicBool::new(false)).unwrap();
+        assert_eq!(unmatched(&found), None);
+        (sides, found)
+    }
+
+    // G14 (#257): what V says no to it says no to every time, so the first no ends the worker: it is
+    // the one thing it found, with V's own reason, and the run it was beside fails with it. A song
+    // that plays a plugin, 8 bars of 8/4 at 20 beats a minute (192 s, over V's 180), and a recording
+    // that is gone by the time it is read.
+    #[test]
+    fn a_song_v_doesnt_match_ends_the_worker_with_vs_reason() {
+        let (_dir, lab) = lab("no");
+        let song = |example: &str, file: &str, was: &str, now: &str| {
+            let dir = lab.copy(&crate::fixture(example), "song").unwrap();
+            let text = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert!(text.contains(was), "{file} has no {was}");
+            std::fs::write(dir.join(file), text.replace(was, now)).unwrap();
+            dir
+        };
+        let plugins = change(&song("examples/with-plugins", "song.ts", "duck(lead.out, kick.env, { depth: db(-6) })", "lead.out")).unwrap();
+        let slow = r#"{"tempo": [{"beat": 0, "bpm": 20}], "meter": [{"beat": 0, "beats": 8, "unit": 4}]}"#;
+        let arrangement = std::fs::read_to_string(crate::fixture("examples/first-song/data/arrangement.json")).unwrap();
+        let slow = change(&song("examples/first-song", "data/arrangement.json", &arrangement, slow)).unwrap();
+        let long = matching::range(&slow[1], Some((0.0, 64.0)), 1);
+        assert_eq!((long.bars, heard(&slow, long)), ((1, 8), 192.0));
+        let gone = song("examples/sampler", "song.ts", "sampler", "sampler");
+        let sampler = change(&gone).unwrap();
+        std::fs::remove_dir_all(gone.join("assets")).unwrap();
+        let cases = [
+            ("plugins", plugins.clone(), bars(&plugins), "this song uses plugins"),
+            ("over 3 minutes", slow, long, "the loop is over 3 minutes"),
+            ("can't be measured", sampler.clone(), bars(&sampler), "it couldn't be measured"),
+        ];
+        let mut wrong = vec![];
+        for (case, sides, range, why) in cases {
+            let packages = lab.packages.clone();
+            let (measure, count, ended) = counted(move |stop| as_v(&sides, &packages, range, stop));
+            let compares = begin(measure).unwrap();
+            assert!(has_ended(&ended), "{case}: it is still at work");
+            let ((ok, said), count) = (stopped(compares), count.load(Ordering::Relaxed));
+            if ok || count != 1 || !said.starts_with("0 landed; 1 failed, the first: ") || !said.contains(why) {
+                wrong.push(format!("{case}: measured {count} times, ok: {ok}, said: {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    // G14 (#257): the worker looks for its stop itself, whatever a measurement gives back: set
+    // before the first, nothing is measured; set during one that ends with a match all the same,
+    // that one counts and is the last.
+    #[test]
+    fn a_stop_is_heard_whatever_the_measurement_gives_back() {
+        let (_dir, lab) = lab("heard");
+        let (_, found) = a_match(&lab);
+        let (measure, count, _ended) = counted(|_| panic!("it measured after its stop"));
+        let (ran, cut) = work(measure, &AtomicBool::new(true));
+        assert!(ran.is_empty() && cut.is_some() && count.load(Ordering::Relaxed) == 0);
+        let made = found.clone();
+        let mut left = 3;
+        let (measure, count, _ended) = counted(move |stop| {
+            left -= 1;
+            stop.store(left == 0, Ordering::Relaxed);
+            Some(made.clone())
+        });
+        let (ran, cut) = work(measure, &AtomicBool::new(false));
+        assert_eq!((ran.len(), count.load(Ordering::Relaxed)), (3, 3));
+        assert!(ran.iter().all(|r| r.ok) && cut.is_some());
+    }
+
+    // G14 live (#257): a stop in the middle of a song's own measurement ends it, and those before it
+    // are what landed. The middle is certain: the measurement says when it builds its first side,
+    // and goes on once the stop is set.
+    #[test]
+    fn a_stop_ends_the_measurement_at_work() {
+        let (_dir, lab) = lab("middle");
+        let (sides, found) = a_match(&lab);
+        let ((began, begun), (go, gone)) = (mpsc::channel(), mpsc::channel::<()>());
+        let gone = std::sync::Mutex::new(gone);
+        let hold: m2_editor::listen::Overlaid = Arc::new(move |rev: &Revision| {
+            let _ = began.send(());
+            let _ = gone.lock().unwrap().recv_timeout(SOON);
+            m2_server::graph::overlay::rev_values(rev, &Overlays::default())
+        });
+        let (packages, mut left) = (lab.packages.clone(), 3);
+        let (measure, count, ended) = counted(move |stop| {
+            left -= 1;
+            if left > 0 {
+                return Some(found.clone());
+            }
+            let (range, overlays) = (bars(&sides), Some(hold.clone()));
+            let sides =
+                m2_editor::compare::Sides::Song { revs: sides.clone(), packages: &packages, range, overlays, threads: Threads::Beside };
+            let made = m2_editor::compare::pair(sides, matching::NAMES, &Default::default(), stop);
+            assert_eq!(made.err().map(|e| e.to_string()).as_deref(), Some("the compare was stopped"));
+            None
+        });
+        let compares = begin(measure).unwrap();
+        begun.recv_timeout(SOON).expect("the third measurement began");
+        compares.stop.store(true, Ordering::Relaxed);
+        drop(go);
+        assert!(has_ended(&ended));
+        let (ok, said) = stopped(compares);
+        assert!(ok && said.starts_with("2 landed") && said.contains("one was still at work"), "{said}");
+        assert_eq!(count.load(Ordering::Relaxed), 3);
+    }
+
+    // G14 live (#257): the run beside can end in an error, and then nobody stops the worker: letting
+    // go of it does, and waits for its end.
+    #[test]
+    fn letting_go_of_the_worker_ends_it() {
+        let (began, begun) = mpsc::channel();
+        let (measure, _, ended) = counted(move |stop| {
+            let _ = began.send(());
+            let t = Instant::now();
+            while !stop.load(Ordering::Relaxed) && t.elapsed() < SOON {
+                std::thread::yield_now();
+            }
+            None
+        });
+        let compares = begin(measure).unwrap();
+        begun.recv_timeout(SOON).expect("it began");
+        drop(compares);
+        assert_eq!(ended.try_recv(), Err(mpsc::TryRecvError::Disconnected), "the worker was left at work");
     }
 }
