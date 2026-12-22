@@ -1305,6 +1305,77 @@ fn m2_listen_measures_a_wav_or_flac_file() {
     );
 }
 
+/// What `m2 listen` said of a fixed small song and a file, and the SHA-256 of each WAV it wrote.
+const KEPT: &str = include_str!("listen-kept.txt");
+
+/// A song of two sounds of its own, a held bass and a short high tone on each of the hats' notes, so
+/// a change to std's or a pack's instruments doesn't change what is kept of it.
+fn kept_song(name: &str) -> (Temp, PathBuf, PathBuf) {
+    let song_ts = "import { song, db } from \"@m2/core\";\nimport { mixer } from \"std/mix\";\nimport bass from \"./tracks/bass\";\n\
+                   import hats from \"./tracks/hats\";\n\nexport default song(() => mixer({ bass: bass.out, hats: { in: hats.out, db: \
+                   db(-6) } }));\n";
+    let hats = "import { track } from \"@m2/core\";\nimport { adsr, mono, osc, vca } from \"std/dsp\";\n\n\
+                export default track(\"hats\", { name: \"Hats\" }, ({ lane }) =>\n  \
+                mono(lane.notes(\"hits\"), (n) => vca(osc.sine(6000), adsr(n.gate, { attack: 0.002, release: 0.02 }))),\n);\n";
+    song_of(name, &[("song.ts", song_ts), ("tracks/bass.ts", &sine_track("bass", 110.0, -14.0)), ("tracks/hats.ts", hats)])
+}
+
+// AGENT-7, AGENT-33, AGENT-46: every word and number `m2 listen` prints, with and without `--json`,
+// and every byte it writes, for a fixed small song and a file, in each form: bars, the whole song, a
+// change of level, a change of tempo, `--wav`, a file. Moving its code changes none of them. Where a
+// change means to, the test says where it wrote what it got, to put in `listen-kept.txt`'s place.
+#[test]
+fn what_m2_listen_prints_and_writes_is_kept() {
+    let (temp, song, home) = kept_song("listen-kept");
+    let at = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let dir = song.to_str().unwrap();
+    let louder = tx_text(&song, &temp.0, "louder", "song.ts", "db(-6)", "db(0)");
+    let slower = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let (louder, slower, tone) = (louder.to_str().unwrap(), slower.to_str().unwrap(), at("tone.wav"));
+    std::fs::write(&tone, sine_wav(4)).unwrap();
+    let (one, two, pair, slow) = (at("one.wav"), at("two.wav"), at("pair.wav"), at("slow.wav"));
+    let runs: &[&[&str]] = &[
+        &[dir],
+        &[dir, "--bars", "3-4"],
+        &[dir, "--bars", "3-4", "--json"],
+        &[dir, "--bars", "5", "--wav", &one],
+        &[dir, "--bars", "5", "--wav", &two, "--json"],
+        &[dir, "--bars", "3-4", "--with", louder, "--wav", &pair],
+        &[dir, "--bars", "3-4", "--with", louder, "--json"],
+        &[dir, "--bars", "4", "--with", slower, "--wav", &slow],
+        &[dir, "--bars", "4", "--with", slower, "--json"],
+        &[&tone],
+        &[&tone, "--json"],
+    ];
+    let mut got = String::new();
+    for args in runs {
+        let there = names(&temp.0);
+        let o = listen(&home, args);
+        assert!(o.status.success(), "{args:?}: {}", said(&o));
+        got.push_str(&format!("$ m2 listen {}\n{}", args.join(" "), said(&o)));
+        for new in names(&temp.0).into_iter().filter(|n| !there.contains(n)) {
+            got.push_str(&format!("wrote {new}: sha256 {}\n", m2_song::Sha::of(&std::fs::read(at(&new)).unwrap()).hex()));
+        }
+        got.push('\n');
+    }
+    // The test's folder, as it was named and as the disk has it.
+    for folder in [temp.0.canonicalize().unwrap(), temp.0.clone()] {
+        got = got.replace(folder.to_str().unwrap(), "<temp>");
+    }
+    if got != KEPT {
+        let to = std::env::temp_dir().join("m2-listen-kept.txt");
+        std::fs::write(&to, &got).unwrap();
+        let line = got.lines().zip(KEPT.lines()).position(|(a, b)| a != b).unwrap_or(got.lines().count().min(KEPT.lines().count()));
+        panic!(
+            "from line {} on, m2 listen says\n{}\nwhere apps/m2/tests/listen-kept.txt has\n{}\nAll it said is in {}",
+            line + 1,
+            got.lines().nth(line).unwrap_or("nothing more"),
+            KEPT.lines().nth(line).unwrap_or("nothing more"),
+            to.display()
+        );
+    }
+}
+
 // AGENT-44: the starter's render peaks at -1 dBTP or under, as `m2 listen` measures the WAV
 // `m2 render` writes of it, and the whole song's mix the same: what listening.md advises. Its
 // master writes its ceiling for that.
