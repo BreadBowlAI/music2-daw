@@ -2108,8 +2108,9 @@ const beatMid = (x) =>
 }
 // A press while the picture shows ends the zoom and does nothing else (VIEW-5), as a touch stops a
 // glide: the zoom is laid out at the zoom shown, the picture hides, and the clip shown under the press
-// isn't picked, the playhead doesn't move, nothing is written. A press after it, on the page laid
-// out, picks that clip.
+// isn't picked, the playhead doesn't move, nothing is written. The zoom it ended is kept a moment
+// after, as any zoom is (`/api/graph/view`, FMT-20): waited for, and all that is sent. A press after
+// it, on the page laid out, picks that clip.
 {
   await sleep(300);
   const at = await lanes();
@@ -2133,10 +2134,14 @@ const beatMid = (x) =>
   const shown = await page.evaluate(() => window.m2canvas.camera.picture?.("arrangement")?.shown);
   const picked = await page.$$eval(`${tl} [data-clip][data-picked]`, (els) => els.map((e) => e.dataset.clip));
   const beat1 = (await api("/status")).body.beat;
-  const wrote = posts.slice(posts0).map((p) => p.url);
+  const sent = () => posts.slice(posts0);
+  const zoomKept = (p) => p.url === "/api/graph/view" && json(Object.keys(JSON.parse(p.body).set)) === json(["zoom"]);
+  const kept = await until(() => sent().some((p) => zoomKept(p) && near(JSON.parse(p.body).set.zoom, mid?.zoom, 0.001)), 5000);
+  await sleep(500);
+  const wrote = sent().filter((p) => !zoomKept(p)).map((p) => p.url);
   check(
-    !!mid?.laid && !!target && after?.laid === null && near(after.zoom, mid.zoom, 0.001) && shown === false && picked.length === 0 && beat1 === beat0 && wrote.length === 0,
-    `a press while the picture shows ends the zoom, laid out at the zoom shown (${mid?.zoom?.toFixed(2)}, laid out at ${after?.zoom?.toFixed(2)}, the picture ${shown ? "showing" : "hidden"}), and does nothing else: the clip shown under it (${target?.id}) not picked (${json(picked)}), the playhead still at ${beat1} (${beat0}), nothing written (${json(wrote)})`,
+    !!mid?.laid && !!target && after?.laid === null && near(after.zoom, mid.zoom, 0.001) && shown === false && picked.length === 0 && beat1 === beat0 && kept && wrote.length === 0,
+    `a press while the picture shows ends the zoom, laid out at the zoom shown (${mid?.zoom?.toFixed(2)}, laid out at ${after?.zoom?.toFixed(2)}, the picture ${shown ? "showing" : "hidden"}), and does nothing else: the clip shown under it (${target?.id}) not picked (${json(picked)}), the playhead still at ${beat1} (${beat0}), nothing written (${json(wrote)}) but the zoom kept (${kept})`,
   );
   await pinchEnd(at.x, at.y, 1.3);
   await frames(2);

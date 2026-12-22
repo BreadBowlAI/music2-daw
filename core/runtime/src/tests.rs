@@ -182,7 +182,8 @@ fn project(files: &[(&str, Value)]) -> PathBuf {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, v.to_string()).unwrap();
     }
-    dir
+    // Its real path, as the song's data names its files: macOS's temp folder is a link.
+    dir.canonicalize().unwrap()
 }
 
 /// The data `ir` reads from the project at `dir`.
