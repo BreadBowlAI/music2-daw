@@ -6,7 +6,8 @@
 //! stale activation refused, stop, idle, play, panic, and a full retire channel; and, from step 5,
 //! cell writes from another thread all along (a step, a ramp and a cell in voices), with no
 //! rebuild; from 8b, overlay cell writes, live notes, the taps (meters and rings, TAP-3) and the
-//! callback's timer; since track `feeds`, a feed's swaps (FEED-2). Kernel memory never grows
+//! callback's timer; since track `feeds`, a feed's swaps (FEED-2); since matched loudness, V's flips
+//! with their gains, and a gain alone (MON-16). Kernel memory never grows
 //! either: a reset on the audio thread would grow a delay's (§1.5 of the step 3a design).
 //!
 //! Everything is built and sent on the test's thread; only the callback runs under the trap.
@@ -22,6 +23,7 @@ use std::sync::{Arc, mpsc};
 use common::*;
 use m2_ir::Origin;
 use m2_play::{DeviceError, DeviceErrorKind, Driver, Gone, Player, alloc};
+use m2_runtime::monitor::Turn;
 use m2_runtime::{BLOCK, CellTarget, Continues, LaneSwap, LiveEv, METERS, NotesData, RINGS, Renderer, Retired, TapAt};
 use m2_song::{DataSet, Project};
 use serde_json::{Value, json};
@@ -313,6 +315,18 @@ fn trap_run(device_rate: u32) {
     step(s(0.2), true);
     player.swap_lane(gen_a, 0, LaneSwap::Feed(Arc::new(NotesData::empty()))).unwrap();
     step(s(0.2), true);
+    // V (MON-16): the other side's values, its notes and its gain in one message, a gain that comes
+    // once it plays, back again, and a flip meant for a plan that never played.
+    let side = both[0].iter().map(|t| (t.cells[0], 0.35)).collect::<Vec<_>>();
+    let slots = both[0][0].slots.clone();
+    player.flip(gen_a, &slots, &side, vec![(0, LaneSwap::Notes(Arc::new(notes_a())))], Turn::flip(-4.5)).unwrap();
+    step(s(0.2), true);
+    player.turn(Turn::glide(-1.5)).unwrap();
+    step(s(0.2), true);
+    player.flip(gen_a, &slots, &side, vec![(0, LaneSwap::Notes(Arc::new(notes_a())))], Turn::flip(0.0)).unwrap();
+    player.flip(gen_b + 1000, &slots, &side, vec![(0, LaneSwap::Notes(Arc::new(notes_a())))], Turn::flip(-20.0)).unwrap();
+    step(s(0.2), true);
+    assert_eq!(player.monitor(), 1.0, "back at 0 dB, and the flip for no plan turned nothing");
     player.activate(rb).unwrap();
     // In the window: its ghost and fades reset with the plan.
     player.panic().unwrap();
@@ -321,7 +335,7 @@ fn trap_run(device_rate: u32) {
     player.activate(stale).unwrap();
     step(s(0.1), true);
     writing.store(false, Ordering::Relaxed);
-    // Seven steps took two rounds or more each, waited for above.
+    // Ten steps took two rounds or more each, waited for above.
     assert!(writer.join().unwrap() > 10, "it wrote while the callback ran");
     step(s(0.1), true);
     player.stop();
@@ -352,6 +366,8 @@ fn trap_run(device_rate: u32) {
     let lanes = kept.iter().filter(|g| matches!(g, Gone::Engine(Retired::Lane(_)))).count();
     // Four swaps of notes, three of a feed and the 120.
     assert_eq!(lanes, 127, "every swap was taken and retired, none dropped");
+    let flips = kept.iter().filter(|g| matches!(g, Gone::Engine(Retired::Flip(f)) if f.swaps.iter().all(|s| s.1.is_some()))).count();
+    assert_eq!(flips, 3, "every flip left with the lanes it replaced, or its own");
     let old: Vec<&Renderer> =
         kept.iter().filter_map(|g| if let Gone::Engine(Retired::Renderer(r)) = g { Some(&**r) } else { None }).collect();
     assert_eq!(old.iter().map(|r| r.generation()).collect::<Vec<_>>()[..1], [gen_a]);

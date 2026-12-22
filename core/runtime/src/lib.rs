@@ -61,6 +61,7 @@ pub mod latency;
 pub(crate) mod limit;
 pub mod lines;
 pub mod measure;
+pub mod monitor;
 mod notefx;
 mod offline;
 mod overlay;
@@ -2923,6 +2924,9 @@ pub struct Renderer {
     /// ring is ever filled on the sound thread (RENDER-30, D11). Unmarked, it fills them itself
     /// before each block, as an offline render does (D10).
     disk: bool,
+    /// The monitor gain that comes with this sound (MON-16), read when an engine starts to play it;
+    /// none leaves the gain as it is. An offline render never reads it.
+    pub turn: Option<monitor::Turn>,
     /// Its ring is its own, an offline cache's: read before each block and after it, so the first
     /// fault found while it renders (a file it can't read, a stretch) fails it (RENDER-1).
     checks: bool,
@@ -3389,6 +3393,7 @@ impl Renderer {
             strict: true,
             live: false,
             disk: false,
+            turn: None,
             checks: !cache.is_live(),
             non_finite: 0,
             trace: None,
@@ -4020,6 +4025,11 @@ impl Renderer {
     /// (RENDER-28). They live as long as the renderer, and longer while anyone holds them.
     pub fn cell_slots(&self) -> Arc<CellSlots> {
         self.plan.cells.slots().clone()
+    }
+
+    /// Let `cells`' armed values be heard from this block line on (MON-16, [`CellSlots::arm`]).
+    pub(crate) fn release_cells(&self, cells: &[CellId]) {
+        self.plan.cells.slots().release(cells);
     }
 
     /// Which of its cells hold each value written in the code.
