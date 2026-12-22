@@ -51,6 +51,18 @@ pub struct Span {
 }
 
 impl Range {
+    /// Bars `first` to `last` of `rev`, counted from 1.
+    pub fn of_bars(rev: &Revision, first: u64, last: u64) -> Range {
+        let arr = &rev.compiled.data.arrangement;
+        Range { bars: (first, last), beats: (bar_start(arr, first - 1), bar_start(arr, last)), named: Named::Bars }
+    }
+
+    /// The loop from beat `start` to beat `end` of `rev`. Its bars are those it plays any of.
+    pub fn looped(rev: &Revision, start: f64, end: f64) -> Range {
+        let bar = |beat: f64| rev.compiled.data.arrangement.bar_at(beat).0 + 1;
+        Range { bars: (bar(start), bar((end - 1e-9).max(start))), beats: (start, end), named: Named::Loop }
+    }
+
     /// The range in `rev`'s own tempo and meter: bars named are those bars of it, and a loop or the
     /// whole song the same beats.
     pub fn span(&self, rev: &Revision) -> Span {
