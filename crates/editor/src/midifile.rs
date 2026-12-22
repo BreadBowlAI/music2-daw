@@ -12,7 +12,7 @@
 //! their clips' edges, as they play; a velocity becomes `round(v × 127)` in 1 to 127, a tuned pitch
 //! the nearest key, and a Drum's key one of its sound's General MIDI notes (KIT-9). Two notes of
 //! one pitch that overlap: the first ends where the second starts (D37). Tracks muted in the song
-//! are left out, as the audio export leaves them out.
+//! are left out, as the audio export leaves them out. So are bends, which are counted.
 //!
 //! A file's drums, every part on channel 10, come in as one kit (KIT-8): a Drums bus and a Drum
 //! track for each sound their notes use.
@@ -222,15 +222,24 @@ fn song_name(rev: &Revision) -> String {
     rev.project.manifest.project.name.clone()
 }
 
+/// A MIDI file written: its bytes, and how many of its notes play a bend in the song, which the file
+/// leaves out (FMT-26), counted as `bend.unheard` counts them (DIAG-7).
+#[derive(Debug)]
+pub struct Written {
+    pub bytes: Vec<u8>,
+    pub bends: usize,
+}
+
 /// The open song as a MIDI file (Q37; see the module's doc). Refused in words when no lane has a
 /// note to write.
-pub fn export_song(s: &Session) -> Result<Vec<u8>, EditError> {
+pub fn export_song(s: &Session) -> Result<Written, EditError> {
     let rev = s.accepted();
     let view = timeline::timeline(s);
     let muted = |module: &str| rev.compiled.ir.modules.iter().any(|m| m.key == module && m.muted);
     let sounds = crate::drums::sounds_played(s);
     let mut tracks = vec![SmfTrack { name: Some(song_name(rev)), events: tempo_events(&rev.project.arrangement, 0.0), end: 0 }];
     let mut next = 0u8;
+    let mut bends = 0;
     for t in view.tracks.iter().filter(|t| !muted(&t.module)) {
         let mut first = true;
         for lane in &t.lanes {
@@ -256,13 +265,14 @@ pub fn export_song(s: &Session) -> Result<Vec<u8>, EditError> {
             let track = lane_track(name, program, channel, &clips, 0.0);
             if track.events.iter().any(|e| matches!(e.1, Event::NoteOn { .. })) {
                 tracks.push(track);
+                bends += m2_song::lane::bent(&clips);
             }
         }
     }
     if tracks.len() == 1 {
         return Err(EditError::Rejected("The song has no notes to write as a MIDI file.".into()));
     }
-    Ok(smf::write(&Smf { format: 1, ppq: TICKS, tracks }))
+    Ok(Written { bytes: smf::write(&Smf { format: 1, ppq: TICKS, tracks }), bends })
 }
 
 /// A clip, by its track, lane and id.
@@ -276,7 +286,7 @@ pub struct ClipAt {
 /// A clip as a MIDI file (Q37): its notes from tick 0, cut at its edges as they play, with the
 /// tempo and meter where it starts and the changes inside it. Also says the track's name, for the
 /// file's. Refused in words when the clip isn't a notes clip there.
-pub fn export_clip(s: &Session, module: &str, lane: &str, id: &str) -> Result<(Vec<u8>, String), EditError> {
+pub fn export_clip(s: &Session, module: &str, lane: &str, id: &str) -> Result<(Written, String), EditError> {
     let rev = s.accepted();
     let view = timeline::timeline(s);
     let missing = || EditError::Missing("That clip isn't there any more.".into());
@@ -293,7 +303,7 @@ pub fn export_clip(s: &Session, module: &str, lane: &str, id: &str) -> Result<(V
     let mut tempo = SmfTrack { name: Some(song_name(rev)), events: tempo_events(&rev.project.arrangement, clip.start), end: 0 };
     tempo.events.retain(|e| e.0 < tick(clip.length) || e.0 == 0);
     let bytes = smf::write(&Smf { format: 1, ppq: TICKS, tracks: vec![tempo, notes] });
-    Ok((bytes, t.label.clone()))
+    Ok((Written { bytes, bends: m2_song::lane::bent(std::slice::from_ref(clip)) }, t.label.clone()))
 }
 
 // ---------------------------------------------------------------- bringing a MIDI file in
