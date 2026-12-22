@@ -333,7 +333,7 @@ pub(crate) struct LaneMove {
     pub(crate) to: u32,
     pub(crate) swap: Option<LaneSwap>,
     /// A scheduler sized for new notes the moved one has no room for.
-    pub(crate) grow: Option<NoteScheduler>,
+    pub(crate) grow: Option<Box<NoteScheduler>>,
 }
 
 /// What a plan's activation does, all of it sized off the audio thread.
@@ -476,7 +476,7 @@ impl Plan {
 
 /// A lane a plan's nodes read. Empty only while it moves between plans: it plays nothing then.
 pub(crate) enum LaneSlot {
-    Notes(Option<NoteScheduler>),
+    Notes(Option<Box<NoteScheduler>>),
     Control(Option<Arc<m2_song::ControlLane>>),
     Audio(Option<Box<AudioPlayer>>),
     /// A note effect's (RENDER-41): read as a notes lane. Empty only while its plan is built; what
@@ -598,7 +598,7 @@ impl LanePlan {
                         if caps.fits(d.needs()) {
                             swap = Some(LaneSwap::Notes(d));
                         } else {
-                            let g = NoteScheduler::new(d);
+                            let g = Box::new(NoteScheduler::new(d));
                             caps = g.caps();
                             grow = Some(g);
                         }
@@ -607,7 +607,7 @@ impl LanePlan {
                     LaneSlot::Notes(None)
                 }
                 (Kind::Events(_), None) => {
-                    let sched = NoteScheduler::new(Arc::new(notes_data(data, m, l, rate)));
+                    let sched = Box::new(NoteScheduler::new(Arc::new(notes_data(data, m, l, rate))));
                     caps = sched.caps();
                     LaneSlot::Notes(Some(sched))
                 }
