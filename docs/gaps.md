@@ -34,7 +34,7 @@ The old engine, with its own song files and screens, was removed in October 2026
 
 | # | What's missing | Why it matters | Old app? | Size |
 |---|---|---|---|---|
-| 24 | **Recording the wheels and the pedal**: the pitch and mod wheels and the sustain pedal into a clip (it needs controller data in a notes lane, a format bump, left for later on purpose; today the pedal plays live only, RENDER-36), and a sustain for the computer keyboard. | Expressive parts use the wheels and the pedal. | No | medium |
+| 24 | **Recording the wheels and the pedal**: the pitch and mod wheels and the sustain pedal into a clip (it needs controller data in a notes lane, a new optional field, left for later on purpose; today the pedal plays live only, RENDER-36), and a sustain for the computer keyboard. | Expressive parts use the wheels and the pedal. | No | medium |
 | 56 | **MIDI learn**: touch a knob in the app, turn one on your controller, and they are tied. The tie is written into the song's files. | Producers play their sounds from a controller's knobs and faders. | No | medium |
 | 57 | **Macro knobs**: one knob that turns several others at once (a filter's cutoff, a reverb's mix, a drive), each by its own amount, written in the song's code as one control. | One "build" knob that opens up a whole sound is how a drop is made. | Partly (m2plug's 0–1 macro knobs) | medium |
 | 14 | **Automation curves and comforts**: curves between points (an ⌥-drag; it needs a field in the lane's file and new interpolation in the engine), a log scale for units other than Hz, and typing a point's value. | Sweeps and risers sound smoother on a curve. | Partly (drawing points) | medium |
