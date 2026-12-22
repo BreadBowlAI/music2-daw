@@ -98,7 +98,7 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 | A range under 3 s | Matched, and says "short: a rough match" | One loud hit decides it. In the test song the difference was 1.2 dB over bar 25 alone and 0.6 dB over bar 29 |
 | Any other range | Matched over exactly those bars, and says which | The answer depends on the bars: 0.5 dB over bars 17–32, 1.5 dB over bars 25–28. **No one number is right for the whole song** |
 | Loud parts and quiet parts | Matched by the loud parts | The meter leaves out what is 10 dB quieter than the rest. If the change is *only* in a quiet bar, loop that bar |
-| Under 0.2 dB apart | No gain. "Same loudness" | Too small to change a choice |
+| Under 0.2 dB apart | No gain. "Same loudness". With a `target` or a `ceiling` that one of them is over, both are matched as any two are | Too small to change a choice. What is asked for is a limit |
 | The change is itself only volume | Matched, and says **"Only louder: 2.0 dB"** | Matching removes the whole change, so V would seem broken. Found by taking one matched side from the other: almost nothing is left (under −40 dB) |
 | One track turned up | Matched as a whole mix | You then hear the new *balance*, which is the real question |
 | The tempo or meter changed (`moved`) | V matches as usual. The blind compare plays one after the other, never "the same place" | The same bars are at other seconds |
