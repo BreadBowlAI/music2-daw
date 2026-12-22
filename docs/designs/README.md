@@ -16,6 +16,7 @@
 | `kernel-layout/` | the speed work on how kernels hold their memory |
 | `platform/` | the platform layer (`m2-os`), Linux beside the Mac, and the full check |
 | `sounds/` | the sounds merge: std's new sounds |
+| `sampling/` | cutting a sound once and playing it anywhere: an end point, reverse and fades for the Sampler first; then named slices of one recording, played from keys, placed as clips and called from code, where moving an edge once moves every hit (proposed) |
 | `step8/` | rendering on several cores (8a), the producer features (8b), the taste guide, and the tracks after them |
 | `step9/` | one plan and one set of build notes per track (`io`, `ab`, `ph`, `sx`, `pm`, `ex`, `br`, `bus`) |
 | `agents/` | agents beside the musician, the build notes of its five tracks (`steps`, `fwd`, `see`, `routes`, `listen`) and [WAV previews](agents/wav.md) (its blind listening benchmarks are on the branch `codex/listen-wav`) |
