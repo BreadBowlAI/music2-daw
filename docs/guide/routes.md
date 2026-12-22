@@ -816,7 +816,7 @@ Close the open song.
 
 ### `POST /api/graph/compare`
 
-Hear the newest change made elsewhere Before or After it (V), or close the pill.
+Hear the newest change made elsewhere Before or After it (V), switch the match of their loudness on or off, or close the pill.
 
 ### `POST /api/graph/draft`
 

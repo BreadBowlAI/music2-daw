@@ -10,6 +10,10 @@
 //
 // The pill is only what the server says: its `compare` events, its answers and its state, each
 // numbered, so the newest wins. One V at a time; a held V's repeats are ignored (App.tsx).
+//
+// Both sides are matched in loudness while the pill is open (AGENT-50): the server measures them
+// beside playback and turns the louder one down. It decides all of it and says it, words included;
+// the pill shows those and works out no loudness and no gain of its own.
 
 import { create } from "zustand";
 import { graphUndo } from "../components/GraphCanvas";
@@ -20,6 +24,23 @@ import { stepped } from "./notice";
 import { useStore } from "./store";
 import { http } from "./http";
 
+/** How the two sides are matched in loudness (AGENT-50), as the server says it. */
+export interface Match {
+  state: "matching" | "matched" | "not matched";
+  /** The switch: off, neither side is turned down. Kept on this computer, for every song. */
+  on: boolean;
+  /** The bars measured, both counted. */
+  bars: [number, number];
+  /** What the pill says while Before plays, and while After does. */
+  words: [string, string];
+  /** Each side's gain in dB, never above 0: null while there is none. */
+  match: { gains: [number, number]; target: number } | null;
+  /** Why they aren't matched. */
+  why?: string;
+  /** What else to know of them, each a sentence without its full stop. */
+  says?: string[];
+}
+
 /** What the pill compares, as the server says it. */
 export interface Comparing {
   step: number;
@@ -29,6 +50,7 @@ export interface Comparing {
   name: string;
   /** Counts up with every change of the pill the server tells. */
   n: number;
+  match: Match;
 }
 
 declare module "./graph" {
@@ -111,6 +133,21 @@ export async function compare() {
   }
 }
 
+/** The switch in the pill: match the two sides' loudness, or hear both as they are. It moves neither side. */
+export async function switchMatch() {
+  const toast = useStore.getState().toast;
+  const pill = useCompare.getState().pill;
+  if (!pill) return;
+  try {
+    const r = await post({ session: pill.session, match: !pill.match.on, client: clientId });
+    const c = r.json.comparing;
+    if (c) heard(pill.session, c, c.n);
+    if (r.status !== 200) toast(r.json.error ?? "The match couldn't be switched.");
+  } catch (error) {
+    toast(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Esc (`keep`): the pill closes, keeping what plays. Any other action: it closes at After. */
 export function closeCompare(keep: boolean) {
   const pill = useCompare.getState().pill;
@@ -129,7 +166,7 @@ export function closeCompare(keep: boolean) {
 
 /** The server told a change of the pill: opened, flipped, or closed, and why. */
 export function heardCompare(e: Comparing & { session: number; open: boolean; why: string | null }) {
-  if (!heard(e.session, e.open ? { step: e.step, after: e.after, name: e.name, n: e.n } : null, e.n) || e.open) return;
+  if (!heard(e.session, e.open ? { step: e.step, after: e.after, name: e.name, n: e.n, match: e.match } : null, e.n) || e.open) return;
   const toast = useStore.getState().toast;
   // Esc on Before: the step was undone, one undo step, which Redo brings back; its notice's Undo
   // has nothing more to offer.
@@ -168,15 +205,22 @@ const typing = (t: EventTarget | null) => t instanceof HTMLInputElement || t ins
 /** Keys that only listen (play or stop, back to the start, the loop, the metronome) and V itself. */
 const LISTENING = new Set(["KeyV", "Space", "Enter", "Home", "KeyC", "KeyK"]);
 
+/** What a press on keeps the pill: itself, the transport's controls, the ruler, a pointer's buttons. */
+const KEEPS = "[data-testid=compare-pill], [data-transport], [data-testid=ruler], [data-testid=pointer-note]";
+const keeps = (t: EventTarget | null) => t instanceof Element && t.closest(KEEPS) !== null;
+
 /**
  * Esc closes the pill and keeps what plays; any other action of the musician's but V and listening
  * closes it at After (D2): a key, or a press anywhere but on the pill, the transport's controls, the
  * ruler and a pointer's buttons. Comparing is listening: playing, stopping, looping and moving the
- * playhead keep it. Returns how to stop.
+ * playhead keep it. So does Tab, which only moves the keyboard, as on its way to the pill's own
+ * buttons; Return on another button is a press on it. Returns how to stop.
  */
 export function followCompare(): () => void {
   const key = (e: KeyboardEvent) => {
     if (!useCompare.getState().pill || MODIFIERS.has(e.key)) return;
+    if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) return;
+    if (e.key === "Enter" && e.target instanceof HTMLButtonElement && !keeps(e.target)) return closeCompare(false);
     if (LISTENING.has(e.code) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !typing(e.target)) return;
     if (e.key === "Escape") {
       e.preventDefault();
@@ -187,8 +231,7 @@ export function followCompare(): () => void {
   };
   const press = (e: PointerEvent) => {
     if (!useCompare.getState().pill) return;
-    if (e.target instanceof Element && e.target.closest("[data-testid=compare-pill], [data-transport], [data-testid=ruler], [data-testid=pointer-note]")) return;
-    closeCompare(false);
+    if (!keeps(e.target)) closeCompare(false);
   };
   window.addEventListener("keydown", key, true);
   window.addEventListener("pointerdown", press, true);
