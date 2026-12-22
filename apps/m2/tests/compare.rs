@@ -413,9 +413,13 @@ fn two_files_are_compared_each_at_its_own_rate() {
     assert!(text.ends_with("\nNothing was played.\n"), "{text}");
 }
 
-/// Two files compared and written, first one way round, then the other: for each file, in the order
-/// `files` has them, its gain, what the JSON says it reads with it, and what the file reads.
-fn written(t: &Tones, files: [&str; 2], options: &[&str]) -> [[(f64, (f64, f64), (f64, f64)); 2]; 2] {
+/// A file written: its gain, then the loudness and the peak the JSON says it reads with it, and
+/// those the file reads.
+type Written = (f64, (f64, f64), (f64, f64));
+
+/// Two files compared and written, first one way round, then the other: each file as it was
+/// written, in the order `files` has them.
+fn written(t: &Tones, files: [&str; 2], options: &[&str]) -> [[Written; 2]; 2] {
     [[0, 1], [1, 0]].map(|order| {
         let v = json_of(&t.compare(&[&[files[order[0]], files[order[1]], "--wav", "out/pair.wav", "--json"], options].concat()));
         // A tenth of a dB is all `m2 listen` says of a peak: the samples' own highest is exact here,
