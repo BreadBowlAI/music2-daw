@@ -3,12 +3,13 @@
 **In short**
 - Louder almost always sounds better for a second. So a change that only made the song louder can win when you press V, even if it made the music worse.
 - **Matched levels:** V stays one key and as quick as today. music2 measures both sides and turns the louder one down, so you judge the music and not the volume.
-- **A blind compare:** the same two sides with their names hidden. It asks one of two questions: "which do you like?" or "can you hear a difference at all?". It never says which side is better.
-- **On the command line:** `m2 compare` measures the same way, and can write two matched files. It plays nothing.
+- **On the command line, for agents:** `m2 compare` measures the same way. It can write both sides matched, as they are, or both, and says every gain. It can also write them with no names, in random order, for a listener outside music2. It plays nothing.
+- **Later:** a blind compare in the app, the same two sides with their names hidden. It waits until matched V has been used for a while.
 - Matching is a turn of your **monitor**, like the volume knob on your speakers. It is never in the song, an export, a bounce or an ordinary `m2 listen`.
 - When a fair match isn't possible (silence, a sound too short), music2 says so and plays the sides as they are.
 - One shared engine does the measuring and matching, for the app and for `m2`. No AI is in it, nothing is uploaded, nothing plays by itself.
-- Status: proposed, 2026-12-22: nothing is built; the owner reviews it first. Built, it comes in four steps; the first is matched levels on V, alone.
+
+**Status:** the owner accepted the direction on 2026-12-22, with four answers and seven more demands ([at the end](#the-owners-decisions)). This page has them all. **Steps 1 to 3 may be built:** the shared match, `m2 compare`, matched V. Each is its own pull request. The blind card waits. Nothing is built yet.
 
 Code is cited at main `fe740e51` (0.6.1). Rule ids are [the contract's](../../architecture.md). **Nobody has judged any of this by ear**, and the agent that wrote this note can't hear. It claims no sound is better than another.
 
@@ -59,9 +60,9 @@ The pill would read `Before: Claude: busier break · Matched`, then after V, `Af
 |---|---|---|
 | **The match**: two measured sides in, two gains or a reason out. No audio in it | new `crates/editor/src/compare.rs`, beside `listen` | The server and `m2` both use this crate already |
 | **The pair**: renders both sides of the same bars, measures them, hands over the sound if asked | the same file, through `hear_with_mix` | One way to render a range, one meter |
-| **The trial**: hidden order, answers, chance | the same file, no I/O | Tests can run it with a known order |
+| **The order**: which side is 1 and which is 2, drawn at random | the same file, no I/O | Tests can run it with a known order. The blind card uses it later |
 | **The monitor gain** | `core/runtime/src/engine.rs` and `core/play` | Only the engine can turn it click-free |
-| **The pair player** (step 3) | `core/runtime`, beside `take.rs` | One clock for both sides |
+| **The pair player** (with the blind card, later) | `core/runtime`, beside `take.rs` | One clock for both sides |
 | The pill, its rules, who may press it | stay in `crates/server/src/graph/compare.rs` | They are about the song, not about sound |
 | Safe outputs (`Inputs`, `Place`, `NewWav`) | move from `apps/m2/src/listen.rs` to a file both commands use, unchanged | One safety rule, one code |
 
@@ -75,6 +76,8 @@ The pill would read `Before: Claude: busier break · Matched`, then after V, `Af
  "match": {"target": -13.8, "gains": [0.0, -1.1]},
  "left_over": -8.3, "approximate": "it played from bar 23…", "moved": null}
 ```
+
+Each gain is also given beside the side it belongs to, never folded into its numbers: `lufs` and `true_peak` are always the song's own.
 
 When it can't match, `match` is null and `why` says it in words. When asked, the pair also comes as sound: in memory for the app, as new files for `m2`.
 
@@ -102,7 +105,7 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 
 A meter is not an ear. Two sides at the same LUFS can still *feel* different in loudness, most of all when one has much more bass. The UI says "Matched", never "equal".
 
-### V in the app (step 1)
+### V in the app (step 3)
 
 **V flips at once, always.** It never waits for a measurement.
 
@@ -114,17 +117,47 @@ A meter is not an ear. Two sides at the same LUFS can still *feel* different in 
 |---|---|
 | Which bars? | The loop, when it is on. Else 8 bars from the bar you're in when you press V. Kept while the pill is open, and measured again if you move the loop. A loop over 3 minutes isn't matched, and says so |
 | With what muted? | Your mute and solo, as you hear it (as `--as-heard`). M and S close the pill already (`web/src/lib/compare.ts:169`), so they can't change under it |
-| Can I turn it off? | Yes: click **Matched** in the pill. It is remembered on this computer for every song (`~/.music2/settings.json`). Off, the pill still tells you "1.1 dB louder" |
-| What does it cost? | Both sides of these 8 bars took 6 to 11 s here (a debug build on a Linux server, measuring every track; V needs only the mix). **Not timed on a Mac yet**: step 1 does that. Memory: one more engine for that time, 195 MB for our biggest test song on Linux ([measured](../step7/build-notes.md)) |
+| Can I turn it off? | Yes: click **Matched** in the pill. It is on until you do. Your choice is remembered on this computer for every song (`~/.music2/settings.json`). Off, you hear both sides as they are, and the pill still tells you "1.1 dB louder" |
+| What does it cost? | Both sides of these 8 bars took 6 to 11 s here (a debug build on a Linux server, measuring every track; V needs only the mix). **Not timed on a Mac yet**: see [below](#measuring-before-you-press-v). Memory: one more engine for that time, 195 MB for our biggest test song on Linux ([measured](../step7/build-notes.md)) |
 | If I press V again on the same change? | The numbers are kept in memory while the song is open, by both sides, the range, and the mutes. No second wait |
-| If I close the pill first? | The measuring stops |
-| A song with plugins? | **Step 1 doesn't match it, and says so.** An in-app render would pause playback to borrow your plugins (RENDER-1). Step 2 runs `m2 compare` as its own process instead; the app already ships `m2` (`apps/music2-desktop/tauri.conf.json:79`) |
+| If I close the pill first? | The measuring stops, and nothing it found is used |
+| A song with plugins? | **Step 3 doesn't match it, and says so:** `Not matched: this song uses plugins`. An in-app render would pause playback to borrow your plugins (RENDER-1). Step 5 runs `m2 compare` as its own process instead; the app already ships `m2` (`apps/music2-desktop/tauri.conf.json:79`) |
 
 **Where the gain sits.** After the song's block and before the metronome (`core/runtime/src/engine.rs:782`). So the click isn't turned down. Every meter keeps showing the song's true level, as they read the song's own output, before this gain (TAP-5, TAP-6). At 0 dB it copies the sound bit for bit, as a mute's gain does today. It goes back to 0 dB when the pill closes, however it closes. An offline render has no such message to receive.
 
 `POST /api/graph/compare` takes an optional `match` (true or false). The `compare` event and the open song's `comparing` gain `match`: its state, bars, both measurements and gains. Agents can read these, as every read.
 
-### The blind compare (step 3)
+### An old number can never touch new sound
+
+A measurement takes seconds. In that time you may flip, close the pill, move the loop, or get another change. So each one carries a **ticket**: this opening of the pill (a number used once), both sides' revisions, the bars, and what was muted.
+
+| Rule | |
+|---|---|
+| A result is used only if its ticket is still the one that is open, all of it | Else it is dropped. The server checks it at the moment of use, on the one thread that opens and closes the pill, so nothing can change in between |
+| Closing the pill ends its ticket | Opening it again makes a new number, also for the same pair |
+| The gain travels with the side | A flip sends the engine the new sound and its gain in one message. A gain can't land on the other side, or on the next song |
+| A kept number is found by content | Both sides' content, the bars, the mutes, and the version of music2 and its packs. Change any and it isn't found |
+| When in doubt, 0 dB | No ticket, no gain |
+
+### Measuring before you press V
+
+If music2 measured as soon as a change lands, the first flip could already be matched. **We don't decide this now. We time it on a Mac first** (step 4).
+
+| Measured | Why |
+|---|---|
+| Time to measure both sides of 8 bars, and of the whole song | Is it done before you'd press V? |
+| Late blocks while the song plays, with and without it | It may never make the sound crackle |
+| Processor time and memory for each change that lands | Agents can land many changes a minute, and most are never compared |
+| How often the bars it guessed are the bars V asks for | A wrong guess is wasted work |
+
+- **One idea to test with it:** keep each side's loudness in small steps (the meter already works in 0.4 s steps), so one measurement of a longer stretch answers for any bars inside it. Then moving the loop needs no new wait.
+- **Where:** GitHub's Mac for numbers that can be repeated, on three songs. It has no real speakers and no other apps, so **the owner's Mac has the last word**.
+- **Yes only if** the first flip is matched most of the time, and there is not one more late block. The numbers and the decision are written here.
+- The ticket rule holds for it as for any other: a result for a change that is no longer the newest is dropped.
+
+### The blind compare (later)
+
+**Not to be built yet.** The owner decides after using matched V. The design is kept here so that steps 1 to 3 leave room for it.
 
 ⇧V opens a small card, **Blind compare**, with the pair the pill would play. The song stops; the card plays.
 
@@ -173,24 +206,27 @@ This protects a person from their own expectations. It is **not** a lock: a prog
 
 ### Agents
 
-An agent may prepare, never answer.
+An agent works alone with `m2 compare`: make a change, compare it with the song as it is, read the numbers, send two files to something that can hear, and only then land the change. No window has to be open. In the app, an agent may prepare, never answer.
 
 | An agent may | An agent may not |
 |---|---|
 | Run `m2 compare` on a Tx, two versions, two files | Press V, open the blind card, or answer (403, AGENT-11) |
-| Ask: `m2 compare <song> ask like "is the busy break better?"`. A card shows **Open** and **Not now**, as `m2 point`'s note does (AGENT-6). It never plays by itself | Read the order before the end |
-| Read finished results: `m2 compare <song> results --json` | Write or change a result, or turn it into an edit by itself |
+| Later, with the blind card: suggest one, `m2 compare <song> ask like "is the busy break better?"`. A small card shows **Open** and **Not now**, as `m2 point`'s note does (AGENT-6). It covers nothing, goes away with one click, and never plays by itself (the owner's decision) | Read the order before the end |
+| Later: read finished results: `m2 compare <song> results --json` | Write or change a result, or turn it into an edit by itself |
 
 The result changes nothing in the song. The musician still keeps or undoes. Agents' edits don't have to wait during a blind test, since both sides are already rendered.
 
 ### The command line (step 2)
 
 ```
-m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [--wav out.wav] [--target -15] [--ceiling -1] [--json]
-m2 compare <a.wav> <b.wav> [--wav out.wav] [--target -15] [--ceiling -1] [--json]
+m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [output] [--json]
+m2 compare <a.wav> <b.wav> [output] [--json]
+
+output:  --wav out.wav [--levels matched | raw | both] [--target -15] [--ceiling -1]
+         --wav out.wav --blind --key <file> [--levels matched | raw]
 ```
 
-Step 3 adds `ask` and `results`. Step 4 adds `--clip <clip> --versions <a>,<b>`, and `--blind` to the forms above.
+The blind card, when it comes, adds `ask` and `results`. Step 6 adds `--clip <clip> --versions <a>,<b>`.
 
 ```
 $ m2 compare last-light --with more-metal.json --bars 25-32 --wav break.wav
@@ -204,16 +240,31 @@ Nothing was played, and the song is as it was.
 | Topic | Rule |
 |---|---|
 | Files written | `out.before.wav` and `out.after.wav`; from two files, `out.a.wav` and `out.b.wav`. New 24-bit files, every AGENT-47 check, none inside the song. Without `--wav`, none |
-| `m2 listen` | Doesn't change. Its files stay unmatched, bit for bit. Whoever wants the true levels uses it |
-| `--blind` (step 4) | Writes `out.1.wav`, `out.2.wav` and `out.key.json`. The report leaves out each side's numbers and says "don't open the key until you have answered". Who prepares it can cheat; that can't be prevented |
+| `--levels` | `matched` (the default), `raw` (each side as it is), or `both`: then the raw ones are `out.before.raw.wav` and `out.after.raw.wav`, from the same render. A raw file is bit for bit what `m2 listen --wav` writes |
+| **The gains are always said** | `--json` lists every file: its side, `raw` or `matched`, the gain put on it in dB, and its loudness and peak before and after that gain. A matched file is never taken for a raw one |
+| `m2 listen` | Doesn't change: its words, its JSON and its files, byte for byte, with a test |
 | Two files | Each measured whole. Another sample rate is fine: each keeps its own |
 | Cost | Its own process at low priority, in the same one-at-a-time queue as `m2 listen` (AGENT-7) |
+
+**`--blind`: two files with no names**, for an agent that can hear, or a person without music2. It needs nothing from the blind card.
+
+| | |
+|---|---|
+| Written | `out.1.wav` and `out.2.wav`. Which is which is drawn from the operating system's random source, again for each run |
+| The key | Goes to the file `--key` names: which side is 1, the gains, the loudness of each, the bars, and a fingerprint (SHA-256) of both files, so an answer can be checked against the right pair |
+| `--key` must be given, and **not in the folder of the files** | So the folder can be sent as it is, without the answer in it |
+| What the report says | The bars, the length, that they are matched, and where the key is. Not which side is which, and no side's own numbers or gain: they would tell |
+| The files themselves | The same kind of header, no name or date inside, written one after the other in the order 1, 2 |
+| `--levels raw` with it | Allowed. The report and the key say "not matched: the loudness may tell" |
+| It can't be matched | No files, exit 1, and the reason. `--levels raw` is offered |
+
+Who makes the pair knows the key. So one agent makes it and another listens. music2 can't check that; it only makes it easy.
 
 | Exit | When |
 |---|---|
 | 0 | Done. Also when only measuring, and no match is possible: the report says why |
-| 1 | It failed, or `--wav` was asked and no match is possible. No file is left |
-| 2 | A word it doesn't take (AGENT-41). Nothing written |
+| 1 | It failed, or matched files were asked and no match is possible. No file is left |
+| 2 | A word it doesn't take (AGENT-41), or `--blind` without a `--key`, or with one in the files' folder. Nothing written |
 
 It never exits 3 (busy): it writes nothing into the song, so it waits for no one but another listen.
 
@@ -225,16 +276,13 @@ The song's format: no new field, no new file in the song. Exports. The web: `@mu
 
 | Piece | | Why | Step |
 |---|---|---|---|
-| The match function | Foundation | Everything else reads its answer | 1 |
-| The monitor gain in the engine | Foundation | V needs it. A reference track would too | 1 |
-| Matched levels on V, songs without plugins | Foundation | The whole point, in the smallest form | 1 |
-| `m2 compare` with a Tx or two files | Foundation | The same answer for agents; owner's decision | 2 |
-| Matched V for songs with plugins | Foundation | Else V is fair only for some songs | 2 |
-| Measuring as soon as an agent's change lands, so V is ready | Optional | Faster, but renders for changes you never compare. Decide after step 1 is timed on a Mac | after 1 |
-| The blind card, both questions | Optional | Useful alone; V works without it | 3 |
-| An agent's `ask`, `results` | Optional | The card works without agents | 3 |
-| Versions, takes, a Tx not yet landed, two files in the card | Optional | More ways in, no new engine | 4 |
-| `--blind` files | Optional | For a listener without music2 | 4 |
+| The match, the pair, the ticket: shared, no screen | Foundation | Everything else reads its answer | 1 |
+| `m2 compare`: a Tx or two files; matched, raw, both; `--blind` files | Foundation | Agents that work alone need it as much as V does | 2 |
+| The monitor gain in the engine; matched V for songs without plugins; the switch | Foundation | The fair flip | 3 |
+| Measuring when a change lands | Decided by the numbers | Faster first flip, but work for changes you never compare | 4 |
+| Matched V for songs with plugins | Foundation | Else V is fair only for some songs. Until then the pill says so | 5 |
+| Versions, takes, a Tx not yet landed | Optional | More ways in, no new engine | 6 |
+| The blind card, an agent's `ask`, `results` | **Waits for the owner** | V may be all that is needed | later |
 
 ## Alternatives
 
@@ -243,7 +291,7 @@ The song's format: no new field, no new file in the song. Exports. The web: `@mu
 | A separate listening player outside music2 | The first proposal. You'd leave the song, export, and come back. The owner chose one engine for both |
 | Turn the quieter side **up** | It could clip, and V would be louder than your song |
 | Always −15 LUFS on V | Your song would drop each time you open V. Kept as an option for files |
-| Match by the live meter as you listen | Free, and works with plugins. But it knows nothing until you've heard a whole loop of each side, and the first flip is the one that decides. It could be a fallback if step 2's own process is too slow |
+| Match by the live meter as you listen | Free, and works with plugins. But it knows nothing until you've heard a whole loop of each side, and the first flip is the one that decides. It could be a fallback if step 5's own process is too slow |
 | Match moment by moment, like a compressor | It would flatten the very dynamics the change made |
 | Put a gain in the master for the compare | It writes into the song. V must never do that (AGENT-3) |
 | Add `--match` to `m2 listen` | `m2 listen` has one input and one meaning: the true sound. Two files don't fit it, and a matched file could be taken for a real one |
@@ -253,19 +301,25 @@ The song's format: no new field, no new file in the song. Exports. The web: `@mu
 
 ## Phases
 
-Each is one pull request, useful alone. In each, the rule comes first, then the tests, which must fail, then the code.
+Each is one pull request, reviewed by itself. In each, the rule comes first, then the tests, which must fail, then the code.
 
-**1. Matched levels on V.** The match function; the engine's monitor gain; the measuring beside playback; the pill's word and its click; the setting. Songs without plugins.
-Tests first: every row of the matching table, by number; gain 0 changes no bit; every way the pill closes puts the gain back; a flip while measuring is as quick as today; a browser suite for the pill; timing on a Mac.
+**1. The shared match.** The match function, the pair, the ticket, the random order; the safe-output code moves to a file both commands use. Nothing looks or sounds different yet.
+Tests first: every row of the matching table, by number; the real pair's numbers; two sides that are the same; `m2 listen`'s words, JSON and files, byte for byte as before the move.
 
-**2. `m2 compare`, and V for songs with plugins.** The command, matched files, the moved output code; the app runs its own `m2` for a song with plugins.
-Tests first: the outputs' safety tests of `m2 listen` run on it too; the files measured again; exit codes; `m2 listen`'s files unchanged.
+**2. `m2 compare`.** The command, its files, `--levels`, `--blind`; the guide's page for agents.
+Tests first: the outputs' safety tests of `m2 listen` run on it too; the files measured again; raw files equal to `m2 listen`'s; the gain of every file in the JSON; the report of a blind run is the same for both orders; exit codes.
 
-**3. The blind card.** The pair player; both questions; hidden order; the local record; `ask` and `results`.
-Tests first: the mirror test (below); the chances against the exact formula; no answer by an agent; one clock.
+**3. Matched V.** The engine's monitor gain; the measuring beside playback; the pill's word, its click and its status; the setting. Songs without plugins.
+Tests first: every way a result can be late (below); gain 0 changes no bit; every way the pill closes puts the gain back; a flip while measuring is as quick as today; a browser suite for the pill.
 
-**4. More pairs.** Two versions of a clip from the Playground (VER-6), two takes (VOX-1), a Tx an agent prepared, two files; `--blind` files.
+**4. The Mac timing.** The numbers of [Measuring before you press V](#measuring-before-you-press-v), then the decision, then the code if it is yes. The timing itself can run as soon as step 1 is in.
+
+**5. V for songs with plugins.** The app runs its own `m2 compare`.
+
+**6. More pairs.** Two versions of a clip from the Playground (VER-6), two takes (VOX-1), a Tx an agent prepared.
 Tests first: each makes the pair that playing it for real makes, bit for bit.
+
+**Steps 2 and 3 are built side by side** once step 1 is in: they touch different files. After step 3 the owner uses it for a while, and says if the blind card is wanted.
 
 ### Rules the pull requests would add
 
@@ -273,12 +327,13 @@ Drafts only; `docs/architecture.md` is not edited by this note. The ids are the 
 
 | Id | Draft | Step |
 |---|---|---|
-| MON-16 | The engine MAY turn its output down by a monitor gain, never up. It MUST come after every tap and before the click, change no bit at 0 dB, and never reach an offline render. | 1 |
-| AGENT-48 | While the Compare pill is open, the louder side MUST play turned down to the quieter one's measured loudness over the range told, unless the musician turned match off. A flip MUST NOT wait for it. Where no fair match exists, it MUST say why and turn nothing down. | 1 |
-| AGENT-49 | `m2 compare` MUST measure two sides over the same bars, and with `--wav` write them matched, under AGENT-47. It MUST play nothing and leave `m2 listen`'s files as they are. | 2 |
-| AGENT-50 | Until a blind test ends, no route, event, log, meter, title or file MAY tell which side is which. | 3 |
-| AGENT-51 | A blind test's result MUST say the question, the tries and the chance of guessing it, and MUST NOT say that a side is better. A test stopped early claims nothing. | 3 |
-| AGENT-52 | Results MUST stay in `.music2/compare/`: never in the song, never sent. Only the musician answers; agents read finished ones. | 3 |
+| AGENT-48 | `m2 compare` MUST measure two sides over the same bars and say the gain that matches them. With `--wav` it writes them matched, raw or both, under AGENT-47, and MUST say each file's gain. It MUST play nothing, and leave `m2 listen`'s words and files as they are. | 2 |
+| AGENT-49 | With `--blind`, no name, report, header or order MAY tell which side is which. The key MUST go to another folder than the files. | 2 |
+| MON-16 | The engine MAY turn its output down by a monitor gain, never up. It MUST come after every tap and before the click, change no bit at 0 dB, and never reach an offline render. | 3 |
+| AGENT-50 | While the Compare pill is open, the louder side MUST play turned down to the quieter one's measured loudness over the range told, unless the musician turned match off. A flip MUST NOT wait for it. Where no fair match exists, or the song has plugins, it MUST say so and turn nothing down. | 3 |
+| AGENT-51 | A measurement MUST be used only for the opening of the pill, the two revisions, the bars and the mutes it was made for. Any other is dropped. | 3 |
+
+The blind card's own rules are drafted when it is wanted: no route, event or log tells the order before the end; a result says the chance of guessing it, never that a side is better; results stay on this computer.
 
 AGENT-3 and AGENT-11 get a sentence each: what the pill tells, and that a blind answer is the musician's. TB rows for the pill and the card go into [taste.md](../step8/taste.md).
 
@@ -286,20 +341,22 @@ AGENT-3 and AGENT-11 get a sentence each: what the pill tells, and that a blind 
 
 - **Inside music2:** nothing has to be built first. It uses V (AGENT-3), the listen meter (AGENT-7) and the render beside playback (RENDER-1), all in 0.6.1.
 - **Outside programs:** none new. Plugins are measured with the ones you have.
-- **The other three notes** (a note's own pitch, outside vocals, sampling and slices): it needs none of them, and none needs it. If outside vocals come first, step 4's "two takes" uses their takes list instead of the comp's. If a note's own pitch or slices come first, nothing changes: a side is a built song, whatever is in it.
+- **The other three notes** (a note's own pitch, outside vocals, sampling and slices): it needs none of them, and none needs it. If outside vocals come first, step 6's "two takes" uses their takes list instead of the comp's. If a note's own pitch or slices come first, nothing changes: a side is a built song, whatever is in it.
 - **The listening study with agents** stays apart. It needs the unmatched files of `m2 listen`, which don't change.
 
 ## Risks
 
 | Risk | What we'd do |
 |---|---|
-| Measuring takes too long on a Mac, and you've decided before it is ready | Time it in step 1, on the owner's Mac, on three songs. If it is over about 5 s for 8 bars: measure when an agent's change lands |
+| Measuring takes too long on a Mac, and you've decided before it is ready | Step 4: time it on a Mac, then decide about measuring when a change lands |
 | It disturbs playback | Low-priority threads, as a bounce beside playback today. The existing playback gates run with a compare going |
 | The offline number isn't what plays: at a loop's start, live has the tail of the loop's end | A test compares both on every example song. Over 0.3 LU on one: render the loop twice and measure the second time round |
 | "Matched" is read as "equally loud to me" | The pill's hover says "by the meter". The guide says it too |
 | You flip before it is matched, and judge | The pill says Matching… until it is. A turn of the louder side is always shown, never silent |
 | The gain stays on after a crash of the page | It lives with the pill in the server, and the pill closes with its window's socket (AGENT-3) |
-| A leak in the blind test | The mirror test. It covers new routes and events by itself, as it reads everything sent |
+| A late measurement changes the sound of something else | The ticket, and a test for each way to be late |
+| An agent sends the key along with the files | `--key` in the files' folder is refused |
+| A leak in the blind files | The mirror test: the same run with the order turned round must print the same words. The blind card, later, gets its own |
 | People treat 7 of 8 as proof | The words say the chance, each time. "Guessing" is named first |
 | It becomes a study tool and grows | The card has two questions and no settings but the bars |
 
@@ -311,6 +368,12 @@ AGENT-3 and AGENT-11 get a sentence each: what the pill tells, and that a blind 
 | The Last Light pair's numbers (as numbers, not audio) | Gains 0.0 and −1.1 dB; with `--target -15 --ceiling -1`, −1.2 and −2.3 dB | unit test of the match | machine |
 | Matched files measured again | Within 0.2 LU of each other, no peak above the original's | `m2 listen <file>` in a test | machine |
 | A side is silent, 0.3 s long, or has a broken number | No gain; the reason in words; exit 1 with `--wav`, no file left | tests | machine |
+| `--levels both` | The raw pair is bit for bit `m2 listen --wav`'s; the matched pair is the raw one times the gain in the JSON | test | machine |
+| `m2 listen`, every form it has, before and after step 1 | The same words, JSON and files, byte for byte | test against kept outputs | machine |
+| **`--blind`, the mirror test**: one run with each order | The words, the JSON, the names and the headers are the same. Only the sound and the key differ | test with a given order | machine |
+| `--blind` run 200 times | Both orders come, about as often | test | machine |
+| `--blind` with no `--key`, or one beside the files | Exit 2, nothing written | test | machine |
+| **A measurement that comes late**: after the pill closed; after it was closed and opened again; after a newer change; after the loop moved; after a mute; after another song opened; in the middle of a flip | It is dropped. The gain is what the open pair says, or 0 dB | server tests that hold the measurement back | machine |
 | A change that only turns the master up 2 dB | "Only louder: 2.0 dB"; almost nothing left over | test | machine |
 | V pressed while it measures | As quick as V today, on the same machine | the server gates | machine |
 | Playback while it measures | No more late blocks than without | `m2-gates`, on a Mac | machine |
@@ -319,16 +382,16 @@ AGENT-3 and AGENT-11 get a sentence each: what the pill tells, and that a blind 
 | Export, bounce, `m2 render`, `m2 listen` with the pill open and matched | The same bits as with it closed | test | machine |
 | The metronome during a turned-down side | Its level doesn't change | engine test | machine |
 | Offline loudness against live, on every example | Within 0.3 LU | test with the live tap | machine |
-| **The mirror test**: one scripted blind test, run twice with opposite orders | Every event, answer, log line and file name is the same until the end, but for times | server test | machine |
-| An agent opens, answers or reads the order | 403, or `blind: true` alone | routes test | machine |
-| An impulse at a known frame, 10 flips, one loop | Both sides on the same frame each time; the loop never restarts | engine test | machine |
-| Chances shown | Equal to the exact formula for every score of 8 | unit test | machine |
 | `--wav` names an input, a link or a file that is there; the change doesn't build | Exit 1, no file replaced, none left behind | AGENT-47's tests, run on `m2 compare` | machine |
-| The change moves the tempo | The report says `moved`; the blind card plays one side after the other | tests | machine |
+| The change moves the tempo | The report says `moved` | tests | machine |
+| A song with plugins, V pressed | The pill says it isn't matched and why; the gain is 0 dB | server test | machine |
+| The switch turned off, music2 started again | Still off, for every song | test with a scratch home | machine |
 | No network, no file in the song, nothing plays unasked | True for the app and `m2 compare` | tests with a scratch home | machine |
 | Flip V on the real pair, match on and off | No click; it feels as quick as today; the glide isn't annoying | the owner | **ears** |
 | Three real changes, matched | "Matched" feels fair, bass-heavy ones too | the owner | **ears** |
-| One full blind test of each kind | You can't tell the sides by anything but the music. The words are clear | the owner | **ears** |
+| A blind pair sent to an outside agent that can hear | It can take the files and answer without asking anything back | the owner, with that agent | **ears** |
+
+The blind card gets its own list when it is wanted: the mirror test over every event and answer, both sides on one frame, the chances by formula, no answer by an agent.
 
 ## Effort
 
@@ -336,14 +399,16 @@ The lines are guesses from what is there: today's pill is about 465 lines of cod
 
 | Step | Code | Tests | An agent's time | The owner's time |
 |---|---|---|---|---|
-| 1. Matched V | ~750 | ~750 | 2½ to 3½ hours | ~30 min: try the build on your Mac, listen, say if it feels right |
-| 2. `m2 compare`, plugins | ~650 | ~700 | 2 to 3 hours | ~10 min: one song with plugins |
-| 3. The blind card | ~1,500 | ~1,300 | 4 to 6 hours | ~45 min: one test of each kind, and the words |
-| 4. More pairs | ~600 | ~600 | 2 to 3 hours | ~20 min |
+| 1. The shared match | ~350 | ~450 | 1 to 2 hours | none |
+| 2. `m2 compare` | ~450 | ~600 | 1½ to 2½ hours | ~10 min: send one blind pair to the outside agent |
+| 3. Matched V | ~600 | ~700 | 2 to 3½ hours | ~30 min: try the build on your Mac, listen, say if it feels right |
+| 4. The Mac timing | ~150 | ~50 | ½ to 1 hour, plus the runs | ~10 min: one command on your Mac |
+| 5. Plugins | ~250 | ~250 | 1 to 2 hours | ~10 min: one song with plugins |
+| 6. More pairs | ~600 | ~600 | 2 to 3 hours | ~20 min |
 
-**How the agent's time was got.** Writing is the small part: step 1 is about 20,000 tokens of code, tests and docs, about 80,000 with reading and rewriting, so about 10 minutes. The rest is waiting: `ci/check.sh --pr` takes 20 to 23 minutes here and step 1 needs about three, plus about 45 minutes of smaller builds and tests, plus 16 minutes in the merge queue. Step 3 is more: it adds a screen, so about five full checks and the browser suites.
+**How the agent's time was got.** Writing is the small part: step 3 is about 20,000 tokens of code, tests and docs, about 80,000 with reading and rewriting, so about 10 minutes. The rest is waiting: `ci/check.sh --pr` takes 20 to 25 minutes here and each step needs one to three, plus the smaller builds and tests, plus 16 minutes in the merge queue. Steps 2 and 3 run side by side, so together they take about as long as step 3.
 
-**What makes it unsure.** The Mac timing in step 1 (a slow result adds the "measure when it lands" work, about an hour). Plugins in their own process in step 2. How many times you want the card's look changed in step 3. Your listening sets the date, not the building.
+**What makes it unsure.** The engine's gain is on the audio path, where a check that fails costs a whole round. Plugins in their own process. Your listening sets the date, not the building.
 
 ## What it doesn't do
 
@@ -354,9 +419,23 @@ The lines are guesses from what is there: today's pill is about 465 lines of cod
 - It doesn't run the agents' listening study, and it puts no AI in the app.
 - It doesn't send, share or publish a result.
 
-## Questions for the owner
+## The owner's decisions
 
-1. **Is matching on when you first press V?** I recommend **yes**, with one click to turn it off, remembered. A fair compare should be what you get without knowing about it.
-2. **Is V allowed to be unmatched for songs with plugins until step 2?** I recommend **yes**, with the pill saying so. Waiting would make step 1 about twice as big.
-3. **Do we build the blind card (step 3) after steps 1 and 2, or decide later?** I recommend **decide after you've used matched V for a week**. Matching may be all you need.
-4. **May an agent put a "blind compare?" card on your screen?** I recommend **yes**: small, never plays, with Not now, as pointers work today.
+Given on 2026-12-22, after reading the first draft.
+
+| Question | Decision | Where |
+|---|---|---|
+| Is matching on when you first press V? | **Yes**, with a switch that is remembered | V in the app |
+| May V be unmatched for songs with plugins at first? | **Yes, for now**, and the pill says so | V in the app; step 5 ends it |
+| Build the blind card now? | **No.** Decide after using matched V | Foundation and options |
+| May an agent suggest a blind compare on your screen? | **Yes**: a small card that can be dismissed, and never plays by itself. It comes with the blind card | Agents |
+
+| Also asked for | Where |
+|---|---|
+| The shared matching first | Step 1 |
+| `m2 compare` as important as V, for agents that work alone | Step 2, side by side with step 3 |
+| `m2 listen` unchanged | The command line; a byte-for-byte test |
+| Look into measuring when a change lands; time it on a Mac before deciding | Measuring before you press V; step 4 |
+| An old measurement never touches a newer version or a closed compare | An old number can never touch new sound; AGENT-51 |
+| Raw and matched both there, with the gains said | `--levels`, and the JSON; the switch in V |
+| Random files without names for outside agents, without waiting for the blind card | `--blind`, in step 2 |
