@@ -206,6 +206,50 @@ fn level(bend: &[(f64, f64)]) -> bool {
     bend.iter().all(|(_, semitones)| *semitones == 0.0)
 }
 
+impl Note {
+    /// The highest its bend gets anywhere in the note, its end included, and 0 with none: what the
+    /// web export counts a recording's speed by (WEB-55).
+    pub fn highest_bend(&self) -> f64 {
+        let within = self.bend.iter().filter(|(b, _)| (0.0..=self.length).contains(b)).map(|(_, v)| *v);
+        within.chain([self.bend_at(0.0), self.bend_at(self.length)]).reduce(f64::max).unwrap_or(0.0)
+    }
+
+    /// Its bend's semitones `beat` beats from its start (FMT-26): the last of two points on one
+    /// beat, a step.
+    pub fn bend_at(&self, beat: f64) -> f64 {
+        let after = self.bend.partition_point(|(b, _)| *b <= beat);
+        match (after.checked_sub(1).and_then(|i| self.bend.get(i)), self.bend.get(after)) {
+            (Some((a, x)), Some((b, y))) => x + (y - x) * (beat - a) / (b - a),
+            (Some((_, v)), None) | (None, Some((_, v))) => *v,
+            (None, None) => 0.0,
+        }
+    }
+}
+
+impl NoteClip {
+    /// What `note` plays in the clip, cut to it (FMT-12), in beats from the note's own start, as
+    /// its bend's points are. None when it plays nothing.
+    pub fn plays(&self, note: &Note) -> Option<(f64, f64)> {
+        let (from, to) = ((-note.start).max(0.0), note.length.min(self.length - note.start));
+        (to > from).then_some((from, to))
+    }
+}
+
+/// How many notes of a notes lane play a bend: one that isn't 0 all through what the note plays
+/// (DIAG-7). A version that waits plays nothing.
+pub fn bent(clips: &[NoteClip]) -> usize {
+    let bent = |c: &NoteClip, n: &Note| c.plays(n).is_some_and(|(from, to)| moves(&n.bend, from, to));
+    clips.iter().map(|c| c.notes.iter().filter(|n| bent(c, n)).count()).sum()
+}
+
+/// Whether `bend` isn't 0 somewhere from `from` until just before `to`: the point its value at
+/// `from` leaves, to the one it is on its way to at `to`. A step exactly at `to` is past it.
+fn moves(bend: &[(f64, f64)], from: f64, to: f64) -> bool {
+    let first = bend.partition_point(|(b, _)| *b <= from).saturating_sub(1);
+    let last = bend.partition_point(|(b, _)| *b < to);
+    bend.iter().take(last + 1).skip(first).any(|(_, v)| *v != 0.0)
+}
+
 /// A number, or a name read by [`parse_pitch`]. A visitor rather than an untagged enum, which
 /// tried the number first and made an error for every named pitch; what it says for anything else
 /// is that enum's message, so a file's errors read as they did.
@@ -1866,6 +1910,53 @@ mod tests {
             let why = invalid(&versions, &notes_kind());
             assert_eq!(why, format!("clip 1 (at beat 8): version 2 (`b`): note 2: {says}"));
         }
+    }
+
+    // DIAG-7: a note counts when its bend isn't 0 all through what the note plays: cut to its clip
+    // (FMT-12), and up to its end, not at it.
+    #[test]
+    fn a_bent_note_is_one_whose_bend_it_plays() {
+        let bent = |start: f64, bend: &[(f64, f64)]| {
+            let note = Note { pitch: 60.0, start, length: 2.0, velocity: 0.8, bend: bend.to_vec() };
+            let clip = NoteClip { id: None, other_id: None, start: 8.0, length: 4.0, notes: vec![note], versions: vec![] };
+            super::bent(&[clip.clone(), clip])
+        };
+        for (start, bend, want) in [
+            (0.0, &[(1.0, 2.0)][..], 2),
+            (0.0, &[(0.0, 0.0), (2.0, 1.0)], 2),
+            (0.0, &[(0.0, 0.0), (9.0, 1.0)], 2),
+            (0.0, &[], 0),
+            // Up only from its end, by a step there or past it.
+            (0.0, &[(2.0, 0.0), (2.0, 1.0)], 0),
+            (0.0, &[(2.5, 0.0), (3.0, 1.0)], 0),
+            // Bent only before its clip's start, and only past its clip's end.
+            (-1.0, &[(0.0, 1.0), (0.5, 0.0)], 0),
+            (-1.0, &[(0.0, 1.0), (1.5, 0.0)], 2),
+            (3.0, &[(1.0, 0.0), (2.0, 1.0)], 0),
+            // Wholly outside its clip.
+            (4.0, &[(0.0, 1.0)], 0),
+        ] {
+            assert_eq!(bent(start, bend), want, "a note at {start} bent {bend:?}");
+        }
+    }
+
+    // WEB-55: the highest a bend gets in its note, its ends included, points outside it only as far
+    // as the line to them; and FMT-26's reading of it at a beat.
+    #[test]
+    fn a_bends_highest_is_the_most_it_gets_in_its_note() {
+        let note = |bend: &[(f64, f64)]| Note { pitch: 60.0, start: 3.0, length: 2.0, velocity: 0.8, bend: bend.to_vec() };
+        for (bend, high) in [
+            (&[][..], 0.0),
+            (&[(0.0, -3.0)], -3.0),
+            (&[(0.5, 0.0), (1.0, 7.0), (1.5, 0.0)], 7.0),
+            (&[(0.0, 0.0), (4.0, 12.0)], 6.0),
+            (&[(2.0, 0.0), (2.0, 5.0)], 5.0),
+            (&[(2.5, 0.0), (3.0, 12.0)], 0.0),
+        ] {
+            assert_eq!(note(bend).highest_bend(), high, "{bend:?}");
+        }
+        let n = note(&[(0.5, 1.0), (1.0, 3.0), (1.0, -2.0)]);
+        assert_eq!([0.0, 0.5, 0.75, 1.0, 2.0].map(|b| n.bend_at(b)), [1.0, 1.0, 2.0, -2.0, -2.0]);
     }
 
     // FMT-8a, FMT-26: two notes alike but for their bends are two notes, in one order whatever the

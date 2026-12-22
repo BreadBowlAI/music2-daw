@@ -1445,6 +1445,37 @@ fn a_fan_is_a_note_effects_alone() {
     }
 }
 
+// ABI-16: a kernel's manifest may say `bends`, whether it follows a note's bend. Left out, a kernel
+// that takes no notes does, by the pitch it is given, and one that takes them doesn't. A note effect
+// and an offline kernel can't say it.
+#[test]
+fn a_kernel_says_whether_it_follows_a_bend() {
+    let module = module_v1(&format!("{}\n{}", probe_wat(""), up_wat("up")));
+    let load = |ports: &str| {
+        let dir = package_with(&module, ports);
+        let mut pk = PackageSet::default();
+        let loaded = pk.load(&dir).map(|_| ());
+        let got = loaded.map(|()| m2_ir::Kernels::kernel(&pk, "@test/t:k").map(|s| s.bends));
+        std::fs::remove_dir_all(dir).ok();
+        got.map_err(|e| format!("{e:#}"))
+    };
+    let (notes, pitch) = ("inputs = [\"notes: events<note>\"]", "inputs = [\"pitch: audio<1>\"]");
+    for (ins, says, bends) in [
+        (notes, "", false),
+        (pitch, "", true),
+        (notes, "bends = true", true),
+        (pitch, "bends = false", false),
+        (pitch, "bends = true", true),
+        (notes, "bends = false", false),
+    ] {
+        assert_eq!(load(&format!("{ins}\noutputs = [\"out: audio<1>\"]\n{says}")), Ok(Some(bends)), "{ins} {says}");
+    }
+    let e = load(&format!("{notes}\noutputs = [\"out: events<note>\"]\nbends = true")).unwrap_err();
+    assert!(e.contains("kernel `@test/t:k` says `bends`, but a kernel that gives notes isn't given their bends"), "{e}");
+    let e = load("outputs = [\"out: audio<1>\"]\noffline = true\nbends = false").unwrap_err();
+    assert!(e.contains("kernel `@test/t:k` says `bends`, but an offline kernel plays no notes"), "{e}");
+}
+
 // ABI-8, RENDER-42, FEED-2: what reads a notes lane has room for its clips and its feed, through a
 // real plan: a lane at its clips' room and a feed at its own, all sounding at once and some starting
 // in one block, reach a one-for-one note effect whole: it holds every note, cuts none and leaves

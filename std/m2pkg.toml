@@ -296,12 +296,14 @@ name = "regionmark"
 description = "Marks the choke groups a note's regions start (PKG-16, rule 8), for std:regions' voices to hear: on the note's first sample, 8^slot for each group (a slot, 0 to 7, in the regions' values) that an attack region matching the note (its key as written, velocity and turn, from `count` and `bend`, as std:regions matches) marks, once a group; else 0. Its values are std:regions'"
 inputs = ["pitch: control<semitones>", "velocity: control<unit01> = 0.8", "count: audio<1>", "bend: audio<1> = 0"]
 outputs = ["out: audio<1>"]
+bends = false
 
 [[kernel]]
 name = "drumhit"
 description = "Marks the start of a note for @m2/drums' drum voices (and, in one voice, the note starts std/sampler counts for its round robin): on its first sample, 16^group for the choke group of its drum (by its General MIDI pitch as written, `pitch` less `bend`, RENDER-43, or `model`) plus 16^5 for every hit, else 0"
 inputs = ["pitch: control<semitones>", "model: control<scalar> = -1", "bend: audio<1> = 0"]
 outputs = ["out: audio<1>"]
+bends = false
 
 [[kernel]]
 name = "hitcount"
