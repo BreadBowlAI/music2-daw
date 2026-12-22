@@ -177,6 +177,94 @@ export default song(() => sum(bank.out, kick.out, hats.out, layer.out));
     assert_eq!(said(&compiled(&f)), ["Kick: 1 note has a bend that Organ on Layer can't play. It sounds at its written pitch."]);
 }
 
+/// A song of `parts`, the song's own components, and one track, Hats, of `hats`, after a track Kick
+/// that plays its own hits and gives them out under two names. The lanes hold a bent note each, but
+/// `plain`, whose note has no bend.
+fn hats(parts: &str, hats: &str) -> Fixture {
+    let body = format!(
+        r#"
+{parts}
+const kick = track("kick", {{ name: "Kick" }}, ({{ lane }}) => {{
+  const hits = lane.notes("hits");
+  return {{ out: synth.pluck(hits), hits, again: hits }};
+}});
+const hats = track("hats", {{ name: "Hats" }}, ({{ lane }}) => {{
+  const [hits, cuts, plain] = [lane.notes("hits"), lane.notes("cuts"), lane.notes("plain")];
+  return {hats};
+}});
+export default song(() => sum(kick.out, hats.out));
+"#
+    );
+    let bent = clip(&note(0.0, "[[0, 0], [1, 2]]"));
+    let lanes = ["kick/hits", "hats/hits", "hats/cuts"].map(|l| (format!("data/{l}.json"), bent.clone()));
+    let f = song(&body, &lanes.each_ref().map(|(file, text)| (file.as_str(), text.clone())));
+    f.write("data/hats/plain.json", clip(&note(0.0, "[]")));
+    f
+}
+
+/// The song's own components that play notes and are cut by others' (PKG-18), as a drum is.
+const KEYED: &str = r#"
+const keyed = (id, label, body) => component({ id, label, inputs: { notes: port.notes(), cutBy: port.notes({ sidechain: true }) }, controls: {} }, body);
+const click = (notes) => poly(notes, (n) => osc.saw(semis(60)));
+const bends = keyed("bends", "Bends", (notes, cutBy) => sum(click(cutBy), click(notes), poly(notes, (n) => osc.saw(n.pitch))));
+const flat = keyed("flat", "Flat", (notes, cutBy) => sum(click(notes), click(notes), click(cutBy)));
+const wrap = keyed("wrap", "Wrap", (notes, cutBy) => drums.drum(notes, cutBy));
+const lead = keyed("lead", "Lead", (notes, cutBy) => sum(click(cutBy), synth.pluck(notes)));
+const pad = keyed("pad", "Pad", (notes, cutBy) => sum(click(cutBy), organ.vintage(notes)));
+const beat = component({ id: "beat", label: "Beat", inputs: { notes: port.notes(), hits: port.notes(), cutBy: port.notes({ sidechain: true }) }, controls: {} },
+  (notes, hits, cutBy) => sum(synth.pluck(notes), drums.drum(hits, cutBy)));
+"#;
+
+// DIAG-7: a lane given to one instrument both to play and to listen to is one it plays, whichever
+// way it got there, so a bend that it can't play is said: once for each lane and instrument, in the
+// lane's own file.
+#[test]
+fn a_lane_an_instrument_plays_and_listens_to_is_played() {
+    let says = |lane: &str, what: &str| format!("{lane}: 1 note has a bend that {what} can't play. It sounds at its written pitch.");
+    let (drum, organ) = (says("Hats", "Drum"), says("Hats", "Organ"));
+    let hits = "data/hats/hits.json";
+    let cases = [
+        ("a drum cut by its own hits", "drums.drum(hits, hits)", vec![(hits, drum.clone())]),
+        ("another track's, both", "drums.drum(kick.hits, kick.hits)", vec![("data/kick/hits.json", says("Kick", "Drum on Hats"))]),
+        ("one lane by two names", "drums.drum(kick.hits, kick.again)", vec![("data/kick/hits.json", says("Kick", "Drum on Hats"))]),
+        (
+            "two drums cut by it, one not, and more",
+            "sum(drums.drum(hits, hits), drums.drum(hits), drums.drum(hits, hits), organ.vintage(hits), synth.pluck(hits))",
+            vec![(hits, drum.clone()), (hits, organ.clone())],
+        ),
+        ("two voices that play and one that cuts", "flat(hits, hits)", vec![(hits, says("Hats", "Flat"))]),
+        ("a drum in the song's own component", "wrap(hits, hits)", vec![(hits, drum.clone())]),
+        ("an organ in one that listens by itself", "pad(hits, hits)", vec![(hits, organ)]),
+    ];
+    let found = cases.each_ref().map(|(name, hats_code, _)| {
+        let problems = compiled(&hats(KEYED, hats_code));
+        let words = said(&problems);
+        let files = problems.iter().filter(|d| d.code == "bend.unheard").map(|d| d.src.clone().unwrap());
+        (*name, files.zip(words).collect::<Vec<_>>())
+    });
+    let want = cases.map(|(name, _, want)| (name, want.into_iter().map(|(file, words)| (file.to_string(), words)).collect::<Vec<_>>()));
+    assert_eq!(found, want);
+}
+
+// DIAG-7: a lane that an instrument only listens to is still none it plays, and one it plays both
+// ways says nothing where the bend is heard, or where no note is bent.
+#[test]
+fn a_lane_only_listened_to_or_heard_says_nothing() {
+    let drum = |lane: &str| format!("{lane}: 1 note has a bend that Drum can't play. It sounds at its written pitch.");
+    let cases = [
+        ("a lane of its own to be cut by", "drums.drum(hits, cuts)", vec![drum("Hats")]),
+        ("cut by a bent lane, playing a plain one", "drums.drum(plain, cuts)", vec![]),
+        ("cut by another track's hits", "drums.drum(plain, kick.hits)", vec![]),
+        ("a plain lane, both", "drums.drum(plain, plain)", vec![]),
+        ("one voice of three plays the bend", "bends(hits, hits)", vec![]),
+        ("a synth in one that listens by itself", "lead(hits, hits)", vec![]),
+        ("a synth plays it, a drum beside it is cut by it", "beat(hits, plain, hits)", vec![]),
+        ("the same, and the drum plays it", "beat(plain, hits, hits)", vec![drum("Hats")]),
+    ];
+    let found = cases.each_ref().map(|(name, hats_code, _)| (*name, said(&compiled(&hats(KEYED, hats_code)))));
+    assert_eq!(found, cases.map(|(name, _, want)| (name, want)));
+}
+
 // DIAG-7: what a track's own code makes in voices is one thing too, here a tone and a noise that
 // doesn't follow it. A song's own component that calls a pack's is named by the pack's, and two of
 // one kind on a track are said once.

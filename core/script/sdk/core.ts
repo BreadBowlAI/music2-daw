@@ -876,7 +876,8 @@ type IrFrame = {
   key?: string;
   parent?: number;
   options?: number;
-  sidechain?: { input: string; ref: string }[];
+  /** `played`: an input that isn't a sidechain received the same signal (DIAG-7). */
+  sidechain?: { input: string; ref: string; played?: boolean }[];
   /** Turned off with `bypass: true` (Next D1): the call gives its first input on, its audio or its notes. */
   bypass?: boolean;
 };
@@ -2996,20 +2997,25 @@ function instance(c: Component, body: (...args: any[]) => unknown, args: unknown
       if (options !== undefined) record.options = options;
       if (bypass) record.bypass = true;
       // What each sidechain input received: where monitoring mute and solo must not reach (PKG-13).
-      const listens = (input: string, v: unknown) => {
+      // One the call plays too, by another of its inputs, says so (DIAG-7).
+      const played = new Set<string>();
+      const receives = (input: string, sidechain: boolean | undefined, v: unknown) => {
         for (const x of Array.isArray(v) ? v : [v]) {
-          if (x instanceof Signal && x.scope.module === m) (record.sidechain ??= []).push({ input, ref: x.ref });
+          if (!(x instanceof Signal) || x.scope.module !== m) continue;
+          if (sidechain) (record.sidechain ??= []).push({ input, ref: x.ref });
+          else played.add(x.ref);
         }
       };
-      for (const i of c.inputs.filter((i) => i.spec.sidechain)) listens(i.name, inputs.get(i.name));
+      for (const i of c.inputs) receives(i.name, i.spec.sidechain, inputs.get(i.name));
       // A dictionary entry's, named by its path as its controls are: `others.hats.side` (PKG-6).
       const entries = (path: string, ctl: Ctl, given: Record<string, Record<string, unknown>>) => {
         for (const [key, entry] of Object.entries(given)) {
-          for (const i of ctl.each!.inputs.filter((i) => i.spec.sidechain)) listens(`${path}.${key}.${i.name}`, entry[i.name]);
+          for (const i of ctl.each!.inputs) receives(`${path}.${key}.${i.name}`, i.spec.sidechain, entry[i.name]);
           for (const n of ctl.each!.controls.filter((x) => x.each)) entries(`${path}.${key}.${n.name}`, n, entry[n.name] as Record<string, Record<string, unknown>>);
         }
       };
       for (const ctl of c.controls.filter((x) => x.each)) entries(ctl.name, ctl, params[ctl.name] as Record<string, Record<string, unknown>>);
+      for (const s of record.sidechain ?? []) if (played.has(s.ref)) s.played = true;
     }
     const out = produced(site, body(...c.inputs.map((i) => inputs.get(i.name)), params));
     // Turned off (Next D1, Q24): the body ran as always, so its frame and knobs are there to set,
