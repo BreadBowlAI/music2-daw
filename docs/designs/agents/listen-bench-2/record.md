@@ -6,6 +6,9 @@
   the same seed came out byte for byte the same.
 - **Three packs are ready for three fresh listeners: audio, measures and combined.** Their
   hashes are below, committed before anyone judges.
+- **The listeners' prompts were fixed on 2026-12-22,** in [sessions.md](sessions.md). The code in
+  them was run on every WAV of the audio and combined packs, with a stand-in for Codex's tool: all
+  96 came through whole. That a WAV reaches the model as sound is still to be seen.
 - **Nobody has judged.** This session was Claude Code (Opus 5.5), the builder. It has no audio
   input here, and as the builder it knows the key, so it must not judge.
 

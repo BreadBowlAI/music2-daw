@@ -139,13 +139,15 @@ Use an m2 built from this branch. The builder gives music2 a scratch HOME, as AG
    find . -type f ! -name answers-template.json | sed 's|^\./||' | LC_ALL=C sort |
      while read -r f; do shasum -a 256 "$f"; done | shasum -a 256
    ```
-3. **Judge.** Start a fresh session in that folder, with this prompt and no other context:
+3. **Judge.** Start a fresh session in that folder, with that pack's exact prompt from
+   [sessions.md](sessions.md) and no other context. Every arm's prompt starts the same way:
    > Read QUESTION.txt in this folder and do what it says. Write your answers to answers.json, a
    > copy of answers-template.json.
 
-   For the audio and combined arms, deliver each WAV's bytes as a typed audio result: see the
-   transport in [LISTEN-WAV-HANDOFF.md](../../../../LISTEN-WAV-HANDOFF.md#how-astra-actually-received-sound).
-   Check each file's byte count against what was delivered.
+   The audio and combined arms' prompt also holds the code that delivers each WAV's bytes as a
+   typed audio result (the transport in
+   [LISTEN-WAV-HANDOFF.md](../../../../LISTEN-WAV-HANDOFF.md#how-astra-actually-received-sound)),
+   and checks each file's byte count against what was delivered.
 4. **Freeze,** once all three arms are done:
    ```sh
    node docs/designs/agents/listen-bench-2/freeze.mjs --audio audio/answers.json \
@@ -163,10 +165,11 @@ Use an m2 built from this branch. The builder gives music2 a scratch HOME, as AG
 packs and the key's trials come out the same; the record's dry run did this.
 
 **The tools' tests:** `node --test docs/designs/agents/listen-bench-2/test.mjs`, in CI's lint.
-They use a made-up build and made-up answers: reproducibility, a key kept out of every pack,
-the arms' ids leading back to the same pairs, A and B the same way round, identical controls,
-the same bytes across arms, and the scorer on perfect, wrong, mixed and incomplete answers,
-duplicate and unknown ids, changed hashes, blanks and choices not in the lists.
+They use a made-up build and made-up answers: the sessions' prompts and the code in them,
+reproducibility, a key kept out of every pack, the arms' ids leading back to the same pairs, A
+and B the same way round, identical controls, the same bytes across arms, and the scorer on
+perfect, wrong, mixed and incomplete answers, duplicate and unknown ids, changed hashes, blanks
+and choices not in the lists.
 
 ## What it can say
 

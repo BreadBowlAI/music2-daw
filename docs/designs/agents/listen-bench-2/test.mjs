@@ -287,3 +287,40 @@ test("freeze and score from the command line: a changed key, freeze or answers f
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the sessions' prompts ask every arm the same, and their code hands a WAV over whole or stops", async () => {
+  const page = fs.readFileSync(path.join(HERE, "sessions.md"), "utf8");
+  const prompts = [...page.matchAll(/^````text\n([\s\S]*?)^````$/gm)].map((m) => m[1]);
+  assert.equal(prompts.length, 2);
+  const [first, scope, order] = prompts[0].split("\n\n");
+  assert.equal(prompts[1].split("\n\n")[0], first);
+  assert.equal(prompts[1].split("\n\n")[1], scope);
+  assert.equal(prompts[1].split("\n\n")[2], order.replace("play", "open"));
+  for (const word of ["starter", "first-song", "control", "listen-bench-1"]) assert.ok(!prompts.join().includes(word), word);
+
+  const code = prompts[0].match(/^```js\n([\s\S]*?)^```$/m)[1];
+  const Run = (async () => {}).constructor;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-2-sessions-"));
+  try {
+    fs.mkdirSync(path.join(dir, "07"));
+    const wavs = { A: Buffer.alloc(1191794, "A\0b"), B: Buffer.alloc(393216, "B") };
+    for (const side of ["A", "B"]) fs.writeFileSync(path.join(dir, "07", `${side}.wav`), wavs[side]);
+    // The Codex tool's shell, as the page's code calls it; `cut` loses the end of what it prints.
+    const play = async (cut = 0) => {
+      const heard = [];
+      const tools = {
+        exec_command: async ({ cmd }) => {
+          const output = execFileSync("sh", ["-c", cmd], { cwd: dir, encoding: "utf8", maxBuffer: 1 << 24 });
+          return { exit_code: 0, output: cmd.startsWith("dd") ? output.trimEnd().slice(0, output.trimEnd().length - cut) : output };
+        },
+      };
+      await new Run("tools", "text", "audio", code.replace('pair = "01"', 'pair = "07"'))(tools, (t) => heard.push(t), (url) => heard.push(url));
+      return heard;
+    };
+    const wav = (side) => `data:audio/wav;base64,${wavs[side].toString("base64")}`;
+    assert.deepEqual(await play(), ["07/A.wav", wav("A"), "07/B.wav", wav("B")]);
+    await assert.rejects(play(4), /07\/A\.wav arrived cut short/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
