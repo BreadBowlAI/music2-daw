@@ -174,6 +174,22 @@ fn conflicts(r: Refusal) -> Vec<(String, Option<String>, Option<String>)> {
     }
 }
 
+// Two candidates of one song have the same numbers, and are told apart by what they hold, as a
+// compare's ticket tells them; the same change made again, or written, holds the same.
+#[test]
+fn a_builds_content_tells_candidates_apart() {
+    let d = Dir::first_song();
+    let mut s = d.open();
+    let [left, right] = [0.45, 0.6].map(|to| s.check(&pan(&d, to)).unwrap().candidate().duplicate());
+    let numbers = |r: &crate::Revision| (r.number, r.code_rev, r.data_rev);
+    assert_eq!(numbers(&left), numbers(&right));
+    assert_ne!(left.content(), right.content());
+    assert_ne!(left.content(), s.accepted().content());
+    assert_eq!(s.check(&pan(&d, 0.45)).unwrap().candidate().content(), left.content());
+    s.commit(pan(&d, 0.45)).unwrap();
+    assert_eq!(s.accepted().content(), left.content(), "the same files, whatever the numbers");
+}
+
 // WRITE-3, WRITE-6, WRITE-13, WRITE-21: a Values Tx changes its literal's bytes alone; the delta
 // is that one value; it moves code_rev; check then commit agree; undo puts every byte back and
 // redo writes it again.
