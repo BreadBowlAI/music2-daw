@@ -115,12 +115,14 @@ impl Event {
 #[derive(Debug)]
 pub struct Events {
     buf: Vec<Event>,
+    /// Room to sort in.
+    spare: Vec<Event>,
     dropped_ons: u32,
 }
 
 impl Events {
     pub fn with_capacity(n: usize) -> Events {
-        Events { buf: Vec::with_capacity(n), dropped_ons: 0 }
+        Events { buf: Vec::with_capacity(n), spare: Vec::with_capacity(n), dropped_ons: 0 }
     }
 
     pub fn clear(&mut self) {
@@ -162,18 +164,46 @@ impl Events {
     }
 
     /// Put the events in time order, at each frame the wheels, offs, ons, then note expressions
-    /// (RENDER-14), keeping the order they were pushed in otherwise. In place: an insertion sort, as
-    /// the buffer is nearly sorted and a stable library sort may allocate.
+    /// (RENDER-14), keeping the order they were pushed in otherwise.
     pub fn sort(&mut self) {
-        let b = &mut self.buf;
-        for i in 1..b.len() {
-            let mut j = i;
-            let key = (b[i].frame(), b[i].rank());
-            while j > 0 && (b[j - 1].frame(), b[j - 1].rank()) > key {
-                b.swap(j - 1, j);
+        sort(&mut self.buf, &mut self.spare, |e| (e.frame(), e.rank()));
+    }
+}
+
+/// Sort `b` by `key`, keeping the order of equals, in `spare`'s room, which holds as many: a stable
+/// library sort may allocate. Short runs by insertion, as the buffer is nearly sorted, then merged two
+/// by two where they aren't in order already.
+fn sort<K: PartialOrd>(b: &mut [Event], spare: &mut Vec<Event>, mut key: impl FnMut(&Event) -> K) {
+    const RUN: usize = 8;
+    for run in b.chunks_mut(RUN) {
+        for i in 1..run.len() {
+            let (mut j, k) = (i, key(&run[i]));
+            while j > 0 && key(&run[j - 1]) > k {
+                run.swap(j - 1, j);
                 j -= 1;
             }
         }
+    }
+    let mut half = RUN;
+    while half < b.len() {
+        for two in b.chunks_mut(2 * half).filter(|two| two.len() > half) {
+            if key(&two[half - 1]) <= key(&two[half]) {
+                continue;
+            }
+            spare.clear();
+            spare.extend_from_slice(&two[..half]);
+            let (mut l, mut r) = (0, half);
+            // Once the left run is placed, what is left of the right one is where it belongs.
+            for to in 0..two.len() {
+                if l == half {
+                    break;
+                }
+                let right = r < two.len() && key(&two[r]) < key(&spare[l]);
+                two[to] = if right { two[r] } else { spare[l] };
+                (l, r) = if right { (l, r + 1) } else { (l + 1, r) };
+            }
+        }
+        half *= 2;
     }
 }
 
@@ -201,6 +231,33 @@ mod tests {
         assert_eq!(e.as_slice(), [off(0, 6), on(3, 2), on(3, 5), off(9, 1), off(9, 4), on(9, 3)]);
         assert!(!e.push(on(10, 7)));
         assert_eq!((e.dropped_ons(), e.capacity()), (1, 6));
+    }
+
+    // RENDER-28, RENDER-44: each bent note pushes its own events in order, one note after another. However
+    // many notes bend at once, they are sorted as the library's stable sort sorts them, in the room there
+    // is, and the work grows with the events, not with their square: 128 notes that move at every frame
+    // are looked at 40 times each at most, where comparing each with each is 4 000.
+    #[test]
+    fn many_bends_are_sorted_in_time() {
+        let bends = |notes: u32, every: usize| {
+            (0..notes).flat_map(move |id| {
+                let to = move |f| Event::NoteExpression { frame: f, id, kind: Expression::Pitch, value: f as f32, length: 0 };
+                std::iter::once(on(id % 7, id)).chain((id % 7..128).step_by(every).map(to)).chain([off(127, id)])
+            })
+        };
+        for (notes, every) in [(0, 1), (1, 1), (2, 1), (3, 50), (31, 9), (32, 1), (33, 7), (128, 1)] {
+            let mut b: Vec<Event> = bends(notes, every).collect();
+            let (mut want, mut spare, mut looks) = (b.clone(), Vec::with_capacity(b.len()), 0usize);
+            want.sort_by_key(|e| (e.frame(), e.rank()));
+            let room = spare.capacity();
+            sort(&mut b, &mut spare, |e| {
+                looks += 1;
+                (e.frame(), e.rank())
+            });
+            assert_eq!(b, want, "{notes} notes, every {every}");
+            assert_eq!(spare.capacity(), room, "nothing is allocated");
+            assert!(looks <= 40 * b.len(), "{notes} notes, every {every}: {looks} looks at {} events", b.len());
+        }
     }
 
     // ABI-8, RENDER-14, RENDER-44: a note expression of each kind is carried with its length: after the
