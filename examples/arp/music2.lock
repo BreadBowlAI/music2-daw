@@ -2,8 +2,8 @@
 
 [[pack]]
 name = "@m2/drums"
-version = "2.2.0"
-hash = "sha256:17b1b6f494b25c7fe99f54b4a09a023d10ef660886733816c12fcc2d4605ec3d"
+version = "2.3.0"
+hash = "sha256:59ffd809a2d46dd6895ea0865eeb2fa03d693ef025e441112a919cbd6af7d382"
 
 [[pack]]
 name = "@m2/notes"

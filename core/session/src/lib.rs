@@ -548,7 +548,8 @@ export default song(() => v.out);
         // draw a picture or name a face (CARD-60, CARD-40), or `"2.5"` once it has a note effect (PKG-21),
         // its code reads the song's tempo (RENDER-7), or a picture measures its curve with a quiet click
         // (CARD-80) or reads the song's rate (CARD-87), or `"2.6"` once its code reads a game value
-        // (GAME-1); a pack of recordings alone may ask for none.
+        // (GAME-1), or `"2.7"` once a voice of its own reads what is added to its note's written pitch
+        // (RENDER-43); a pack of recordings alone may ask for none.
         let major = sdk.map(|v| v.0.to_string());
         // The packs whose components read `time.key`: a time node of the key in a frame of one of
         // theirs (review U5), in every-component's graph.
@@ -558,20 +559,26 @@ export default song(() => v.out);
         // And those whose components read a game value: a constant that names one, made in a frame
         // of one of theirs (GAME-3).
         let mut valued = std::collections::BTreeSet::new();
+        // And those whose voices read a note's `bend`: in a voice, a lane is a field of its note,
+        // which has no frame of its own. Whose voice it is, the call its `poly` is in says: a pack
+        // that calls std's Sampler reads none itself.
+        let mut bent = std::collections::BTreeSet::new();
         let s = crate::gate_tests::every_component().open();
         for m in &s.accepted().compiled.ir.modules {
-            fn walk(nodes: &[m2_ir::Node], f: &mut dyn FnMut(&m2_ir::Node)) {
+            fn walk<'a>(nodes: &'a [m2_ir::Node], voice: Option<&'a m2_ir::Node>, f: &mut dyn FnMut(&m2_ir::Node, Option<&m2_ir::Node>)) {
                 for n in nodes {
-                    f(n);
+                    f(n, voice);
                     if let m2_ir::Op::Poly { body, .. } = &n.op {
-                        walk(&body.nodes, f);
+                        walk(&body.nodes, Some(n), f);
                     }
                 }
             }
-            walk(&m.nodes, &mut |n| {
-                let packs =
-                    || m.chain(n.frame).into_iter().filter_map(|f| f.component.as_deref()?.split_once(':').map(|(p, _)| p.to_string()));
+            walk(&m.nodes, None, &mut |n, voice| {
+                let of =
+                    |frame| m.chain(frame).into_iter().filter_map(|f| f.component.as_deref()?.split_once(':').map(|(p, _)| p.to_string()));
+                let packs = || of(n.frame);
                 match n.op {
+                    m2_ir::Op::Lane { ref lane } if lane == "bend" => bent.extend(voice.and_then(|v| of(v.frame).next_back())),
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Key } => keyed.extend(packs()),
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Tempo } => timed.extend(packs()),
                     _ if n.origin.as_ref().is_some_and(|o| o.value.is_some()) => valued.extend(packs()),
@@ -626,7 +633,10 @@ export default song(() => v.out);
             });
             // A game value read (2.6, GAME-1), which only the graph shows, as the song's key.
             let valued = valued.contains(name);
+            // A note's bend read (2.7, RENDER-43), which only the graph shows, as the song's key.
+            let bent = bent.contains(name);
             match (major.as_deref(), optional, kits, labelled) {
+                (Some(m), ..) if bent => format!("{m}.7"),
                 (Some(m), ..) if valued => format!("{m}.6"),
                 (Some(m), ..) if noted || quiet => format!("{m}.5"),
                 (Some(m), ..) if keyed || pictured => format!("{m}.4"),

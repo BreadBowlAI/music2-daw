@@ -2073,6 +2073,7 @@ fn step<R: Reads>(
                         NoteField::Pressure | NoteField::Timbre => o.fill(0.0),
                         NoteField::ModWheel => o.fill(wheels.wheel),
                         NoteField::KeyCount => o.copy_from_slice(&cv.count[at]),
+                        NoteField::Bend => o.fill(wheels.bend),
                     }
                 }
                 Voiced::Note(note, _) => match field {
@@ -2081,6 +2082,7 @@ fn step<R: Reads>(
                     NoteField::Pressure | NoteField::Timbre => o.fill(0.0),
                     NoteField::ModWheel => o.fill(wheels.wheel),
                     NoteField::KeyCount => o.fill(note.count as f32),
+                    NoteField::Bend => o.fill(wheels.bend),
                     NoteField::Gate => {
                         // Open from the note's On until its Off, on the engine clock (RENDER-13).
                         for (k, x) in o.iter_mut().enumerate() {

@@ -131,7 +131,6 @@ Each line is one small gap, without a number.
 - **The wheels move in steps** once a block (2.7 ms at 48 kHz), with no smoothing.
 - **Only the polysynth hears the mod wheel**: FM, the Sampler and the drums don't.
 - **A track chosen while the wheel is held** starts with it at rest, until the wheel next moves.
-- **The pitch wheel picks a different drum on the drum machine**: a kick (36) bent 2 up plays the snare (38) (the pm review's 2).
 - **A plugin that takes only CLAP's own note events** may not hear the wheels: they are sent to every plugin as MIDI messages.
 
 ### Bringing in audio and MIDI files
@@ -437,7 +436,7 @@ Each line is one small gap, without a number.
 ### Settings and projects
 
 - **The dock and the browser panel start over at each launch** (which view the dock shows, and its height): the browser's storage starts empty, as the page gets a new address each time.
-- **A song asking for std "0.2" to "0.9"** gets `pkg.unsatisfied` in this app (std 0.10.0); its message names the line to write (`std = "0.10"`). A "0.2" song may sound a little different (one-note sounds now keep each note's own velocity); a "0.3" to "0.9" song sounds the same, though the message says it may not.
+- **A song asking for std "0.2" to "0.9"** gets `pkg.unsatisfied` in this app (std 0.10.1); its message names the line to write (`std = "0.10"`). A "0.2" song may sound a little different (one-note sounds now keep each note's own velocity); a "0.3" to "0.9" song sounds the same, though the message says it may not.
 - **A song's std line names no patch version** (`std = "0.10"`), so a song that needs a later patch gets a missing import in an app with an earlier one, not `pkg.unsatisfied`.
 
 ### Code editor

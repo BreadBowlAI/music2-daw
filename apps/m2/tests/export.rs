@@ -547,6 +547,36 @@ fn whole_keeps_a_tracks_recordings_whole() {
     assert!(!out.exists(), "nothing is written");
 }
 
+// WEB-55, RENDER-43: a sampler's `bend` bounds its recordings when it is the note's own or left out,
+// and std's Sampler gives it the note's own (`a_bundle_keeps_what_the_notes_reach_of_each_recording`).
+// Moved by anything else, its notes may read another recording than their pitches say, so the track
+// is kept whole, and the export says why.
+#[test]
+fn a_sampler_bent_by_more_than_its_notes_is_kept_whole() {
+    let t = Temp::new("export-bend");
+    let song = pack_cut(&t);
+    let keys = |bend: &str| {
+        format!(
+            "import {{ kernel, poly, track }} from \"@m2/core\";\n\
+             export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => poly(lane.notes(\"notes\"), (n) =>\n\
+             kernel(\"std:regions\", {{ pitch: n.pitch, gate: n.gate, velocity: n.velocity, count: n.keyCount, mode: 1, tune: 0, release: 0.3{bend} }},\n\
+             {{ assets: [\"@test/recorded:samples/long-low.wav\"], values: [4, 0, 48, 36, 59] }})));\n"
+        )
+    };
+    let half = ", bend: kernel(\"std:scale\", { in: n.bend, by: 0.5 })";
+    for (n, (bend, whole)) in [("", false), (", bend: n.bend", false), (half, true)].into_iter().enumerate() {
+        std::fs::write(song.join("tracks/keys.ts"), keys(bend)).unwrap();
+        let out = t.0.join(format!("web{n}"));
+        let printed = export(&song, &out);
+        let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
+        let r = recording(&m, &recorded("samples/long-low.wav"));
+        assert_eq!(r["kept"] == r["frames"], whole, "`{bend}`: {r}");
+        let why =
+            "Keys is kept whole: its sampler's bend is moved by more than its notes, so the export can't tell how far its notes read.";
+        assert_eq!(printed.contains(why), whole, "`{bend}`: {printed}");
+    }
+}
+
 // WEB-55, the web packs note's proof: in a copy of the pack, every frame of each recording from what
 // the bundle keeps of it on set to silence (its length, rate, channels and bits kept; a FLAC's
 // numbers written as a WAV, which plays the same bits, FMT-24), the song renders the very file it
