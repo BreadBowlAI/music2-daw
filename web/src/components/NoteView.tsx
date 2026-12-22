@@ -27,7 +27,7 @@ import { attach, KEY_VELOCITY, PAINT_MS, pulse, release, retune, strike, useAudi
 import { onFrame } from "../lib/clock";
 import { ROLL_RULER_H } from "../lib/layout";
 import { chord, isMac, keyName, mod, native } from "../lib/native";
-import { humanize, legato, noteKey, quantize, sameNotes, swingUnit, targets, transpose } from "../lib/noteTools";
+import { bendLine, type BendLine, humanize, legato, noteKey, quantize, sameNotes, swingUnit, targets, transpose } from "../lib/noteTools";
 import { chordAt, fit, inKey, loadTheory, stepIn, useTheory, type KeyView } from "../lib/songKey";
 import { getLocal, setLocal, useLocal } from "../lib/local";
 import { GRAPHITE, trackColors, type TrackColor } from "../lib/palette";
@@ -231,6 +231,9 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
       : why === "app"
         ? blocked!
         : "Notes live in the code's lanes: they can be edited again once the code compiles";
+  // What plays the lane and can't play its bends says so (DIAG-7): a bent note's line is dashed, and
+  // pointing at the note says why (NOTE-11).
+  const unheard = graph.problems.filter((p) => p.src === file && p.code === "bend.unheard").map((p) => p.message).join("\n");
   const seen = useRef(server?.notes.length);
 
   const clip: Shape | null = draft ?? (server ? { length: server.length, notes: server.notes } : null);
@@ -1131,6 +1134,9 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
   const keyNotes = keyed ? inKey(keyed) : null;
   // A kit's rows are drums, not keys: none shaded (next D4c).
   const shaded = (keyNotes ? Array.from({ length: 12 }, (_, pc) => pc).filter((pc) => !keyNotes.has(pc)) : drums ? [] : BLACK).join(",");
+  // Whether a note is near enough to the view to be drawn (VIEW-12), its bend's line with it (NOTE-11).
+  const near = (n: Note, row: number, line: BendLine | null) =>
+    within(cull.x, n.start, n.start + n.length) && within(cull.y, (row - (line?.up ?? 0)) * rowH, (row + 1 + (line?.down ?? 0)) * rowH);
   // Where a stamp would land under the pointer (NOTE-4): its chord's name and notes, outlined; or
   // why there is none there, in the server's words (not in the key, the blues' blue note), or that
   // it would be past the clip's end.
@@ -1317,7 +1323,8 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
                   server?.versions?.map((v) =>
                     v.notes?.map((n, k) => {
                       const row = rowOf(n.pitch);
-                      if (row < 0 || !(within(cull.x, n.start, n.start + n.length) && within(cull.y, row * rowH, (row + 1) * rowH))) return null;
+                      const line = bendLine(n);
+                      if (row < 0 || !near(n, row, line)) return null;
                       return (
                         <div
                           key={`${v.name}/${k}`}
@@ -1326,18 +1333,22 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
                           data-start={n.start}
                           className="absolute rounded-xs pointer-events-none opacity-20"
                           style={{ left: n.start * ppb, top: row * rowH + 1, width: Math.max(n.length * ppb - 1, 4), height: rowH - 2, background: tone.ink }}
-                        />
+                        >
+                          {line && <Bend d={line.d} length={n.length} color={tone.ink} dashed={!!unheard} />}
+                        </div>
                       );
                     }),
                   )}
                 {clip.notes.map((n, i) => {
                   const row = rowOf(n.pitch);
                   if (row < 0) return null;
+                  const line = bendLine(n);
                   // Far from the view, not drawn (VIEW-12); a selected note always, as a gesture may hold it.
-                  if (!shown.has(i) && !(within(cull.x, n.start, n.start + n.length) && within(cull.y, row * rowH, (row + 1) * rowH))) return null;
+                  if (!shown.has(i) && !near(n, row, line)) return null;
                   const w = Math.max(n.length * ppb - 1, 4);
                   const outside = n.start >= clip.length;
                   const on = shown.has(i);
+                  const face = on ? tone.ink : locked ? "var(--color-line-strong)" : fill(tone, n.velocity);
                   return (
                     <div
                       key={i}
@@ -1347,7 +1358,7 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
                       data-length={n.length}
                       data-velocity={n.velocity}
                       data-selected={shown.has(i) || undefined}
-                      title={`${rowName(declared, n.pitch)} · beat ${Number((n.start + 1).toFixed(3))} · ${noteValue(n.length)} · velocity ${Math.round(n.velocity * 100)}%`}
+                      title={`${rowName(declared, n.pitch)} · beat ${Number((n.start + 1).toFixed(3))} · ${noteValue(n.length)} · velocity ${Math.round(n.velocity * 100)}%${line && unheard ? `\n\n${unheard}` : ""}`}
                       className={clsx(
                         "absolute rounded-xs cursor-grab active:cursor-grabbing",
                         on
@@ -1368,14 +1379,21 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
                           top: row * rowH + 1,
                           width: w,
                           height: rowH - 2,
-                          background: on ? tone.ink : locked ? "var(--color-line-strong)" : fill(tone, n.velocity),
+                          background: face,
                           "--note-ink": tone.ink,
+                          "--note-fill": line ? face : undefined,
                         } as React.CSSProperties
                       }
                     >
-                      {/* One line inside the note, cut short with "…" when the note is short; none in a row too short for it. */}
+                      {line && <Bend d={line.d} length={n.length} color={on ? "var(--color-fg-strong)" : locked ? "var(--color-fg-muted)" : tone.ink} dashed={!!unheard} />}
+                      {/* One line inside the note, cut short with "…" when the note is short; none in a row too short for it. A bend's line passes behind it. */}
                       {w > 26 && rowH >= 12 && (
-                        <span className="absolute left-1.5 right-1 top-1/2 -translate-y-1/2 whitespace-nowrap overflow-x-clip text-ellipsis text-xs font-medium leading-none pointer-events-none">
+                        <span
+                          className={clsx(
+                            "absolute top-1/2 -translate-y-1/2 whitespace-nowrap overflow-x-clip text-ellipsis text-xs font-medium leading-none pointer-events-none",
+                            line ? "z-[2] left-px max-w-[calc(100%-5px)] pl-[5px] pr-0.5 bg-(--note-fill)" : "left-1.5 right-1",
+                          )}
+                        >
                           {rowName(declared, n.pitch)}
                         </span>
                       )}
@@ -1873,6 +1891,26 @@ const Lanes = memo(function Lanes({
         />
       ))}
     </>
+  );
+});
+
+/**
+ * A note's bend, drawn on it (NOTE-11): a child of the note as wide as it is, whose own row is one
+ * semitone, so the line reaches over the rows above and below. Its path is in beats and semitones: a
+ * zoom, a scroll or a taller row changes the note's box, and nothing here renders. It is only looked
+ * at: a press goes through it to what lies under.
+ */
+const Bend = memo(function Bend({ d, length, color, dashed }: { d: string; length: number; color: string; dashed: boolean }) {
+  return (
+    <svg
+      aria-hidden
+      data-bend={dashed ? "unheard" : "heard"}
+      className="absolute left-0 -top-px z-[1] w-full h-[calc(100%+2px)] overflow-visible pointer-events-none"
+      viewBox={`0 -0.5 ${length} 1`}
+      preserveAspectRatio="none"
+    >
+      <path d={d} fill="none" stroke={color} strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={dashed ? "3 3" : undefined} vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 });
 

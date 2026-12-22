@@ -1815,6 +1815,7 @@ It acts on the selected notes, or with none, on every note of the clip, as the `
 
 **NOTE-11.** The roll MUST show a note's bend ([FMT-26](#lane-files-and-clip-ids)) as a thin line on the note: it leaves the note's row and goes where the pitch goes, one row for each semitone, from the note's start to its end and no further. A note whose bend is 0 all through it has no line. So has each note of a waiting version, faint as its note is ([VER-6](#a-clips-versions)). Where `bend.unheard` ([DIAG-7](#codes)) says something that plays the lane can't play it, the line is dashed, and pointing at the note says why, in the notice's words. The line is shown and not edited: it takes no click, has no tool, no menu and no key, and a click on it does what it does with no line there. A lane with no bends draws nothing more than it did, and a pinch or a scroll moves the lines with the notes and draws none of them again.
 - *Why:* a bend an agent wrote must be seen, and seen to be silent where it is. The rows are semitones, so the line needs no scale of its own.
+- *Today:* since track `bend-reach`: `bendLine` (`web/src/lib/noteTools.ts`, the line in beats and semitones, worked out once a note) and `Bend` (`web/src/components/NoteView.tsx`, one SVG stretched over its note, so a zoom, a scroll and a row height only move it); the notice is the published `bend.unheard` whose file is the lane's. A note out of view whose line is in view is drawn. The timeline's clips draw their notes with no bends. Tested by `e2e/bends.mjs`.
 
 ## Cards
 
