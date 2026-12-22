@@ -206,26 +206,6 @@ fn level(bend: &[(f64, f64)]) -> bool {
     bend.iter().all(|(_, semitones)| *semitones == 0.0)
 }
 
-impl Note {
-    /// The highest its bend gets anywhere in the note, its end included, and 0 with none: what the
-    /// web export counts a recording's speed by (WEB-55).
-    pub fn highest_bend(&self) -> f64 {
-        let within = self.bend.iter().filter(|(b, _)| (0.0..=self.length).contains(b)).map(|(_, v)| *v);
-        within.chain([self.bend_at(0.0), self.bend_at(self.length)]).reduce(f64::max).unwrap_or(0.0)
-    }
-
-    /// Its bend's semitones `beat` beats from its start (FMT-26): the last of two points on one
-    /// beat, a step.
-    pub fn bend_at(&self, beat: f64) -> f64 {
-        let after = self.bend.partition_point(|(b, _)| *b <= beat);
-        match (after.checked_sub(1).and_then(|i| self.bend.get(i)), self.bend.get(after)) {
-            (Some((a, x)), Some((b, y))) => x + (y - x) * (beat - a) / (b - a),
-            (Some((_, v)), None) | (None, Some((_, v))) => *v,
-            (None, None) => 0.0,
-        }
-    }
-}
-
 impl NoteClip {
     /// What `note` plays in the clip, cut to it (FMT-12), in beats from the note's own start, as
     /// its bend's points are. None when it plays nothing.
@@ -1939,25 +1919,6 @@ mod tests {
         ] {
             assert_eq!(bent(start, bend), want, "a note at {start} bent {bend:?}");
         }
-    }
-
-    // WEB-55: the highest a bend gets in its note, its ends included, points outside it only as far
-    // as the line to them; and FMT-26's reading of it at a beat.
-    #[test]
-    fn a_bends_highest_is_the_most_it_gets_in_its_note() {
-        let note = |bend: &[(f64, f64)]| Note { pitch: 60.0, start: 3.0, length: 2.0, velocity: 0.8, bend: bend.to_vec() };
-        for (bend, high) in [
-            (&[][..], 0.0),
-            (&[(0.0, -3.0)], -3.0),
-            (&[(0.5, 0.0), (1.0, 7.0), (1.5, 0.0)], 7.0),
-            (&[(0.0, 0.0), (4.0, 12.0)], 6.0),
-            (&[(2.0, 0.0), (2.0, 5.0)], 5.0),
-            (&[(2.5, 0.0), (3.0, 12.0)], 0.0),
-        ] {
-            assert_eq!(note(bend).highest_bend(), high, "{bend:?}");
-        }
-        let n = note(&[(0.5, 1.0), (1.0, 3.0), (1.0, -2.0)]);
-        assert_eq!([0.0, 0.5, 0.75, 1.0, 2.0].map(|b| n.bend_at(b)), [1.0, 1.0, 2.0, -2.0, -2.0]);
     }
 
     // FMT-8a, FMT-26: two notes alike but for their bends are two notes, in one order whatever the

@@ -101,7 +101,7 @@ pub use packages::{Package, PackageSet, View};
 pub use plan::{Basis, Continues, Count, Keep, LaneInfo, Leftovers, PlanInfo, PluginAt, Shape, Stats};
 pub use plugins::PluginInstance;
 pub use sandbox::{OutOfMemory, TooManySounds};
-pub use sched::{Caps, FEED, LaneSwap, LiveEv, NotesData};
+pub use sched::{Caps, FEED, LaneSwap, LiveEv, NotesData, PlayedNote};
 pub use taps::{Copies, Copying, METERS, Peaks, RING, RINGS, Reading, TapAt, TapSlots};
 pub use trace::{TraceEntry, TraceKind};
 pub use transport::{At, Cmd, Jump, Loop, MAX_RUNS, Move, Run, Runs, Transport};
