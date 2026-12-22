@@ -156,7 +156,7 @@ A kernel's input of kind `events<note>` in its manifest (ABI-8). Built in track 
 | Each event (24 bytes) | `kind` u32 at 0, `frame` u32 at 4, `id` u32 at 8, then three 4-byte values at 12, 16 and 20 (below) |
 | `frame` | the frame in the block, 0 to `max_block` − 1: never counted from `from`. A call reads the events whose frame is in its `from..to` |
 | Order | by frame; at one frame the controllers (MIDI) first, then Offs, then Ons, then note expressions. So a key can be struck again where it was let go, and a note that starts bent has its bend at its first sample. A note expression never comes before its note's On, nor at its Off's frame or after it |
-| What comes | the lane's notes, live ones (a keyboard, the window's keys) included, the bends drawn on them ([RENDER-44](architecture.md#voices)), and its controllers from live input: pitch bend, CC 1 (the mod wheel), CC 64 (the sustain pedal), CC 121. Late with the lane when the kernel is late |
+| What comes | the lane's notes, live ones (a keyboard, the window's keys) included, the bends drawn on them ([RENDER-44](architecture.md#voices); a note effect isn't given these yet), and its controllers from live input: pitch bend, CC 1 (the mod wheel), CC 64 (the sustain pedal), CC 121. Late with the lane when the kernel is late |
 | When | written by the host before each `k_process`, in the state's own block, placed at birth. Read-only: a kernel never writes it (ABI-1), and debug builds check the whole header and its events after each call |
 | Room (`cap`) | all its lane's buffer can bring in a block, so no event is ever left out: 1,484 for most lanes, more for a lane whose notes need more than 256 sounding at once, 128 starting in one block or 64 bends, twice that through a note delay |
 | Shape | its lane, how late it comes and its room are part of the kernel's shape: rewired to another lane, made late or on time by latency compensation, or its lane grown past its room, the kernel is new, and the old one plays out the edit's window hearing no notes. So a kernel never hears one lane's notes start and another's end |
@@ -171,7 +171,7 @@ A kernel's input of kind `events<note>` in its manifest (ABI-8). Built in track 
 
 `id` is the note's: an On and its Off share it, and no two notes sounding at once have the same. Its top bit (`1 << 31`, the live bit) says the note is a key played live ([RENDER-14](architecture.md#events)), and only while the song plays live: offline no note has it. The kit's `live(id)` reads it. A MIDI message's `id` is 0.
 
-The Rust kit reads all this for you (ABI-9): name the inputs in `Kernel::NOTES`, and `io.events(i)` gives this call's events, each as an `Event`, its frame counted from the call's first frame, so `frame` indexes the call's other inputs. A kind the kit doesn't know is skipped.
+The Rust kit reads all this for you (ABI-9): name the inputs in `Kernel::NOTES`, and `io.events(i)` gives this call's events, each as an `Event`, its frame counted from the call's first frame, so `frame` indexes the call's other inputs. A kind the kit doesn't know is skipped. Of a note expression it gives the value, not yet the length.
 
 **Why it keeps v1:** this shape was fixed among v1's reservations, and a module without an events input sees nothing new. So it is an addition, as an optional export is.
 
