@@ -18,6 +18,7 @@ From source, `cargo build --locked --release -p m2` builds `m2` as `target/relea
 | [`m2 export`](#m2-export) | write the song as a web bundle, for a web page |
 | [`m2 copy-engine`](#m2-copy-engine) | copy @music2/web's engine into a site, for esbuild, Rollup or a CDN |
 | [`m2 listen`](#m2-listen) | measure the song and optionally save a WAV preview |
+| [`m2 compare`](#m2-compare) | measure a change against the song, or two files, matched in loudness |
 | [`m2 kernels`](#m2-kernels) | list every kernel, its ports and its meters |
 | [`m2 bounce`](#m2-bounce) | render a track, or the song, to a WAV in assets/ |
 | [`m2 graph`](#m2-graph) | the sound graph: its calls, knobs and connections |
@@ -129,6 +130,17 @@ m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.
 ```
 
 Measure loudness (LUFS), true peak, crest, ten octave bands, stereo and masking, for the mix (the song's output, after the master), the mix before the master, and each track, its own sound and as heard: after its channel's pan and fader, before the master. The bars count from 1 (else the loop when one is on, else the song), with 2 bars of preroll; `--tracks` measures those alone, the others silent, the mix too; `--as-heard` with the musician's listening mute and solo; `--with` a Tx (from a file, or standard input) checked and never written, before and after; `--value danger=1` with a game value set, never written (once for each value); `--stinger win` plays a stinger track's take (`--take 2`; the first unless given) from the bars' first beat, over the music; `--to boss@bar` moves to a part as a game's `to()` does, asked just after the bars start (`@now`, `@beat`, `@bar` or `@end`; `bar` unless given); `--png` draws the bands over time: a block for the mix, then one for each track `--tracks` names, top to bottom; 31 third-octave rows, 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. `--wav out.wav` saves the bars of the mix it measures as 24-bit stereo at the song's rate. With `--with` it saves `out.before.wav` and `out.after.wav` instead, and the picture shows the change applied. Give new WAV names outside the song. No output may be a link, a hard link or a file it reads, and `--png` draws over only a PNG, beside it first. Its own process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, rate and channels first: to balance a sound that came as a file against a song; it takes `--json` and `--png` only. It works with the app open or closed. [Listening](listening.md) says what each number means.
+
+## m2 compare
+
+```
+m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]
+m2 compare <project> --with <tx.json | -> --wav out.wav --blind --key <file> [--bars 25-32] [--as-heard] [--levels <matched|raw>] [--json]
+m2 compare <a.wav> <b.wav> [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]
+m2 compare <a.wav> <b.wav> --wav out.wav --blind --key <file> [--levels <matched|raw>] [--json]
+```
+
+Render the song as it is and with a change (`--with`: a Tx from a file, or standard input, checked and never written), measure both, and turn the louder one down to the other, so that louder isn't taken for better: each side's loudness and true peak, its gain, and how much is left of the change once its loudness is taken away. The same bars and preroll as `m2 listen`; `--as-heard` with the musician's listening mute and solo. Or two WAV or FLAC files, each whole, at its own rate. `--wav out.wav` writes `out.before.wav` and `out.after.wav` (`out.a.wav` and `out.b.wav` of two files), 24-bit stereo, matched; `--levels raw` writes them as they are, `--levels both` also `out.before.raw.wav` and `out.after.raw.wav`; each file's gain is said. No side is ever turned up: `--target -15` turns both down to -15 LUFS, and changes nothing when one is quieter than that; `--ceiling -1` turns both down until no peak is over -1 dBTP. `--blind` writes `out.1.wav` and `out.2.wav` in an order drawn at random, and says which is which, with every number, only in the `--key` file: a new file in another folder. Silence, or a side too short to measure, can't be matched: it says why, and `--levels raw` still writes. It plays nothing and writes nothing into the song. At background priority, one `m2 listen` or `m2 compare` at a time. Exit code 1 when it failed or matched files were asked and there is no match, 2 for a word it doesn't take. It works with the app open or closed. A meter matches loudness, not taste: [Compare a change](listening.md#compare-a-change) shows the way to use it.
 
 ## m2 kernels
 

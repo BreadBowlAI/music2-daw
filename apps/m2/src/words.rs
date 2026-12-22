@@ -543,11 +543,18 @@ impl Grammar {
                 Err(m) => misses.push((*f, m)),
             }
         }
-        // The one that got furthest, the first of those; but when it has a word too many, and
-        // another form hasn't got a flag this one has, that flag doesn't go with the word.
-        let furthest = misses.iter().map(|(_, m)| m.stage).max().expect("a form was meant");
-        let (form, m) = misses.iter().find(|(_, m)| m.stage == furthest).expect("the furthest");
-        let flag = misses.iter().find_map(|(_, o)| o.word.filter(|w| o.stage == 0 && form.flag(w).is_some()));
+        // The one that got furthest, the first of those: past every place word, else with room for
+        // most of them. But when it has a word too many, and a form with room for that word hasn't
+        // got a flag this one has, that flag doesn't go with the word.
+        let far = |(f, m): &(&Form, Miss)| match m.stage {
+            2 if m.word.is_none() => (3, 0),
+            2 => (2, f.places.len()),
+            s => (s, 0),
+        };
+        let furthest = misses.iter().map(far).max().expect("a form was meant");
+        let (form, m) = misses.iter().find(|miss| far(miss) == furthest).expect("the furthest");
+        let mut longer = misses.iter().filter(|(f, _)| f.places.len() > form.places.len());
+        let flag = longer.find_map(|(_, o)| o.word.filter(|w| o.stage == 0 && form.flag(w).is_some()));
         match (m.stage, m.word, flag) {
             (2, Some(word), Some(flag)) => refuse(format!("`{flag}` doesn't go with `{word}`"), &forms),
             _ => refuse(m.why.clone(), &forms),
@@ -831,6 +838,24 @@ mod tests {
         assert_eq!(run("listen song --value a=1 --value b=2 --bars 3"), words("listen song --value a=1 --value b=2 --bars 3"));
         assert!(refused(&words("render song out.wav --seconds 1 --seconds 2")).contains("`--seconds` is given twice"));
         assert!(refused(&words("render song out.wav --value")).contains("`--value` needs a value"));
+    }
+
+    // AGENT-13: forms with more place words than others (`m2 compare`: a song, or two files): what is
+    // said is of the form with room for the words given, not of one those words are too many for.
+    #[test]
+    fn what_is_said_is_of_the_form_with_room_for_the_words() {
+        for (line, says) in [
+            ("compare a.wav b.wav --wav x.wav --blind", "m2 compare needs `--key`"),
+            ("compare a.wav b.wav --wav x.wav --key k.json", "m2 compare needs `--blind`"),
+            ("compare a.wav b.wav c.wav --target -15", "`c.wav` is one word too many for m2 compare"),
+            ("compare a.wav b.wav --with t.json", "`--with` doesn't go with `b.wav`"),
+            ("compare a.wav b.wav --with t.json --wav x.wav --blind --key k.json", "`--with` doesn't go with `b.wav`"),
+            ("compare song --wav x.wav --blind --key k.json", "m2 compare needs `--with`"),
+            ("compare song", "m2 compare needs `--with`"),
+        ] {
+            let why = refused(&words(line));
+            assert!(why.starts_with(says), "{line}: {why}");
+        }
     }
 
     // AGENT-13, the review's W1: a command reads only flags its form shows, as `value`, `on` and

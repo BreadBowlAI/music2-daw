@@ -2,7 +2,8 @@
 
 **In short**
 - `m2 listen` measures loudness, peaks, octave bands, stereo and masking. It can also save a [WAV preview](#preview-a-change) and a picture of the bands.
-- It renders in a program of its own, at background priority, and writes nothing into the song.
+- `m2 compare` measures a change against the song as it is, turns the louder one down to the other, and saves both, for you or something that can hear: [Compare a change](#compare-a-change).
+- Both render in a program of their own, at background priority, and write nothing into the song.
 - Report what you measured separately from what you heard. Ask the musician to listen.
 - A song meant for streaming aims at about −14 LUFS, its true peak at −1 dBTP or under: [How loud a song should be](#how-loud-a-song-should-be).
 - A track more than about 20 dB under the mix before the master is hardly heard: [Will a track be heard?](#will-a-track-be-heard)
@@ -16,7 +17,7 @@
 - `--tracks kick,bass` measures those alone: every other track silent, as your solo of them makes it (a bus they reach still plays, and a sidechain still hears its track), so the mix lines are theirs too. With `--as-heard` your mute holds, and your solo keeps only the tracks both name.
 - **Masking**: which tracks cover each other, among what the master adds up (a group bus, not the tracks inside it), moment by moment, every 50 ms: two tracks mask each other in a band only in a moment where both sound, each has sound of its own in that band (louder than −60 dBFS, and not just what the band beside lets through), and each is within 6 dB of the loudest there. Each pair says its band, how much of the range they mask each other for (`share`, 0 to 1), and their levels then; two tracks that take turns never mask each other, and a bass ducked under the kick masks it only where the duck lets go. The words show the 12 pairs that mask the most; `--json` has them all (`jq '.masking[] | select(.share > 0.2)'`). Silent tracks are listed.
 - `--as-heard` hears what you hear: your listening mute and solo (the open app's, else the ones the song keeps in `.music2/`), by each track's key, in a change too. It says so (`"as_heard": true`, with what is muted and soloed). Without it, every track is heard, whatever you muted.
-- `--with tx.json` checks a Tx (as `m2 tx --check` does) and leaves the song alone. Then it measures the same bars of the song as it is and as it would be after the change, each at its own tempo (a change of tempo moves them, and it says so, `moved`), and says both and the difference: only what changed, tracks by key, what was measured and isn't now (a track gone silent: `"silent": {"was": false, "now": true}`), tracks added or taken out, and masking that began, ended or changed how long.
+- `--with tx.json` checks a Tx (as `m2 tx --check` does) and leaves the song alone. Then it measures the same bars of the song as it is and as it would be after the change, each at its own tempo (a change of tempo moves them, and it says so, `moved`), and says both and the difference: only what changed, tracks by key, what was measured and isn't now (a track gone silent: `"silent": {"was": false, "now": true}`), tracks added or taken out, and masking that began, ended or changed how long. Is the change better, or only louder? [`m2 compare`](#compare-a-change) says.
 - `--png out.png` draws the bands over time. With `--with`, it shows the proposed mix. Its blocks, top to bottom: the mix, then with `--tracks` one for each track, in that order, as heard. In each block, 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top; a column for each 50 ms, left to right (longer songs merge columns: `column_ms`). A cell's colour is its level: black at −80 dBFS or quieter, through violet, magenta and orange, to pale yellow at −10 dBFS or louder. The words and the JSON (`png`) say so too.
 - `--to boss@bar` plays the song with a move to a part, as a game's `to("boss", { at: "bar" })` makes it, asked just after the first of the bars starts: with `@bar` it lands on the next bar line (`@beat`, `@end`, `@now` as `to()` takes them). It measures the bars' time: before the move, the move, and the part after it, looping as a game's does, and says where it landed (`to`). The song needs markers ([games](games.md#music-parts-and-to)).
 - `--json` prints it all as one JSON object; without it, in words. The numbers describe the render. Only an agent that opened the audio can say what it heard. With the app open, it can point at the bars (`m2 point <song> bars:9-16 "…"`) for you to play, and after its change you press V to hear before and after; its last line says so only then.
@@ -44,6 +45,8 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
 - **Before and after.** The second line writes `../try.before.wav` and `../try.after.wav` only.
   A tempo change can make one longer. Check `before.seconds` and `after.seconds`.
   If the command fails, it removes the new previews. It never replaces an existing WAV.
+  These two are as loud as they come out. To judge which is better, use
+  [`m2 compare`](#compare-a-change), which writes them matched in loudness.
 - **Safe outputs.** Nothing `m2 listen` writes can change what it reads. It refuses, before it
   renders, an output that is a link or a hard link, that is the file it measures or the change it
   checks, or that shares a name with another output (in a comparison, the `--wav` name too). Names
@@ -61,6 +64,93 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
   With image input, open the PNG and read `png.blocks` for the track names. If you only have text,
   use the measurements. Say which evidence you used. music2 itself plays and uploads nothing.
   Remove temporary previews when you're done.
+
+## Compare a change
+
+The louder of two sounds seems better for a moment, whatever else changed. `m2 compare` takes that
+away. It renders the same bars of the song as it is and with your change, measures both, and turns
+the louder one down until the meter reads the same for both. It never turns one up. It plays
+nothing, and writes nothing into the song.
+
+You can do all of this before the change is in the song, with the app open or closed:
+
+1. **Change.** Write the change as a Tx, music2's name for one edit, in a file outside the song:
+   `../edit.json` ([how](api.md#edits)). Don't make it yet.
+2. **Compare.** From the song's folder, the bars it changes, and a fresh name for the files:
+
+   ```bash
+   m2 compare . --with ../edit.json --bars 5-6 --wav ../try.wav
+   ```
+
+3. **Read the numbers.** Here the hook is 3 dB louder:
+
+   ```text
+   bars 5-6, 4.1 s
+   before  -12.2 LUFS, peak -1.1 dBTP   gain  0.00 dB   ../try.before.wav
+   after   -11.7 LUFS, peak -1.2 dBTP   gain -0.56 dB   ../try.after.wav
+   matched at -12.2 LUFS. Approximate: it played from bar 3.
+   once matched, what differs is 16.5 dB under the song
+   Nothing was played, and the song is as it was.
+   ```
+
+4. **Send the two files** to something that can hear: your own audio input, another agent, or the
+   musician. Say that they are matched, and each one's gain.
+5. **Land it**, if it's better, then delete the two files:
+
+   ```bash
+   m2 tx . ../edit.json --as agent --why "the hook, 3 dB up"
+   ```
+
+| It says | It means |
+|---|---|
+| `before`, `after` | the song as it is, and with the change: its loudness and true peak, as they come out |
+| `gain` | how much that side's file was turned down. `0.00 dB`: not at all |
+| `Same loudness` | under 0.2 dB apart, too little to change a choice: neither was turned down |
+| `Only louder: 2.0 dB`, `Only quieter` | once matched, nearly nothing is left: the change is a change of volume |
+| `once matched, what differs is 16.5 dB under the song` | how much of a change is left once its loudness is taken away. The further under, the smaller it is |
+| `Short: a rough match` | under 3 seconds: one loud hit decides the loudness. Compare more bars |
+| `Not matched:` and why | a side is silent, too quiet, or shorter than 0.4 seconds: there is no loudness to match |
+
+- **Matched is not equal.** The meter reads the same for both. Your ears may still find one louder,
+  as when one is much brighter. And the numbers can't say which is better.
+- **As they are.** `--levels raw` writes both sides without a gain: of a song, bit for bit what
+  `m2 listen --wav` writes. `--levels both` writes the matched pair and the raw one:
+  `../try.before.raw.wav` and `../try.after.raw.wav`. The words and the JSON say each file's gain,
+  so a file turned down is never taken for the song.
+- **Lower still.** `--target -15` turns both down to −15 LUFS, for many pairs at one level. When one
+  side is quieter than that already, it changes nothing. `--ceiling -1` turns both down until no true
+  peak is over −1 dBTP, which leaves room for an MP3.
+- **The same as `m2 listen`.** `--bars`, the 2 bars it plays first, `--as-heard`, plugins, and
+  [what it refuses to write over](#preview-a-change).
+- **Two files.** `m2 compare old.wav new.wav --wav ../pair.wav` compares two WAV or FLAC files, each
+  whole and at its own sample rate, and writes `../pair.a.wav` and `../pair.b.wav`.
+- **`--json`** has it all: `a` and `b`, the two sides; `match`, with the loudness both end at
+  (`target`) and the two `gains`, or `why` there is none; `left_over`; and `files`, each with its
+  `side`, `levels` (`matched` or `raw`), `gain`, and its loudness and true peak
+  `without_gain` and `with_gain`.
+- **Exit status.** 0: done, also when you only measured and there is no match. 1: it failed, or you
+  asked for matched files and there is no match; no file is left. 2: a word it doesn't take.
+
+### Without knowing which is which
+
+Who knows which side is the change hears what they expect. With `--blind` the files have no names:
+
+```bash
+mkdir ../blind
+m2 compare . --with ../edit.json --bars 5-6 --wav ../blind/pair.wav --blind --key ../key.json
+```
+
+- It writes `../blind/pair.1.wav` and `../blind/pair.2.wav`. Which is 1 is drawn at random, each time.
+- Its words and its JSON don't say which is which, and give no side's numbers. Only the key does:
+  `1` and `2`, each side's numbers, and both files' SHA-256, to check an answer against the right
+  pair.
+- The key has to go to another folder than the files, and not to one inside it. Then you can hand
+  over the folder as it is. Start with an empty one: an earlier `try.after.wav` beside them would
+  give the answer away.
+- Don't read the key before the answer is in. If you made the change and will listen too, let
+  someone else listen: one agent makes the pair, another hears it.
+- What the files can't hide, it says (`may_tell`): with `--levels raw`, that the loudness may tell; and
+  that they have different lengths or sample rates.
 
 ## How loud a song should be
 
