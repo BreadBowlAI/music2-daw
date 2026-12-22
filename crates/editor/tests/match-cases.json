@@ -1,0 +1,188 @@
+{
+  "about": [
+    "What a fair before and after decides, case by case (AGENT-52), for everything that decides it: `m2 compare` and the app's V must give what this table has, to the hundredth of a dB.",
+    "A song is the files of `common` with its own files over them. `change` is what to write in it for the other side: in each `file`, the one `was` becomes `now`. `bars` count from 1, both included. `mute` and `solo` are tracks, by key. `options` are `compare::Options`: null is not asked, the default. V asks for neither, so it runs the cases with both null.",
+    "`expect`: `state` is `matched` or `not matched`; `gains` are the song's as it is and the change's, in whole hundredths of a dB; `target` is in LUFS to a tenth, as the JSON has it; `why` and `says` are the words; `moved` is whether the change moved the bars to other seconds. `v` is there only where V says something else: it doesn't match a song with plugins yet.",
+    "The numbers are worked out by hand in `apps/m2/tests/compare.rs`, above the test that runs `m2 compare` on each case, not copied from what it printed."
+  ],
+  "common": {
+    "music2.toml": "[project]\nname = \"tones\"\nformat = 1\nsample_rate = 48000\n\n[dependencies]\n\"@m2/core\" = \"2\"\nstd = \"0.10\"\n",
+    "song.ts": "import { song, db } from \"@m2/core\";\nimport { gain } from \"std/dsp\";\nimport { mixer } from \"std/mix\";\nimport main from \"./tracks/main\";\nimport side from \"./tracks/side\";\nimport time from \"./tracks/time\";\n\nexport default song(() => gain(mixer({ main: main.out, side: side.out, time: time.out }), db(0)));\n",
+    "tracks/main.ts": "import { db, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"main\", { name: \"Main\" }, () => gain(osc.sine(1000), db(-14)));\n",
+    "tracks/side.ts": "import { db, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"side\", { name: \"Side\" }, () => gain(osc.sine(1500), db(-20)));\n",
+    "tracks/time.ts": "import { track } from \"@m2/core\";\nimport { mono, osc, vca } from \"std/dsp\";\n\n// Silent: its clip gives the song its bars.\nexport default track(\"time\", { name: \"Time\" }, ({ lane }) => vca(mono(lane.notes(\"notes\"), (n) => osc.sine(n.pitch)), 0));\n",
+    "data/time/notes.json": "{\"clips\": [{\"id\": \"time\", \"start\": 0, \"length\": 32, \"notes\": [{\"pitch\": \"A2\", \"start\": 0, \"length\": 1, \"velocity\": 0.5}]}]}\n",
+    "data/arrangement.json": "{\"tempo\": [{\"beat\": 0, \"bpm\": 120}], \"meter\": []}\n"
+  },
+  "songs": {
+    "two-tones": {},
+    "one-loud-tone": {
+      "tracks/main.ts": "import { db, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"main\", { name: \"Main\" }, () => gain(osc.sine(1000), db(-0.508)));\n",
+      "tracks/side.ts": "import { track } from \"@m2/core\";\nimport { osc, vca } from \"std/dsp\";\n\nexport default track(\"side\", { name: \"Side\" }, () => vca(osc.sine(1500), 0));\n"
+    },
+    "short-bars": {
+      "data/arrangement.json": "{\"tempo\": [{\"beat\": 0, \"bpm\": 240}], \"meter\": [{\"beat\": 0, \"beats\": 1, \"unit\": 4}]}\n"
+    },
+    "a-plugin": {
+      "tracks/main.ts": "import { db, plugin, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\n// The probe, a plugin of music2's own tests (M2_PROBE=1): what goes in comes out.\nexport default track(\"main\", { name: \"Main\" }, () => gain(plugin(\"clap:m2.probe\", { in: osc.sine(1000), key: \"lead\" }), db(-14)));\n"
+    }
+  },
+  "cases": [
+    {
+      "name": "louder after",
+      "song": "two-tones",
+      "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.3)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -655], "target": -12.7, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "quieter after",
+      "song": "two-tones",
+      "change": [{"file": "tracks/main.ts", "was": "db(-14)", "now": "db(-20.31)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [-368, 0], "target": -16.4, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "the same loudness, under 0.2 dB apart",
+      "song": "two-tones",
+      "change": [{"file": "tracks/main.ts", "was": "db(-14)", "now": "db(-14.1)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, 0], "target": -12.8, "why": null, "says": ["Same loudness"], "moved": false}
+    },
+    {
+      "name": "only louder",
+      "song": "two-tones",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(2.005)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -201], "target": -12.7, "why": null, "says": ["Only louder: 2.0 dB"], "moved": false}
+    },
+    {
+      "name": "only quieter, bars that start inside the song",
+      "song": "two-tones",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(-3.305)"}],
+      "bars": [5, 6], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [-331, 0], "target": -16.0, "why": null, "says": ["Only quieter: 3.3 dB"], "moved": false}
+    },
+    {
+      "name": "a silent side",
+      "song": "two-tones",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(-120)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "not matched", "gains": null, "target": null, "why": "After is silent here", "says": [], "moved": false}
+    },
+    {
+      "name": "everything muted, so both sides are silent",
+      "song": "two-tones",
+      "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.3)"}],
+      "bars": [1, 2], "mute": ["main", "side"], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "not matched", "gains": null, "target": null, "why": "Before is silent here", "says": [], "moved": false}
+    },
+    {
+      "name": "a quiet side",
+      "song": "two-tones",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(-65)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "not matched", "gains": null, "target": null, "why": "After is too quiet here to measure: all of it is under -70 LUFS", "says": [], "moved": false}
+    },
+    {
+      "name": "a track muted, so only the other counts",
+      "song": "two-tones",
+      "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.295)"}],
+      "bars": [1, 2], "mute": ["main"], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -1171], "target": -18.7, "why": null, "says": ["Only louder: 11.7 dB"], "moved": false}
+    },
+    {
+      "name": "a track soloed that the change left as it was",
+      "song": "two-tones",
+      "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.3)"}],
+      "bars": [1, 2], "mute": [], "solo": ["main"],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, 0], "target": -14.0, "why": null, "says": ["Same loudness"], "moved": false}
+    },
+    {
+      "name": "a range too short to measure",
+      "song": "short-bars",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(2.005)"}],
+      "bars": [1, 1], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "not matched", "gains": null, "target": null, "why": "Before is too short here to measure: under 0.4 s", "says": [], "moved": false}
+    },
+    {
+      "name": "a short range, matched roughly",
+      "song": "short-bars",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(2.005)"}],
+      "bars": [1, 4], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -201], "target": -12.7, "why": null, "says": ["Only louder: 2.0 dB", "Short: a rough match"], "moved": false}
+    },
+    {
+      "name": "peaks over -1 dBTP, no ceiling asked",
+      "song": "one-loud-tone",
+      "change": [{"file": "tracks/main.ts", "was": "osc.sine(1000), db(-0.508)", "now": "osc.sine(1500), db(-0.512)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -134], "target": -0.5, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "the same with a ceiling of -1 dBTP",
+      "song": "one-loud-tone",
+      "change": [{"file": "tracks/main.ts", "was": "osc.sine(1000), db(-0.508)", "now": "osc.sine(1500), db(-0.512)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": -1},
+      "expect": {"state": "matched", "gains": [-50, -183], "target": -1.0, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "the same with a target of -15 LUFS, under what the ceiling asks",
+      "song": "one-loud-tone",
+      "change": [{"file": "tracks/main.ts", "was": "osc.sine(1000), db(-0.508)", "now": "osc.sine(1500), db(-0.512)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": -15, "ceiling": -1},
+      "expect": {"state": "matched", "gains": [-1450, -1584], "target": -15.0, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "a target over both sides, which turns nothing up",
+      "song": "two-tones",
+      "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.3)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": -5, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -655], "target": -12.7, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "a side over 0 dBFS",
+      "song": "one-loud-tone",
+      "change": [{"file": "tracks/main.ts", "was": "db(-0.508)", "now": "db(0.5)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -101], "target": -0.5, "why": null, "says": ["Only louder: 1.0 dB", "After has 80000 samples over 0 dBFS: played as it is, it clips"], "moved": false}
+    },
+    {
+      "name": "bars the change moved to other seconds",
+      "song": "two-tones",
+      "change": [
+        {"file": "data/arrangement.json", "was": "\"bpm\": 120", "now": "\"bpm\": 100"},
+        {"file": "song.ts", "was": "db(0)", "now": "db(2.005)"}
+      ],
+      "bars": [3, 4], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -201], "target": -12.7, "why": null, "says": [], "moved": true}
+    },
+    {
+      "name": "a song with a plugin",
+      "song": "a-plugin",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(2.005)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [0, -201], "target": -12.7, "why": null, "says": ["Only louder: 2.0 dB"], "moved": false},
+      "v": {"state": "not matched", "why": "this song uses plugins"}
+    }
+  ]
+}

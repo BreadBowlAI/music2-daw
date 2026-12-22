@@ -111,7 +111,7 @@ A knob's change, as `m2 set` makes it: the hats' level in `first-song`'s `song.t
  "expect": {"values": [[{"written": {"file": "song.ts", "range": [412, 414]}}, -9]]}}
 ```
 
-`m2 listen . --tracks hats --with /tmp/hats-down.json` measures the song as it is and as it would be with a Tx, and writes nothing: the hats 3 dB quieter, here ([Listening](listening.md)).
+`m2 listen . --tracks hats --with /tmp/hats-down.json` measures the song as it is and as it would be with a Tx, and writes nothing: the hats 3 dB quieter, here ([Listening](listening.md)). `m2 compare . --with /tmp/hats-down.json --wav /tmp/hats.wav` turns the louder one down to the other, and writes both, for something that can hear ([Compare a change](listening.md#compare-a-change)).
 
 ## Clip gestures as JSON
 

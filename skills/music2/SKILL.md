@@ -70,9 +70,10 @@ m2 tempo . 80 --as agent --why "slower and calmer"
   If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
   file inside that tool. Don't print it. Check the result contains audio before judging sound.
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
-- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying
-  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json` and compare
-  `../try.before.wav` and `../try.after.wav`. Check `exact` and `seconds` for each.
+- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying an
+  edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`. Read the numbers,
+  hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder always seems
+  better), then land it: `m2 tx . ../edit.json`. An m2 without `compare` has `m2 listen --with`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use
   `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.
 

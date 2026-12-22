@@ -25,8 +25,7 @@
 
 m2 for this song: `music2.app/Contents/MacOS/m2` in the Mac app, `/usr/bin/m2` from the Linux `.deb`, `bin/m2` in the `.tar.gz` of m2 beside the AppImage, or `target/release/m2` in music2's source folder
 
-If `m2` alone isn't found, use that whole path. If it doesn't run, ask the musician where music2 is.
-Below, `.` is this song's folder.
+If `m2` alone isn't found, use that whole path. If it doesn't run, ask the musician where music2 is. Below, `.` is this song's folder.
 
 ## The commands you'll use most
 
@@ -47,7 +46,8 @@ Below, `.` is this song's folder.
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `m2 write . <file> -` | write a whole file, from standard input |
 | `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. How loud to aim, and when a track is heard: `m2 docs listening` |
-| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--tracks kick,bass` to hear those alone. With `--with ../edit.json`, compare `../mix.before.wav` and `../mix.after.wav` before applying the edit |
+| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--tracks kick,bass` to hear those alone |
+| `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav` | before you make a change: measure it against the song as it is, matched in loudness, as louder always seems better. Write the change in `../edit.json` (`m2 docs api`), compare, read the numbers, send `../try.before.wav` and `../try.after.wav` to something that can hear, then make it: `m2 tx . ../edit.json`. More: `m2 docs listening` |
 | `m2 render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `m2 undo .` | take back your own newest change, with the app open or closed |
 | `m2 focus .` ¹, `m2 point . bars:9-16 "<words>"` ¹ | what the musician looks at now; show them where to listen |
