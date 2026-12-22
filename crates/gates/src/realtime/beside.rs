@@ -48,7 +48,7 @@ pub struct Ran {
 
 /// What one agent did: each command that ran to its end, and how long the one at work when the run
 /// ended had run (it was ended, and isn't counted).
-type Runs = (Vec<Ran>, Option<f64>);
+pub type Runs = (Vec<Ran>, Option<f64>);
 
 /// The agents at work beside a live run.
 pub struct Agents {
