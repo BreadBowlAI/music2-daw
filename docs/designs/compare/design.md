@@ -95,6 +95,8 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 | Case | What happens | Why |
 |---|---|---|
 | One side is silent, under 0.4 s, or all under −70 LUFS | No gain. "Not matched: Before is silent here" | The meter gives no number (`Measures.lufs` is `None`). A gain made from nothing could be huge |
+| A side with quiet parts is turned far down | Its gain is found by asking the meter what it reads at that gain, not by a subtraction | The meter leaves out what is under −70 LUFS. Quiet parts turned under that no longer count, so the side reads louder than its loudness plus the gain: 2.2 LU louder in one test |
+| A side is all under −70 LUFS once turned down (the other side is that quiet, or a very low `target` or `ceiling` was asked) | No gain. "Not matched: After is too quiet to measure once it is turned down" | The meter gives no number to match by |
 | A range under 3 s | Matched, and says "short: a rough match" | One loud hit decides it. In the test song the difference was 1.2 dB over bar 25 alone and 0.6 dB over bar 29 |
 | Any other range | Matched over exactly those bars, and says which | The answer depends on the bars: 0.5 dB over bars 17–32, 1.5 dB over bars 25–28. **No one number is right for the whole song** |
 | Loud parts and quiet parts | Matched by the loud parts | The meter leaves out what is 10 dB quieter than the rest. If the change is *only* in a quiet bar, loop that bar |
