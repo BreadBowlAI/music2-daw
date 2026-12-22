@@ -196,6 +196,10 @@ const why = async () => (await titles()).filter((t) => t.endsWith(`\n\n${drum}`)
 check(await until(async () => (await lines()).length === 3 && (await lines()).every((l) => l.said === "unheard" && l.dashed) && (await why()) === 3), `the lines are dashed, and pointing at each note says why: ${JSON.stringify((await lines()).map((l) => l.said))}, ${await why()} notes`);
 write(SONG, bass);
 check(await until(async () => (await lines()).length === 3 && (await lines()).every((l) => l.said === "heard" && !l.dashed)), "plain again once the bass plays them");
+// The bass's code is back, and with it two lanes that nothing played meanwhile: the server says so
+// in a toast each (DIAG-3), up to 300 ms after the page shows the change. A new toast replaces the
+// one that shows, so the export's own comes after them.
+await until(async () => (await toasts()).some((t) => t.includes("Bass now plays data/bass/drop.json")));
 
 // ---------------------------------------------------------------- a MIDI file holds no bends
 
