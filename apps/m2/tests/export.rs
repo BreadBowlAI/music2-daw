@@ -638,6 +638,111 @@ fn a_sampler_given_no_bend_keeps_what_the_bent_pitch_picks() {
     }
 }
 
+/// `pack-cut` with a sampler of a recording a key and one note: C4 (60) the WAV, C#4 (61) one FLAC, any
+/// key above the other, each two octaves below its own pitch on its lowest key, and a release of 2 s. A
+/// beat is 24,000 frames at the song's start.
+struct OneNote {
+    t: Temp,
+    song: PathBuf,
+    exports: usize,
+}
+
+impl OneNote {
+    const FILES: [&str; 3] = ["samples/long-low.wav", "samples/long-high.flac", "samples/long-top.flac"];
+
+    fn new(tag: &str) -> OneNote {
+        let t = Temp::new(tag);
+        let song = pack_cut(&t);
+        OneNote { t, song, exports: 0 }
+    }
+
+    /// The frames the bundle keeps of each recording, or why the export was refused: the lane's one
+    /// clip is `clip`, the song's tempo `tempo`, and the kernel is given the note's bend when `told`.
+    fn kept(&mut self, clip: &Value, tempo: &Value, told: bool) -> Result<[u64; 3], String> {
+        let bend = if told { ", bend: n.bend" } else { "" };
+        let assets = Self::FILES.map(|f| format!("\"@test/recorded:{f}\"")).join(", ");
+        let keys = format!(
+            "import {{ kernel, poly, track }} from \"@m2/core\";\n\
+             export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => poly(lane.notes(\"notes\"), (n) =>\n\
+             kernel(\"std:regions\", {{ pitch: n.pitch, gate: n.gate, velocity: n.velocity, count: n.keyCount, mode: 1, tune: 0, release: 2{bend} }},\n\
+             {{ assets: [{assets}], values: [4, 0, 84, 60, 60, 1, 85, 61, 61, 2, 86, 62, 127] }})));\n"
+        );
+        std::fs::write(self.song.join("tracks/keys.ts"), keys).unwrap();
+        std::fs::write(self.song.join("data/keys/notes.json"), serde_json::json!({ "clips": [clip] }).to_string()).unwrap();
+        std::fs::write(self.song.join("data/arrangement.json"), serde_json::json!({ "tempo": tempo, "meter": [] }).to_string()).unwrap();
+        self.exports += 1;
+        let out = self.t.0.join(format!("web{}", self.exports));
+        let o = m2(&["export", self.song.to_str().unwrap(), "--web", out.to_str().unwrap()]);
+        if !o.status.success() {
+            return Err(said(&o).trim().to_string());
+        }
+        let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
+        Ok(Self::FILES.map(|f| recording(&m, &recorded(f))["kept"].as_u64().unwrap()))
+    }
+}
+
+/// A clip at `start` with one note at C4, `length` beats from `at` in the clip, bent by `bend`.
+fn one_note(start: f64, at: f64, length: f64, bend: Value) -> Value {
+    let mut note = serde_json::json!({ "pitch": 60, "start": at, "length": length, "velocity": 1 });
+    if bend != serde_json::json!([]) {
+        note["bend"] = bend;
+    }
+    serde_json::json!({ "id": "0nen0te1", "start": start, "length": 4, "notes": [note] })
+}
+
+// WEB-55, RENDER-43, RENDER-44: the recording kept is the one the engine plays, whose bends are on
+// samples: points on the sample the note starts at are all there as it starts, and the last of them
+// counts. So a kernel not told the bend picks by it, however far after the start in beats it is; one a
+// sample later is on its way there. A kernel told the bend picks by the note's own key each time. The
+// others, which no note plays, are left out.
+#[test]
+fn the_recording_kept_is_the_one_a_bend_on_samples_picks() {
+    use serde_json::json;
+    let at_120 = json!([{ "beat": 0, "bpm": 120 }]);
+    // Slower from a third of a sample into the bend: where the tempo changes, the line has a point.
+    let slows = json!([{ "beat": 0, "bpm": 120 }, { "beat": 0.000015, "bpm": 20 }]);
+    // Each by its clip, its tempo, and the key a kernel not told the bend plays: 60, or 61.
+    let cases = [
+        ("no bend", one_note(0.0, 0.0, 1.0, json!([])), &at_120, 60),
+        ("a point a quarter of a sample after the start", one_note(0.0, 0.0, 1.0, json!([[0, 0], [0.00001, 1]])), &at_120, 61),
+        ("three points on the first sample", one_note(0.0, 0.0, 1.0, json!([[0, 0], [0.000005, 5], [0.00001, 1]])), &at_120, 61),
+        ("two points a sample apart", one_note(0.0, 0.0, 1.0, json!([[0, 0], [1.0 / 24_000.0, 1]])), &at_120, 60),
+        ("a bend later in the note", one_note(0.0, 0.0, 1.0, json!([[0.5, 0], [0.75, 1]])), &at_120, 60),
+        ("a start the clip's edge hides", one_note(1.0, -0.5, 1.5, json!([[0, 0], [0.5, 0], [0.50001, 1]])), &at_120, 61),
+        ("a bend all before the clip's edge", one_note(1.0, -0.5, 1.5, json!([[0, 0], [0.25, 1]])), &at_120, 61),
+        ("a tempo change inside the bend", one_note(0.0, 0.0, 1.0, json!([[0, 0], [0.00004, 2]])), &slows, 61),
+        ("a tempo change after the first sample", one_note(0.0, 0.0, 1.0, json!([[0, 0], [1, 1]])), &slows, 60),
+    ];
+    let mut song = OneNote::new("export-samples");
+    let mut wrong = vec![];
+    for (what, clip, tempo, untold) in cases {
+        for (told, key) in [(false, untold), (true, 60)] {
+            let want = if key == 60 { [true, false, false] } else { [false, true, false] };
+            let got = song.kept(&clip, tempo, told);
+            if got.as_ref().map(|k| k.map(|k| k > 0)) != Ok(want) {
+                wrong.push(format!("{what}, a kernel {} the bend plays {key}'s: kept {got:?}", if told { "told" } else { "not told" }));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// WEB-55, RENDER-44: a bend's highest is where the engine has it. A point a quarter of a sample past the
+// note's end is on the sample it is let go at, all the way up, and its release reads that fast: far
+// past what the bend's value at the end's own beat would count, two seconds on.
+#[test]
+fn a_bend_whose_top_lands_on_the_notes_end_is_counted_to_its_top() {
+    use serde_json::json;
+    let tempo = json!([{ "beat": 0, "bpm": 120 }]);
+    let clip = one_note(0.0, 0.0, 0.25, json!([[0, 0], [0.2499, 0], [0.25001, 12]]));
+    // 6,000 frames held and 96,000 let go, a quarter of a frame of the 24 kHz WAV each at an octave up,
+    // and the window (WEB-55).
+    let reach = (102_000.0f64 * 0.25 + 130.0 * 0.25 + 8.0).ceil() as u64;
+    let mut song = OneNote::new("export-top");
+    let got = [false, true].map(|told| song.kept(&clip, &tempo, told));
+    assert_eq!(got, [Ok([reach, 0, 0]), Ok([reach, 0, 0])], "a kernel not told the bend, and one told it");
+}
+
 // WEB-55, the web packs note's proof: in a copy of the pack, every frame of each recording from what
 // the bundle keeps of it on set to silence (its length, rate, channels and bits kept; a FLAC's
 // numbers written as a WAV, which plays the same bits, FMT-24), the song renders the very file it

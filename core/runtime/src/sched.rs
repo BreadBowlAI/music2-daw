@@ -110,6 +110,21 @@ impl Caps {
     }
 }
 
+/// A note as a lane plays it, for what must know that without playing it: the web export's reach
+/// (WEB-55).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayedNote {
+    /// As written.
+    pub pitch: f32,
+    pub velocity: f32,
+    /// The frames from its On to its Off.
+    pub held: u64,
+    /// What its bend adds to its pitch as it starts, in semitones, and the most until it is let go
+    /// (RENDER-44).
+    pub bend: f32,
+    pub highest: f32,
+}
+
 /// A notes lane, ready for the audio thread.
 #[derive(Debug, Default)]
 pub struct NotesData {
@@ -218,6 +233,19 @@ impl NotesData {
 
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty()
+    }
+
+    /// Its notes as they play, by start: what the scheduler sends for each, its bend's segments among
+    /// it, so a bend is on the same samples here as in the sound (RENDER-44).
+    pub fn played(&self) -> impl Iterator<Item = PlayedNote> + '_ {
+        self.notes.iter().map(|n| {
+            let bends = &self.bends[n.bends.0 as usize..n.bends.1 as usize];
+            // The last that starts with the note: a line on its way comes after a jump to where it leaves.
+            let bend = bends.iter().take_while(|b| b.start == n.start).last().map_or(0.0, |b| b.at(n.start));
+            // A line's highest is at one of its ends, and where the note's Off stops it.
+            let highest = bends.iter().map(|b| b.at(n.end.min(b.start + b.len as u64))).fold(bend, f32::max);
+            PlayedNote { pitch: n.pitch, velocity: n.velocity, held: n.end - n.start, bend, highest }
+        })
     }
 
     /// The notes whose key is `key`, in `by_key` order. Never allocates.
@@ -1867,6 +1895,86 @@ mod bend_tests {
         // A change on a point, and one in a level part, add nothing.
         let d = data_in(json!([note(60, 0, 1.5, json!([[0, 0], [0.5, 2], [1.5, 2]]))]), &tempo);
         assert_eq!(Play::new(d).run(700), ["0: on 1", "0: bend 1 to 2 in 12000", "60000: off 1"]);
+    }
+
+    /// What the scheduler sends for the one note of `data`: the bend it has on its first frame, once
+    /// that frame's events are in, the highest from there to the frame of its Off, and those frames. A
+    /// line counts to its very end, though a step there leaves it a sample before.
+    fn heard(data: Arc<NotesData>) -> (f32, f32, u64) {
+        let (mut p, mut line, mut on) = (Play::new(data), Bend::default(), None);
+        let (mut first, mut highest) = (0.0, f32::MIN);
+        for block in 0..4_000 {
+            p.s.run(&p.t.advance(), &mut p.next);
+            let events = p.s.events().as_slice();
+            for k in 0..crate::BLOCK as u32 {
+                let t = block * crate::BLOCK as u64 + k as u64;
+                let mut off = false;
+                if on.is_some() {
+                    highest = highest.max(line.at(t));
+                }
+                for e in events.iter().filter(|e| e.frame() == k) {
+                    match *e {
+                        Event::On { .. } => on = Some(t),
+                        Event::Off { .. } => off = true,
+                        Event::NoteExpression { value, length, .. } => line = Bend { start: t, len: length, from: line.at(t), to: value },
+                        ref e => panic!("{e:?}"),
+                    }
+                }
+                let Some(start) = on else { continue };
+                if t == start {
+                    first = line.at(t);
+                }
+                highest = highest.max(line.at(t));
+                if off {
+                    return (first, highest, t - start);
+                }
+            }
+        }
+        panic!("the note never ends");
+    }
+
+    // WEB-55, RENDER-44: the bend a note is said to start with, and the highest it is said to get, are
+    // those of the events its lane sends, on their samples: points on its first sample are all there as
+    // it starts, the last of them last; a line that ends on the sample of its Off is there at its top,
+    // and a step there never comes; points outside it count only as far as the line to them.
+    #[test]
+    fn a_bends_highest_is_the_most_it_gets_in_its_note() {
+        let at_120 = TempoMap::constant(120.0);
+        let changes = r#"{"tempo": [{"beat": 0, "bpm": 120}, {"beat": 0.000015, "bpm": 20}]}"#;
+        let slows = m2_song::Arrangement::read(changes).unwrap().tempo_map();
+        let drop = json!([[0.5, 1], [1, 3], [1, -2]]);
+        // A note from `start`, of `length` beats, in a clip from beat 0: with what bend, and how high.
+        for (start, length, bend, tempo, first, highest) in [
+            (0.0, 2.0, json!([]), &at_120, 0.0, 0.0),
+            (0.0, 2.0, json!([[0, -3]]), &at_120, -3.0, -3.0),
+            (0.0, 2.0, json!([[0.5, 0], [1, 7], [1.5, 0]]), &at_120, 0.0, 7.0),
+            (0.0, 2.0, json!([[0, 0], [4, 12]]), &at_120, 0.0, 6.0),
+            (0.0, 2.0, json!([[2, 0], [2, 5]]), &at_120, 0.0, 0.0),
+            (0.0, 2.0, json!([[2.5, 0], [3, 12]]), &at_120, 0.0, 0.0),
+            // Down from 3, with a dip under 0 it comes back from.
+            (0.0, 2.0, json!([[0, 3], [1, -2], [1.5, 1]]), &at_120, 3.0, 3.0),
+            // Its start hidden by its clip's edge, further along the bend each time (FMT-26, NOTE-10).
+            (0.0, 4.0, drop.clone(), &at_120, 1.0, 3.0),
+            (-0.5, 4.0, drop.clone(), &at_120, 1.0, 3.0),
+            (-0.75, 4.0, drop.clone(), &at_120, 2.0, 3.0),
+            (-1.0, 4.0, drop.clone(), &at_120, -2.0, -2.0),
+            (-2.0, 4.0, drop, &at_120, -2.0, -2.0),
+            // A quarter of a sample after its start; three points on that sample; a whole one after.
+            (0.0, 1.0, json!([[0, 0], [0.00001, 1]]), &at_120, 1.0, 1.0),
+            (0.0, 1.0, json!([[0, 0], [0.000005, 5], [0.00001, 1]]), &at_120, 1.0, 1.0),
+            (0.0, 1.0, json!([[0, 0], [1.0 / 24_000.0, 1]]), &at_120, 0.0, 1.0),
+            // A quarter of a sample past its end, and a whole one.
+            (0.0, 0.25, json!([[0, 0], [0.2499, 0], [0.25001, 12]]), &at_120, 0.0, 12.0),
+            (0.0, 0.25, json!([[0, 0], [0.25, 0], [6_001.0 / 24_000.0, 12]]), &at_120, 0.0, 0.0),
+            // The tempo changes a third of a sample into the line, three eighths of the way up it.
+            (0.0, 1.0, json!([[0, 0], [0.00004, 2]]), &slows, 0.75, 2.0),
+        ] {
+            let d = data_in(json!([note(60, start, length, bend.clone())]), tempo);
+            let said: Vec<PlayedNote> = d.played().collect();
+            let [n] = said[..] else { panic!("{said:?}") };
+            assert_eq!((n.pitch, n.bend, n.highest), (60.0, first, highest), "a note at {start} for {length}, bent {bend}");
+            assert_eq!(heard(d), (n.bend, n.highest, n.held), "a note at {start} for {length}, bent {bend}");
+        }
     }
 
     // RENDER-44, NOTE-10: a note whose clip hides its start plays its bend from part-way along, at the
