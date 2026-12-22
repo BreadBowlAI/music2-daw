@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use m2_editor::listen::Range;
 use m2_editor::render::Threads;
 use m2_runtime::PackageSet;
@@ -27,6 +27,7 @@ use m2_server::graph::matching::{self, Matching};
 use m2_server::graph::overlay::Overlays;
 use m2_session::Revision;
 use m2_session::reference::Reference;
+use m2_song::{Project, Snapshot};
 
 use crate::Lab;
 use crate::gates::Opts;
@@ -45,15 +46,23 @@ const PATIENCE: f64 = 120.0;
 /// The two sides V flips between.
 pub type Sides = [Arc<Revision>; 2];
 
-/// The song in `dir` before and after one of its channels got 3 dB louder. The folder ends as it was.
-pub fn change(lab: &Lab, dir: &Path) -> Result<Sides> {
-    let file = dir.join("song.ts");
-    let was = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-    let before = lab.session(dir)?.accepted_arc();
-    std::fs::write(&file, louder(&was).with_context(|| format!("{} has no channel at a level to change", file.display()))?)?;
-    let after = lab.session(dir).map(|s| s.accepted_arc());
-    std::fs::write(&file, was)?;
-    Ok([before, after?])
+/// The song in `dir` before and after one of its channels got 3 dB louder. The folder is only read,
+/// once: the second side is the files as they were read with `song.ts` changed in memory, so a
+/// musician's own song can be given, open in the app or not.
+pub fn change(dir: &Path) -> Result<Sides> {
+    let mut packages = crate::load_std()?;
+    let before = Snapshot::read(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let mut after = before.clone();
+    let song = after.files.get_mut(Path::new("song.ts")).with_context(|| format!("{} has no song.ts", dir.display()))?;
+    *song = louder(song).with_context(|| format!("{} has no channel at a level to change", dir.join("song.ts").display()))?.into();
+    Ok([built(before, &mut packages)?, built(after, &mut packages).context("with a channel 3 dB louder")?])
+}
+
+/// The revision that `files` make, built with `packages`; an error when their code doesn't build.
+fn built(files: Snapshot, packages: &mut PackageSet) -> Result<Arc<Revision>> {
+    let project = Project::from_snapshot(&files).map_err(|d| anyhow!("{} doesn't open: {d:?}", files.dir.display()))?;
+    let compiled = m2_session::compile(&project, packages).map_err(|d| anyhow!("{} doesn't build: {d:?}", files.dir.display()))?;
+    Ok(Arc::new(Revision { number: 1, code_rev: 1, data_rev: 1, snapshot: files, project, compiled }))
 }
 
 /// `song`'s last channel with a level below 0, 3 dB up.
@@ -188,7 +197,7 @@ pub fn compare(lab: &mut Lab, o: &Opts) -> Result<Outcome> {
     let cores = m2_os::process::cores();
     out.info("cores", format!("{} fast, {} slow: it renders on {}", cores.fast, cores.slow, Threads::Beside.count(&cores)));
     for (name, dir) in songs(lab, o)? {
-        let sides = change(lab, &dir)?;
+        let sides = change(&dir)?;
         let range = bars(&sides);
         let mut costs = vec![];
         for _ in 0..TIMES {
@@ -251,9 +260,13 @@ fn tell(out: &mut Outcome, label: &str, sides: &Sides, range: Range, costs: &[Co
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
     use super::*;
 
-    struct Temp(std::path::PathBuf);
+    struct Temp(PathBuf);
 
     impl Drop for Temp {
         fn drop(&mut self) {
@@ -284,7 +297,7 @@ mod tests {
         let (_dir, lab) = lab("pair");
         let song = lab.copy(&crate::fixture("examples/first-song"), "song").unwrap();
         let was = std::fs::read_to_string(song.join("song.ts")).unwrap();
-        let sides = change(&lab, &song).unwrap();
+        let sides = change(&song).unwrap();
         assert_eq!(std::fs::read_to_string(song.join("song.ts")).unwrap(), was);
         let range = bars(&sides);
         assert_eq!(range.bars, (1, 8), "a short song from its start");
@@ -294,12 +307,146 @@ mod tests {
         assert!(cost.seconds > 0.0 && cost.cpu > 0.0 && cost.grew.is_some_and(|b| b > 0), "{cost:?}");
     }
 
+    /// Every file and folder of the song in `dir`: its bytes, and when it was last written.
+    fn kept(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+        let mut all = BTreeMap::new();
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(p) = left.pop() {
+            let m = std::fs::metadata(&p).unwrap();
+            if m.is_dir() {
+                left.extend(std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().path()));
+            }
+            let bytes = if m.is_dir() { vec![] } else { std::fs::read(&p).unwrap() };
+            all.insert(p, (bytes, m.modified().unwrap()));
+        }
+        all
+    }
+
+    /// The song in `dir` as last written a long time ago, so that a write shows, one that is put
+    /// back too.
+    fn aged(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
+        let then = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        for p in kept(dir).keys() {
+            std::fs::File::open(p).unwrap().set_modified(then).unwrap();
+        }
+        kept(dir)
+    }
+
+    /// A song nothing can write to, until this goes.
+    struct Sealed(Vec<(PathBuf, std::fs::Permissions)>);
+
+    impl Sealed {
+        fn new(dir: &Path) -> Sealed {
+            let was: Vec<_> =
+                kept(dir).into_keys().map(|p| (std::fs::metadata(&p).unwrap().permissions(), p)).map(|(m, p)| (p, m)).collect();
+            for (p, mode) in was.iter().rev() {
+                let mut mode = mode.clone();
+                mode.set_readonly(true);
+                std::fs::set_permissions(p, mode).unwrap();
+            }
+            Sealed(was)
+        }
+    }
+
+    impl Drop for Sealed {
+        fn drop(&mut self) {
+            for (p, mode) in &self.0 {
+                let _ = std::fs::set_permissions(p, mode.clone());
+            }
+        }
+    }
+
+    // G14 (#256): the song given is a musician's own (`--song`), so it is only read. Nothing in its
+    // folder is written, not for a moment, and nothing is added: closed, opened before, open in the
+    // app now, or where nothing can be written. The second side is made all the same.
+    #[test]
+    fn the_song_given_is_only_read() {
+        let (_dir, lab) = lab("given");
+        let mut wrong = vec![];
+        for case in ["closed", "opened before", "open in the app", "read-only"] {
+            let song = lab.copy(&crate::fixture("examples/first-song"), "mine").unwrap();
+            let app = matches!(case, "opened before" | "open in the app").then(|| lab.session(&song).unwrap());
+            let _app = app.filter(|_| case == "open in the app");
+            let was = aged(&song);
+            let sealed = (case == "read-only").then(|| Sealed::new(&song));
+            let sides = change(&song);
+            drop(sealed);
+            let now = kept(&song);
+            let written = now.iter().filter(|(p, k)| was.get(*p) != Some(k)).map(|(p, _)| p.strip_prefix(&song).unwrap());
+            let gone = was.keys().filter(|p| !now.contains_key(*p)).map(|p| p.strip_prefix(&song).unwrap());
+            let changed: Vec<_> = written.chain(gone).collect();
+            if !changed.is_empty() {
+                wrong.push(format!("{case}: the song was written to: {changed:?}"));
+            }
+            match sides {
+                Err(e) => wrong.push(format!("{case}: {e:#}")),
+                Ok([a, b]) if a.content() == b.content() => wrong.push(format!("{case}: the sides are one song")),
+                Ok(_) => {}
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    // G14 (#256): a second side that can't be made is said, and the song is as it was: one with no
+    // channel to turn up, one that doesn't build once it is louder, and one that never built.
+    #[test]
+    fn a_side_that_cant_be_made_is_said_and_the_song_is_as_it_was() {
+        let (_dir, lab) = lab("refused");
+        let guard = "import { db as level } from \"@m2/core\";\n\
+                     const db = (x: number) => { if (x > -4) throw new Error(\"too loud\"); return level(x); };\n";
+        type Edit<'a> = &'a dyn Fn(&str) -> String;
+        let cases: [(&str, Edit, &[&str]); 3] = [
+            ("no channel at a level", &|s| s.replace(", db: db(-", ", db: 0 * db(-"), &["no channel at a level"]),
+            ("doesn't build louder", &|s| format!("{guard}{}", s.replace("song, db }", "song }")), &["3 dB louder", "too loud"]),
+            ("never built", &|s| s.replace("master(", "nobody("), &["nobody"]),
+        ];
+        let mut wrong = vec![];
+        for (case, edit, why) in cases {
+            let song = lab.copy(&crate::fixture("examples/first-song"), "mine").unwrap();
+            let file = song.join("song.ts");
+            let (text, now) = (std::fs::read_to_string(&file).unwrap(), edit(&std::fs::read_to_string(&file).unwrap()));
+            assert_ne!(text, now, "{case}");
+            std::fs::write(&file, now).unwrap();
+            let was = aged(&song);
+            let said = change(&song).err().map(|e| format!("{e:#}"));
+            if kept(&song) != was {
+                wrong.push(format!("{case}: the song was written to"));
+            }
+            if said.as_ref().is_none_or(|s| !why.iter().all(|w| s.contains(w))) {
+                wrong.push(format!("{case}: said {said:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    // G14: Before is the song as it is on disk, After the same with one channel 3 dB up, so the keys
+    // heard alone are matched by just that, and the hats, which nothing touched, by nothing.
+    #[test]
+    fn the_two_sides_are_the_song_and_one_channel_3_db_louder() {
+        let (_dir, lab) = lab("sides");
+        let song = lab.copy(&crate::fixture("examples/first-song"), "mine").unwrap();
+        let sides = change(&song).unwrap();
+        let text = std::fs::read_to_string(song.join("song.ts")).unwrap();
+        let said = |r: &Revision| r.snapshot.files[Path::new("song.ts")].to_string();
+        assert_eq!(said(&sides[0]), text);
+        assert_eq!(said(&sides[1]), text.replace("keys.out, db: db(-5)", "keys.out, db: db(-2)"));
+        assert_ne!(said(&sides[0]), said(&sides[1]));
+        for (key, gain) in [("keys", -3.0), ("hats", 0.0)] {
+            let solo = Overlays { solo: [key.to_string()].into(), ..Overlays::default() };
+            let found =
+                matching::matching(sides.clone(), &lab.packages, bars(&sides), &solo, Threads::Beside, &AtomicBool::new(false)).unwrap();
+            let Matching::Measured(c) = &found else { panic!("{key}: {found:?}") };
+            assert!(c.matched.is_some(), "{key}: {c:?}");
+            assert_eq!(found.gains(), [0.0, gain], "{key} alone: {c:?}");
+        }
+    }
+
     // G14: a long song is measured from bar 33, with its preroll, and never past V's limit.
     #[test]
     fn a_long_song_is_measured_past_its_start_and_within_vs_limit() {
         let (_dir, lab) = lab("long");
         let dir = lab.reference(&Reference { tracks: 3, ..Reference::P16 }).unwrap();
-        let sides = change(&lab, &dir).unwrap();
+        let sides = change(&dir).unwrap();
         let (eight, long) = (bars(&sides), longest(&sides));
         assert_eq!(eight.bars, (33, 40));
         assert!(rendered(&sides, eight) > 2.0 * heard(&sides, eight), "its preroll is counted");
@@ -313,7 +460,7 @@ mod tests {
     fn measurements_run_until_they_are_stopped() {
         let (_dir, lab) = lab("beside");
         let song = lab.copy(&crate::fixture("examples/first-song"), "song").unwrap();
-        let sides = change(&lab, &song).unwrap();
+        let sides = change(&song).unwrap();
         let one = measure(&sides, &lab.packages, bars(&sides)).unwrap().seconds;
         let compares = start(sides.clone(), lab.packages.clone(), bars(&sides)).unwrap();
         std::thread::sleep(Duration::from_secs_f64(one * 4.0 + 0.5));
