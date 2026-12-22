@@ -2293,8 +2293,8 @@ fn a_feed_crosses_an_activation_with_its_scheduler() {
     let mut rig = playing(&a, &data(60), &pk, BLOCK);
     let generation = rig.e.current().unwrap().generation();
     let notes = [
-        m2_song::Note { pitch: 69.0, start: 0.5, length: 4.0, velocity: 0.8 },
-        m2_song::Note { pitch: 72.0, start: 2.0, length: 0.5, velocity: 0.8 },
+        m2_song::Note { pitch: 69.0, start: 0.5, length: 4.0, velocity: 0.8, bend: vec![] },
+        m2_song::Note { pitch: 72.0, start: 2.0, length: 0.5, velocity: 0.8, bend: vec![] },
     ];
     let feed = NotesData::feed(&notes, &m2_song::TempoMap::constant(120.0), SR as f64);
     rig.send(Msg::SwapLane { generation, slot: 0, data: LaneSwap::Feed(Arc::new(feed)) });

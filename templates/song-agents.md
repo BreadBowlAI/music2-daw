@@ -40,7 +40,7 @@ If `m2` alone isn't found, use that whole path. If it doesn't run, ask the music
 | `m2 add-kit . "808 kit"` | add a drum kit: a Drums bus and a Drum track for each drum (`808 kit`, `909 kit`, `Basic kit`) |
 | `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument. A note effect (the Arpeggiator, Chord, Note echo, Lock to key) changes the notes as they play, `synth.pluck(arp(lane.notes("chords")))`, never shown in the roll: a part the musician should see and edit is notes written into a clip (`m2 clips`). `<call>` is where the sound is made, as `m2 controls` names it without its knob: `tracks/keys.ts#1` |
 | `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips. A clip is `track/lane@9.1.1`, the clip that starts at bar 9 (or `track/lane:id`) |
-| `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON" |
+| `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON". A note's pitch can slide while it sounds, its `bend`: `m2 docs code`, "Bend a note" |
 | `m2 versions . add <clip> <name> -` | propose an idea for a clip's notes as a version that waits in the clip (rule 8) |
 | `m2 sections . duplicate 9-16 --to 25` | copy, move, empty, insert or delete whole bars on every track |
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |

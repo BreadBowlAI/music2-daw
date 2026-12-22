@@ -90,7 +90,11 @@ fn found(s: &Session, text: &str) -> Result<(LaneAddr, NoteClip)> {
 /// A note as the lane's file writes it: its pitch by name where it has one.
 fn note(n: &Note) -> Value {
     let pitch = m2_song::lane::pitch_name(n.pitch).map_or(json!(n.pitch), Value::from);
-    json!({"pitch": pitch, "start": n.start, "length": n.length, "velocity": n.velocity})
+    let mut v = json!({"pitch": pitch, "start": n.start, "length": n.length, "velocity": n.velocity});
+    if !n.bend.is_empty() {
+        v["bend"] = json!(n.bend);
+    }
+    v
 }
 
 /// `module/lane:id`.

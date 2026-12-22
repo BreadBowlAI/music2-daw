@@ -10,8 +10,8 @@ use crate::sched::LiveEv;
 
 /// A kernel `@test/t:k` with one input, `notes: events<note>`, and one mono output, which writes
 /// what it read: for each of its first 20 events, six numbers (kind, frame, id, and its three
-/// values: a NaN as -1, a MIDI message's bytes and a note expression's kind as the whole number they
-/// make), then at 123 and 124 how many Ons and Offs it holds in all, at 125 where its events start
+/// values: a NaN as -1, a MIDI message's bytes and a note expression's kind and length as the whole
+/// number they make), then at 123 and 124 how many Ons and Offs it holds in all, at 125 where its events start
 /// from the header, at 126 its `cap` and at 127 its `count`. `extra` runs after.
 fn probe(extra: &str) -> PathBuf {
     let ports = "inputs = [\"notes: events<note>\"]\noutputs = [\"out: audio<1>\"]";
@@ -52,7 +52,9 @@ fn probe_wat(extra: &str) -> String {
           (select (f32.convert_i32_u (i32.load offset=12 (local.get $r))) (call $nan (f32.load offset=12 (local.get $r)))
             (i32.or (i32.eq (local.get $kind) (i32.const 4)) (i32.eq (local.get $kind) (i32.const 2)))))
         (f32.store offset=16 (local.get $o) (call $nan (f32.load offset=16 (local.get $r))))
-        (f32.store offset=20 (local.get $o) (call $nan (f32.load offset=20 (local.get $r))))))
+        (f32.store offset=20 (local.get $o)
+          (select (f32.convert_i32_u (i32.load offset=20 (local.get $r))) (call $nan (f32.load offset=20 (local.get $r)))
+            (i32.eq (local.get $kind) (i32.const 2))))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br $l)))
     (f32.store offset=492 (local.get $out) (f32.convert_i32_u (local.get $ons)))
@@ -108,7 +110,7 @@ fn load(pkg: &Path) -> PackageSet {
 }
 
 // ABI-8: each block the kernel gets its lane's events in the reserved shape: the header's count,
-// its cap (its lane's room, its feed's included: 1196 at its smallest) and where its events start (just after it, at 16), then 24 bytes an event: the
+// its cap (its lane's room, its feed's included: 1484 at its smallest) and where its events start (just after it, at 16), then 24 bytes an event: the
 // kind, the frame in the block (never counted across blocks), the note's id, and its values (an
 // On's pitch, velocity and no `from_pitch`; an Off's release velocity). In RENDER-14's order: at one
 // frame the Off that ends a note before the Ons that start there.
@@ -129,7 +131,7 @@ fn a_kernel_reads_its_lanes_events() {
         blocks[0],
         Read {
             count: 5.0,
-            cap: 1196.0,
+            cap: 1484.0,
             at: 16.0,
             ons: 3.0,
             offs: 2.0,
@@ -143,7 +145,33 @@ fn a_kernel_reads_its_lanes_events() {
         }
     );
     assert_eq!(blocks[1].events, [[off, 52.0, 2.0, 0.0, 0.0, 0.0]], "the next block's frames start at 0 again");
-    assert_eq!((blocks[2].count, blocks[2].cap), (0.0, 1196.0), "a block with none");
+    assert_eq!((blocks[2].count, blocks[2].cap), (0.0, 1484.0), "a block with none");
+    std::fs::remove_dir_all(pkg).ok();
+}
+
+// ABI-8, RENDER-44: a note's bend reaches the kernel as note expressions of its pitch, kind 2: where
+// it goes, in semitones, and how many frames it takes to get there, 0 at once. At one frame they come
+// after the Ons.
+#[test]
+fn a_kernel_reads_its_notes_bends() {
+    let pkg = probe("");
+    let pk = load(&pkg);
+    // A bent from its start, then on its way over 60 frames; B from A's 90th frame, bent at once.
+    let data = lane(json!({"clips": [{"start": 0, "length": 1, "notes": [
+        {"pitch": 60, "velocity": 1, "start": 0, "length": 0.01, "bend": [[0, -2], [0.0025, 0.5]]},
+        {"pitch": 64, "velocity": 1, "start": 0.00375, "length": 0.01, "bend": [[0, 48]]}]}]}));
+    let mut r = Renderer::new(&check(&probed(), &pk).unwrap(), &data, &pk, SR).unwrap();
+    let (on, bend) = (0.0, 2.0);
+    assert_eq!(
+        read(r.render_block(0).unwrap()).events,
+        [
+            [on, 0.0, 1.0, 60.0, 1.0, -1.0],
+            [bend, 0.0, 1.0, 0.0, -2.0, 0.0],
+            [bend, 0.0, 1.0, 0.0, 0.5, 60.0],
+            [on, 90.0, 2.0, 64.0, 1.0, -1.0],
+            [bend, 90.0, 2.0, 0.0, 48.0, 0.0],
+        ]
+    );
     std::fs::remove_dir_all(pkg).ok();
 }
 
@@ -197,11 +225,11 @@ fn crowded(n: usize, first: usize) -> DataSet {
 // ABI-8 (review E3): a kernel's events input holds what its lane's buffer can bring in a block, so
 // none is ever left out: 1100 notes heard starting over two blocks, all ending at one frame, are
 // 1100 Ons and 1100 Offs. Its `cap` is its lane's room, its feed's included (FEED-2); a quiet
-// lane's is the smallest, 1196.
+// lane's is the smallest, 1484.
 #[test]
 fn every_event_of_a_crowded_lane_reaches_the_kernel() {
     let smallest = sched::Caps::FLOOR.with_feed().events() + sched::LIVE_ROOM + sched::WHEEL_EVENTS;
-    assert_eq!(smallest, 1196);
+    assert_eq!(smallest, 1484);
     let pkg = probe("");
     let pk = load(&pkg);
     let data = crowded(1100, 600);
@@ -778,6 +806,65 @@ fn a_note_effects_notes_reach_a_plugin_to_the_frame() {
     std::fs::remove_dir_all(pkg).ok();
 }
 
+/// Twelve notes that bend at every frame of two blocks, more events than a note effect or a plugin
+/// has room for; or, not `bent`, the same notes without their bends.
+fn shaken(bent: bool) -> DataSet {
+    let beats = |f: u32| f as f64 / 24_000.0;
+    let bend: Vec<(f64, f64)> = (0..if bent { 256 } else { 0 }).map(|k| (beats(k), 1.0 + (k % 2) as f64)).collect();
+    let ns: Vec<Value> = (0..12).map(|k| json!({"pitch": 60 + k, "start": beats(5 * k), "length": beats(600), "bend": bend})).collect();
+    lane(json!({"clips": [{"start": 0, "length": 8, "notes": ns}]}))
+}
+
+// RENDER-41, RENDER-42, RENDER-44: a note effect isn't given its notes' bends yet, however many there
+// are, so one that passes on each event it takes plays every note, unbent: an export says nothing
+// was left out, and nor does the guard live.
+#[test]
+fn a_note_effect_is_given_no_bends_yet() {
+    let (pk, pkg) = with_effects(&[]);
+    assert!(notes_data(&shaken(true), "song", "notes", SR as f64).needs().bends > 1196, "more than its room");
+    let up = check(&voices("e", json!([{"id": "e", "op": "kernel", "kernel": "@test/t:up", "inputs": {"notes": "n"}}])), &pk).unwrap();
+    let played = |bent: bool| Renderer::new(&up, &shaken(bent), &pk, SR).unwrap().render(0.05).unwrap();
+    let plain = played(false);
+    assert!(plain.iter().any(|f| f[0].abs() > 0.1), "it sounds");
+    assert!(played(true) == plain, "unbent, the same bits");
+    let mut r = live_one(&through("up", json!({}), json!([])), &shaken(true), &pk);
+    r.set_transport(Transport::new(0, true));
+    let given = given(&mut r, 8).concat();
+    assert!(given.iter().all(|e| matches!(e, Event::On { .. } | Event::Off { .. })), "{given:?}");
+    assert_eq!((given.len(), faults(&r)), (24, vec![]), "each note on and off, and nothing left out");
+    std::fs::remove_dir_all(pkg).ok();
+}
+
+// RENDER-44: a plugin plays bent notes unbent: it is sent their Ons and Offs, on their frames, and
+// nothing in a bend's place.
+#[test]
+fn a_plugin_is_sent_no_bends_yet() {
+    m2_plugins::test_main_thread();
+    m2_plugins::probe::install();
+    let mut pk = PackageSet::default();
+    let mut ir = song(
+        json!([{"id": "n", "op": "lane", "lane": "notes"},
+            {"id": "p", "op": "plugin", "plugin": "clap:m2.probe", "inputs": {"notes": "n"}}]),
+        "p",
+        json!([{"key": "notes", "kind": "events<note>"}]),
+    );
+    assert!(pk.bind_plugins(&mut ir).is_empty());
+    let flat = check(&ir, &pk).unwrap_or_else(|e| panic!("{e:?}"));
+    let sent = |bent: bool| {
+        let owner = m2_plugins::Owner::discard();
+        let mut r = Renderer::prepare(&flat, &shaken(bent), &pk, SR, &mut audio::Cache::default(), &owner, Basis::Fresh).unwrap();
+        r.set_strict(false);
+        let h = r.plugin_handles()[0];
+        for k in 0..8 {
+            r.render_block(k * BLOCK as u64).unwrap();
+        }
+        m2_plugins::probe::stats(h).unwrap().notes().iter().map(|n| (n.0, n.1, n.2)).collect::<Vec<_>>()
+    };
+    let plain = sent(false);
+    assert_eq!(plain.len(), 24, "each note on and off");
+    assert_eq!(sent(true), plain);
+}
+
 // RENDER-41: a note effect reads another's notes: a chain, run in order in the lane pass, each
 // numbering its own notes.
 #[test]
@@ -1182,7 +1269,7 @@ fn a_chain_of_note_effects_never_multiplies_its_room() {
     let r = Renderer::new(&check(&bogged(3), &pk).unwrap(), &lane(json!({"clips": []})), &pk, SR).unwrap();
     let caps: Vec<sched::Caps> = r.info().effects.iter().map(|&(_, s)| r.info().lanes[s].caps.unwrap()).collect();
     let live = sched::LIVE_ROOM;
-    let most = |k: usize| sched::Caps { sounding: 2048 + k * live, ons: 1024 + k * live };
+    let most = |k: usize| sched::Caps { sounding: 2048 + k * live, ons: 1024 + k * live, bends: 0 };
     assert_eq!(caps, [most(0), most(1), most(2)]);
     std::fs::remove_dir_all(pkg).ok();
 }
@@ -1445,6 +1532,37 @@ fn a_fan_is_a_note_effects_alone() {
     }
 }
 
+// ABI-16: a kernel's manifest may say `bends`, whether it follows a note's bend. Left out, a kernel
+// that takes no notes does, by the pitch it is given, and one that takes them doesn't. A note effect
+// and an offline kernel can't say it.
+#[test]
+fn a_kernel_says_whether_it_follows_a_bend() {
+    let module = module_v1(&format!("{}\n{}", probe_wat(""), up_wat("up")));
+    let load = |ports: &str| {
+        let dir = package_with(&module, ports);
+        let mut pk = PackageSet::default();
+        let loaded = pk.load(&dir).map(|_| ());
+        let got = loaded.map(|()| m2_ir::Kernels::kernel(&pk, "@test/t:k").map(|s| s.bends));
+        std::fs::remove_dir_all(dir).ok();
+        got.map_err(|e| format!("{e:#}"))
+    };
+    let (notes, pitch) = ("inputs = [\"notes: events<note>\"]", "inputs = [\"pitch: audio<1>\"]");
+    for (ins, says, bends) in [
+        (notes, "", false),
+        (pitch, "", true),
+        (notes, "bends = true", true),
+        (pitch, "bends = false", false),
+        (pitch, "bends = true", true),
+        (notes, "bends = false", false),
+    ] {
+        assert_eq!(load(&format!("{ins}\noutputs = [\"out: audio<1>\"]\n{says}")), Ok(Some(bends)), "{ins} {says}");
+    }
+    let e = load(&format!("{notes}\noutputs = [\"out: events<note>\"]\nbends = true")).unwrap_err();
+    assert!(e.contains("kernel `@test/t:k` says `bends`, but a kernel that gives notes isn't given their bends"), "{e}");
+    let e = load("outputs = [\"out: audio<1>\"]\noffline = true\nbends = false").unwrap_err();
+    assert!(e.contains("kernel `@test/t:k` says `bends`, but an offline kernel plays no notes"), "{e}");
+}
+
 // ABI-8, RENDER-42, FEED-2: what reads a notes lane has room for its clips and its feed, through a
 // real plan: a lane at its clips' room and a feed at its own, all sounding at once and some starting
 // in one block, reach a one-for-one note effect whole: it holds every note, cuts none and leaves
@@ -1458,7 +1576,7 @@ fn a_full_lane_and_a_dense_feed_lose_nothing_through_a_plan() {
     let data = lane(json!({"clips": [{"start": 0, "length": 8, "notes": clip}]}));
     let mut r = live_one(&through("up", json!({}), json!([])), &data, &pk);
     let feed: Vec<m2_song::Note> = (0..f.sounding)
-        .map(|k| m2_song::Note { pitch: 40.0 + (k % 60) as f64, start: k as f64 * 0.0052, length: 4.0, velocity: 0.8 })
+        .map(|k| m2_song::Note { pitch: 40.0 + (k % 60) as f64, start: k as f64 * 0.0052, length: 4.0, velocity: 0.8, bend: vec![] })
         .collect();
     let feed = NotesData::feed(&feed, &m2_song::TempoMap::constant(120.0), SR as f64);
     assert!(r.swap_lane(0, LaneSwap::Feed(std::sync::Arc::new(feed))).is_ok());

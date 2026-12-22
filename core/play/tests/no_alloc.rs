@@ -193,7 +193,7 @@ fn trap_run(device_rate: u32) {
         &match &**a.data.lane("song", "notes").unwrap() {
             m2_song::LaneData::Notes(c) => {
                 let mut c = c.clone();
-                c[0].notes.push(m2_song::Note { pitch: 72.0, start: 5.0, length: 1.0, velocity: 0.8 });
+                c[0].notes.push(m2_song::Note { pitch: 72.0, start: 5.0, length: 1.0, velocity: 0.8, bend: vec![] });
                 c
             }
             _ => unreachable!(),
@@ -305,8 +305,9 @@ fn trap_run(device_rate: u32) {
     // A feed (FEED-2): its notes swapped in while others sound, rewritten, then closed (an empty
     // feed), which ends what it sounds.
     let fed = |n: usize| {
-        let notes: Vec<m2_song::Note> =
-            (0..n).map(|k| m2_song::Note { pitch: 60.0 + (k % 12) as f64, start: k as f64 * 0.25, length: 0.75, velocity: 0.8 }).collect();
+        let notes: Vec<m2_song::Note> = (0..n)
+            .map(|k| m2_song::Note { pitch: 60.0 + (k % 12) as f64, start: k as f64 * 0.25, length: 0.75, velocity: 0.8, bend: vec![] })
+            .collect();
         Arc::new(NotesData::feed(&notes, a.data.tempo(), SR as f64))
     };
     player.swap_lane(gen_a, 0, LaneSwap::Feed(fed(64))).unwrap();
@@ -588,6 +589,89 @@ fn note_effects_never_allocate() {
     assert_eq!(allocs, 0, "the callback allocated or freed");
     assert!(heard > 0.1, "the notes the chain gave sounded: {heard}");
     assert!(!player.crashed());
+}
+
+/// 128 notes held together for two beats, each bent by 200 points spread over it; and at beat 3, 32 that
+/// bend at every frame of two blocks, the most a block brings a lane made so. With `more`, the first
+/// ones' bends go another way.
+fn bends(more: bool) -> Value {
+    let at = |f: usize| f as f64 / 24_000.0;
+    let wave = |k: usize, i: usize| ((i * (k % 5 + 1)) as f64 * 0.1).sin() * if more { -2.0 } else { 2.0 };
+    let held = |k: usize| (0..200).map(|i| (i as f64 * 0.01, wave(k, i))).collect::<Vec<_>>();
+    let dense = |k: usize| (0..256).map(|i| (at(i), ((i + k) % 3) as f64)).collect::<Vec<_>>();
+    let mut ns: Vec<Value> = (0..128).map(|k| json!({"pitch": k, "start": k as f64 * 0.001, "length": 2, "bend": held(k)})).collect();
+    ns.extend((0..32).map(|k| json!({"pitch": 40 + k, "start": 3, "length": 0.5, "bend": dense(k)})));
+    json!({"clips": [{"start": 0, "length": 4, "notes": ns}]})
+}
+
+// RENDER-28, RENDER-44: a lane's bends allocate and free nothing on the audio thread, and grow no
+// kernel's memory: 128 bent notes in one lane, more than its voices, and as many bend events in a block
+// as the lane's room holds, through a start, a loop's wraps, a seek, an edit of every bend while they
+// sound, a Stop and a panic; in a pool of voices and in a one-note one.
+#[test]
+fn bends_never_allocate() {
+    for mode in ["poly", "legato"] {
+        let nodes = json!([
+            {"id": "n", "op": "lane", "lane": "notes"},
+            {"id": "v", "op": "poly", "events": "n", "voices": if mode == "poly" { 16 } else { 1 },
+                "alloc": {"mode": mode, "retrigger": false}, "body": {"out": "amp", "nodes": [
+                {"id": "p", "op": "lane", "lane": "pitch"}, {"id": "g", "op": "lane", "lane": "gate"},
+                {"id": "hz", "op": "kernel", "kernel": "std:mtof", "inputs": {"pitch": "p"}},
+                {"id": "o", "op": "kernel", "kernel": "std:sine", "inputs": {"freq": "hz"}},
+                {"id": "amp", "op": "kernel", "kernel": "std:scale", "inputs": {"in": "o", "by": "g"}}]}}]);
+        let song = song(
+            nodes,
+            "v",
+            json!([{"key": "notes", "kind": "events<note>"}]),
+            DataSet::with_lanes(at_bpm(120.0), [(addr("notes"), notes(bends(false)))]),
+        );
+        let edited = song.with_data(DataSet::with_lanes(at_bpm(120.0), [(addr("notes"), notes(bends(true)))]));
+        let lane = |s: &Song| LaneSwap::Notes(Arc::new(m2_runtime::notes_data(&s.data, "song", "notes", SR as f64)));
+        let r = song.renderer();
+        let (generation, memory) = (r.generation(), r.kernel_memory_bytes());
+        let slot = r.info().lanes.iter().position(|l| l.lane.lane == "notes").unwrap() as u32;
+        let (player, mut d) = Player::driven(SR);
+        player.open(r).unwrap();
+        let mut data = vec![0.0f32; 2 * 4096];
+        let (mut allocs, mut heard) = (0, 0.0f32);
+        let mut fill = |d: &mut m2_play::Driver, frames: usize| {
+            let mut done = 0;
+            for n in SIZES.iter().cycle() {
+                let n = (*n).min(frames - done);
+                if n == 0 {
+                    break;
+                }
+                allocs += trapped(|| d.fill(&mut data[..2 * n], 2));
+                heard = data[..2 * n].iter().fold(heard, |m, x| m.max(x.abs()));
+                done += n;
+            }
+            drop(d.drain_retired());
+        };
+        player.play();
+        fill(&mut d, 20_000);
+        // Edited while they sound, there and back.
+        for s in [&edited, &song] {
+            player.swap_lane(generation, slot, lane(s)).unwrap();
+            fill(&mut d, 5_000);
+        }
+        // Three times round the bends of every frame.
+        player.seek(2.75).unwrap();
+        player.set_loop(Some((2.75, 3.25))).unwrap();
+        fill(&mut d, 36_000);
+        player.set_loop(None).unwrap();
+        player.seek(0.0).unwrap();
+        fill(&mut d, 20_000);
+        player.stop();
+        fill(&mut d, 5_000);
+        player.play();
+        fill(&mut d, 5_000);
+        player.panic().unwrap();
+        fill(&mut d, 5_000);
+        assert_eq!(allocs, 0, "{mode}: the callback allocated or freed");
+        assert!(heard > 0.1, "{mode}: the notes sounded: {heard}");
+        assert_eq!(d.engine().unwrap().current().unwrap().kernel_memory_bytes(), memory, "{mode}: no kernel grew its memory");
+        assert!(!player.crashed());
+    }
 }
 
 // RENDER-30a, MON-13: a sound input's callback allocates and frees nothing: a device's at 44.1 kHz

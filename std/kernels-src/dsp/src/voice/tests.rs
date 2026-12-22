@@ -217,3 +217,24 @@ fn noise_is_uniform_and_seeded() {
     let mut m = Noise::new(hash(1, 2));
     assert!(x.iter().all(|&v| v == m.next()));
 }
+
+// RENDER-43: the written pitch is the pitch less its bend, on the same side of every key's edge
+// whatever the bend: each key, its two quarter tones and a hundredth either side of them, bent by
+// every tenth of a semitone (and an odd bit) up to 48. With no bend it is the pitch, every bit.
+#[test]
+fn a_written_pitch_is_the_same_at_every_bend() {
+    for key in 0..=127 {
+        for off in [-0.5f32, -0.49, 0.0, 0.49, 0.5] {
+            let note = key as f32 + off;
+            for tenth in -480..=480 {
+                let bend = tenth as f32 / 10.0 + if tenth % 3 == 0 { 0.013 } else { 0.0 };
+                assert_eq!(written(note + bend, bend).round(), note.round(), "{note} bent {bend}");
+            }
+        }
+    }
+    for pitch in [60.0, 60.499_996, 60.5, -3.21, 1e9, f32::INFINITY, f32::NAN] {
+        for bend in [0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(written(pitch, bend).to_bits(), pitch.to_bits(), "{pitch}, bend {bend}");
+        }
+    }
+}

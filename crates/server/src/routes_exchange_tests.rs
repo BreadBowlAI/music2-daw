@@ -95,6 +95,35 @@ fn the_song_and_a_clip_are_written_where_picked() {
     let _ = std::fs::remove_dir_all(&picked);
 }
 
+// FMT-26, DIAG-7: the answer says how many notes' bends the file leaves out, for the window and an
+// agent to say; the song's of all of it, a clip's of its own.
+#[test]
+fn a_midi_export_answers_how_many_bends_it_leaves_out() {
+    let dir = project("bends");
+    let notes = r#"{"clips": [
+        {"id": "a", "start": 0, "length": 4, "notes": [{"pitch": "E2", "start": 1, "length": 1, "bend": [[0, -2], [0.5, 0]]}]},
+        {"id": "b", "start": 4, "length": 4, "notes": [{"pitch": "E2", "start": 1, "length": 1}]}
+    ]}"#;
+    std::fs::write(dir.join("data/bass/notes.json"), notes).unwrap();
+    let running = start_with(
+        ServeOptions { port: 0, web_dir: dir.join("no-web"), token: "t00ls".into(), page_token: "t0k".into() },
+        Graph::silent().stored(),
+    )
+    .unwrap();
+    let session = running.state.graph.open(&dir).unwrap()["session"].as_u64().unwrap();
+    let out = dir.with_extension("mid");
+    let bends = |clip: Value| {
+        let (status, done) = post(&running.url, "/api/graph/midifile/export", &json!({"session": session, "path": out, "clip": clip}));
+        assert_eq!(status, 200, "{done:#}");
+        done["bends"].clone()
+    };
+    assert_eq!(bends(Value::Null), json!(1));
+    assert_eq!(bends(json!({"module": "bass", "lane": "notes", "id": "a"})), json!(1));
+    assert_eq!(bends(json!({"module": "bass", "lane": "notes", "id": "b"})), json!(0));
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Studio lane C (the review of ag-routes' F5): a MIDI file is never written into the open song's
 // folder, whoever asks, the musician too: a file picked there, through a link to it too, is refused
 // in words, and nothing is written. So an agent's export, a read, never writes into the song.

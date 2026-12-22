@@ -52,7 +52,8 @@ async function pick(start: string, title: string): Promise<string | null> {
 
 /**
  * Save the open song as a MIDI file, or `clip` alone (the clip menu's Export as MIDI…). Says where
- * it went in a toast, with Show in Finder in the app; a refusal ("The song has no notes…") in words.
+ * it went in a toast, with Show in Finder in the app, and how many notes' bends the file can't hold
+ * (the expression note, 3.9); a refusal ("The song has no notes…") in words.
  * Answers the file written, or null.
  */
 export async function exportMidi(clip?: ClipRef): Promise<string | null> {
@@ -69,16 +70,17 @@ export async function exportMidi(clip?: ClipRef): Promise<string | null> {
       if (picked === null) return null;
       path = picked;
     }
-    const done = await post<{ path: string }>("/api/graph/midifile/export", { session, path, clip: at });
+    const done = await post<{ path: string; bends: number }>("/api/graph/midifile/export", { session, path, clip: at });
     const slash = done.path.lastIndexOf("/");
     const file = done.path.slice(slash + 1);
     const saved = `Saved ${what} as a MIDI file: ${file}`;
+    const left = done.bends === 0 ? "" : done.bends === 1 ? " 1 bend is left out." : ` ${done.bends} bends are left out.`;
     if (!clip) guideExported(done.path);
     if (native) {
       const reveal = () => void nativeAction("reveal_file", done.path).catch((error) => toast(message(error)));
-      toast(`${saved}.`, { label: revealLabel, run: reveal });
+      toast(`${saved}.${left}`, { label: revealLabel, run: reveal });
     } else {
-      toast(`${saved}, in ${tilde(done.path.slice(0, slash), await homeDir())}.`);
+      toast(`${saved}, in ${tilde(done.path.slice(0, slash), await homeDir())}.${left}`);
     }
     return done.path;
   } catch (error) {

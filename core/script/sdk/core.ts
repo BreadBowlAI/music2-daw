@@ -247,14 +247,16 @@ function unitTable(): string {
 export type Value<K = unknown> = (Signal<K> & { readonly [STEPS]?: never }) | number | Quantity;
 
 /**
- * One sounding note, as seen by a voice inside `poly`. `pitch` has the lane's pitch wheel in it
- * (2 semitones at either end); `modWheel` is the lane's mod wheel, 0 to 1, the same for every
- * voice. Both come from a MIDI keyboard played live; songs never record them yet. `keyCount` is
- * how many notes have started on the note's key in its lane, this one included (1 for the key's
- * first): what a round robin for each key turns on (1.9.0).
+ * One sounding note, as seen by a voice inside `poly`. `pitch` has the note's bend in it (`bend` in
+ * its lane's file) and the lane's pitch wheel (2 semitones at either end); `modWheel` is the lane's
+ * mod wheel, 0 to 1, the same for every voice. Both wheels come from a MIDI keyboard played live;
+ * songs never record them yet. `keyCount` is how many notes have started on the note's key in its
+ * lane, this one included (1 for the key's first): what a round robin for each key turns on (1.9.0).
+ * `bend` is what the note's own bend and the wheel add to `pitch` now, 0 for a note that isn't bent
+ * with the wheel at rest: what a sampler takes off again to find the note's own recording (2.7.0).
  */
 export type Note = {
-  /** Its pitch, in semitones (60 is middle C), the lane's pitch wheel in it: give it to an oscillator, which makes it a frequency. */
+  /** Its pitch, in semitones (60 is middle C), its bend and the lane's pitch wheel in it: give it to an oscillator, which makes it a frequency. */
   pitch: Control<"semitones">;
   /** 1 while the note is held, 0 once it is let go: what an envelope (`adsr`) follows. */
   gate: Control<"unit01">;
@@ -268,6 +270,13 @@ export type Note = {
   modWheel: Control<"unit01">;
   /** How many notes have started on its key in its lane, this one included (1 for the key's first): what a round robin for each key turns on. */
   keyCount: Audio;
+  /**
+   * How many semitones are added to its written pitch now, in `pitch` already: the note's own bend, and
+   * the lane's pitch wheel from a MIDI keyboard played live (0 in an export). Give it to a kernel that
+   * picks a recording or a drum by the note (`std:sampler`, `std:regions`, `std:drumhit`), which then
+   * picks by the pitch as written and plays it bent. A slide of `"mono"` or `"legato"` is not in it.
+   */
+  bend: Audio;
 };
 
 // ---------------------------------------------------------------- building
@@ -718,11 +727,12 @@ export function poly(notes: Events, voice: (note: Note) => Audio, opts: PolyOpti
     body.nodes.push({ id, op: "lane", lane });
     return new Signal<any>(id, body, unit);
   };
-  // The mod wheel's node and the key count's are made only when the voice reads them, so a voice
-  // that doesn't has the IR it had before (1.4.0, 1.9.0).
+  // The mod wheel's node, the key count's and the bend's are made only when the voice reads them, so
+  // a voice that doesn't has the IR it had before (1.4.0, 1.9.0, 2.7.0).
   let open = true;
   let modWheel: Signal<any> | undefined;
   let keyCount: Signal<any> | undefined;
+  let bend: Signal<any> | undefined;
   const note: Note = {
     pitch: field("pitch", "semitones"),
     gate: field("gate", "unit01"),
@@ -736,6 +746,10 @@ export function poly(notes: Events, voice: (note: Note) => Audio, opts: PolyOpti
     get keyCount() {
       if (!open) throw new Error("a note's keyCount is read inside its poly's voice, not after it");
       return (keyCount ??= field("keyCount"));
+    },
+    get bend() {
+      if (!open) throw new Error("a note's bend is read inside its poly's voice, not after it");
+      return (bend ??= field("bend"));
     },
   };
   current = body;

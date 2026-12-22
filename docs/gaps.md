@@ -37,6 +37,7 @@ The old engine, with its own song files and screens, was removed in October 2026
 | 24 | **Recording the wheels and the pedal**: the pitch and mod wheels and the sustain pedal into a clip (it needs controller data in a notes lane, a new optional field, left for later on purpose; today the pedal plays live only, RENDER-36), and a sustain for the computer keyboard. | Expressive parts use the wheels and the pedal. | No | medium |
 | 56 | **MIDI learn**: touch a knob in the app, turn one on your controller, and they are tied. The tie is written into the song's files. | Producers play their sounds from a controller's knobs and faders. | No | medium |
 | 57 | **Macro knobs**: one knob that turns several others at once (a filter's cutoff, a reverb's mix, a drive), each by its own amount, written in the song's code as one control. | One "build" knob that opens up a whole sound is how a drop is made. | Partly (m2plug's 0–1 macro knobs) | medium |
+| 65 | **The rest of bends on single notes** (the [expression note](designs/expression/design.md)'s later steps): a tool in Notes to draw one (today a bend is written in the lane file, and Notes shows it as a line); bends behind a note effect and in a CLAP plugin (they play unbent, and `m2 check` says so), and in a feed from a game's page; bends in a MIDI file, read or written (an export says how many it leaves out); and organs and drums that bend. `m2 listen` has no reading of pitch, so an agent can't measure one. | A slide into a note and a fall off its end are how a sung or a played line sounds alive. | No | medium |
 | 14 | **Automation curves and comforts**: curves between points (an ⌥-drag; it needs a field in the lane's file and new interpolation in the engine), a log scale for units other than Hz, and typing a point's value. | Sweeps and risers sound smoother on a curve. | Partly (drawing points) | medium |
 | 18 | **The rest of audio clips**: warp markers placed by hand (Follow tempo is the only way), a clip's own tempo found from its file, a clip's pitch set in the app (JSON only), joining audio clips, clearing out audio files no clip uses, and MP3 or AIFF (only WAV and FLAC come in). More under [Bringing in audio and MIDI files](#bringing-in-audio-and-midi-files) below. | Loops and samples come at every tempo and in every format. | Yes | medium |
 | 36 | **The rest of export**: MP3 or AAC, stems of a song that plays plugins, a range (the loop, a selection), bit depth and normalize. | Sending a mix to a phone, a singer or a label. | No | medium |
@@ -131,7 +132,6 @@ Each line is one small gap, without a number.
 - **The wheels move in steps** once a block (2.7 ms at 48 kHz), with no smoothing.
 - **Only the polysynth hears the mod wheel**: FM, the Sampler and the drums don't.
 - **A track chosen while the wheel is held** starts with it at rest, until the wheel next moves.
-- **The pitch wheel picks a different drum on the drum machine**: a kick (36) bent 2 up plays the snare (38) (the pm review's 2).
 - **A plugin that takes only CLAP's own note events** may not hear the wheels: they are sent to every plugin as MIDI messages.
 
 ### Bringing in audio and MIDI files
@@ -148,7 +148,7 @@ Each line is one small gap, without a number.
 - **After a clip whose file is missing moves**, a problem in that lane may name the clip beside it: a clip is named by its place in its lane's data (ex-2).
 - **A stretch the cache folder can't take** is made in memory, with a line in the log only (the sound is the same).
 - **When the OS can't start the stretch thread or the disk thread**, warped or long clips are silent, with a line in the log only.
-- **A MIDI file's controllers, pitch bends and later program changes** are skipped when it comes in: only notes, the first program, tempos and time signatures.
+- **A MIDI file's controllers, pitch bends and later program changes** are skipped when it comes in: only notes, the first program, tempos and time signatures. One going out has no bends either (#65).
 - **One MIDI file at a time**: dropping several says so, and brings none in.
 - **The drop hint on a notes track says "Into Bass"** before it knows the file's parts; a file of several parts makes new tracks after Bass instead (the toast names them).
 - **A FLAC of 12 or 20 bits doesn't come in yet** (#18): claxon reads it, and it would come in as a 16- or 24-bit WAV of the same sound, with the same `f32` bits, but that isn't written yet ([FMT-24](architecture.md#assets-and-hashes)).
@@ -268,6 +268,8 @@ Each line is one small gap, without a number.
 
 ### Notes
 
+- **A bend can go unheard with no word**, where one component is given the same lane twice, to play it and as its `sidechain` (a drum its own notes cut): the lane counts as only listened to (DIAG-7).
+- **Many bent notes slow a zoom of Notes**: each bend's line is a small picture of its own, about half what its note costs to draw. Notes with no bend cost nothing more. Drawn without a graphics card, 150 bent notes in view added 4 ms to a frame and still kept up; 900 added 20 ms. One picture for all the lines would cost less (NOTE-11).
 - **The Playground opens on a whole clip, not on selected bars** ([VER-6](architecture.md#a-clips-versions), [the design](designs/versions/design.md)): the design cuts the clip at a marquee's edges first, in one undo step. That needs a clip gesture that cuts at two places at once, and it isn't built. Split the clip (⌘E) before it has versions.
 - **The Playground, small things left** ([the build note](designs/versions/build.md)): the desktop app's menu bar has no Open Playground row (the clip's menu and ⌥P have it); a version is renamed from its row's ⋯ menu only; while it is open, ← and → flip versions and don't nudge the selected clip; a song with no loop set before gets its loop turned off on closing, since a loop can't be unset; the list doesn't scroll to the playing row by itself in a clip with more versions than fit.
 - **Versions, left for later** (the design's "What this leaves out"): versions that go together on several tracks (a set that names one version on each clip); versions of automation and of audio; flipping on the loop's next round, not at once; a text box in the app for what the musician wants.
@@ -437,7 +439,7 @@ Each line is one small gap, without a number.
 ### Settings and projects
 
 - **The dock and the browser panel start over at each launch** (which view the dock shows, and its height): the browser's storage starts empty, as the page gets a new address each time.
-- **A song asking for std "0.2" to "0.9"** gets `pkg.unsatisfied` in this app (std 0.10.0); its message names the line to write (`std = "0.10"`). A "0.2" song may sound a little different (one-note sounds now keep each note's own velocity); a "0.3" to "0.9" song sounds the same, though the message says it may not.
+- **A song asking for std "0.2" to "0.9"** gets `pkg.unsatisfied` in this app (std 0.10.1); its message names the line to write (`std = "0.10"`). A "0.2" song may sound a little different (one-note sounds now keep each note's own velocity); a "0.3" to "0.9" song sounds the same, though the message says it may not.
 - **A song's std line names no patch version** (`std = "0.10"`), so a song that needs a later patch gets a missing import in an app with an earlier one, not `pkg.unsatisfied`.
 
 ### Code editor

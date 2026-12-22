@@ -126,7 +126,7 @@ echo '{"op": "delete", "clips": [{"module": "hats", "lane": "hits", "id": "92gr2
 - **A lane** is named by `module`, its track's key, and `lane`, the lane's key: the lane file is `data/<module>/<lane>.json`.
 - **A clip** is `{"module", "lane", "id"}`, its `id` read from that file. A clip with no id is `{"module", "lane", "at": [<its start>, 0]}`. A gesture that makes clips prints each new one: `made keys/chords:c93zjdz7`.
 - **Times** are beats from the song's start (a beat is a quarter note; bar 9 of a 4/4 song starts at beat 32). Inside a clip, a note's `start` and a point's beat count from the clip's start.
-- **A note** is `{"pitch", "start", "length", "velocity"}`: `pitch` a name (`"C4"`) or a number (60 is middle C), `velocity` from 0 to 1 (0.8 when left out), as in a lane file ([Notes](code.md#notes)).
+- **A note** is `{"pitch", "start", "length", "velocity", "bend"}`: `pitch` a name (`"C4"`) or a number (60 is middle C), `velocity` from 0 to 1 (0.8 when left out), as in a lane file ([Notes](code.md#notes)). `bend`, left out for most notes, is how its pitch moves while it sounds: `[[0.76, 0], [1, -0.7]]` falls 0.7 of a semitone in the last quarter of a beat ([Bend a note](code.md#bend-a-note)).
 - A gesture that doesn't read is refused, naming the field that is missing or wrong.
 
 `create`: a new empty clip on a notes or automation lane, from `start`, `length` beats long (a bar when left out). An automation clip holds the lane's value there.

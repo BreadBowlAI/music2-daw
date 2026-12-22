@@ -344,7 +344,7 @@ An example body:
 
 ### `POST /api/graph/midifile/export`
 
-Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports.
+Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports. It answers the path, and how many bends the file leaves out (`bends`).
 
 An example body:
 

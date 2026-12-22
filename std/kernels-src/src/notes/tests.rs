@@ -6,23 +6,37 @@ use crate::testkit::*;
 
 #[test]
 fn ports_match_the_manifest() {
-    defaults("drumhit", &["pitch", "model"]);
+    defaults("drumhit", &["pitch", "model", "bend"]);
     defaults("hitcount", &["hits"]);
 }
 
 #[test]
 fn a_reset_starts_over() {
-    assert_reset_starts_over::<DrumHit>(&[42.0, -1.0], 1_000);
+    assert_reset_starts_over::<DrumHit>(&[42.0, -1.0, 0.0], 1_000);
     // A hit on every sample: the count climbs, and starts again from 0 after a reset.
     assert_reset_starts_over::<HitCount>(&[HIT_FIELD as f32], 1_000);
 }
 
+/// What `drumhit` marks for a note heard at `pitch`, `bend` of it a bend.
+fn marked(model: f32, pitch: f32, bend: f32) -> Vec<f32> {
+    play::<DrumHit>(300, 7, &|p: usize, _c: usize, _t: usize| [pitch, model, bend][p]).left()
+}
+
+// RENDER-43, KIT-20: a hit is marked by its written pitch, so a kick struck with the wheel up is
+// still a kick, and chokes what a kick chokes.
+#[test]
+fn drumhit_marks_the_drum_as_written() {
+    for written in [36.0, 38.0, 42.0, 45.5, 49.0] {
+        for bend in [-2.0, -0.3, 0.1, 1.0, 2.0] {
+            assert_eq!(marked(-1.0, written + bend, bend)[0], marked(-1.0, written, 0.0)[0], "{written} bent {bend}");
+        }
+    }
+    assert_ne!(marked(-1.0, 38.0, 2.0)[0], marked(-1.0, 38.0, 0.0)[0], "36 bent to 38 is no snare");
+}
+
 #[test]
 fn drumhit_marks_every_hit_and_its_choke_group() {
-    let hit = |model: f32, pitch: f32| {
-        let input = |p: usize, _c: usize, _t: usize| if p == 0 { pitch } else { model };
-        play::<DrumHit>(300, 7, &input).left()
-    };
+    let hit = |model: f32, pitch: f32| marked(model, pitch, 0.0);
     let h = HIT_FIELD as f32;
     for (pitch, want) in [
         (36.0, h + 1.0),

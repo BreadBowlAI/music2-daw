@@ -36,6 +36,7 @@ const NAMES: [&str; INPUTS] = [
     "tune",
     "decay",
     "push",
+    "bend",
 ];
 
 fn patch(changes: &[(usize, f32)]) -> Vec<f32> {
@@ -487,7 +488,7 @@ fn a_drums_knobs_move_the_drum_it_plays() {
 }
 
 /// `one`'s ports: the drum kernel's, but its drum is a menu, `drum`, where the kit has `model`.
-/// One drum's ports: the drum voice's, its drum a menu, and `cut` (KIT-27) last.
+/// One drum's ports: the drum voice's, its drum a menu, with `cut` (KIT-27) before `bend`.
 const ONE_NAMES: [&str; ONE_INPUTS] = {
     let mut n = [""; ONE_INPUTS];
     let mut i = 0;
@@ -497,6 +498,7 @@ const ONE_NAMES: [&str; ONE_INPUTS] = {
     }
     n[MODEL] = "drum";
     n[CUT] = "cut";
+    n[ONE_INPUTS - 1] = "bend";
     n
 };
 
@@ -791,6 +793,29 @@ const BEFORE: [(usize, f32, u64); 108] = [
     (15, 38.0, 0xc1ff160ad744bd23),
     (15, 36.0, 0xe0b12c76cdddce71),
 ];
+
+// RENDER-43, KIT-20: a drum is its written note's, whatever is bent on it: the drum machine and the
+// Drum play the same bits with the wheel up as with none, its tuning and its noise too.
+#[test]
+fn a_bent_drum_is_the_same_drum() {
+    let bends = [-2.0, -0.3, 0.1, 1.0, 2.0];
+    // The drum machine, and the drum voice's own hats and tom, which hear the pitch.
+    for (model, written) in [(-1.0, 36.0), (-1.0, 38.0), (-1.0, 42.0), (-1.0, 45.0), (-1.0, 46.0), (3.0, 46.0), (4.0, 45.0), (4.0, 50.5)] {
+        let drum = |pitch: f32, bend: f32| hit(&patch(&[(MODEL, model), (INPUTS - 1, bend)]), pitch, 0.8, s(0.5), &|_| 0.0).left();
+        let plain = drum(written, 0.0);
+        assert!(peak(&plain) > 0.0, "{written} sounds");
+        for bend in bends {
+            assert!(drum(written + bend, bend) == plain, "drum {model} at {written}, bent {bend}");
+        }
+    }
+    for (place, (name, written)) in MENU.iter().enumerate() {
+        let plain = one(place as f32, *written, s(0.3), &[], &|_| 0.0);
+        for bend in bends {
+            let x = one(place as f32, written + bend, s(0.3), &[(ONE_INPUTS - 1, bend)], &|_| 0.0);
+            assert!(x == plain, "{name} at {written}, bent {bend}");
+        }
+    }
+}
 
 // KIT-20, KIT-28: the nine first sounds play as they did, every bit, pinned, wherever the menu grew.
 #[test]

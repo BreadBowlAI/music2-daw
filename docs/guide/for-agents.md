@@ -88,13 +88,14 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
 | preview and measure the mix | `m2 listen` with `--wav` for audio, `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
 | compare a change with the song before you make it, and hand both to something that can hear | `m2 compare` ([below](#compare-before-you-change)) |
+| slide a note's pitch: a fall, a slide into it, a quarter tone | the note's `bend`, `[[0.76, 0], [1, -0.7]]`, as `[beat, semitones]` points, in `m2 clips . json -`. Organs, drums, plugins and note effects can't play one, and `m2 check` says so ([Bend a note](code.md#bend-a-note)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |
 
 - Playing, recording, mute and solo, and what the window shows are the musician's. Ask them.
 - With audio input, open a short WAV as audio. With image input, view the bands. Otherwise report
-  the measurements alone. Ask the musician to listen. [How to open a preview](listening.md#preview-a-change).
+  the measurements alone. None of them is a pitch: `m2 listen` can't say if a bend is in tune. Ask the musician to listen. [How to open a preview](listening.md#preview-a-change).
 - Change a song only with `m2`, never by editing its files yourself, and never touch its `.music2/`
   folder or `music2.lock`.
 

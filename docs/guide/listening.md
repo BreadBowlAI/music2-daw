@@ -4,6 +4,7 @@
 - `m2 listen` measures loudness, peaks, octave bands, stereo and masking. It can also save a [WAV preview](#preview-a-change) and a picture of the bands.
 - `m2 compare` measures a change against the song as it is, turns the louder one down to the other, and saves both, for you or something that can hear: [Compare a change](#compare-a-change).
 - Both render in a program of their own, at background priority, and write nothing into the song.
+- Neither reads pitch: they can't say which notes play, or if one is in tune. That takes ears, or the notes' file.
 - Report what you measured separately from what you heard. Ask the musician to listen.
 - A song meant for streaming aims at about −14 LUFS, its true peak at −1 dBTP or under: [How loud a song should be](#how-loud-a-song-should-be).
 - A track more than about 20 dB under the mix before the master is hardly heard: [Will a track be heard?](#will-a-track-be-heard)
