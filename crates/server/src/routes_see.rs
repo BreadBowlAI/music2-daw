@@ -28,7 +28,7 @@ crate::api::routes! {
         "Point at a track, a clip, a lane, a knob or bars, with words, as m2 point does; or clear the pointer",
         r#"{"session": 7, "target": "bars:5-8", "words": "listen here"}"#;
     POST "/api/graph/compare" => compare; reads, musician,
-        "Hear the newest change made elsewhere Before or After it (V), or close the pill",
+        "Hear the newest change made elsewhere Before or After it (V), switch the match of their loudness on or off, or close the pill",
         r#"{"session": 7, "step": 57, "before": true, "client": "w1"}"#;
 }
 
@@ -89,22 +89,41 @@ struct CompareReq {
     open: Option<bool>,
     #[serde(default)]
     keep: bool,
+    /// The pill's switch (AGENT-50): both sides matched in loudness while it is open. Kept for every
+    /// song in this machine's settings; alone, or with a flip.
+    #[serde(default, rename = "match")]
+    matched: Option<bool>,
     /// The window's id, as its socket gives it (`?client=`): that socket closing ends what it opened.
     #[serde(default)]
     client: Option<String>,
 }
 
-/// V (D2): play the newest change made elsewhere Before or After, or close the pill.
+/// V (D2): play the newest change made elsewhere Before or After, turn its match on or off, or close
+/// the pill.
 async fn compare(State(s): S, Json(r): Json<CompareReq>) -> Response {
     let state = s.clone();
-    let result = crate::caller::blocking(move || match (r.open, r.step, r.before) {
-        (Some(false), ..) => state.graph.close_compare(r.session, r.keep),
-        (_, Some(step), Some(before)) => state.graph.compare(r.session, step, before, r.client),
-        _ => Err(anyhow::anyhow!("Compare names its step and the side to play: `step` and `before`, or `open: false`")),
+    let result = crate::caller::blocking(move || {
+        let switched = r.matched.map(|on| switch_match(&state, r.session, on)).transpose()?;
+        match (r.open, r.step, r.before, switched) {
+            (Some(false), ..) => state.graph.close_compare(r.session, r.keep),
+            (_, Some(step), Some(before), _) => state.graph.compare(r.session, step, before, r.client),
+            (None, None, None, Some(switched)) => Ok(switched),
+            _ => Err(anyhow::anyhow!("Compare names its step and the side to play: `step` and `before`; or `match`, or `open: false`")),
+        }
     })
     .await;
     s.graph_changed();
     crate::routes::step_answer(result)
+}
+
+/// The pill's switch turned `on` or off, and kept: heard first, so a settings file that can't be
+/// written only forgets it.
+fn switch_match(state: &AppState, session: u64, on: bool) -> anyhow::Result<Value> {
+    let switched = state.graph.compare_match(session, on)?;
+    if let Some(s) = state.settings() {
+        s.change(|kept| kept.compare.matched = on)?;
+    }
+    Ok(switched)
 }
 
 #[cfg(test)]

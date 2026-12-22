@@ -28,6 +28,7 @@ use m2_session::{Revision, Source};
 use serde_json::{Value, json};
 
 use super::actor::{Actor, Open};
+use super::matching::Opening;
 use super::{Graph, Inner, steps};
 
 /// What the pill compares: the step, by its id, in song `token`, and whether it plays After (the
@@ -42,14 +43,19 @@ pub(crate) struct Comparing {
     pub(crate) name: String,
     pub(crate) n: u64,
     client: Option<String>,
-    before: Arc<Revision>,
+    pub(super) before: Arc<Revision>,
+    /// How its two sides are matched in loudness, since it opened (AGENT-50).
+    pub(super) opening: Opening,
 }
 
 impl Inner {
-    /// What the pill compares in song `token`: `{step, after, name, n}`, or null while it is closed.
+    /// What the pill compares in song `token`: `{step, after, name, n, match}`, or null while it is
+    /// closed.
     pub(super) fn compared(&self, token: u64) -> Value {
         match self.comparing.lock().as_ref().filter(|c| c.token == token) {
-            Some(c) => json!({"step": c.step, "after": c.after, "name": c.name, "n": c.n}),
+            Some(c) => {
+                json!({"step": c.step, "after": c.after, "name": c.name, "n": c.n, "match": c.opening.wire(self.matcher.on())})
+            }
             None => Value::Null,
         }
     }
@@ -65,7 +71,7 @@ pub(super) fn hearing(inner: &Inner, o: &Open) -> Option<Arc<Revision>> {
 impl Actor {
     /// Tell every window and agent the pill as `c` has it (`why` None: open), numbered after every
     /// change told before it. The number.
-    fn told_compare(&mut self, c: &Comparing, after: bool, why: Option<&str>) -> u64 {
+    pub(super) fn told_compare(&mut self, c: &Comparing, after: bool, why: Option<&str>) -> u64 {
         let n = self.inner.compare_n.fetch_add(1, Ordering::Relaxed) + 1;
         self.tell_in_order(json!({
             "t": "compare",
@@ -76,13 +82,17 @@ impl Actor {
             "after": after,
             "name": c.name,
             "why": why,
+            "match": why.is_none().then(|| c.opening.wire(self.inner.matcher.on())),
         }));
         n
     }
 
     /// Open the pill on `c`, or flip it: told, then played. Before that can't be got ready to play
     /// closes it again (`failed`), and the answer says why.
-    fn compare_now(&mut self, mut c: Comparing) -> Result<()> {
+    fn compare_now(&mut self, c: Comparing) -> Result<()> {
+        // Told and turned by what is known of its match now; it waits for no measuring, which
+        // starts once this is heard (`rematch`).
+        let (mut c, _) = self.asked_now(c);
         c.n = self.told_compare(&c, c.after, None);
         let before = (!c.after).then(|| c.before.clone());
         *self.inner.comparing.lock() = Some(c);
@@ -99,20 +109,24 @@ impl Actor {
     }
 
     /// The pill closes, for `why`, if it is open, at After: nothing was written, so the song is as
-    /// it is. Whether Before played: then the caller settles, so the song as it is plays again.
+    /// it is. Whether Before played, or the song turned down: then the caller settles, so the song as
+    /// it is plays again, at its own level (MON-16).
     pub(super) fn end_compare(&mut self, why: &str) -> bool {
         let Some(c) = self.inner.comparing.lock().take() else { return false };
         self.told_compare(&c, true, Some(why));
-        !c.after
+        !c.after || self.open.as_ref().is_some_and(|o| o.turned != 0.0)
     }
 
     /// After every job: the pill stays open only while what it compares is undo's newest step.
-    /// Anything else changed the history, and it closes at After.
+    /// Anything else changed the history, and it closes at After. Open, its match is of what it
+    /// compares now.
     pub(super) fn kept_compare(&mut self) {
         let Some(c) = self.inner.comparing.lock().clone() else { return };
         let newest = |o: &Open| o.session.step_names().0.is_some_and(|t| t.id == c.step);
         let kept = self.open.as_ref().filter(|o| o.token == c.token).is_some_and(newest);
-        if !kept && self.end_compare("changed") {
+        if kept {
+            self.rematch();
+        } else if self.end_compare("changed") {
             self.settle_as(vec![], false);
         }
     }
@@ -148,7 +162,8 @@ impl Graph {
                     }
                     let name = steps::said(&took).unwrap_or_default();
                     let before = o.session.undone().map_err(|e| anyhow!("V can't compare {name} now: {e}"))?;
-                    a.compare_now(Comparing { token, step, after: false, name, n: 0, client, before })?;
+                    let opening = a.inner.opening(o.session.accepted());
+                    a.compare_now(Comparing { token, step, after: false, name, n: 0, client, before, opening })?;
                 }
             }
             Ok(json!({"comparing": a.inner.compared(token)}))
