@@ -127,6 +127,53 @@ fn under_a_fifth_of_a_db_apart_is_the_same_loudness() {
     assert_eq!((asked.gains, asked.same), ([-1.1, -1.0], true));
 }
 
+// AGENT-52: what is asked holds of two sides at the same loudness too: when the louder one is over
+// the ceiling or the target as it is, they are matched as any two are.
+#[test]
+fn the_same_loudness_still_keeps_what_is_asked() {
+    let asked = |target, ceiling| Options { target, ceiling };
+    let under = asked(None, Some(-1.0));
+    // (the sides as LUFS and dBTP, what is asked, the gains)
+    let cases = [
+        ("the louder one is over the ceiling", [(-1.08, -1.08), (-0.92, -0.92)], under, [0.0, -0.16]),
+        ("the quieter one is", [(-14.1, -0.9), (-14.0, -3.0)], under, [-0.1, -0.2]),
+        ("both are", [(-14.1, -0.5), (-14.0, -0.8)], under, [-0.5, -0.6]),
+        ("neither is", [(-14.1, -1.0), (-14.0, -1.2)], under, [0.0, 0.0]),
+        ("the target is between them", [(-14.1, -3.0), (-14.0, -3.0)], asked(Some(-14.05), None), [0.0, -0.1]),
+        ("neither is over the target", [(-14.1, -3.0), (-14.0, -3.0)], asked(Some(-14.0), None), [0.0, 0.0]),
+        ("under the target, over the ceiling", [(-15.2, -3.0), (-15.1, -0.95)], asked(Some(-15.0), Some(-1.0)), [0.0, -0.1]),
+        ("over both", [(-14.1, -0.5), (-14.0, -0.8)], asked(Some(-15.0), Some(-1.0)), [-0.9, -1.0]),
+        ("nothing is asked, and one is over 0 dBTP", [(-14.1, 0.4), (-14.0, 0.7)], FAIR, [0.0, 0.0]),
+    ];
+    for (what, [a, b], options, gains) in cases {
+        for (sides, gains) in [([a, b], gains), ([b, a], [gains[1], gains[0]])] {
+            let [x, y] = sides.map(|(lufs, true_peak)| side(lufs, true_peak));
+            let m = matched([&x, &y], [8.0; 2], &options).unwrap();
+            assert_eq!((m.gains, m.same), (gains, true), "{what}: {sides:?}");
+        }
+    }
+    // Exactly a fifth of a dB apart isn't under it.
+    let m = matched([&side(-0.2, -9.0), &side(0.0, -9.0)], [8.0; 2], &FAIR).unwrap();
+    assert_eq!((m.gains, m.same), ([0.0, -0.2], false));
+}
+
+// AGENT-52: from no difference to a little over a fifth of a dB, and with a peak from a little under
+// the ceiling to a little over it, no side ends over the ceiling and no gain is above 0 dB.
+#[test]
+fn no_two_close_sides_pass_the_ceiling() {
+    let options = Options { target: None, ceiling: Some(-1.0) };
+    for apart in 0..=22 {
+        for (pa, pb) in (-12..=12).flat_map(|a| (-12..=12).map(move |b| (a, b))) {
+            let [pa, pb] = [pa, pb].map(|p| -1.0 + p as f64 / 50.0);
+            let (a, b) = (side(-14.0 - apart as f64 / 100.0, pa), side(-14.0, pb));
+            let m = matched([&a, &b], [8.0; 2], &options).unwrap();
+            let case = format!("{apart} hundredths apart, peaks of {pa} and {pb}: {:?}", m.gains);
+            assert!(m.gains.iter().all(|&g| g <= 0.0), "{case}");
+            assert!(pa + m.gains[0] <= -1.0 + 1e-5 && pb + m.gains[1] <= -1.0 + 1e-5, "{case}");
+        }
+    }
+}
+
 // AGENT-52: a side under 3 s is matched, roughly.
 #[test]
 fn a_side_under_3_seconds_is_a_rough_match() {
@@ -333,6 +380,38 @@ fn two_files_are_matched_each_whole() {
     let gone = [files[0].clone(), f.0.join("gone.wav")];
     let e = pair(Sides::Files(gone), ["one.wav", "gone.wav"], &FAIR, &AtomicBool::new(false)).err().unwrap();
     assert!(format!("{e:#}").contains("gone.wav"), "{e:#}");
+}
+
+/// Both sides of `p` written at their gains and read again from the files, as `m2 listen` reads one.
+fn written_again(f: &Fixture, p: &Pair) -> [Measures; 2] {
+    [0, 1].map(|i| {
+        let mut bytes = Cursor::new(vec![]);
+        p.sounds[i].write(&mut bytes, p.compared.gains()[i]).unwrap();
+        let name = format!("written-{i}.wav");
+        f.write(&name, bytes.into_inner());
+        listen::measure(&m2_runtime::decode::load(&f.0.join(name)).unwrap(), false).0
+    })
+}
+
+// AGENT-52: two files under a fifth of a dB apart, the louder one over the ceiling asked for: the
+// files written are under it, whichever comes first. With none asked they are written as they are.
+#[test]
+fn two_close_files_are_written_under_the_ceiling() {
+    let f = Fixture::new();
+    let quieter = wav(&f, "a.wav", &sine(1000.0, -1.08, 8.0), 2);
+    let louder = wav(&f, "b.wav", &sine(1000.0, -0.92, 8.0), 2);
+    let ceiling = Options { target: None, ceiling: Some(-1.0) };
+    for files in [[&quieter, &louder], [&louder, &quieter]] {
+        let made = |options| pair(Sides::Files(files.map(PathBuf::clone)), NAMES, options, &AtomicBool::new(false)).unwrap();
+        let p = made(&ceiling);
+        assert!(p.compared.gains().iter().all(|&g| g <= 0.0), "{:?}", p.compared.gains());
+        let read = written_again(&f, &p);
+        for m in &read {
+            assert!(m.true_peak.unwrap() <= -1.0 + 1e-5, "{:?} dBTP written, at gains of {:?}", m.true_peak, p.compared.gains());
+        }
+        assert!((read[0].lufs.unwrap() - read[1].lufs.unwrap()).abs() < SAME, "{read:?}");
+        assert_eq!(made(&FAIR).compared.gains(), [0.0; 2], "with no ceiling, the same loudness is left alone");
+    }
 }
 
 // AGENT-52: the numbers a caller gives on, as the design note writes them; when there is no
