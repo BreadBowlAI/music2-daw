@@ -18,8 +18,9 @@ Code is cited at main `fe740e51` (0.6.1). Rule ids are [the contract's](../../ar
 The examples use bars 25 to 32 of a test song, *Last Light*. An agent put a busier metal part in the break.
 
 1. **Judge a busier part fairly.** Today V plays the busier break 1.1 dB louder than the old one, so it has an advantage before you listen. With match on, both play equally loud. Now the question is only: is the busy part good?
-2. **Find out if you really hear it.** An agent says it "cleaned up the low end". You can't tell if you hear it or want to hear it. Press ⇧V and pick **Can I hear it?** After 8 tries it says "7 of 8 right. Guessing gets this far about 4 times in 100".
+2. **Let an agent check its own work.** Before it changes your song, it runs `m2 compare` on its idea: is it really different, or only louder? It can hand two files without names to another agent that can hear, and read the answer without having told which is which.
 3. **Choose between two mixes you exported.** Yesterday's file is louder than today's. `m2 compare yesterday.wav today.wav --wav pair.wav` writes two new files at the same loudness, for any player you like.
+4. **Later: find out if you really hear it.** An agent says it "cleaned up the low end". You can't tell if you hear it or want to hear it. Press ⇧V and pick **Can I hear it?** After 8 tries it says "7 of 8 right. Guessing gets this far about 4 times in 100".
 
 ### The worked example, in numbers
 
