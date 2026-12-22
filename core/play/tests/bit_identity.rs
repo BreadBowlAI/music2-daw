@@ -446,19 +446,20 @@ fn live_wheel_up(song: &Song, frames: usize) -> Vec<[f32; 2]> {
     heard[at..at + frames].to_vec()
 }
 
-// PKG-16 rule 1, RENDER-43: a note struck with the pitch wheel held up plays the recording of the
-// key that was struck, 2 semitones up: never the recording of the key 2 semitones above. A C4 on a
-// Sampler with a file of its own on C4 and another on D4 is, bit for bit, a D4 on a Sampler with
-// C4's file alone. Its files by zones, by regions, and by regions whose choke groups are marked.
+// PKG-16 rule 1, RENDER-43, RENDER-44: a note struck with the pitch wheel held up, or that starts
+// bent up by itself, plays the recording of the key that was struck, 2 semitones up: never the
+// recording of the key 2 semitones above. A C4 on a Sampler with a file of its own on C4 and another
+// on D4 is, bit for bit, a D4 on a Sampler with C4's file alone. Its files by zones, by regions, and
+// by regions whose choke groups are marked.
 #[test]
 fn a_note_struck_with_the_wheel_up_plays_its_own_recording() {
-    let song = |settings: &str, pitch: u32| {
+    let song = |settings: &str, pitch: u32, bend: Value| {
         let keys = format!(
             "import {{ track }} from \"@m2/core\";\nimport {{ sampler }} from \"std/sampler\";\n\
              export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => sampler(lane.notes(\"notes\"), {{ {settings} }}));\n"
         );
-        let notes =
-            json!({"clips": [{"id": "wheelup1", "start": 0, "length": 1, "notes": [{"pitch": pitch, "start": 0.25, "length": 0.5}]}]});
+        let note = json!({"pitch": pitch, "start": 0.25, "length": 0.5, "bend": bend});
+        let notes = json!({"clips": [{"id": "wheelup1", "start": 0, "length": 1, "notes": [note]}]});
         fixture_with(
             "core/session/tests/fixtures/sampler-regions",
             &[("tracks/keys.ts", &keys), ("data/keys/notes.json", &notes.to_string())],
@@ -478,12 +479,15 @@ fn a_note_struck_with_the_wheel_up_plays_its_own_recording() {
             "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 63], group: 1, off_by: 2 }, { file: \"hard.wav\", root: 20, keys: [20, 20], group: 2, off_by: 1 }]",
         ),
     ] {
-        let struck = song(two, 60);
+        let struck = song(two, 60, json!([]));
         let frames = (struck.seconds() * struck.rate as f64) as usize;
-        let higher = offline(&song(one, 62), frames);
+        let higher = offline(&song(one, 62, json!([])), frames);
         assert!(peak(&higher) > 0.05, "{what}: the note sounds");
         assert!(first_diff(&offline(&struck, frames), &higher).is_some(), "{what}: unbent, C4 is not D4");
         assert_eq!(first_diff(&live_wheel_up(&struck, frames), &higher), None, "{what}: C4's own file, 2 semitones up");
+        let bent = song(two, 60, json!([[0, 2]]));
+        assert_eq!(first_diff(&offline(&bent, frames), &higher), None, "{what}: C4's own file, for a note that starts bent");
+        assert_eq!(first_diff(&live(&bent, frames, None), &higher), None, "{what}: and live");
     }
 }
 
