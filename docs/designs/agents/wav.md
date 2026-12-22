@@ -137,6 +137,43 @@ picture to match. On a volume that tells capitals apart (Linux's usual ones), a 
 stands in for one that doesn't: it makes the two hidden names one file, as such a volume
 would. Only a run on a case-insensitive Mac volume shows the real thing.
 
+## 5. A long stretch, in short files
+
+```sh
+m2 listen . --bars 1-32 --wav ../mix.wav --every 4 --json
+```
+
+Some agents can take only a few seconds of sound at a time
+([#280](https://github.com/BreadBowlAI/music2-daw/issues/280)). Asking for bars 1-4, then
+5-8, gives files that don't join up: each is a render of its own that starts 2 bars early
+with nothing playing, so notes held from before then and long tails are missing at each
+start. `--every 4` ([AGENT-54](../../architecture.md#agents)) renders once and cuts that
+render at bar lines, so the files joined together are the one file `--wav` writes.
+
+- **Names.** `../mix.01-04.wav`, `../mix.05-08.wav`, …, `../mix.29-32.wav`: the bars, padded
+  so the names sort. One bar alone is `../mix.33.wav`. In a comparison
+  `../mix.before.01-04.wav` and `../mix.after.01-04.wav`: the same bars of both sides, each
+  at its own tempo. `../mix.wav` itself isn't written.
+- **What each holds.** The JSON's `parts.files` gives each file's `path`, `bars`, `start`,
+  `end` and `frames`. `start` and `end` count frames from the song's first. `end` isn't in the
+  file: it is the next one's `start`. Beside them: `every`, `rate`, `channels`, `bits`,
+  `music2` (the version that rendered) and `song`, a hash of the song rendered. The same
+  `song` and the same `music2` from two listens mean both heard the same song. (A pack tried
+  from a folder isn't locked, so a change to its code alone doesn't show.)
+- **When the files are made.** Their names need the song's bars, so they are made after the
+  song is read and any change is checked, still before anything renders. The picture is
+  checked first, as before, and then no part may take its name. The files are opened one at a
+  time while rendering, each only if it is still the file made: a long song can have more
+  parts than a program may hold open (256 on a Mac).
+- **Where it ends.** As `--wav` does: at the end of the range, or of the song's last clip. What
+  still rings after the last clip is in `m2 render`'s file.
+- **Refused:** `--every` without `--wav`, and with `--to`, which jumps to another part of the
+  song, so a file wouldn't hold the bars it is named by.
+
+Considered and not taken: a longer preroll for each short listen (exact only from the song's
+start, so each would render the song again); a flag on `m2 render` (it has no `--with`,
+`--tracks` or `--as-heard`); a smaller format (not what the song sounds like).
+
 ## Checks
 
 Compare a preview with an exact export sample for sample, including a range after
@@ -156,3 +193,7 @@ listen-bench, and then against music2's readings and both together, listen-bench
 the branch `codex/listen-wav` until someone has listened: they are tools to judge the previews, no
 part of music2.
 Check the generated guide, the agent instructions and the old measurement-only calls.
+For section 5: the files joined against `--wav`'s one file and against an export, over a long
+reverb, a tempo change and a last file that is shorter; a range that starts late; both sides
+of a comparison; more files than a program may hold open; a name already taken, the picture's
+name, a failure after the files are made, and words it can't take.
