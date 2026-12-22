@@ -537,7 +537,7 @@ fn one_note(pitch: f64, from: f64, to: f64) -> LaneData {
         versions: vec![],
         start: 0.0,
         length: to,
-        notes: vec![Note { pitch, start: from, length: to - from, velocity: VELOCITY }],
+        notes: vec![Note { pitch, start: from, length: to - from, velocity: VELOCITY, bend: vec![] }],
     }])
 }
 

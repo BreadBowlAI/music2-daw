@@ -768,6 +768,7 @@ Notes, control (masks are control lanes in `unit01`) and audio lanes, in that or
 - More points, a value past 48 either way, or anything that isn't two numbers a point is refused, in words that name the clip, the note and the limit.
 - `format` stays 1 ([FMT-2](#manifest-and-versions)): an older music2 refuses that lane and names the field, and opens every song without a bend.
 - *Why:* it moves, copies and transposes with its note, with nothing to change in it. In beats, it follows the song's tempo as the note does. The limits bound what a lane costs to play.
+- *Today:* since track `bend-engine`: `Note::bend`, `BEND` and `BEND_POINTS` (`core/song/src/lane.rs`), which every reader and writer of a lane, a clip gesture and a feed shares. The graph's JSON holds it as the file does. Tested by `a_notes_bend_reads_and_writes_in_canonical_form`, `a_bend_that_is_always_0_is_none`, `a_broken_bend_is_refused_in_words` and `a_bend_is_part_of_its_notes_order` (`core/song/src/lane.rs`).
 
 ### A clip's versions
 
@@ -1801,6 +1802,7 @@ It acts on the selected notes, or with none, on every note of the clip, as the `
 
 **NOTE-10.** Every gesture on notes and clips MUST keep a note's bend ([FMT-26](#lane-files-and-clip-ids)) whole. A note that is moved, copied, pasted, transposed, locked to the key, quantized or given a groove keeps its bend as it is, since its points count from the note's start and its semitones from its pitch. One made shorter or longer keeps its points where they are: what is past its end isn't heard, and the last value holds. One cut by a clip's edge plays the part of its bend it plays of itself, so where the edge hides its start it begins part-way along. Two notes are the same only if their bends are. The rest of this rule, the Bend tool with its keys and its menu, waits for its own step ([its design](designs/expression/design.md), phase 2).
 - *Why:* a gesture that dropped a bend would change a sound with no one told.
+- *Today:* since track `bend-engine`: the gestures copy a note whole (`crates/editor/src/clips.rs`; `joined` moves the points of a note it cuts at its start), as the roll does (`notesGesture` and `noteKey`, `web/src`), a clip's versions, what a feed keeps (`crates/server/src/graph/feeds.rs`) and `m2 versions` do. A change of a bend alone is described (`crates/editor/src/notes.rs`). Tested by `every_gesture_keeps_a_notes_bend`, `a_waiting_version_keeps_its_notes_bends` and `section_edits_keep_a_notes_bend` (`crates/editor/src/clips_tests.rs`), `a_change_of_bend_is_described`, `what_played_and_what_was_kept_hold_a_notes_bend` (`core/feed/src/tests.rs`), `keep_writes_a_notes_bend` (`crates/server/src/graph/feeds_tests.rs`), `a_versions_notes_keep_their_bends` (`apps/m2/tests/versions.rs`) and `e2e/pl-notes.mjs`.
 
 ## Cards
 

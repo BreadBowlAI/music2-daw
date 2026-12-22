@@ -672,11 +672,10 @@ impl Feed {
     /// (one written since at its beat and pitch stays), so nothing sounds twice. Whether any left,
     /// so it must be sent again.
     pub fn leave_out(&mut self, kept: &[&Note]) -> bool {
-        let same = |a: &Note, b: &Note| a.start == b.start && a.pitch == b.pitch && a.length == b.length && a.velocity == b.velocity;
-        if !self.notes.iter().any(|n| kept.iter().any(|k| same(n, k))) {
+        if !self.notes.iter().any(|n| kept.contains(&n)) {
             return false;
         }
-        self.notes.retain(|n| !kept.iter().any(|k| same(n, k)));
+        self.notes.retain(|n| !kept.contains(&n));
         true
     }
 

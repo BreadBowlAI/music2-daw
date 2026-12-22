@@ -1255,7 +1255,8 @@ mod feed_tests {
 
     /// A feed's notes, each `(pitch, start, length)` in song beats.
     fn feed(notes: &[(f64, f64, f64)]) -> Arc<NotesData> {
-        let notes: Vec<Note> = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8 }).collect();
+        let notes: Vec<Note> =
+            notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8, bend: vec![] }).collect();
         Arc::new(NotesData::feed(&notes, &TempoMap::constant(120.0), RATE))
     }
 

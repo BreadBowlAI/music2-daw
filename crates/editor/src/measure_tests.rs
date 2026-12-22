@@ -279,7 +279,7 @@ fn a_hit_is_a_render_of_one_note_bit_for_bit() {
             versions: vec![],
             start: 0.0,
             length: beats,
-            notes: vec![m2_song::lane::Note { pitch: 36.0, start: 0.0, length: beats, velocity: m2_song::lane::VELOCITY }],
+            notes: vec![m2_song::lane::Note { pitch: 36.0, start: 0.0, length: beats, velocity: m2_song::lane::VELOCITY, bend: vec![] }],
         }]);
         let addr = m2_song::LaneAddr::new("kick", "hits").unwrap();
         let data = rev2.compiled.data.seeded(&addr, &m2_song::lane::LaneKind::Notes, std::sync::Arc::from(""), std::sync::Arc::new(one));

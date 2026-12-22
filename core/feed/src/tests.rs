@@ -19,7 +19,7 @@ fn now(playing: bool, beat: f64, looping: Option<(f64, f64)>) -> Now {
 }
 
 fn put(from: f64, to: f64, notes: &[(f64, f64, f64)]) -> Put {
-    let notes = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8 }).collect();
+    let notes = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8, bend: vec![] }).collect();
     Put { feed: "bass".into(), from, to, notes }
 }
 
@@ -94,7 +94,8 @@ fn what_played_keeps_the_newest_65536() {
     let mut f = Feed::new("notes".into(), None, LOW_BARS);
     let at = Duration::ZERO;
     for lap in 0..20 {
-        f.notes = (0..4096).map(|k| Note { pitch: 40.0, start: (lap * 4096 + k) as f64, length: 0.5, velocity: 0.8 }).collect();
+        f.notes =
+            (0..4096).map(|k| Note { pitch: 40.0, start: (lap * 4096 + k) as f64, length: 0.5, velocity: 0.8, bend: vec![] }).collect();
         f.passed((lap * 4096) as f64, ((lap + 1) * 4096) as f64, at);
     }
     let played = f.played_notes();
@@ -107,8 +108,10 @@ fn what_played_keeps_the_newest_65536() {
 fn what_played_goes_after_30_minutes_of_the_callers_clock() {
     let mut f = Feed::new("notes".into(), None, LOW_BARS);
     let origin = Duration::from_secs(7 * 24 * 3600);
-    f.notes =
-        vec![Note { pitch: 40.0, start: 1.0, length: 0.5, velocity: 0.8 }, Note { pitch: 41.0, start: 2.0, length: 0.5, velocity: 0.8 }];
+    f.notes = vec![
+        Note { pitch: 40.0, start: 1.0, length: 0.5, velocity: 0.8, bend: vec![] },
+        Note { pitch: 41.0, start: 2.0, length: 0.5, velocity: 0.8, bend: vec![] },
+    ];
     f.passed(0.0, 1.5, origin);
     f.passed(1.5, 3.0, origin + Duration::from_secs(60));
     f.played.trim(origin + KEPT_FOR);
@@ -240,11 +243,34 @@ fn a_put_is_planned_then_taken_and_refused_in_feed_1s_words() {
 // FEED-2: notes too dense for the tempo they are timed in are sent empty, with the words why.
 #[test]
 fn notes_too_dense_for_the_tempo_are_sent_empty_and_say_so() {
-    let dense: Vec<Note> =
-        (0..100).map(|k| Note { pitch: 30.0 + (k % 40) as f64, start: 2.0 + k as f64 * 0.00016, length: 0.0005, velocity: 0.8 }).collect();
+    let dense: Vec<Note> = (0..100)
+        .map(|k| Note { pitch: 30.0 + (k % 40) as f64, start: 2.0 + k as f64 * 0.00016, length: 0.0005, velocity: 0.8, bend: vec![] })
+        .collect();
     let (data, silent) = engine_data(&dense, &TempoMap::constant(120.0), 48_000.0, None);
     assert_eq!((data.len(), silent), (100, None));
     let (data, silent) = engine_data(&dense, &TempoMap::constant(240.0), 48_000.0, None);
     assert!(data.is_empty());
     assert!(silent.is_some_and(|w| w.contains("at once")));
+}
+
+// FEED-7, NOTE-10: what played keeps each note's bend, and a note written since that differs only in
+// its bend isn't the one Keep took: it stays in the feed.
+#[test]
+fn what_played_and_what_was_kept_hold_a_notes_bend() {
+    let mut f = Feed::new("notes".into(), None, LOW_BARS);
+    let bent = |by: f64| Note { pitch: 40.0, start: 1.0, length: 0.5, velocity: 0.8, bend: vec![(0.0, 0.0), (0.5, by)] };
+    let body = serde_json::json!({"feed": "bass", "from": 0, "to": 4,
+        "notes": [{"pitch": 40, "start": 1, "length": 0.5, "velocity": 0.8, "bend": [[0, 0], [0.5, -0.7]]}]});
+    let p: Put = serde_json::from_value(body).unwrap();
+    write(&mut f, &p, &now(false, 0.0, None)).unwrap();
+    assert_eq!(f.notes(), [bent(-0.7)], "a put takes a bend as a lane's file writes it");
+    f.passed(0.0, 2.0, Duration::ZERO);
+    let played = f.played_notes();
+    assert_eq!(played, [bent(-0.7)]);
+    f.notes = vec![bent(0.7)];
+    assert!(!f.leave_out(&[&played[0]]), "another bend: written since");
+    assert_eq!(f.notes(), [bent(0.7)]);
+    f.notes = vec![bent(-0.7)];
+    assert!(f.leave_out(&[&played[0]]));
+    assert!(f.notes().is_empty());
 }

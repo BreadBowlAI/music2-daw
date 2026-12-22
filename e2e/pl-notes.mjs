@@ -250,6 +250,60 @@ check(human.every((h) => h.velocity >= 0.72 - 1e-9 && h.velocity <= 0.88 + 1e-9)
 check(human.every((h) => h.length === 0.25), "lengths kept");
 await undoTo(base, "Humanize");
 
+// ---------------------------------------------------------------- a note's bend (NOTE-10)
+
+// A fall over the first note's last quarter beat; the second has none. Every edit keeps it as written.
+const fall = [[0.76, 0], [1, -0.7]];
+base = await setBass([
+  { pitch: 40, start: 0.05, length: 1, velocity: 0.8, bend: fall },
+  { pitch: 36, start: 1.3, length: 0.5, velocity: 0.8 },
+]);
+/** Each note's bend in the file, none for one without. */
+const bends = () => JSON.parse(read(FILE)).clips[0].notes.map((x) => x.bend ?? "none");
+const kept = JSON.stringify([fall, "none"]);
+check(JSON.stringify((await bassClip()).notes.map((x) => x.bend ?? "none")) === kept, "the graph gives each note's bend as the file writes it, and none for a note without");
+for (const [id, label] of [
+  ["up", "Up a semitone"],
+  ["quantize", "Quantize"],
+  ["legato", "Legato"],
+  ["humanize", "Humanize"],
+  ["groove-laid-back", "Laid back"],
+]) {
+  e = await emptyAt();
+  await page.mouse.click(e.x, e.y, { button: "right" });
+  await until(() => menu().then(Boolean), 2000);
+  await pick(id);
+  await until(() => read(FILE) !== base);
+  check(JSON.stringify(bends()) === kept, `${label} keeps the note's bend: ${JSON.stringify(bends())}`);
+  await undoTo(base, label);
+}
+// A drag while the song plays, heard as it goes: written as one notes gesture, not as the lane.
+{
+  await post("/transport", { action: "play" });
+  await until(async () => (await api("/status")).body.playing);
+  const p = await noteAt(0);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y - 2 * ROW, { steps: 4 });
+  await sleep(150);
+  await page.mouse.up();
+  await until(() => read(FILE) !== base);
+  await post("/transport", { action: "stop" });
+  check((await bassClip()).notes[0].pitch === 42 && JSON.stringify(bends()) === kept, `a note dragged up two semitones keeps its bend: ${JSON.stringify((await bassClip()).notes)}`);
+  await undoTo(base, "The drag");
+}
+// Copies: ⌘D right after, ⌘C and ⌘V at the clip's start.
+const twice = JSON.stringify([fall, fall, "none", "none"]);
+for (const [what, keys] of [["⌘D", ["Meta+d"]], ["⌘C and ⌘V", ["Meta+c", "Meta+v"]]]) {
+  await page.focus("[data-testid=notes]");
+  await key("Meta+a");
+  await until(async () => (await shown()).every((x) => x.selected));
+  for (const k of keys) await key(k);
+  await until(() => bends().length === 4);
+  check(JSON.stringify(bends().sort((x) => (x === "none" ? 1 : -1))) === twice, `${what} copies the note's bend: ${JSON.stringify(bends())}`);
+  await undoTo(base, what);
+}
+
 // ---------------------------------------------------------------- swing
 
 const sixteenths = Array.from({ length: 8 }, (_, k) => ({ pitch: 33, start: k * 0.25, length: 0.25, velocity: 0.8 }));

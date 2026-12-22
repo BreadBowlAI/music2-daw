@@ -590,7 +590,7 @@ fn quantize_to_sixteenths_and_triplets() {
 fn notes_and_points_edit_one_clip() {
     let f = fixture("examples/first-song");
     let mut s = f.open();
-    let n = |pitch: f64, start: f64| Note { pitch, start, length: 0.5, velocity: 0.8 };
+    let n = |pitch: f64, start: f64| Note { pitch, start, length: 0.5, velocity: 0.8, bend: vec![] };
     let done =
         go(&mut s, Gesture::Notes { clip: by_id("kick/hits", "my53vvkc"), notes: vec![n(36.0, 1.0), n(36.0, 0.0)], length: Some(8.0) });
     assert_eq!(notes_by_id(&s, "kick/hits"), [("my53vvkc".into(), 0.0, 8.0, vec![(36.0, 0.0, 0.5), (36.0, 1.0, 0.5)])]);
@@ -605,7 +605,7 @@ fn notes_and_points_edit_one_clip() {
     assert!(why.contains("automation"), "{why}");
     let why = refused(&mut s, Gesture::Notes { clip: by_id("bass/cutoff", "adp0sw76"), notes: vec![n(36.0, 0.0)], length: None });
     assert!(why.contains("notes"), "{why}");
-    let bad = Note { pitch: f64::NAN, start: 0.0, length: 1.0, velocity: 0.8 };
+    let bad = Note { pitch: f64::NAN, start: 0.0, length: 1.0, velocity: 0.8, bend: vec![] };
     assert!(edit(&mut s, &Gesture::Notes { clip: by_id("kick/hits", "my53vvkc"), notes: vec![bad], length: None }).is_err());
 }
 
@@ -1334,7 +1334,10 @@ fn act(act: Act) -> Gesture {
 
 /// A version to add: its name, and notes `(pitch, start, length)`.
 fn version(name: &str, notes: &[(f64, f64, f64)]) -> NewVersion {
-    let notes = notes.iter().map(|(pitch, start, length)| Note { pitch: *pitch, start: *start, length: *length, velocity: 0.8 }).collect();
+    let notes = notes
+        .iter()
+        .map(|(pitch, start, length)| Note { pitch: *pitch, start: *start, length: *length, velocity: 0.8, bend: vec![] })
+        .collect();
     NewVersion { name: name.into(), notes }
 }
 
@@ -1668,4 +1671,238 @@ fn a_recording_keeps_waiting_versions() {
     let Some(LaneData::Notes(c)) = data(&s, BASS) else { panic!() };
     let whole = c.iter().find(|c| c.id.as_deref() == Some(BASS_CLIP)).unwrap();
     assert_eq!((c.len(), whole.start, whole.length, whole.notes.len(), &whole.versions), (2, 0.0, 32.0, heard + 1, &was), "not cut");
+}
+
+// A note's bend (FMT-26, NOTE-10): every gesture on a bent clip.
+
+/// A bend's points, as the lane format holds them.
+type Bend = Vec<(f64, f64)>;
+/// A gesture, the lane it leaves, and the bends that lane then has.
+type Case<'a> = (Gesture, &'a str, Vec<(f64, Bend)>);
+
+/// The lane and the clip the bent notes are in.
+const CHORDS: &str = "keys/chords";
+
+/// A fall of 70 cents over its last quarter beat; a scoop up to pitch; a slow rise.
+fn bends() -> [Bend; 3] {
+    [vec![(0.76, 0.0), (1.0, -0.7)], vec![(0.0, -1.0), (0.25, 0.0), (1.5, 0.5)], vec![(0.0, 0.0), (1.0, 1.0)]]
+}
+
+/// The clip `bent`, from beat 4 for 8: a rise whose head the clip's edge hides, a fall, a note with
+/// no bend beside it, and a scoop on a note that sounds across beat 8.
+fn bent_clip() -> Value {
+    let [fall, scoop, rise] = bends();
+    serde_json::json!({"id": "bent", "start": 4, "length": 8, "notes": [
+        {"pitch": 64, "start": -0.5, "length": 1.5, "velocity": 0.8, "bend": rise},
+        {"pitch": 69, "start": 0, "length": 1, "velocity": 0.8, "bend": fall},
+        {"pitch": 72, "start": 0, "length": 1, "velocity": 0.8},
+        {"pitch": 60, "start": 3.1, "length": 2, "velocity": 0.8, "bend": scoop},
+    ]})
+}
+
+/// The bent notes of `lane`, clip by clip, each its pitch and its bend.
+fn bent(s: &Session, lane: &str) -> Vec<(f64, Bend)> {
+    let Some(LaneData::Notes(c)) = data(s, lane) else { panic!("{lane} isn't a notes lane") };
+    c.iter().flat_map(|c| &c.notes).filter(|n| !n.bend.is_empty()).map(|n| (n.pitch, n.bend.clone())).collect()
+}
+
+/// Every gesture's name. A gesture added to [`Gesture`] doesn't compile here until it is named, and
+/// the test below fails until it has a case.
+fn gesture_name(g: &Gesture) -> &'static str {
+    match g {
+        Gesture::Create { .. } => "create",
+        Gesture::Move { .. } => "move",
+        Gesture::Resize { .. } => "resize",
+        Gesture::Split { .. } => "split",
+        Gesture::Join { .. } => "join",
+        Gesture::Duplicate { .. } => "duplicate",
+        Gesture::Paste { .. } => "paste",
+        Gesture::Delete { .. } => "delete",
+        Gesture::Notes { .. } => "notes",
+        Gesture::Points { .. } => "points",
+        Gesture::Stamp { .. } => "stamp",
+        Gesture::Groove { .. } => "groove",
+        Gesture::Quantize { .. } => "quantize",
+        Gesture::Audio { .. } => "audio",
+        Gesture::Record { .. } => "record",
+        Gesture::Comp { .. } => "comp",
+        Gesture::Hits { .. } => "hits",
+        Gesture::FindNotes { .. } => "find_notes",
+        Gesture::Versions { .. } => "versions",
+        Gesture::Set { .. } => "set",
+    }
+}
+const EVERY_GESTURE: [&str; 20] = [
+    "create",
+    "move",
+    "resize",
+    "split",
+    "join",
+    "duplicate",
+    "paste",
+    "delete",
+    "notes",
+    "points",
+    "stamp",
+    "groove",
+    "quantize",
+    "audio",
+    "record",
+    "comp",
+    "hits",
+    "find_notes",
+    "versions",
+    "set",
+];
+
+// FMT-26, NOTE-10: every gesture keeps each note's bend as it is written, whatever it does to the
+// note: moved, copied, cut shorter, quantized, snapped to the key. Only a join changes one, where it
+// takes away the hidden head of its note: the points count from the note's new start, so it starts
+// part-way along, as it played. One undo puts every byte back.
+#[test]
+fn every_gesture_keeps_a_notes_bend() {
+    let f = fixture("examples/first-song");
+    let mut s = f.open();
+    song_key(&mut s, "C", "major");
+    let other = notes_clip("other", 0.0, 4.0, &[(60.0, 0.0, 1.0)]);
+    let put = |lane: &str, put: Vec<Value>, delete: Vec<String>| Gesture::Set { lane: addr(lane), put, delete };
+    go(&mut s, put(CHORDS, vec![bent_clip(), other], vec!["6ryexzev".into()]));
+    // The Drum's lane, for the beat grid: a bent hit in a clip of its own.
+    let hit = serde_json::json!({"id": "bent", "start": 64, "length": 4, "notes": [
+        {"pitch": 24, "start": 1, "length": 0.25, "velocity": 0.8, "bend": bends()[0]},
+    ]});
+    go(&mut s, put("kick/hits", vec![hit], vec![]));
+    let files = |f: &Fixture| ["keys/chords", "kick/hits", "hats/hits"].map(|l| f.read(&format!("data/{l}.json")));
+    let before = files(&f);
+
+    let [fall, scoop, rise] = bends();
+    let all = vec![(64.0, rise.clone()), (69.0, fall.clone()), (60.0, scoop.clone())];
+    let twice = [all.clone(), all.clone()].concat();
+    let it = || by_id(CHORDS, "bent");
+    let clip = data(&s, CHORDS).unwrap().clip_value("bent").unwrap();
+    let copied = || vec![Copied { from: addr(CHORDS), clip: clip.clone() }];
+    let record = |start: f64, how: How| Gesture::Record {
+        takes: vec![Taken { lane: addr(CHORDS), clip: take(start, 1.0, &[(57.0, 0.25, 0.5)]), how }],
+    };
+    let hits = |to: Hit| Gesture::Hits { lane: addr("kick/hits"), at: vec![65.0], step: 0.25, to };
+    let json = |v: Value| serde_json::from_value::<Gesture>(v).unwrap_or_else(|e| panic!("{e}"));
+    // The page's own edit of the notes, sent back whole with the fall's note moved up a tone.
+    let mut edited = clip["notes"].clone();
+    edited[1]["pitch"] = serde_json::json!(71);
+    let version = serde_json::json!({"op": "versions", "clip": {"module": "keys", "lane": "chords", "id": "bent"},
+        "act": "add", "versions": [{"name": "busy", "notes": edited}], "play": true});
+    let joined = vec![(64.0, vec![(-0.5, 0.0), (0.5, 1.0)]), (69.0, fall.clone()), (60.0, scoop.clone())];
+    let cases: Vec<Case> = vec![
+        (Gesture::Create { lane: addr(CHORDS), start: 20.0, length: None }, CHORDS, all.clone()),
+        (Gesture::Move { clips: vec![it()], by: 4.0, to: None, copy: false }, CHORDS, all.clone()),
+        (Gesture::Move { clips: vec![it()], by: 28.0, to: None, copy: true }, CHORDS, twice.clone()),
+        (Gesture::Move { clips: vec![it()], by: 0.0, to: Some(addr("hats/hits")), copy: false }, "hats/hits", all.clone()),
+        // Shorter, so the scoop's note is hidden; and from later, so the fall's is too.
+        (Gesture::Resize { clip: it(), start: 4.0, length: 0.5 }, CHORDS, all.clone()),
+        (Gesture::Resize { clip: it(), start: 5.5, length: 2.0 }, CHORDS, all.clone()),
+        (Gesture::Split { clips: vec![it()], at: 8.0 }, CHORDS, all.clone()),
+        (Gesture::Join { clips: vec![by_id(CHORDS, "other"), it()] }, CHORDS, joined),
+        (Gesture::Duplicate { clips: vec![it()], range: None, grid: None, times: None }, CHORDS, twice.clone()),
+        (Gesture::Paste { clips: copied(), to: None, at: 32.0, into: None, fit: false }, CHORDS, twice.clone()),
+        (Gesture::Paste { clips: copied(), to: None, at: 0.0, into: Some(by_id(CHORDS, "other")), fit: true }, CHORDS, twice.clone()),
+        (Gesture::Delete { clips: vec![by_id(CHORDS, "other")] }, CHORDS, all.clone()),
+        (Gesture::Delete { clips: vec![it()] }, CHORDS, vec![]),
+        (
+            json(serde_json::json!({"op": "notes", "clip": {"module": "keys", "lane": "chords", "id": "bent"}, "notes": edited})),
+            CHORDS,
+            vec![(64.0, rise.clone()), (71.0, fall.clone()), (60.0, scoop.clone())],
+        ),
+        (
+            Gesture::Stamp { clip: it(), at: 6.0, root: 60.0, chord: Chord::Triad, inversion: 0, length: 1.0, velocity: None },
+            CHORDS,
+            all.clone(),
+        ),
+        (Gesture::Groove { clips: vec![it()], notes: None, groove: Groove::Accents }, CHORDS, all.clone()),
+        (Gesture::Quantize { clips: vec![it()], notes: None, grid: 0.25, ends: false }, CHORDS, all.clone()),
+        (Gesture::Quantize { clips: vec![it()], notes: None, grid: 1.0, ends: true }, CHORDS, all.clone()),
+        // A take of a beat inside the scoop's note, which it cuts short: what is after the cut goes.
+        (record(7.5, How::Replace), CHORDS, all.clone()),
+        (record(6.0, How::Into), CHORDS, all.clone()),
+        (record(32.0, How::New), CHORDS, all.clone()),
+        (hits(Hit::Velocity(0.5)), "kick/hits", vec![(24.0, fall.clone())]),
+        (hits(Hit::On), "kick/hits", vec![(24.0, fall.clone())]),
+        (hits(Hit::Off), "kick/hits", vec![]),
+        (json(version), CHORDS, vec![(64.0, rise.clone()), (71.0, fall.clone()), (60.0, scoop.clone())]),
+        (put(CHORDS, vec![clip.clone()], vec!["other".into()]), CHORDS, all.clone()),
+    ];
+    // What isn't for notes says so, and changes nothing.
+    let refusals = [
+        Gesture::Points { clip: it(), points: vec![(0.0, Point::Number(1.0))] },
+        Gesture::Audio { clip: it(), gain_db: Some(1.0), fade_in: None, fade_out: None, reverse: None, follow: None, offset: None },
+        Gesture::Comp { clip: it(), takes: vec![0.0], take: 0, from: 4.0, to: 8.0 },
+        Gesture::FindNotes { clip: it(), measure: "m".into(), render: "r".into(), found: None },
+    ];
+    let mut seen: BTreeSet<&str> = refusals.iter().map(gesture_name).collect();
+    for g in refusals {
+        refused(&mut s, g);
+        assert_eq!(files(&f), before);
+    }
+    for (g, lane, want) in cases {
+        seen.insert(gesture_name(&g));
+        let what = format!("{g:?}");
+        let n = s.accepted().number;
+        go(&mut s, g);
+        assert_eq!(bent(&s, lane), want, "{what}");
+        // What is written reads back the same.
+        let a = addr(lane);
+        let text = f.read(&format!("data/{lane}.json"));
+        assert_eq!(LaneData::read(&text, &LaneKind::Notes).ok(), data(&s, lane), "{}: {what}", a.lane.as_str());
+        if s.accepted().number > n {
+            crate::undo(&mut s).unwrap();
+        }
+        assert_eq!(files(&f), before, "undone: {what}");
+    }
+    assert_eq!(seen, BTreeSet::from(EVERY_GESTURE), "every gesture has a case");
+}
+
+// NOTE-10, VER-3: a version keeps its notes' bends while it waits, and playing another and back
+// gives the first bytes.
+#[test]
+fn a_waiting_version_keeps_its_notes_bends() {
+    let f = fixture("examples/first-song");
+    let mut s = f.open();
+    go(&mut s, Gesture::Set { lane: addr(CHORDS), put: vec![bent_clip()], delete: vec!["6ryexzev".into()] });
+    let of = |act: Act| Gesture::Versions { clip: by_id(CHORDS, "bent"), act, by: None };
+    go(&mut s, of(two()));
+    let (before, was) = (f.read("data/keys/chords.json"), bent(&s, CHORDS));
+    go(&mut s, of(Act::Play { name: "busy".into() }));
+    assert!(bent(&s, CHORDS).is_empty(), "another version plays");
+    go(&mut s, Gesture::Resize { clip: by_id(CHORDS, "bent"), start: 5.0, length: 7.0 });
+    go(&mut s, Gesture::Resize { clip: by_id(CHORDS, "bent"), start: 4.0, length: 8.0 });
+    go(&mut s, of(Act::Play { name: "original".into() }));
+    assert_eq!((bent(&s, CHORDS), f.read("data/keys/chords.json")), (was, before));
+}
+
+// NOTE-10, ARR-1 to ARR-9: a section moved, copied, cut and closed up takes its notes' bends along.
+#[test]
+fn section_edits_keep_a_notes_bend() {
+    use crate::sections::{self, Gesture as Bars};
+    let f = fixture("examples/first-song");
+    let mut s = f.open();
+    go(&mut s, Gesture::Set { lane: addr(CHORDS), put: vec![bent_clip()], delete: vec!["6ryexzev".into()] });
+    let (before, all) = (f.read("data/keys/chords.json"), bent(&s, CHORDS));
+    let [fall, scoop, rise] = bends();
+    // Bar 2 alone, beats 4 to 8: the scoop's note starts in it.
+    let copy = sections::section(s.accepted(), 4.0, 8.0).unwrap();
+    let cases = [
+        (Bars::Paste { section: copy, at: 32.0 }, [all.clone(), all.clone()].concat()),
+        (Bars::Duplicate { start: 4.0, end: 8.0, to: Some(32.0) }, [all.clone(), all.clone()].concat()),
+        (Bars::Move { start: 4.0, end: 8.0, to: 32.0 }, all.clone()),
+        (Bars::Delete { start: 8.0, end: 12.0 }, all.clone()),
+        (Bars::Delete { start: 4.0, end: 8.0 }, vec![]),
+        (Bars::InsertBars { at: 8.0, bars: 1 }, all.clone()),
+        (Bars::DeleteBars { start: 0.0, end: 4.0 }, vec![(64.0, rise), (69.0, fall), (60.0, scoop)]),
+    ];
+    for (g, want) in cases {
+        let what = format!("{g:?}");
+        sections::edit(&mut s, &g).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(bent(&s, CHORDS), want, "{what}");
+        crate::undo(&mut s).unwrap();
+        assert_eq!(f.read("data/keys/chords.json"), before, "undone: {what}");
+    }
 }

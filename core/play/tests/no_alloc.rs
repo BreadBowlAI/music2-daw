@@ -191,7 +191,7 @@ fn trap_run(device_rate: u32) {
         &match &**a.data.lane("song", "notes").unwrap() {
             m2_song::LaneData::Notes(c) => {
                 let mut c = c.clone();
-                c[0].notes.push(m2_song::Note { pitch: 72.0, start: 5.0, length: 1.0, velocity: 0.8 });
+                c[0].notes.push(m2_song::Note { pitch: 72.0, start: 5.0, length: 1.0, velocity: 0.8, bend: vec![] });
                 c
             }
             _ => unreachable!(),
@@ -303,8 +303,9 @@ fn trap_run(device_rate: u32) {
     // A feed (FEED-2): its notes swapped in while others sound, rewritten, then closed (an empty
     // feed), which ends what it sounds.
     let fed = |n: usize| {
-        let notes: Vec<m2_song::Note> =
-            (0..n).map(|k| m2_song::Note { pitch: 60.0 + (k % 12) as f64, start: k as f64 * 0.25, length: 0.75, velocity: 0.8 }).collect();
+        let notes: Vec<m2_song::Note> = (0..n)
+            .map(|k| m2_song::Note { pitch: 60.0 + (k % 12) as f64, start: k as f64 * 0.25, length: 0.75, velocity: 0.8, bend: vec![] })
+            .collect();
         Arc::new(NotesData::feed(&notes, a.data.tempo(), SR as f64))
     };
     player.swap_lane(gen_a, 0, LaneSwap::Feed(fed(64))).unwrap();

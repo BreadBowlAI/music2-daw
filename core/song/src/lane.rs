@@ -152,10 +152,58 @@ pub struct Note {
     pub length: f64,
     #[serde(default = "default_velocity")]
     pub velocity: f64,
+    /// Its bend (FMT-26): `[beat, semitones]` pairs, the beats from the note's start, the semitones
+    /// added to its pitch; linear in between, held level before the first and after the last. In
+    /// order of beat, and none when it is always 0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "bend")]
+    pub bend: Vec<(f64, f64)>,
 }
 
 fn default_velocity() -> f64 {
     VELOCITY
+}
+
+/// How far a note's bend goes, in semitones, up or down (FMT-26).
+pub const BEND: f64 = 48.0;
+
+/// The most points a note's bend has (FMT-26).
+pub const BEND_POINTS: usize = 256;
+
+/// A note's bend, within its limits and in its one form ([`tidy_bend`]). The error says what is
+/// wrong with it; who reads the note says which one it is.
+fn bend<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(f64, f64)>, D::Error> {
+    let err = |why: String| serde::de::Error::custom(why);
+    let read = Value::deserialize(d)?;
+    let Value::Array(list) = &read else { return Err(err(format!("`bend` is a list of points, each [beat, semitones], not {read}"))) };
+    if list.len() > BEND_POINTS {
+        return Err(err(format!("its bend has {} points: {BEND_POINTS} is the most", list.len())));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for (i, p) in list.iter().enumerate() {
+        let Ok(point @ (_, semitones)) = <(f64, f64)>::deserialize(p) else {
+            return Err(err(format!("point {} of its bend is {p}: each is two numbers, [beat, semitones]", i + 1)));
+        };
+        if !(-BEND..=BEND).contains(&semitones) {
+            return Err(err(format!("point {} of its bend is {} semitones: a bend goes from -{BEND} to {BEND}", i + 1, number(semitones))));
+        }
+        out.push(point);
+    }
+    tidy_bend(&mut out);
+    Ok(out)
+}
+
+/// A bend in its one form (FMT-26): its points by beat, two on one beat as they were (a step), and
+/// none at all when it is always 0.
+fn tidy_bend(bend: &mut Vec<(f64, f64)>) {
+    bend.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if level(bend) {
+        bend.clear();
+    }
+}
+
+/// Whether a bend is always 0, which is never written (FMT-26).
+fn level(bend: &[(f64, f64)]) -> bool {
+    bend.iter().all(|(_, semitones)| *semitones == 0.0)
 }
 
 /// A number, or a name read by [`parse_pitch`]. A visitor rather than an untagged enum, which
@@ -702,7 +750,7 @@ impl LaneData {
     /// instead of parsing the text it wrote (PLANE-1). Data read from a file, or made from such
     /// data by [`LaneData::put_clips`], reads back unless a number is `-0` (written `0`) or a
     /// control lane's unit isn't one a read of it as `kind` keeps; data with a number JSON can't
-    /// hold (infinite, not a number) never does.
+    /// hold (infinite, not a number), or a bend that is always 0 (FMT-26), never does.
     pub fn reads_back(&self, kind: &LaneKind) -> bool {
         let unit = match (self, kind) {
             (LaneData::Control { unit, clips }, LaneKind::Control { unit: declared }) => match clips.is_empty() {
@@ -715,14 +763,16 @@ impl LaneData {
         unit && !self.has_unwritten()
     }
 
-    /// Whether any number isn't written as it is: `-0`, which the canonical form writes as `0`,
-    /// or one JSON can't hold.
+    /// Whether anything isn't written as it is: a number that is `-0`, which the canonical form
+    /// writes as `0`, one JSON can't hold, or a bend that is always 0 (FMT-26).
     fn has_unwritten(&self) -> bool {
         let neg = |x: &f64| !x.is_finite() || (*x == 0.0 && x.is_sign_negative());
         let pairs = |ps: &[(f64, f64)]| ps.iter().any(|(a, b)| neg(a) || neg(b));
         match self {
             LaneData::Notes(c) => {
-                let notes = |notes: &[Note]| notes.iter().any(|n| [n.pitch, n.start, n.length, n.velocity].iter().any(neg));
+                let bend = |b: &[(f64, f64)]| pairs(b) || (!b.is_empty() && level(b));
+                let notes =
+                    |notes: &[Note]| notes.iter().any(|n| [n.pitch, n.start, n.length, n.velocity].iter().any(neg) || bend(&n.bend));
                 // A list of one version is never written (VER-1).
                 let versions = |v: &[Version]| v.len() == 1 || v.iter().any(|v| v.notes.as_deref().is_some_and(notes));
                 c.iter().any(|c| neg(&c.start) || neg(&c.length) || notes(&c.notes) || versions(&c.versions))
@@ -787,11 +837,13 @@ impl LaneData {
     pub fn sort(&mut self) {
         match self {
             LaneData::Notes(c) => {
+                let tidy = |notes: &mut Vec<Note>| {
+                    notes.iter_mut().for_each(|n| tidy_bend(&mut n.bend));
+                    notes.sort_by(note_order);
+                };
                 for c in c.iter_mut() {
-                    c.notes.sort_by(note_order);
-                    for notes in c.versions.iter_mut().filter_map(|v| v.notes.as_mut()) {
-                        notes.sort_by(note_order);
-                    }
+                    tidy(&mut c.notes);
+                    c.versions.iter_mut().filter_map(|v| v.notes.as_mut()).for_each(tidy);
                 }
                 *c = sorted(std::mem::take(c), |c| (c.start, c.id.as_deref()));
             }
@@ -904,7 +956,7 @@ fn sung_order(a: &Sung, b: &Sung) -> Ordering {
         .then(a.straighten.total_cmp(&b.straighten))
 }
 
-/// Notes by start, then pitch, then length and velocity: a total order, so no two notes'
+/// Notes by start, then pitch, then length, velocity and bend: a total order, so no two notes'
 /// order is left to the file.
 fn note_order(a: &Note, b: &Note) -> Ordering {
     a.start
@@ -912,6 +964,13 @@ fn note_order(a: &Note, b: &Note) -> Ordering {
         .then(a.pitch.total_cmp(&b.pitch))
         .then(a.length.total_cmp(&b.length))
         .then(a.velocity.total_cmp(&b.velocity))
+        .then_with(|| bend_order(&a.bend, &b.bend))
+}
+
+/// Bends point by point, none first.
+fn bend_order(a: &[(f64, f64)], b: &[(f64, f64)]) -> Ordering {
+    let by_point = a.iter().zip(b).map(|(p, q)| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+    by_point.fold(Ordering::Equal, Ordering::then).then(a.len().cmp(&b.len()))
 }
 
 /// Clips by `(start, id)`, anonymous first; clips equal in both by their canonical text, so
@@ -1050,6 +1109,11 @@ fn note(out: &mut String, n: &Note) {
     write_number(out, n.length);
     out.push_str(", \"velocity\": ");
     write_number(out, n.velocity);
+    if !level(&n.bend) {
+        out.push_str(", \"bend\": [");
+        pairs(out, &n.bend);
+        out.push(']');
+    }
     out.push('}');
 }
 
@@ -1703,6 +1767,126 @@ mod tests {
         assert!(serde_json::from_value::<NoteClip>(sent).unwrap_err().to_string().contains("two versions are named `a`"));
     }
 
+    // FMT-26: a note's bend reads and writes back byte for byte: after its velocity, its points in
+    // order, two on one beat as they were written, those outside the note kept.
+    #[test]
+    fn a_notes_bend_reads_and_writes_in_canonical_form() {
+        let text = "{\"clips\": [\n  {\"id\": \"k3f9q2zt\", \"start\": 0, \"length\": 4, \"notes\": [\n    \
+                    {\"pitch\": \"A4\", \"start\": 0, \"length\": 1, \"velocity\": 0.8, \"bend\": [[0.76, 0], [1, -0.7]]},\n    \
+                    {\"pitch\": \"C5\", \"start\": 0, \"length\": 1, \"velocity\": 0.8, \"bend\": [[-1, 48], [0.5, 2], [0.5, -48], [9, 0]]},\n    \
+                    {\"pitch\": \"C5\", \"start\": 1, \"length\": 1, \"velocity\": 0.8}\n  ], \"versions\": [\n    \
+                    {\"name\": \"original\"},\n    {\"name\": \"b\", \"notes\": [\n      \
+                    {\"pitch\": \"A4\", \"start\": 0, \"length\": 1, \"velocity\": 0.8, \"bend\": [[0, 1]]}\n    ]}\n  ]}\n]}\n";
+        let data = LaneData::read(text, &notes_kind()).unwrap();
+        assert!(data.reads_back(&notes_kind()));
+        assert_eq!(canonical(&data), text);
+        let LaneData::Notes(c) = &data else { panic!() };
+        assert_eq!(c[0].notes[0].bend, [(0.76, 0.0), (1.0, -0.7)]);
+        assert_eq!(c[0].notes[2].bend, []);
+        // Written by hand, in any order: the same note, and the same bytes out.
+        let loose = text
+            .replace("[[0.76, 0], [1, -0.7]]", "[[1.0, -7e-1], [0.76, -0]]")
+            .replace("[[-1, 48], [0.5, 2], [0.5, -48], [9, 0]]", "[[9, 0], [0.5, 2], [-1, 48], [0.5, -48]]");
+        let read = LaneData::read(&loose, &notes_kind()).unwrap();
+        assert_eq!(canonical(&read), text);
+        // The note as a gesture sends and gets it (JSON through serde) is the same note, and one
+        // without a bend has no such field.
+        let sent = serde_json::to_value(&c[0]).unwrap();
+        assert_eq!(sent["notes"][0]["bend"], serde_json::json!([[0.76, 0.0], [1.0, -0.7]]));
+        assert!(sent["notes"][2].get("bend").is_none());
+        assert_eq!(serde_json::from_value::<NoteClip>(sent).unwrap(), c[0]);
+    }
+
+    // FMT-26: a bend that is always 0 reads as none and is never written, so each state has one
+    // text (FMT-8a) and a note without a bend keeps its own.
+    #[test]
+    fn a_bend_that_is_always_0_is_none() {
+        let plain = "{\"clips\": [\n  {\"start\": 0, \"length\": 4, \"notes\": [\n    \
+                     {\"pitch\": \"A4\", \"start\": 0, \"length\": 1, \"velocity\": 0.8}\n  ]}\n]}\n";
+        for bend in ["[]", "[[0, 0]]", "[[1, 0], [0, -0.0]]"] {
+            let text = plain.replace("0.8}", &format!("0.8, \"bend\": {bend}}}"));
+            let data = LaneData::read(&text, &notes_kind()).unwrap();
+            assert_eq!(data, LaneData::read(plain, &notes_kind()).unwrap(), "{bend}");
+            assert_eq!(canonical(&data), plain, "{bend}");
+        }
+        // One made in code is written the same, and `sort` puts its points in order or takes it off.
+        let with = |bend: &[(f64, f64)]| {
+            let mut data = LaneData::read(plain, &notes_kind()).unwrap();
+            let LaneData::Notes(c) = &mut data else { panic!() };
+            c[0].notes[0].bend = bend.to_vec();
+            data
+        };
+        let level = with(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert_eq!(canonical(&level), plain);
+        assert!(!level.reads_back(&notes_kind()), "it reads as a note without one");
+        assert!(!with(&[(0.0, -0.0), (1.0, 1.0)]).reads_back(&notes_kind()), "-0 is written 0");
+        assert!(!with(&[(0.0, f64::NAN)]).reads_back(&notes_kind()));
+        let mut sorted = level;
+        sorted.sort();
+        assert_eq!(sorted, with(&[]));
+        let mut sorted = with(&[(1.0, 2.0), (0.0, 1.0), (1.0, 3.0)]);
+        sorted.sort();
+        assert_eq!(sorted, with(&[(0.0, 1.0), (1.0, 2.0), (1.0, 3.0)]));
+        assert!(sorted.reads_back(&notes_kind()));
+    }
+
+    // FMT-26: a bend past a limit, or not made of two numbers a point, makes the lane fail to read,
+    // in words that name the clip, the note and the limit (FMT-9).
+    #[test]
+    fn a_broken_bend_is_refused_in_words() {
+        let plain = r#"{"pitch": 60, "start": 0, "length": 1}"#;
+        let with = |bend: &str| {
+            let note = plain.replace("1}", &format!(r#"1, "bend": {bend}}}"#));
+            let versions = format!(r#""versions": [{{"name": "a"}}, {{"name": "b", "notes": [{plain}, {note}]}}]"#);
+            (
+                format!(r#"{{"clips": [{{"start": 8, "length": 4, "notes": [{plain}, {note}]}}]}}"#),
+                format!(r#"{{"clips": [{{"start": 8, "length": 4, "notes": [], {versions}}}]}}"#),
+            )
+        };
+        let points = |n: usize| format!("[{}]", vec!["[0, 1]"; n].join(", "));
+        for ok in ["[[0, 48], [1, -48]]".to_string(), points(256)] {
+            let (notes, versions) = with(&ok);
+            assert!(LaneData::read(&notes, &notes_kind()).is_ok(), "{ok}");
+            assert!(LaneData::read(&versions, &notes_kind()).is_ok(), "{ok}");
+        }
+        for (bend, says) in [
+            ("[[0, 1], [1, 49]]".to_string(), "point 2 of its bend is 49 semitones: a bend goes from -48 to 48"),
+            ("[[0, -48.5]]".into(), "point 1 of its bend is -48.5 semitones: a bend goes from -48 to 48"),
+            (points(257), "its bend has 257 points: 256 is the most"),
+            (r#"[[0, "up"]]"#.into(), r#"point 1 of its bend is [0,"up"]: each is two numbers, [beat, semitones]"#),
+            ("[[0, 1], [1]]".into(), "point 2 of its bend is [1]: each is two numbers, [beat, semitones]"),
+            ("[[0, 1, 2]]".into(), "point 1 of its bend is [0,1,2]: each is two numbers, [beat, semitones]"),
+            ("[-0.7]".into(), "point 1 of its bend is -0.7: each is two numbers, [beat, semitones]"),
+            ("-0.7".into(), "`bend` is a list of points, each [beat, semitones], not -0.7"),
+            ("null".into(), "`bend` is a list of points, each [beat, semitones], not null"),
+        ] {
+            let (notes, versions) = with(&bend);
+            let why = invalid(&notes, &notes_kind());
+            assert_eq!(why, format!("clip 1 (at beat 8): note 2: {says}"));
+            let why = invalid(&versions, &notes_kind());
+            assert_eq!(why, format!("clip 1 (at beat 8): version 2 (`b`): note 2: {says}"));
+        }
+    }
+
+    // FMT-8a, FMT-26: two notes alike but for their bends are two notes, in one order whatever the
+    // file's.
+    #[test]
+    fn a_bend_is_part_of_its_notes_order() {
+        let note = |bend: &str| format!(r#"{{"pitch": 60, "start": 0, "length": 1{bend}}}"#);
+        let bends = ["", r#", "bend": [[0, -1]]"#, r#", "bend": [[0, 1]]"#, r#", "bend": [[0, 1], [1, 0]]"#, r#", "bend": [[0.5, -2]]"#];
+        let read = |order: &[usize]| {
+            let notes: Vec<String> = order.iter().map(|&i| note(bends[i])).collect();
+            LaneData::read(&format!(r#"{{"clips": [{{"start": 0, "length": 4, "notes": [{}]}}]}}"#, notes.join(", ")), &notes_kind())
+                .unwrap()
+        };
+        let first = read(&[0, 1, 2, 3, 4]);
+        let LaneData::Notes(c) = &first else { panic!() };
+        assert!(c[0].notes.windows(2).all(|w| w[0] != w[1]));
+        for order in [[4, 3, 2, 1, 0], [2, 0, 4, 1, 3], [1, 2, 3, 4, 0]] {
+            assert_eq!(read(&order), first, "{order:?}");
+        }
+    }
+
     // FMT-8a: the canonical form, and reading then writing it gives the same bytes.
     #[test]
     fn canonical_form() {
@@ -1842,8 +2026,8 @@ mod tests {
             start: 4.0,
             length: 2.0,
             notes: vec![
-                Note { pitch: 60.0, start: 1.5, length: 1.0, velocity: 2.0 },
-                Note { pitch: 62.0, start: 3.0, length: 1.0, velocity: 0.5 },
+                Note { pitch: 60.0, start: 1.5, length: 1.0, velocity: 2.0, bend: vec![] },
+                Note { pitch: 62.0, start: 3.0, length: 1.0, velocity: 0.5, bend: vec![] },
             ],
         };
         assert_eq!(notes(&[c]), [AbsNote { start: 5.5, end: 6.0, pitch: 60.0, velocity: 1.0 }]);

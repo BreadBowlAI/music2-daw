@@ -1458,7 +1458,7 @@ fn a_full_lane_and_a_dense_feed_lose_nothing_through_a_plan() {
     let data = lane(json!({"clips": [{"start": 0, "length": 8, "notes": clip}]}));
     let mut r = live_one(&through("up", json!({}), json!([])), &data, &pk);
     let feed: Vec<m2_song::Note> = (0..f.sounding)
-        .map(|k| m2_song::Note { pitch: 40.0 + (k % 60) as f64, start: k as f64 * 0.0052, length: 4.0, velocity: 0.8 })
+        .map(|k| m2_song::Note { pitch: 40.0 + (k % 60) as f64, start: k as f64 * 0.0052, length: 4.0, velocity: 0.8, bend: vec![] })
         .collect();
     let feed = NotesData::feed(&feed, &m2_song::TempoMap::constant(120.0), SR as f64);
     assert!(r.swap_lane(0, LaneSwap::Feed(std::sync::Arc::new(feed))).is_ok());

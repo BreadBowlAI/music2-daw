@@ -35,7 +35,7 @@ fn a_clip_gesture_takes_the_data_path() {
     let id = made["made"][0]["id"].as_str().unwrap().to_string();
     assert_eq!((made["made"][0]["module"].as_str(), made["made"][0]["lane"].as_str()), (Some("kick"), Some("hits")));
     let clip = ClipRef { lane: hits.clone(), id: Some(id.clone()), at: None, sha: None };
-    let notes = vec![m2_song::Note { pitch: 24.0, start: 0.0, length: 0.25, velocity: 1.0 }];
+    let notes = vec![m2_song::Note { pitch: 24.0, start: 0.0, length: 0.25, velocity: 1.0, bend: vec![] }];
     // Notes aren't drawn by a gesture yet (B7): a whole clip put is.
     let put = json!({"id": id, "start": 0, "length": 4, "notes": notes});
     done(graph.clips(token, Gesture::Set { lane: hits.clone(), put: vec![put], delete: vec![] }).unwrap());
