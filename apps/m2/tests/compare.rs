@@ -147,14 +147,23 @@ fn wav(bytes: &[u8]) -> (hound::WavSpec, Vec<i32>) {
 
 /// Write a WAV of a sine at `hz`, `db` under full, `seconds` long: 16-bit where it is mono, else 24.
 fn sine(at: &Path, rate: u32, channels: u16, hz: f64, db: f64, seconds: f64) {
+    sines(at, rate, channels, hz, &[(db, seconds)]);
+}
+
+/// [`sine`] with a level that steps: each `(db, seconds)` after the one before.
+fn sines(at: &Path, rate: u32, channels: u16, hz: f64, parts: &[(f64, f64)]) {
     let bits = if channels == 1 { 16 } else { 24 };
     let spec = hound::WavSpec { channels, sample_rate: rate, bits_per_sample: bits, sample_format: hound::SampleFormat::Int };
     let mut w = hound::WavWriter::create(at, spec).unwrap();
-    let full = 10f64.powf(db / 20.0) * (1u32 << (bits - 1)) as f64;
-    for i in 0..(seconds * rate as f64).round() as u64 {
-        let x = (full * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin()).round() as i32;
-        for _ in 0..channels {
-            w.write_sample(x).unwrap();
+    let mut i = 0;
+    for (db, seconds) in parts {
+        let full = 10f64.powf(db / 20.0) * (1u32 << (bits - 1)) as f64;
+        for _ in 0..(seconds * rate as f64).round() as u64 {
+            let x = (full * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin()).round() as i32;
+            for _ in 0..channels {
+                w.write_sample(x).unwrap();
+            }
+            i += 1;
         }
     }
     w.finalize().unwrap();
@@ -169,9 +178,9 @@ fn sine(at: &Path, rate: u32, channels: u16, hz: f64, db: f64, seconds: f64) {
 // The table's numbers, by hand. The songs are sines, the same in both channels, at 48 kHz. The
 // meter (ITU-R BS.1770-4) reads one of p dBFS as p - 0.691 + K LUFS, where K is what its two
 // filters do at that pitch: 0.698 dB at 1000 Hz and 2.036 dB at 1500 Hz. So a 1000 Hz sine reads
-// p + 0.007 and a 1500 Hz one p + 1.345; two together add as powers. Nothing is gated out: a sine
-// is as loud in each block. A gain is the target less the side's own, down to a whole hundredth,
-// and each case is chosen away from the edge of one.
+// p + 0.007 and a 1500 Hz one p + 1.345; two together add as powers. Nothing is gated out, as a sine
+// is as loud in each block: only a-quiet-half has two levels. A gain is the target less the side's
+// own, down to a whole hundredth, and each case is chosen away from the edge of one.
 //
 // | Song or side | Tones, dBFS | LUFS | Gain, dB |
 // |---|---|---|---|
@@ -187,14 +196,22 @@ fn sine(at: &Path, rate: u32, channels: u16, hz: f64, db: f64, seconds: f64) {
 // | the same tone, higher | 1500 Hz -0.512 | 0.833, its peak -0.512 | -0.501 - 0.833 = -1.334: -1.34 |
 // | with a ceiling of -1 | | target: the louder peak at -1, -0.501 - 1 + 0.508 = -0.993 | -0.492: -0.50, and -1.826: -1.83 |
 // | with a target of -15 | | -15, under what the ceiling asks | -14.499: -14.50, and -15.833: -15.84 |
+// | the same loudness, -0.6 after | -0.6 | -0.593, 0.092 apart | 0 |
+// | with a ceiling of -0.55 | | the first is over it, so both are matched: -0.593 | -0.092: -0.10 |
 // | two-tones, louder after, with a target of -5 | | -5 is over both, and no side is turned up: -12.716 | as without it |
 // | a side over 0 dBFS | 1000 Hz 0.5 | 0.507 | -1.008: -1.01 |
+// | a-quiet-half as it is | 1000 Hz, 4 s at -28, 4 s at -20 | -22.36 | -48.005: -48.01 |
+// | 48.005 dB down | the same, at -76.005 and -68.005 | -68.03: the first 4 s are under the gate | |
 //
 // The sine at 0.5 dBFS is 1.059 high, and a period of it is 48 samples: 5 at the top and 5 at the
 // bottom are past 1. Two channels of 4000 periods, 4 seconds: 80,000 samples. A bar of short-bars
 // is 0.25 s, under one of the meter's blocks (0.4 s); four are 1 s, under the 3 s that make a match
 // rough. At -65 dB both tones are under -70 LUFS, the meter's gate, though not silent; at -120 dB
 // they are. The probe gives what goes in, so a-plugin reads as two-tones does.
+//
+// Of a-quiet-half 48.005 dB down, the meter counts the loud 4 s: 37 blocks whole and one with 0.3 s
+// of it, which takes 0.029 dB off -67.998. The song as it is reads that 48.005 dB down too, where the
+// same blocks count. A subtraction would say about -45.7, and the file would read 2.2 LU louder.
 #[test]
 fn every_case_of_the_table_is_matched_as_it_says() {
     let table = table();
@@ -394,6 +411,89 @@ fn two_files_are_compared_each_at_its_own_rate() {
     let text = said(&t.compare(&["yesterday.wav", "today.wav"]));
     assert!(text.starts_with("a: yesterday.wav, 4.0 s, 44100 Hz, mono\nb: today.wav, 5.0 s, 48000 Hz, stereo\na  "), "{text}");
     assert!(text.ends_with("\nNothing was played.\n"), "{text}");
+}
+
+/// Two files compared and written, first one way round, then the other: for each file, in the order
+/// `files` has them, its gain, what the JSON says it reads with it, and what the file reads.
+fn written(t: &Tones, files: [&str; 2], options: &[&str]) -> [[(f64, (f64, f64), (f64, f64)); 2]; 2] {
+    [[0, 1], [1, 0]].map(|order| {
+        let v = json_of(&t.compare(&[&[files[order[0]], files[order[1]], "--wav", "out/pair.wav", "--json"], options].concat()));
+        // A tenth of a dB is all `m2 listen` says of a peak: the samples' own highest is exact here,
+        // as each 1000 Hz sine has a sample at its top.
+        let read = |i: usize| {
+            let (file, path) = (&v["files"][i], v["files"][i]["path"].as_str().unwrap());
+            let (spec, samples) = wav(&t.read(path));
+            let top = samples.iter().map(|s| s.unsigned_abs()).max().unwrap() as f64 / (1u32 << (spec.bits_per_sample - 1)) as f64;
+            let said = &file["with_gain"];
+            (
+                file["gain"].as_f64().unwrap(),
+                (said["lufs"].as_f64().unwrap(), said["true_peak"].as_f64().unwrap()),
+                (t.heard(path).0, 20.0 * top.log10()),
+            )
+        };
+        let sides = [read(0), read(1)];
+        std::fs::remove_dir_all(&t.out).unwrap();
+        std::fs::create_dir(&t.out).unwrap();
+        [sides[order[0]], sides[order[1]]]
+    })
+}
+
+// AGENT-52: two files 0.16 dB apart are the same loudness, and get no gain. But a ceiling or a
+// target asked for holds of the files written, whichever side is over it and whichever comes first.
+#[test]
+fn two_close_files_keep_the_ceiling_asked() {
+    let t = Tones::new("ceiling", "two-tones");
+    sine(&t.temp.0.join("lower.wav"), 48_000, 2, 1000.0, -1.08, 8.0);
+    sine(&t.temp.0.join("higher.wav"), 48_000, 2, 1000.0, -0.92, 8.0);
+    // What is asked, the gains to a hundredth, and the highest peak a file may have.
+    let cases: [(&[&str], [f64; 2], f64); 6] = [
+        (&[], [0.0, 0.0], -0.92),
+        (&["--ceiling", "-0.5"], [0.0, 0.0], -0.5),
+        (&["--ceiling", "-1"], [0.0, -0.16], -1.0),
+        (&["--target", "-5"], [-3.93, -4.09], -5.0),
+        (&["--target", "-5", "--ceiling", "-1"], [-3.93, -4.09], -1.0),
+        (&["--target", "-2", "--ceiling", "-3.005"], [-1.93, -2.09], -3.005),
+    ];
+    for (options, gains, most) in cases {
+        for (order, sides) in ["lower first", "higher first"].iter().zip(written(&t, ["lower.wav", "higher.wav"], options)) {
+            for ((gain, said, read), expect) in sides.into_iter().zip(gains) {
+                assert!(read.1 <= most + 1e-6, "{options:?}, {order}: {} dBFS written, over {most}, at a gain of {gain}", read.1);
+                assert!((gain - expect).abs() < 0.0101 && gain <= 0.0, "{options:?}, {order}: a gain of {gain}, not {expect}");
+                assert!(
+                    (said.0 - read.0).abs() <= 0.1 && (said.1 - read.1).abs() <= 0.06,
+                    "{options:?}, {order}: said {said:?}, reads {read:?}"
+                );
+            }
+            // Of two sines at one pitch, the peaks are as far apart as the loudness: to more than a tenth.
+            assert!((sides[0].2.1 - sides[1].2.1).abs() <= 0.2, "{options:?}, {order}: {sides:?}");
+        }
+    }
+}
+
+// AGENT-52: a file with a quiet half, against one nearly at the meter's gate. Turned down as far,
+// its quiet half counts no more, so the rest reads 2.2 LU louder than a subtraction says. The files
+// written read the same, and what the JSON says of each is what it reads. One that a target would
+// put under the gate is not matched, with that reason, and no file is written.
+#[test]
+fn files_are_matched_as_the_meter_reads_them_turned_down() {
+    let t = Tones::new("gate", "two-tones");
+    sines(&t.temp.0.join("half.wav"), 48_000, 2, 1000.0, &[(-28.0, 4.0), (-20.0, 4.0)]);
+    sine(&t.temp.0.join("quiet.wav"), 48_000, 2, 1000.0, -68.0, 8.0);
+    for options in [&[][..], &["--target", "-69"], &["--target", "-69", "--ceiling", "-60"], &["--ceiling", "-68.5"]] {
+        for sides in written(&t, ["half.wav", "quiet.wav"], options) {
+            let [(_, half_said, half), (_, quiet_said, quiet)] = sides;
+            assert!((half.0 - quiet.0).abs() <= 0.2, "{options:?}: {} and {} LUFS written: {sides:?}", half.0, quiet.0);
+            assert!((half_said.0 - half.0).abs() <= 0.1 && (quiet_said.0 - quiet.0).abs() <= 0.1, "{options:?}: {sides:?}");
+            assert!(sides.iter().all(|s| s.0 <= 0.0), "{options:?}: {sides:?}");
+        }
+    }
+    let why = "a (half.wav) is too quiet to measure once it is turned down: all of it is then under -70 LUFS";
+    for levels in ["matched", "both"] {
+        let o = t.compare(&["half.wav", "quiet.wav", "--wav", "out/pair.wav", "--target", "-75", "--levels", levels]);
+        assert_eq!(o.status.code(), Some(1), "{}", said(&o));
+        assert!(said(&o).contains(&format!("Not matched: {why}. No file was written")), "{}", said(&o));
+        assert_eq!(names(&t.out), Vec::<String>::new());
+    }
 }
 
 // AGENT-48, AGENT-52: sides that can't be matched: silent, or 0.3 s long. Only measuring, it says
