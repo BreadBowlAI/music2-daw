@@ -169,8 +169,48 @@ export default song(() =>
 - `pitch` is a note name (`"F#2"`, `"Bb3"`) or a number (60 is middle C, so `42` is F#2).
 - A clip's `start` and `length` are in beats from the start of the song. A note's `start` and `length` are in beats from the start of its clip.
 - `velocity` goes from 0 to 1. Without it, a note gets 0.8.
+- `bend` slides the note's pitch while it sounds ([Bend a note](#bend-a-note)).
 - `id` names the clip: 1 to 16 lowercase letters and digits, different from the other clips of the lane. music2 gives every clip it writes one; a clip without one still plays.
 - music2 writes these files in one form, one clip and one note per line, so they diff well. The order of clips and notes in a file never changes what plays.
+
+### Bend a note
+
+In short: a note's `bend` moves its pitch while it sounds, as a guitarist bends a string or a singer slides into a note. Each note has its own, so one note of a chord can fall while the others hold.
+
+```json
+{"pitch": 69, "start": 0, "length": 1, "velocity": 0.8, "bend": [[0.76, 0], [1, -0.7]]}
+```
+
+This A4 holds its pitch for three quarters of a beat, then falls 0.7 of a semitone by its end.
+
+- A `bend` is a list of points, `[beat, semitones]`. The beat counts from the note's start. A semitone is one key of the piano: `1` is a key up, `-12` an octave down, and `0.5` a quarter tone, between two keys. Up to 48 either way, and up to 256 points.
+- Between two points the pitch moves in a straight line. Before the first it is at the first's amount, after the last at the last's. Two points on one beat make a jump.
+- Only what is inside the note's length is heard. The sound left after the note ends keeps the pitch it ended on.
+
+| For | Write |
+|---|---|
+| a slide up into the note, from 2 semitones below | `"bend": [[0, -2], [0.25, 0]]` |
+| a fall off the end of a one-beat note | `"bend": [[0.75, 0], [1, -5]]` |
+| a note a quarter tone up, all along | `"bend": [[0, 0.5]]` |
+
+In the app, [Notes](window.md#the-dock-below-the-timeline) shows a bend as a thin line on its note. It has no tool to draw one yet: write it with `m2 clips . json -` ([Clip gestures as JSON](api.md#clip-gestures-as-json)).
+
+Not everything can play a bend. What can't plays the note at its written pitch.
+
+| The note plays through | Its bend |
+|---|---|
+| the synths, `bass`, `pad`, `pluck`, the FM sounds, the Wavetable, the electric pianos, the clavinet | is heard |
+| the Sampler, and an instrument made of recordings | is heard: it plays the recording of the written pitch, faster or slower. A sampler that plays drums does so too |
+| the organs, the Drum and the drum machine | isn't heard. `m2 check` and the app say so |
+| a note effect (the Arpeggiator, Chord, Note echo, Lock to key) or a CLAP plugin | isn't heard yet. `m2 check` and the app say so |
+| a component of your own | is heard where its `poly` uses the note's `pitch` |
+| a MIDI file made with **Export** | is left out: the message says how many. A MIDI file's own pitch bends don't come in either |
+
+The words are `Hats: 1 note has a bend that Drum can't play. It sounds at its written pitch.`, a warning (`bend.unheard`): the song still plays.
+
+`m2 listen` doesn't read pitch. It can't say if a bend is in tune, or if it is there: listen to a preview (`m2 listen . --bars 1-2 --wav ../bend.wav`), or ask the musician to.
+
+### The other clips
 
 Automation and mask clips hold `points` instead of notes: `[beat, value]` pairs, with straight lines in between, and their file records the lane's unit (`{"unit": "hz", "clips": [...]}`). A lane that feeds a choice holds names instead, and one that feeds a switch `true` and `false`; each point holds until the next (`{"unit": "choice", "clips": [{"start": 0, "length": 8, "points": [[0, "saw"], [4, "square"]]}]}`). A name the choice doesn't have plays the lane's fallback there, with a warning. Audio clips name a file in `assets/`, pin it with `hash` (the first 16 hex digits of its SHA-256), and can have `offset`, `gain_db`, `fade_in`, `fade_out`, `reverse`, `pitch` and `warp`, as `data/chops/clips.json` does in the `resample` example ([Try it on a copy](changes.md#try-it-on-a-copy)).
 
