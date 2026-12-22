@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use m2_runtime::{FEED, NotesData};
+use m2_runtime::{Caps, FEED, NotesData};
 use m2_song::{Arrangement, Note, TempoMap};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -351,11 +351,25 @@ pub fn engine_data(notes: &[Note], tempo: &TempoMap, rate: f64, data: Option<Not
     if FEED.fits(data.needs()) {
         return (data, None);
     }
-    let silent = format!(
-        "too many notes at once at this tempo: a feed plays at most {} sounding together and {} starting within 128 samples. Write them again, fewer.",
-        FEED.sounding, FEED.ons
-    );
+    let silent = if bends_alone(&data) {
+        format!("too many bends at once at this tempo: a feed has {}. Write them again, fewer.", bend_room())
+    } else {
+        format!(
+            "too many notes at once at this tempo: a feed plays at most {} sounding together and {} starting within 128 samples. Write them again, fewer.",
+            FEED.sounding, FEED.ons
+        )
+    };
     (NotesData::empty(), Some(silent))
+}
+
+/// Whether it is only the notes' bends (RENDER-44) that don't fit a feed's room.
+fn bends_alone(data: &NotesData) -> bool {
+    FEED.fits(Caps { bends: 0, ..data.needs() })
+}
+
+/// A feed's room for bends, in words.
+fn bend_room() -> String {
+    format!("room for {}, two for each bent note that sounds and one for each point of a bend within 128 samples", FEED.bends)
 }
 
 /// One feed: a track's notes lane opened for live writing.
@@ -527,6 +541,9 @@ impl Feed {
         notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.total_cmp(&b.pitch)));
         let data = NotesData::feed(&notes, tempo, rate);
         if !FEED.fits(data.needs()) {
+            if bends_alone(&data) {
+                bail!("That's more bends at once than a feed plays: it has {}. Write fewer bent notes, or fewer points.", bend_room());
+            }
             bail!(
                 "That's more notes at once than a feed plays: at most {} sounding together, and {} starting within 128 samples. Write fewer.",
                 FEED.sounding,
