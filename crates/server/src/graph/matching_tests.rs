@@ -256,11 +256,16 @@ fn v_matches_no_song_with_plugins_and_no_loop_over_3_minutes() {
     };
     let bars = Range::of_bars(&plain, 1, 2);
     let why = Matching::Not("this song uses plugins".into());
-    for revs in [[plain.clone(), plugged.clone()], [plugged.clone(), plain.clone()], [plugged.clone(), plugged]] {
+    for revs in [[plain.clone(), plugged.clone()], [plugged.clone(), plain.clone()], [plugged.clone(), plugged.clone()]] {
         assert_eq!(matched_by_v(&s, revs, bars), why);
     }
     // 90 bars at 120 beats a minute are 3 minutes, and matched; a beat more isn't.
+    // Stopped, it says nothing, not even why it wouldn't measure (#257): who asks again and again
+    // until it is stopped would never hear the stop.
+    let stopped = |revs, range| matching(revs, &s.packages, range, &Overlays::default(), Threads::Exactly(1), &AtomicBool::new(true));
+    assert_eq!(stopped([plain.clone(), plugged], bars), None);
     let revs = [plain, plugin];
+    assert_eq!(stopped(revs.clone(), range(&revs[1], Some((0.0, 361.0)), 1)), None);
     assert!(refused(&revs, &range(&revs[1], Some((0.0, 360.0)), 1)).is_none());
     let long = matched_by_v(&s, revs.clone(), range(&revs[1], Some((0.0, 361.0)), 1));
     assert_eq!(long, Matching::Not("the loop is over 3 minutes".into()));

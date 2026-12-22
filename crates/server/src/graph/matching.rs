@@ -94,6 +94,9 @@ pub fn matching(
     threads: Threads,
     stop: &AtomicBool,
 ) -> Option<Matching> {
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
     if let Some(why) = refused(&revs, &range) {
         return Some(Matching::Not(why.to_string()));
     }
