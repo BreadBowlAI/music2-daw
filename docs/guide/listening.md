@@ -105,11 +105,11 @@ You can do all of this before the change is in the song, with the app open or cl
 |---|---|
 | `before`, `after` | the song as it is, and with the change: its loudness and true peak, as they come out |
 | `gain` | how much that side's file was turned down. `0.00 dB`: not at all |
-| `Same loudness` | under 0.2 dB apart, too little to change a choice: neither was turned down |
+| `Same loudness` | under 0.2 dB apart, too little to change a choice: neither was turned down, unless one is over a `--target` or `--ceiling` you gave |
 | `Only louder: 2.0 dB`, `Only quieter` | once matched, nearly nothing is left: the change is a change of volume |
 | `once matched, what differs is 16.5 dB under the song` | how much of the sound isn't the same, wave for wave, once its loudness is taken away. It isn't how big the change sounds: a tiny detune of a wide synth can leave more than a drum taken out |
 | `Short: a rough match` | under 3 seconds: one loud hit decides the loudness. Compare more bars |
-| `Not matched:` and why | a side is silent, too quiet, or shorter than 0.4 seconds: there is no loudness to match |
+| `Not matched:` and why | a side is silent, too quiet (as it is, or once it is turned down), or shorter than 0.4 seconds: there is no loudness to match |
 
 - **Matched is not equal.** The meter reads the same for both. Your ears may still find one louder,
   as when one is much brighter. And the numbers can't say which is better.

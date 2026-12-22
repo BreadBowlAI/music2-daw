@@ -23,6 +23,11 @@
     "short-bars": {
       "data/arrangement.json": "{\"tempo\": [{\"beat\": 0, \"bpm\": 240}], \"meter\": [{\"beat\": 0, \"beats\": 1, \"unit\": 4}]}\n"
     },
+    "a-quiet-half": {
+      "tracks/main.ts": "import { track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"main\", { name: \"Main\" }, ({ lane }) => gain(osc.sine(1000), lane.control(\"level\", \"db\", -20)));\n",
+      "tracks/side.ts": "import { track } from \"@m2/core\";\nimport { osc, vca } from \"std/dsp\";\n\nexport default track(\"side\", { name: \"Side\" }, () => vca(osc.sine(1500), 0));\n",
+      "data/main/level.json": "{\"unit\": \"db\", \"clips\": [{\"id\": \"level\", \"start\": 0, \"length\": 16, \"points\": [[0, -28], [8, -28], [8, -20], [16, -20]]}]}\n"
+    },
     "a-plugin": {
       "tracks/main.ts": "import { db, plugin, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\n// The probe, a plugin of music2's own tests (M2_PROBE=1): what goes in comes out.\nexport default track(\"main\", { name: \"Main\" }, () => gain(plugin(\"clap:m2.probe\", { in: osc.sine(1000), key: \"lead\" }), db(-14)));\n"
     }
@@ -149,12 +154,28 @@
       "expect": {"state": "matched", "gains": [-1450, -1584], "target": -15.0, "why": null, "says": [], "moved": false}
     },
     {
+      "name": "the same loudness, one side over the ceiling asked",
+      "song": "one-loud-tone",
+      "change": [{"file": "tracks/main.ts", "was": "db(-0.508)", "now": "db(-0.6)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": -0.55},
+      "expect": {"state": "matched", "gains": [-10, 0], "target": -0.6, "why": null, "says": ["Same loudness"], "moved": false}
+    },
+    {
       "name": "a target over both sides, which turns nothing up",
       "song": "two-tones",
       "change": [{"file": "tracks/side.ts", "was": "db(-20)", "now": "db(-8.3)"}],
       "bars": [1, 2], "mute": [], "solo": [],
       "options": {"target": -5, "ceiling": null},
       "expect": {"state": "matched", "gains": [0, -655], "target": -12.7, "why": null, "says": [], "moved": false}
+    },
+    {
+      "name": "only quieter, so far that its quiet half is under the meter's gate",
+      "song": "a-quiet-half",
+      "change": [{"file": "song.ts", "was": "db(0)", "now": "db(-48.005)"}],
+      "bars": [1, 4], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [-4801, 0], "target": -68.0, "why": null, "says": ["Only quieter: 48.0 dB"], "moved": false}
     },
     {
       "name": "a side over 0 dBFS",
