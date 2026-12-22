@@ -5,6 +5,10 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.6.2
+
+Nothing in your game's code needs to change, and the package's code didn't change. **Update anyway:** the `m2` it brings has a security fix. It runs each song's code in QuickJS, a small JavaScript engine, and the old one had memory bugs (RUSTSEC-2026-0709). They matter most if you build or check songs other people made. A game that already plays doesn't carry QuickJS: no player of your game needs anything.
+
 ## 0.6.1
 
 Nothing in your game's code needs to change. The `m2` it brings is new:
