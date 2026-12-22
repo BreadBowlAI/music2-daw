@@ -321,7 +321,7 @@ While the Compare pill is open, music2 measures Before and After and turns the l
 | `match` | `gains` (Before's and After's, in dB) and `target`, the loudness both end at, in LUFS. null when they aren't matched |
 | `why` | why they aren't matched, in words. Only then |
 | `says` | what else to know: "Same loudness", "Only louder: 2.0 dB", "Short: a rough match", a side that clips. Left out when there is nothing |
-| `left_over` | how much of the change is left once both are equally loud, in dB under the song: −40 or lower when it was only a change of volume |
+| `left_over` | what still differs once both are equally loud, wave for wave, in dB under the song: −40 or lower when it was only a change of volume; it doesn't tell how big the change sounds |
 | `approximate`, `moved` | words when the measuring began a few bars before these, and when the change moved these bars to other seconds; else null |
 | `words` | what the pill says while Before plays, and while After does |
 
