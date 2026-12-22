@@ -5,10 +5,12 @@
 mod app;
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use app::{App, Temp, said};
 use serde_json::{Value, json};
@@ -785,4 +787,90 @@ fn a_song_with_a_plugin_is_compared_at_background_priority() {
     let v = json_of(&o);
     assert_eq!(v["priority"], json!({"threads": "background", "plugin_host": "background"}), "{v:#}");
     assert_eq!(v["match"]["gains"], json!([0.0, -5.18]), "{v:#}");
+}
+
+// ---------------------------------------------------------------- the command and the app
+
+/// One request of the musician's window to the app at `url`: its status and its JSON.
+fn page(url: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let addr = url.trim_start_matches("http://");
+    let mut s = TcpStream::connect(addr).unwrap();
+    let body = body.to_string();
+    write!(
+        s,
+        "{method} {path} HTTP/1.1\r\nhost: {addr}\r\nx-m2-token: page\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    let status = answer.split(' ').nth(1).unwrap_or_default().parse().unwrap_or_else(|_| panic!("no status: {answer}"));
+    let (_, json) = answer.split_once("\r\n\r\n").unwrap_or_default();
+    (status, serde_json::from_str(json).unwrap_or_else(|e| panic!("{path}: {e}: {answer}")))
+}
+
+// AGENT-50, AGENT-48, AGENT-52: the command and the app decide the same. Each case of the shared
+// table that asks for no option is compared twice, as a person would: `m2 compare` on the song before
+// the change lands, then V in the app once an agent landed it, with those bars as the loop and those
+// tracks muted and soloed. Both give what the table says, and every number and word of the two is
+// the same: each side's loudness and peak, the gains, the target, why there is no match, and what
+// is left. Only a song with a plugin differs, as V doesn't match one yet and says so.
+#[test]
+fn v_in_the_app_decides_as_the_command_does() {
+    let (table, mut wrong, mut ran) = (table(), vec![], 0);
+    for case in table["cases"].as_array().unwrap() {
+        let probe = case["song"] == "a-plugin";
+        if case["options"] != json!({"target": null, "ceiling": null}) || (probe && !cfg!(debug_assertions)) {
+            continue;
+        }
+        ran += 1;
+        if probe {
+            m2_plugins::probe::install();
+        }
+        let t = Tones::new("same", case["song"].as_str().unwrap());
+        let of = |c: &Value, key: &str| c[key].as_str().unwrap().to_string();
+        let change: Vec<_> = case["change"].as_array().unwrap().iter().map(|c| (of(c, "file"), of(c, "was"), of(c, "now"))).collect();
+        let tx = t.tx("change", &change.iter().map(|(f, was, now)| (&**f, &**was, &**now)).collect::<Vec<_>>());
+        std::fs::create_dir_all(t.song.join(".music2")).unwrap();
+        std::fs::write(t.song.join(".music2/overlays.json"), json!({"mute": case["mute"], "solo": case["solo"]}).to_string()).unwrap();
+        let (first, last) = (case["bars"][0].as_f64().unwrap(), case["bars"][1].as_f64().unwrap());
+        let env: &[_] = if probe { &[("M2_PROBE", "1")] } else { &[] };
+        let mut command =
+            json_of(&t.compare_with(&["song", "--with", &tx, "--bars", &format!("{first}-{last}"), "--as-heard", "--json"], env));
+
+        let app = App::at(Temp::new("same-app"), t.song.clone(), t.home.clone());
+        let beats = if case["song"] == "short-bars" { 1.0 } else { 4.0 };
+        let looped = json!({"start": (first - 1.0) * beats, "end": last * beats, "on": true});
+        assert_eq!(page(&app.running.url, "POST", "/api/graph/loop", &looped).0, 200);
+        let landed = m2_at(&t.temp.0, &t.home, &["tx", "song", &tx, "--as", "agent"], env);
+        assert!(landed.status.success(), "{}: {}", case["name"], said(&landed));
+        let press = json!({"session": app.session, "step": app.top()["step"], "before": true, "client": "window"});
+        let (status, answer) = page(&app.running.url, "POST", "/api/graph/compare", &press);
+        assert_eq!(status, 200, "{}: {answer}", case["name"]);
+        // Two minutes stands for "it hangs": the longest case is 4 seconds of two sines.
+        let (mut v, by) = (answer["comparing"]["match"].clone(), Instant::now() + Duration::from_secs(120));
+        while v["state"] == "matching" {
+            assert!(Instant::now() < by, "{}: still {v}", case["name"]);
+            std::thread::sleep(Duration::from_millis(20));
+            v = page(&app.running.url, "GET", "/api/graph", &Value::Null).1["comparing"]["match"].clone();
+        }
+
+        let own = &case["v"];
+        if !own.is_null() {
+            assert_eq!((&v["state"], &v["why"], &v["match"]), (&own["state"], &own["why"], &Value::Null), "{}", case["name"]);
+            continue;
+        }
+        assert_eq!(v["state"], case["expect"]["state"], "{}: {v:#}", case["name"]);
+        // The command names each side too, and says how long it is: the pill has no use for either.
+        for side in ["a", "b"] {
+            command[side].as_object_mut().unwrap().retain(|key, _| !["side", "seconds"].contains(&key.as_str()));
+        }
+        for key in ["a", "b", "match", "why", "says", "left_over", "approximate", "moved"] {
+            if v[key] != command[key] {
+                wrong.push(format!("{}: {key} is {} in V and {} in m2 compare", case["name"], v[key], command[key]));
+            }
+        }
+    }
+    assert!(ran >= 10, "{ran} cases");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
