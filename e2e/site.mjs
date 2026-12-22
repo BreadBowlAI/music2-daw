@@ -161,13 +161,17 @@ try {
   const frontFiles = await named(front);
   const missing = frontFiles.filter((f) => f.status !== 200);
   check(frontFiles.length >= 10 && missing.length === 0, `every link and file of the front page is there: ${frontFiles.length}${missing.length ? `, missing ${missing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
+  // SITE-3: the system's own face on an Apple device, where Inter isn't fetched; Inter elsewhere.
+  // Chrome on a Mac says BlinkMacSystemFont's name as "system-ui".
+  const mac = process.platform === "darwin";
+  const face = mac ? /^-apple-system, (BlinkMacSystemFont|"?system-ui"?)/ : /^-apple-system, BlinkMacSystemFont/;
   const fonts = await front.evaluate(async () => {
     await document.fonts.ready;
     return { faces: [...document.fonts].map((f) => `${f.family.replace(/"/g, "")} ${f.status}`), family: getComputedStyle(document.body).fontFamily };
   });
   check(
-    /^-apple-system, BlinkMacSystemFont/.test(fonts.family) && fonts.faces.length > 0 && fonts.faces.every((f) => f.startsWith("Inter ")) && fonts.faces.includes("Inter loaded"),
-    `its type is the system's face, and Inter from the site itself where there's none, as here (${fonts.faces.join(", ")})`,
+    face.test(fonts.family) && fonts.faces.length > 0 && fonts.faces.every((f) => (mac ? f === "Inter unloaded" : f.startsWith("Inter "))) && (mac || fonts.faces.includes("Inter loaded")),
+    `its type is the system's face, ${mac ? "as here, and Inter isn't fetched" : "and Inter from the site itself where there's none, as here"} (${fonts.faces.join(", ")}; ${fonts.family})`,
   );
 
   // --------------------------------------------------------------------------------- the demo
@@ -401,7 +405,7 @@ try {
     const home = [...document.querySelectorAll("a[href]")].find((a) => a.href === new URL("..", location.href).href);
     return { title: document.title, home: Boolean(home), font: getComputedStyle(document.body).fontFamily };
   });
-  check(docs.home && /^-apple-system, BlinkMacSystemFont.*Inter/.test(docs.font), `the guide's start page has the site's type and a link back to the front page (${docs.title}; ${docs.font})`);
+  check(docs.home && face.test(docs.font) && /Inter/.test(docs.font), `the guide's start page has the site's type and a link back to the front page (${docs.title}; ${docs.font})`);
   const guideFiles = await named(guide);
   const guideMissing = guideFiles.filter((f) => f.status !== 200);
   check(guideMissing.length === 0, `every link and file of the guide's start page is there: ${guideFiles.length}${guideMissing.length ? `, missing ${guideMissing.map((f) => `${f.u} (${f.status})`).join(", ")}` : ""}`);
