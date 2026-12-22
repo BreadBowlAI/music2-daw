@@ -201,6 +201,38 @@ fn a_new_clip_is_a_bar_long_and_automation_holds_the_lanes_value() {
     assert!(why.contains("audio"), "{why}");
 }
 
+// AGENT-27: a clip's line tells the two sides apart whatever changed in it: a clip put right on
+// another, a sound's volume, a point's value.
+#[test]
+fn an_edit_that_wrote_reads_differently_on_each_side() {
+    let f = fixture("examples/resample");
+    let mut s = f.open();
+    let on_itself = |lane: &str, id: &str| Gesture::Move { clips: vec![by_id(lane, id)], by: 0.0, to: None, copy: true };
+    let volume = |db: f64| Gesture::Audio {
+        clip: by_id("chops/clips", "a3s9vpxb"),
+        gain_db: Some(db),
+        fade_in: None,
+        fade_out: None,
+        reverse: None,
+        follow: None,
+        offset: None,
+    };
+    for (g, before, after) in [
+        (volume(-3.0), "clip at bar 1 (0.5 bars), as it was", "clip at bar 1 (0.5 bars), changed"),
+        (on_itself("chops/clips", "a3s9vpxb"), "14 clips", "15 clips"),
+        (volume(-3.0), "no change", "no change"),
+    ] {
+        let was = f.read("data/chops/clips.json");
+        let done = go(&mut s, g.clone());
+        assert_eq!((done.edited.before.as_str(), done.edited.after.as_str()), (before, after), "{g:?}");
+        assert_eq!(done.files.is_empty(), f.read("data/chops/clips.json") == was, "{g:?}");
+    }
+    let f = fixture("examples/first-song");
+    let mut s = f.open();
+    let done = go(&mut s, on_itself("kick/hits", "my53vvkc"));
+    assert_eq!((done.edited.before.as_str(), done.edited.after.as_str()), ("1 clip", "2 clips"));
+}
+
 // Duplicate lands right after the selection: a span of a bar or more rounds up to whole bars, so
 // a verse ending on beat 4 of bar 8 lands on bar 9 and a fill into bar 9 on bar 10; a shorter one
 // rounds up to the grid, or not at all with snap off.
