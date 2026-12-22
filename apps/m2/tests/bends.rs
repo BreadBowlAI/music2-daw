@@ -2,7 +2,7 @@
 
 mod app;
 
-use app::{App, m2_in, said};
+use app::{App, Temp, copy, example, m2_in, said};
 use serde_json::{Value, json};
 
 const UNHEARD: &str = "Kick: 2 notes have a bend that Drum can't play. They sound at their written pitch.";
@@ -43,4 +43,28 @@ fn a_bend_that_isnt_heard_is_said_by_check_and_by_the_app() {
     assert_eq!(problems.len(), 1, "{}", state["problems"]);
     let said = |key: &str| problems[0][key].as_str().unwrap_or_default();
     assert_eq!((said("severity"), said("src"), said("message")), ("warning", "data/kick/hits.json", UNHEARD));
+}
+
+// DIAG-7: a drum cut by its own hits plays them as any drum does, so a bend among them is said by
+// `m2 check` as it is for a drum that nothing cuts: once, and in the hits' own file.
+#[test]
+fn a_bend_a_drum_cut_by_its_own_hits_cant_play_is_said_by_check() {
+    let song = Temp::new("bends");
+    copy(&example("first-song"), &song.0);
+    // The hats' notes are a tenth of a beat long.
+    bend(&song.0, "data/hats/hits.json", 2, &json!([[0, 0], [0.05, -5]]));
+    let words = "Hats: 2 notes have a bend that Drum can't play. They sound at their written pitch.";
+    for call in ["drums.drum(hits)", "drums.drum(hits, hits)"] {
+        let code = format!(
+            "import {{ track }} from \"@m2/core\";\nimport {{ drums }} from \"@m2/drums\";\n\n\
+             export default track(\"hats\", {{ name: \"Hats\" }}, ({{ lane }}) => {{\n  const hits = lane.notes(\"hits\");\n  return {call};\n}});\n"
+        );
+        std::fs::write(song.0.join("tracks/hats.ts"), code).unwrap();
+        let o = m2_in(&m2_song::pack::test_home(), &["check", song.0.to_str().unwrap()], &[]);
+        assert!(o.status.success(), "{call}: {}", said(&o));
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let bends: Vec<&str> = err.lines().filter(|l| l.contains("bend")).collect();
+        assert_eq!(bends.len(), 1, "{call}: {err}");
+        assert!(["warning: ", "bend.unheard", "data/hats/hits.json", words].iter().all(|w| bends[0].contains(w)), "{call}: {err}");
+    }
 }

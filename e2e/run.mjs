@@ -149,7 +149,7 @@ export const SUITES = [
   ["pl-notes", "fix", { expect: 121, s: 16 }],
   ["nt-notes", "fix", { expect: 63, s: 10 }],
   // Track bend-reach: a note's bend as a line on it, dashed where it isn't heard (NOTE-11).
-  ["bends", "fix", { expect: 23, s: 7 }],
+  ["bends", "fix", { expect: 25, s: 7 }],
   ["pl-lanes", "fix", { expect: 28, s: 4 }],
   ["ports", "proj", { expect: 50, s: 14 }],
   ["s8-meters", "fix", { expect: 24, s: 17, tier: "nightly", why: "speed: 20 to 40 meter messages a second", sleeps: "the meters' 33 ms tick is a sleep" }],

@@ -7,7 +7,8 @@
 //   - the note it is on takes it along (↑);
 //   - a waiting version's notes show theirs, faint as they are (VER-6);
 //   - where the lane is played by something that can't bend (DIAG-7) the line is dashed, and the
-//     note's tooltip says why in the notice's words; plain again once it can;
+//     note's tooltip says why in the notice's words, a drum its own notes cut too; plain again once
+//     it can;
 //   - the clip exported as a MIDI file says how many bends the file leaves out;
 //   - each state linted.
 //
@@ -186,6 +187,13 @@ check([1, 2, 4].every((i) => told[i].endsWith(`\n\n${says}`)) && [0, 3].every((i
 check((await places()) === want, "each where it was");
 await linted("the roll with bends that aren't heard");
 await shot("unheard");
+// A drum cut by its own notes plays them and listens to them: it plays them all the same.
+write(SONG, 'import { track } from "@m2/core";\nimport { drums } from "@m2/drums";\n\nexport default track("bass", { name: "Bass" }, ({ lane }) => {\n  const notes = lane.notes("notes");\n  return drums.drum(notes, notes);\n});\n');
+const drum = "Bass: 3 notes have a bend that Drum can't play. They sound at their written pitch.";
+const unheard = async () => (await state()).problems.filter((p) => p.code === "bend.unheard").map((p) => `${p.src}: ${p.message}`);
+check(await until(async () => (await unheard()).join(" | ") === `${FILE}: ${drum}`), `played by a drum its own notes cut, one notice says so, in the notes' file: ${JSON.stringify(await unheard())}`);
+const why = async () => (await titles()).filter((t) => t.endsWith(`\n\n${drum}`)).length;
+check(await until(async () => (await lines()).length === 3 && (await lines()).every((l) => l.said === "unheard" && l.dashed) && (await why()) === 3), `the lines are dashed, and pointing at each note says why: ${JSON.stringify((await lines()).map((l) => l.said))}, ${await why()} notes`);
 write(SONG, bass);
 check(await until(async () => (await lines()).length === 3 && (await lines()).every((l) => l.said === "heard" && !l.dashed)), "plain again once the bass plays them");
 // The bass's code is back, and with it two lanes that nothing played meanwhile: the server says so
