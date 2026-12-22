@@ -99,9 +99,10 @@ export const instruments: Audio[] = [
   }),
   sampler(notes, { regions: [take("C4-1.wav", 60, 2, 1), take("C4-2.wav", 60, 2, 2), ...piano, ...keyUps] }),
   sampler(notes, { regions: piano }),
-  // A turn for each key (PKG-16 §3, std 0.6.0), and a voice that reads its note's key count.
+  // A turn for each key (PKG-16 §3, std 0.6.0), and a voice that reads its note's key count and what is
+  // bent on it (RENDER-43).
   sampler(notes, { regions: piano, turns: "key" }),
-  poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, count: n.keyCount })),
+  poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, count: n.keyCount, bend: n.bend })),
   // @ts-expect-error: turns are "lane" or "key".
   sampler(notes, { regions: piano, turns: "note" }),
   // @ts-expect-error: a region needs a file.

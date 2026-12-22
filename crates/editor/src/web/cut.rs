@@ -6,7 +6,7 @@
 //! kernel in a `poly` that gives each note of a notes lane a voice of its own reaches, for each
 //! note, the regions it matches, a gated one from its offset for (held + release) × its speed and a
 //! block more, a one-shot or a release region whole; any other kernel reads its files whole. A
-//! kernel whose pitch, gate, velocity, mode, tune or release is moved by what the export can't
+//! kernel whose pitch, gate, velocity, mode, tune, release or bend is moved by what the export can't
 //! follow keeps its recordings whole, and says why. Then it cuts each pack recording not reached
 //! whole ([`m2_runtime::decode::cut`]): a WAV on a sample frame, a FLAC on a FLAC frame, one no note
 //! reaches to its header alone. What it found is the manifest's `recordings`, the tracks it cut and
@@ -120,7 +120,7 @@ struct Sampler {
 
 /// An input of a kernel inside a voice, as far as the reach needs it.
 enum In<'a> {
-    /// A field of the voice's note (`pitch`, `gate`, `velocity`).
+    /// A field of the voice's note (`pitch`, `gate`, `velocity`, `bend`).
     Field(&'a str),
     /// A number no page changes.
     Fixed(f64),
@@ -360,7 +360,11 @@ impl<'a> Walk<'a> {
                                 _ => None,
                             });
                             let input = |port: &str| self.input(inputs.get(port).map(String::as_str), &inner, &top);
-                            let ins = ["pitch", "gate", "velocity", "mode", "tune", "release"].map(input);
+                            // `bend`, left out, is 0: the key is the note's pitch (PKG-16, rule 1).
+                            let bend = if inputs.contains_key("bend") { input("bend") } else { In::Fixed(0.0) };
+                            let [pitch, gate, velocity, mode, tune, release] =
+                                ["pitch", "gate", "velocity", "mode", "tune", "release"].map(input);
+                            let ins = [pitch, gate, velocity, mode, tune, release, bend];
                             let why = self.bounded(m, lane, alloc.mode, &ins);
                             self.regions(&m.key, assets, values, lane.filter(|_| why.is_none()), &ins, why);
                         }
@@ -410,10 +414,10 @@ impl<'a> Walk<'a> {
     }
 
     /// Why a `std:regions` kernel of module `m`, given notes by lane `lane` (none: not a notes lane
-    /// of its own) in `mode`, with inputs `ins` (pitch, gate, velocity, mode, tune, release), keeps its
+    /// of its own) in `mode`, with inputs `ins` (pitch, gate, velocity, mode, tune, release, bend), keeps its
     /// recordings whole; none when its reach can be worked out. Kept whole as `--whole` asks, said
     /// nowhere.
-    fn bounded(&mut self, m: &m2_ir::Module, lane: Option<&str>, mode: Mode, ins: &[In; 6]) -> Option<String> {
+    fn bounded(&mut self, m: &m2_ir::Module, lane: Option<&str>, mode: Mode, ins: &[In; 7]) -> Option<String> {
         if self.whole.all || self.whole.tracks.contains(&m.key) {
             return Some(String::new());
         }
@@ -435,6 +439,8 @@ impl<'a> Walk<'a> {
             "its sampler's tune is moved by more than a control"
         } else if !matches!(ins[5], In::Fixed(_) | In::Set(..)) {
             "its sampler's release is moved by more than a control"
+        } else if !matches!(ins[6], In::Field("bend") | In::Fixed(0.0)) {
+            "its sampler's bend is moved by more than its notes"
         } else {
             return None;
         };
@@ -447,7 +453,7 @@ impl<'a> Walk<'a> {
     /// The reach of a `std:regions` kernel of `module` reading `assets`, its regions in `values`
     /// (PKG-16's layout, `std/m2pkg.toml`), played by the notes of its module's lane `lane`, with
     /// inputs `ins`: whole when `why` says it can't be bounded, or with no lane.
-    fn regions(&mut self, module: &str, assets: &[String], values: &[f64], lane: Option<&str>, ins: &[In; 6], why: Option<String>) {
+    fn regions(&mut self, module: &str, assets: &[String], values: &[f64], lane: Option<&str>, ins: &[In; 7], why: Option<String>) {
         let (Some(lane), None) = (lane, why) else {
             for a in assets {
                 self.read(module, a, Reach::Whole);

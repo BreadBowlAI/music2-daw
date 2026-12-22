@@ -23,7 +23,7 @@
 
 [package]
 name = "std"
-version = "0.10.0"
+version = "0.10.1"
 license = "MIT OR Apache-2.0"
 description = "The toolbox sounds are made of: oscillators, envelopes, filters, the Sampler, the mixer, the effects mixing needs, and the kernels they are built on"
 wasm = "kernels/std.wasm"
@@ -236,7 +236,7 @@ outputs = ["out: audio<*>"]
 
 [[kernel]]
 name = "sampler"
-description = "Sampler voice: plays one of its audio files (its assets) from the start, picked when the note starts by the note ranges in its values (root, lowest, highest for each file; left out, 60, 0, 127), sped up by 2^((pitch + tune - root) / 12) and the file's rate over the song's, read with the cubic Hermite formula clips use. `mode` 0 plays to the file's end whatever the note does (one-shot); 1 stops with the note, over `release` (gated). The level is level × (1 - veltrack + veltrack × velocity), read when the note starts; stereo out"
+description = "Sampler voice: plays one of its audio files (its assets) from the start, picked when the note starts by its written pitch (`pitch` less `bend`, RENDER-43) from the note ranges in its values (root, lowest, highest for each file; left out, 60, 0, 127), sped up by 2^((pitch + tune - root) / 12) and the file's rate over the song's, read with the cubic Hermite formula clips use. `mode` 0 plays to the file's end whatever the note does (one-shot); 1 stops with the note, over `release` (gated). The level is level × (1 - veltrack + veltrack × velocity), read when the note starts; stereo out"
 inputs = [
   "pitch: control<semitones>",
   "gate: control<unit01>",
@@ -247,6 +247,7 @@ inputs = [
   "release: control<seconds> = 0.05 in 0..5",
   "mode: control<scalar> = 0 in 0..1",
   "veltrack: control<unit01> = 1 in 0..1",
+  "bend: audio<1> = 0",
 ]
 outputs = ["out: audio<2>"]
 
@@ -269,9 +270,11 @@ outputs = ["out: audio<2>"]
 # `count` is how many times notes have started on the lane (std:hitcount of a one-voice poly of
 # std:drumhit), or on the note's key (its `keyCount`, with std/sampler's `turns: "key"`), read when
 # the note starts: its turn is ((count - 1) mod of) + 1. Left out, 1.
+# `bend` is what is added to the note's written pitch (its `bend`, RENDER-43): the key is the written
+# pitch's, and the regions play bent. Left out, 0: the key is `pitch`'s.
 [[kernel]]
 name = "regions"
-description = "Sampler voice for regions: when a note starts, every attack region whose keys hold its pitch, whose velocity range holds its velocity (round(velocity × 127), 1 to 127) and whose round robin position is its turn (from `count`) plays from its offset, summed; when it ends, the release regions that match it start and play to their end. A region with a loop loops from its end to its start while the note is held, crossfaded over up to 5 ms, then plays on. Each plays as std:sampler's file does, with its tune, volume and pan; stereo out"
+description = "Sampler voice for regions: when a note starts, every attack region whose keys hold its written pitch (`pitch` less `bend`, RENDER-43), whose velocity range holds its velocity (round(velocity × 127), 1 to 127) and whose round robin position is its turn (from `count`) plays from its offset, summed; when it ends, the release regions that match it start and play to their end. A region with a loop loops from its end to its start while the note is held, crossfaded over up to 5 ms, then plays on. Each plays as std:sampler's file does, with its tune, volume and pan; stereo out"
 inputs = [
   "pitch: control<semitones>",
   "gate: control<unit01>",
@@ -284,19 +287,20 @@ inputs = [
   "veltrack: control<unit01> = 1 in 0..1",
   "count: audio<1>",
   "marks: audio<1> = 0",
+  "bend: audio<1> = 0",
 ]
 outputs = ["out: audio<2>"]
 
 [[kernel]]
 name = "regionmark"
-description = "Marks the choke groups a note's regions start (PKG-16, rule 8), for std:regions' voices to hear: on the note's first sample, 8^slot for each group (a slot, 0 to 7, in the regions' values) that an attack region matching the note (its key, velocity and turn, from `count`, as std:regions matches) marks, once a group; else 0. Its values are std:regions'"
-inputs = ["pitch: control<semitones>", "velocity: control<unit01> = 0.8", "count: audio<1>"]
+description = "Marks the choke groups a note's regions start (PKG-16, rule 8), for std:regions' voices to hear: on the note's first sample, 8^slot for each group (a slot, 0 to 7, in the regions' values) that an attack region matching the note (its key as written, velocity and turn, from `count` and `bend`, as std:regions matches) marks, once a group; else 0. Its values are std:regions'"
+inputs = ["pitch: control<semitones>", "velocity: control<unit01> = 0.8", "count: audio<1>", "bend: audio<1> = 0"]
 outputs = ["out: audio<1>"]
 
 [[kernel]]
 name = "drumhit"
-description = "Marks the start of a note for @m2/drums' drum voices (and, in one voice, the note starts std/sampler counts for its round robin): on its first sample, 16^group for the choke group of its drum (by General MIDI pitch, or `model`) plus 16^5 for every hit, else 0"
-inputs = ["pitch: control<semitones>", "model: control<scalar> = -1"]
+description = "Marks the start of a note for @m2/drums' drum voices (and, in one voice, the note starts std/sampler counts for its round robin): on its first sample, 16^group for the choke group of its drum (by its General MIDI pitch as written, `pitch` less `bend`, RENDER-43, or `model`) plus 16^5 for every hit, else 0"
+inputs = ["pitch: control<semitones>", "model: control<scalar> = -1", "bend: audio<1> = 0"]
 outputs = ["out: audio<1>"]
 
 [[kernel]]

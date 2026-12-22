@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use common::*;
 use m2_play::Player;
-use m2_runtime::{BLOCK, Cmd, Continues, Copying, LaneSwap, METERS, PlanInfo, Pool, RINGS, Renderer, Runner, Stats, TapAt, notes_data};
+use m2_runtime::{
+    BLOCK, Cmd, Continues, Copying, LaneSwap, LiveEv, METERS, PlanInfo, Pool, RINGS, Renderer, Runner, Stats, TapAt, notes_data,
+};
 use m2_song::{DataSet, Project};
 use serde_json::{Value, json};
 
@@ -426,6 +428,74 @@ fn a_turn_for_each_key() {
     // (The jump's fade touches the kick right after it: the notes after are bit for bit.)
     assert!(note(second, 1) == note(&export, 3), "the snare's second note: its second take");
     assert!(note(second, 2) == note(&export, 2), "the kick's fourth note: its second take");
+}
+
+/// `song` live from 0 for `frames`, with the pitch wheel held at its top on every one of its lanes, 2
+/// semitones up, from before the first note.
+fn live_wheel_up(song: &Song, frames: usize) -> Vec<[f32; 2]> {
+    let r = song.renderer();
+    let (generation, lanes) = (r.generation(), r.info().lanes.len() as u32);
+    let (player, mut d) = Player::driven(song.rate);
+    player.open(r).unwrap();
+    let seq = player.transport(Cmd::Play).unwrap();
+    for slot in 0..lanes {
+        player.live(generation, slot, LiveEv::Midi { source: 1, bytes: [0xE0, 0x7F, 0x7F] }).unwrap();
+    }
+    let heard = hear(&mut d, frames + BLOCK, &mut |_, _| {});
+    let at = player.applied(seq).expect("the play applied").clock as usize;
+    heard[at..at + frames].to_vec()
+}
+
+// PKG-16 rule 1, RENDER-43: a note struck with the pitch wheel held up plays the recording of the
+// key that was struck, 2 semitones up: never the recording of the key 2 semitones above. A C4 on a
+// Sampler with a file of its own on C4 and another on D4 is, bit for bit, a D4 on a Sampler with
+// C4's file alone. Its files by zones, by regions, and by regions whose choke groups are marked.
+#[test]
+fn a_note_struck_with_the_wheel_up_plays_its_own_recording() {
+    let song = |settings: &str, pitch: u32| {
+        let keys = format!(
+            "import {{ track }} from \"@m2/core\";\nimport {{ sampler }} from \"std/sampler\";\n\
+             export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => sampler(lane.notes(\"notes\"), {{ {settings} }}));\n"
+        );
+        let notes =
+            json!({"clips": [{"id": "wheelup1", "start": 0, "length": 1, "notes": [{"pitch": pitch, "start": 0.25, "length": 0.5}]}]});
+        fixture_with(
+            "core/session/tests/fixtures/sampler-regions",
+            &[("tracks/keys.ts", &keys), ("data/keys/notes.json", &notes.to_string())],
+        )
+    };
+    for (what, two, one) in [
+        ("zones", "zones: { 60: \"soft-1.wav\", 62: \"hard.wav\" }", "zones: { 60: \"soft-1.wav\" }"),
+        (
+            "regions",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 61] }, { file: \"hard.wav\", root: 62, keys: [62, 63] }]",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 63] }]",
+        ),
+        // C4's own region starts group 1, which cuts D4's: marked as D4, group 2 would cut C4's.
+        (
+            "regions in choke groups",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 61], group: 1, off_by: 2 }, { file: \"hard.wav\", root: 62, keys: [62, 63], group: 2, off_by: 1 }]",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 63], group: 1, off_by: 2 }, { file: \"hard.wav\", root: 20, keys: [20, 20], group: 2, off_by: 1 }]",
+        ),
+    ] {
+        let struck = song(two, 60);
+        let frames = (struck.seconds() * struck.rate as f64) as usize;
+        let higher = offline(&song(one, 62), frames);
+        assert!(peak(&higher) > 0.05, "{what}: the note sounds");
+        assert!(first_diff(&offline(&struck, frames), &higher).is_some(), "{what}: unbent, C4 is not D4");
+        assert_eq!(first_diff(&live_wheel_up(&struck, frames), &higher), None, "{what}: C4's own file, 2 semitones up");
+    }
+}
+
+// KIT-20, RENDER-43: a drum is the one its note was written as, tuned as written, wherever the wheel
+// is: the kit's every drum, a snare roll and the hats, all with the wheel held up, are the export.
+#[test]
+fn drums_struck_with_the_wheel_up_are_the_export() {
+    let song = drum_beat();
+    let frames = (song.seconds() * song.rate as f64) as usize;
+    let export = offline(&song, frames);
+    assert!(peak(&export) > 0.1, "the beat sounds");
+    assert_eq!(first_diff(&live_wheel_up(&song, frames), &export), None, "a drum moved with the wheel");
 }
 
 // PKG-16.4, RENDER-16: a release region plays when its note ends, wherever on the block grid. A
