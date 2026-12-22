@@ -126,6 +126,7 @@ export const SUITES = [
   ["nx-undo", "fix", { expect: 18, s: 2 }],
   ["ag-notice", "fix", { expect: 54, s: 22 }],
   ["ag-focus", "export", { expect: 91, s: 8 }],
+  ["ag-match", "fix", { expect: 72, s: 9 }],
   ["effects", "proj", { expect: 12, s: 7 }],
   ["nx-effects", "fix", { expect: 47, s: 18, tier: "nightly", why: "flake: a tooltip read before it changed (HANDOFF.md)" }],
   ["sidechain", "fix", { expect: 15, s: 13 }],

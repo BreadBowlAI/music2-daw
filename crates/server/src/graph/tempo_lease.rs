@@ -194,7 +194,7 @@ fn job(inner: Arc<Inner>, jobs: mpsc::Sender<Job>, token: u64) -> Job {
 impl Graph {
     /// Queue the drag's job, once.
     fn tempo_job(&self, token: u64) {
-        let _ = self.jobs.send(job(self.inner.clone(), self.jobs.clone(), token));
+        let _ = self.jobs.send(job(self.inner.clone(), (*self.jobs).clone(), token));
     }
 
     /// Begin a drag of the tempo in effect at beat `at` (RENDER-27a), as the accepted revision has

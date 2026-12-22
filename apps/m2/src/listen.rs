@@ -861,7 +861,7 @@ pub fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path
     while count < 100_000 && bar_start(arr, count) < end - 1e-9 {
         count += 1;
     }
-    let ((first, last), beats, named) = match bars {
+    Ok(match bars {
         Some(_) if count == 0 => return Err(no_clips(by)),
         Some(text) => {
             let bar = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n >= 1);
@@ -880,18 +880,14 @@ pub fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path
                 let one = if count == 1 { "bar" } else { "bars" };
                 bail!("the song has {count} {one}, so --bars {text} is past its end");
             }
-            ((a, b), (bar_start(arr, a - 1), bar_start(arr, b)), Named::Bars)
+            Range::of_bars(rev, a, b)
         }
         None => match looped(app, dir) {
-            Some((start, stop)) => {
-                let bar = |beat: f64| arr.bar_at(beat).0 + 1;
-                ((bar(start), bar((stop - 1e-9).max(start))), (start, stop), Named::Loop)
-            }
+            Some((start, stop)) => Range::looped(rev, start, stop),
             None if count == 0 => return Err(no_clips(by)),
-            None => ((1, count), (0.0, end), Named::Song),
+            None => Range { bars: (1, count), beats: (0.0, end), named: Named::Song },
         },
-    };
-    Ok(Range { bars: (first, last), beats, named })
+    })
 }
 
 /// The loop's beats when one is on: the open app's, else the one `.music2/view.json` keeps.
