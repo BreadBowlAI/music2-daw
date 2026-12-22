@@ -112,7 +112,8 @@ try {
   // 2. A miss made on purpose: told once while the song plays on, and render() fails in its words.
   const missed = await ev(async (song) => {
     const { open } = await import("/js/index.mjs");
-    const s = await open(`/bundles/${song}/`, { cache: false });
+    const context = new AudioContext();
+    const s = await open(`/bundles/${song}/`, { cache: false, context });
     const faults = [];
     let times = 0;
     s.on("fault", (f) => faults.push(f));
@@ -120,14 +121,20 @@ try {
       if (st.why === "time") times++;
     });
     await s.play();
-    const t0 = performance.now();
-    while (performance.now() - t0 < 4000 && !(faults.length && times > 20)) await new Promise((r) => setTimeout(r, 20));
+    // Seconds of the context's own time (WEB-21: a stand-in device needn't keep the wall clock's
+    // pace; on GitHub's Mac, Firefox's ran 3.5 times slower), or 30 s of the wall's.
+    const later = async (seconds, done = () => false) => {
+      const [t0, end] = [performance.now(), context.currentTime + seconds];
+      while (performance.now() - t0 < 30_000 && context.currentTime < end && !done()) await new Promise((r) => setTimeout(r, 20));
+    };
+    await later(4, () => faults.length && times > 20);
     // Past the first note, which misses, the rest plays on: more of its notes read past the part.
-    await new Promise((r) => setTimeout(r, 1500));
+    await later(1.5);
     s.stop();
     const after = times;
     const render = await s.render().then(() => "rendered", (e) => String(e?.message ?? e));
     await s.close();
+    await context.close();
     return { faults, times: after, render };
   }, SHORT);
   check(

@@ -4,7 +4,7 @@ members = ["crates/*", "core/*", "apps/*"]
 exclude = ["std/kernels-src"]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 # None of our crates goes to crates.io (cargo-deny allows path dependencies only in crates that say so).
@@ -49,7 +49,7 @@ wasmtime = { version = "50", default-features = false, features = ["anyhow", "cr
 # Tests' hand-written kernels, text to wasm bytes: the version wasmtime's `wat` feature already
 # builds, so nothing new is compiled.
 wat = "1.261"
-rquickjs = { version = "0.14", features = ["loader"] }
+rquickjs = { version = "0.15", features = ["loader"] }
 oxc = { version = "0.157", features = ["transformer", "codegen", "semantic", "ast_visit"] }
 bytemuck = "1"
 sha2 = "0.11"

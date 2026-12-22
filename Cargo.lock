@@ -2534,7 +2534,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "m2"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "m2-editor"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "m2-feed"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "m2-runtime",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "m2-gates"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "m2-editor",
@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "m2-ir"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2626,7 +2626,7 @@ version = "0.1.0"
 
 [[package]]
 name = "m2-os"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "libc",
  "midir",
@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "m2-play"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "m2-plugins"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "clap-sys",
@@ -2663,14 +2663,14 @@ dependencies = [
 
 [[package]]
 name = "m2-pool"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "m2-os",
 ]
 
 [[package]]
 name = "m2-runtime"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2693,7 +2693,7 @@ dependencies = [
 
 [[package]]
 name = "m2-script"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "libc",
  "libm",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "m2-server"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2734,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "m2-session"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "m2-song"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "icu_normalizer",
@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "m2-web"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "m2-feed",
@@ -2921,7 +2921,7 @@ dependencies = [
 
 [[package]]
 name = "music2-desktop"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4359,18 +4359,18 @@ dependencies = [
 
 [[package]]
 name = "rquickjs"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
+checksum = "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb"
 dependencies = [
  "rquickjs-core",
 ]
 
 [[package]]
 name = "rquickjs-core"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
+checksum = "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5"
 dependencies = [
  "hashbrown 0.17.1",
  "relative-path",
@@ -4379,9 +4379,9 @@ dependencies = [
 
 [[package]]
 name = "rquickjs-sys"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cee271d0eeba64f0915b846cb7ae02e16faf3dfdffdca91731101d9d30fe3423"
+checksum = "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
 dependencies = [
  "cc",
 ]
