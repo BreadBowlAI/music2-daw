@@ -82,6 +82,24 @@ fn the_other_ebu_tech_3341_cases_read_as_it_says() {
     assert_eq!((both(&tones(&[(None, 5.0)])).lufs, both(&tones(&[(Some(-80.0), 5.0)])).lufs), (None, None));
 }
 
+// AGENT-52: what the blocks say a sound reads once it is turned down is what a meter reads of it
+// turned: with parts of it going under −70 LUFS on the way, and at last all of it.
+#[test]
+fn the_blocks_read_a_turned_sound_as_a_meter_does() {
+    let x = tones(&[(Some(-28.3), 4.0), (Some(-20.1), 4.0), (None, 1.0), (Some(-45.6), 3.0)]);
+    let blocks = both(&x).blocks;
+    for gain in [0.0, -1.1, -12.34, -24.0, -25.0, -41.5, -41.9, -45.63, -49.8, -50.5] {
+        let by = 10f64.powf(gain / 20.0) as f32;
+        let turned = both(&x.iter().map(|s| s * by).collect::<Vec<_>>()).lufs;
+        match (blocks.loudness(gain), turned) {
+            (Some(said), Some(read)) => near(Some(said), read, 1e-4, &format!("{gain} dB")),
+            both => assert_eq!(both, (None, None), "{gain} dB"),
+        }
+    }
+    let over = |gain: f64| blocks.loudness(gain).unwrap() - gain;
+    assert!(over(-45.63) > over(0.0) + 1.0, "no part of it went under the gate");
+}
+
 /// `x` faded in over its first 20 ms, as a sound starts: a step from silence has peaks of its own
 /// between samples.
 fn faded(mut x: Vec<f32>) -> Vec<f32> {
