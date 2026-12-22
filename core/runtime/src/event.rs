@@ -1,6 +1,7 @@
 //! Events (RENDER-12, RENDER-14): what reaches instruments, per block, stamped with the frame
-//! in the block. The shape is reserved whole; note on and note off are produced, and `Midi` for a
-//! lane's pitch wheel and mod wheel from live input (D8 of track pm).
+//! in the block. The shape is reserved whole; note on and note off are produced, a note's pitch on its
+//! way for its bend (RENDER-44), and `Midi` for a lane's pitch wheel and mod wheel from live input (D8
+//! of track pm).
 
 /// The **live bit** of a note's id (RENDER-14): a key played live has it, and a note effect's guard
 /// keeps it on the notes it gives from one, so a note effect tells a key from a clip's note. Ids come
@@ -14,7 +15,8 @@ pub(crate) fn take_id(next: &mut u32) -> u32 {
     id
 }
 
-/// What a note expression changes (reserved: MPE and per-note pitch come later).
+/// What a note expression changes: its pitch is its bend (RENDER-44). The other two are carried and
+/// nothing sends them yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expression {
     Pitch,
@@ -38,11 +40,14 @@ pub enum Event {
         id: u32,
         velocity: f32,
     },
+    /// `kind` of note `id` goes to `value` in a straight line, `length` samples long, or at once when
+    /// it is 0. A pitch is in semitones from the note's own.
     NoteExpression {
         frame: u32,
         id: u32,
         kind: Expression,
         value: f32,
+        length: u32,
     },
     Param {
         frame: u32,
@@ -69,7 +74,7 @@ impl Event {
     /// The event as a kernel reads it (ABI-8, `docs/kernel-abi.md`): six 4-byte words, the kind
     /// (0 On, 1 Off, 2 note expression, 3 param, 4 MIDI), the frame in the block, the note's id, and
     /// three values: an On's pitch, velocity and `from_pitch` (NaN for none); an Off's release
-    /// velocity; a note expression's kind (0 pitch, 1 pressure, 2 timbre) and value; a param's
+    /// velocity; a note expression's kind (0 pitch, 1 pressure, 2 timbre), value and length; a param's
     /// value; a MIDI message's three bytes in the low bytes of the first. Unused words are 0.
     pub(crate) fn words(&self) -> [u32; 6] {
         match *self {
@@ -77,13 +82,13 @@ impl Event {
                 [0, frame, id, pitch.to_bits(), velocity.to_bits(), from_pitch.unwrap_or(f32::NAN).to_bits()]
             }
             Event::Off { frame, id, velocity } => [1, frame, id, velocity.to_bits(), 0, 0],
-            Event::NoteExpression { frame, id, kind, value } => {
+            Event::NoteExpression { frame, id, kind, value, length } => {
                 let kind = match kind {
                     Expression::Pitch => 0,
                     Expression::Pressure => 1,
                     Expression::Timbre => 2,
                 };
-                [2, frame, id, kind, value.to_bits(), 0]
+                [2, frame, id, kind, value.to_bits(), length]
             }
             Event::Param { frame, id, value } => [3, frame, id, value.to_bits(), 0, 0],
             Event::Midi { frame, bytes: [a, b, c] } => [4, frame, 0, u32::from_le_bytes([a, b, c, 0]), 0, 0],
@@ -91,20 +96,22 @@ impl Event {
     }
 
     /// At one frame, the wheels come first (RENDER-14: before the notes), then offs, so a key can
-    /// be struck again at the frame it was let go.
+    /// be struck again at the frame it was let go, then ons, then where a note's pitch goes, so one
+    /// that starts bent is on to take it.
     fn rank(&self) -> u8 {
         match self {
             Event::Midi { .. } => 0,
             Event::Off { .. } => 1,
-            _ => 2,
+            Event::On { .. } | Event::Param { .. } => 2,
+            Event::NoteExpression { .. } => 3,
         }
     }
 }
 
 /// One block's events, in time order. Its capacity is fixed when it is made: pushing never
-/// allocates (RENDER-28). A full buffer refuses an On and counts it; Offs and the wheels always
-/// have room, because a scheduler sizes the buffer for one Off per note it can hold, and one event
-/// per wheel.
+/// allocates (RENDER-28). A full buffer refuses an On and counts it; the rest always have room,
+/// because a scheduler sizes the buffer for one Off per note it can hold, its notes' bends, and one
+/// event per wheel.
 #[derive(Debug)]
 pub struct Events {
     buf: Vec<Event>,
@@ -128,7 +135,7 @@ impl Events {
     /// Add `e`; false when there is no room (an On is then counted as dropped).
     pub fn push(&mut self, e: Event) -> bool {
         if !self.room(1) {
-            debug_assert!(matches!(e, Event::On { .. }), "an Off or a wheel must always have room");
+            debug_assert!(matches!(e, Event::On { .. }), "an Off, a bend or a wheel must always have room");
             self.drop_on();
             return false;
         }
@@ -154,9 +161,9 @@ impl Events {
         self.buf.capacity()
     }
 
-    /// Put the events in time order, offs first at each frame, keeping the order they were
-    /// pushed in otherwise. In place: an insertion sort, as the buffer is nearly sorted and a
-    /// stable library sort may allocate.
+    /// Put the events in time order, at each frame the wheels, offs, ons, then note expressions
+    /// (RENDER-14), keeping the order they were pushed in otherwise. In place: an insertion sort, as
+    /// the buffer is nearly sorted and a stable library sort may allocate.
     pub fn sort(&mut self) {
         let b = &mut self.buf;
         for i in 1..b.len() {
@@ -194,5 +201,36 @@ mod tests {
         assert_eq!(e.as_slice(), [off(0, 6), on(3, 2), on(3, 5), off(9, 1), off(9, 4), on(9, 3)]);
         assert!(!e.push(on(10, 7)));
         assert_eq!((e.dropped_ons(), e.capacity()), (1, 6));
+    }
+
+    // ABI-8, RENDER-14, RENDER-44: a note expression of each kind is carried with its length: after the
+    // Ons at its frame, in the order it was sent, as six words, and through a note delay (RENDER-18).
+    #[test]
+    fn a_note_expression_of_each_kind_keeps_its_place_and_its_length() {
+        let to = |frame, kind, value, length| Event::NoteExpression { frame, id: 2, kind, value, length };
+        let said =
+            [to(5, Expression::Timbre, 0.25, 0), to(5, Expression::Pressure, 1.0, 64), to(5, Expression::Pitch, -1.5, 4_000_000_000)];
+        let wheel = Event::Midi { frame: 5, bytes: [0xE0, 0, 64] };
+        let mut e = Events::with_capacity(8);
+        for x in said.into_iter().chain([on(5, 2), off(5, 1), wheel, on(4, 1), off(6, 2)]) {
+            e.push(x);
+        }
+        e.sort();
+        let want = [on(4, 1), wheel, off(5, 1), on(5, 2), said[0], said[1], said[2], off(6, 2)];
+        assert_eq!(e.as_slice(), want);
+        assert_eq!(
+            said.map(|e| e.words()),
+            [[2, 5, 2, 2, 0.25f32.to_bits(), 0], [2, 5, 2, 1, 1.0f32.to_bits(), 64], [2, 5, 2, 0, (-1.5f32).to_bits(), 4_000_000_000]]
+        );
+        let mut line = crate::delay::NoteLine::new(200, 8, 0);
+        let mut out = Events::with_capacity(16);
+        line.process(0, e.as_slice(), &mut out);
+        assert!(out.as_slice().is_empty());
+        line.process(128, &[], &mut out);
+        // 200 samples late: 77 into the next block.
+        assert_eq!(
+            out.as_slice()[4..7],
+            [to(77, Expression::Timbre, 0.25, 0), to(77, Expression::Pressure, 1.0, 64), to(77, Expression::Pitch, -1.5, 4_000_000_000)]
+        );
     }
 }

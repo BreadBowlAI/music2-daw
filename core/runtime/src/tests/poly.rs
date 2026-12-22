@@ -7,6 +7,8 @@
 use super::live::{Rig, at_bpm, with_notes};
 use super::*;
 
+mod bends;
+
 /// Frames in a beat at 120 bpm.
 const BEAT: usize = 24_000;
 
@@ -621,7 +623,7 @@ fn the_pedal_gives_up_its_own_notes_first() {
 // hasn't ended before (a release at an activation), so its gate never opens again.
 #[test]
 fn a_lift_never_reopens_an_ended_note() {
-    let mut n = VoiceNote { id: 7, pitch: 60.0, velocity: 0.8, on: 0, off: 1_000, count: 1, held: true };
+    let mut n = VoiceNote { id: 7, pitch: 60.0, velocity: 0.8, on: 0, off: 1_000, count: 1, held: true, bend: crate::bend::Own::NONE };
     let lift = [Event::Midi { frame: 0, bytes: [0xB0, 64, 127] }, Event::Midi { frame: 10, bytes: [0xB0, 64, 0] }];
     crate::poly::hold(&lift, true, 5_000, &mut |f: &mut dyn FnMut(&mut VoiceNote)| f(&mut n));
     assert_eq!((n.off, n.held), (1_000, false));
