@@ -27,7 +27,7 @@ import { attach, KEY_VELOCITY, PAINT_MS, pulse, release, retune, strike, useAudi
 import { onFrame } from "../lib/clock";
 import { ROLL_RULER_H } from "../lib/layout";
 import { chord, isMac, keyName, mod, native } from "../lib/native";
-import { humanize, legato, quantize, swingUnit, targets, transpose } from "../lib/noteTools";
+import { humanize, legato, noteKey, quantize, sameNotes, swingUnit, targets, transpose } from "../lib/noteTools";
 import { chordAt, fit, inKey, loadTheory, stepIn, useTheory, type KeyView } from "../lib/songKey";
 import { getLocal, setLocal, useLocal } from "../lib/local";
 import { GRAPHITE, trackColors, type TrackColor } from "../lib/palette";
@@ -447,8 +447,7 @@ export default function NoteView({ graph, clip: ref }: { graph: GraphState; clip
     const l = findLane(latest.current.timeline, module, lane);
     const server = l ? serverRef(l, ref) : null;
     if (!server) return null;
-    const notes = shape.notes.map((n) => ({ pitch: n.pitch, start: n.start, length: n.length, velocity: n.velocity }));
-    return { op: "notes", clip: server, notes, length: shape.length };
+    return { op: "notes", clip: server, notes: shape.notes, length: shape.length };
   };
 
   /**
@@ -1511,8 +1510,7 @@ const Divider = () => <div className="w-px h-5 shrink-0 bg-line @max-[900px]/doc
  */
 function merged(was: { length: number; notes: Note[] }, shape: Shape, now: { length: number; notes: Note[] }): Shape | null {
   if (sameNotes(was.notes, now.notes) && was.length === now.length) return shape;
-  const key = (n: Note) => [n.pitch, n.start, n.length, n.velocity].join(",");
-  const count = (notes: readonly Note[]) => notes.reduce((m, n) => m.set(key(n), (m.get(key(n)) ?? 0) + 1), new Map<string, number>());
+  const count = (notes: readonly Note[]) => notes.reduce((m, n) => m.set(noteKey(n), (m.get(noteKey(n)) ?? 0) + 1), new Map<string, number>());
   const before = count(was.notes), after = count(shape.notes), have = count(now.notes);
   // What the edit took out of `was`, and what it put in: as many of each note as it changed.
   const out = new Map<string, number>(), put = new Map<string, number>();
@@ -1524,24 +1522,18 @@ function merged(was: { length: number; notes: Note[] }, shape: Shape, now: { len
   for (const [k, n] of out) if ((have.get(k) ?? 0) < n) return null;
   const notes: Note[] = [];
   for (const n of now.notes) {
-    const left = out.get(key(n)) ?? 0;
-    if (left > 0) out.set(key(n), left - 1);
+    const left = out.get(noteKey(n)) ?? 0;
+    if (left > 0) out.set(noteKey(n), left - 1);
     else notes.push(n);
   }
   for (const n of shape.notes) {
-    const left = put.get(key(n)) ?? 0;
+    const left = put.get(noteKey(n)) ?? 0;
     if (left > 0) {
-      put.set(key(n), left - 1);
+      put.set(noteKey(n), left - 1);
       notes.push(n);
     }
   }
   return { length: shape.length !== was.length ? shape.length : now.length, notes: notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch) };
-}
-
-/** Whether two clips' notes are the same notes, in the same places. */
-function sameNotes(a: readonly Note[], b: readonly Note[]) {
-  const key = (n: Note) => [n.pitch, n.start, n.length, n.velocity].join(",");
-  return a.length === b.length && a.every((n, i) => key(n) === key(b[i]));
 }
 
 /** What a folded kit's roll starts from (NOTE-8): the drums `notes` use; the kit's named rows when they use none. */
@@ -1552,12 +1544,11 @@ function usedRows(names: Record<string, string>, notes: readonly Note[]): number
 /** The places in `after` of the notes `before` hasn't (as many of each as it adds): what a paste added. */
 function addedTo(before: readonly Note[], after: readonly Note[]): number[] {
   const left = new Map<string, number>();
-  const id = (n: Note) => JSON.stringify([n.pitch, n.start, n.length, n.velocity]);
-  for (const n of before) left.set(id(n), (left.get(id(n)) ?? 0) + 1);
+  for (const n of before) left.set(noteKey(n), (left.get(noteKey(n)) ?? 0) + 1);
   return after.flatMap((n, i) => {
-    const k = left.get(id(n)) ?? 0;
+    const k = left.get(noteKey(n)) ?? 0;
     if (k > 0) {
-      left.set(id(n), k - 1);
+      left.set(noteKey(n), k - 1);
       return [];
     }
     return [i];

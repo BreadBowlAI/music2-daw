@@ -445,6 +445,7 @@ pub fn bring(file: &Smf, name: &str, label_of: &dyn Fn(&str) -> String) -> Resul
                     length: ((n.end - n.start) as f64 / ppq).max(SHORTEST),
                     // To a thousandth: a tidy file, and `round(v × 127)` gives the same velocity back.
                     velocity: (n.velocity as f64 / 127.0 * 1000.0).round() / 1000.0,
+                    bend: vec![],
                 })
                 .collect();
             let unnamed = || if drums { crate::drums::BUS.to_string() } else { label_of(&component) };

@@ -116,7 +116,7 @@ impl Rig {
 
     /// Put `notes` (pitch, start, length) from `from` to `to` on `feed`, as the agent Claude.
     fn put(&self, feed: &str, from: f64, to: f64, notes: &[(f64, f64, f64)]) -> Result<Value> {
-        let notes = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8 }).collect();
+        let notes = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8, bend: vec![] }).collect();
         as_caller(Caller::agent(Some("Claude"), None), || self.graph.feed_put(Put { feed: feed.into(), from, to, notes }))
     }
 
@@ -521,6 +521,30 @@ fn keep_makes_one_undo_step_with_exactly_what_played() {
     assert!(!rig.fixture.0.join("data/bass/notes.json").exists(), "undo takes it back: the lane had no file before");
 }
 
+// FEED-7, NOTE-10: Keep writes a note's bend as it was put, as a version and as a clip.
+#[test]
+fn keep_writes_a_notes_bend() {
+    let lane = r#"{"clips": [{"id": "v1", "start": 0, "length": 16, "notes": [{"pitch": 48, "start": 12, "length": 1}]}]}"#;
+    let bend = json!([[0.25, 0], [0.5, -0.7]]);
+    let put =
+        json!({"feed": "bass", "from": 0, "to": 8, "notes": [{"pitch": 36, "start": 1, "length": 0.5, "velocity": 0.8, "bend": bend}]});
+    let kept = |how: As| {
+        let mut rig = Rig::with(&[("data/bass/notes.json", lane)]);
+        rig.open("bass", None).unwrap();
+        rig.graph.feed_put(serde_json::from_value(put.clone()).unwrap()).unwrap();
+        rig.play();
+        rig.until(3.0);
+        rig.graph.feed_keep("bass", Some(how)).unwrap();
+        serde_json::from_str::<Value>(&rig.fixture.read("data/bass/notes.json")).unwrap()["clips"].take()
+    };
+    let version = kept(As::Version);
+    let live = version[0]["versions"].as_array().unwrap().iter().find(|v| v["name"] == "live").unwrap();
+    assert_eq!(live["notes"][0]["bend"], bend, "{live}");
+    let clips = kept(As::Clip);
+    let made = clips.as_array().unwrap().iter().find(|c| c["id"] != "v1").unwrap();
+    assert_eq!(made["notes"][0]["bend"], bend, "{made}");
+}
+
 // FEED-7, VER-3: with a clip with versions under what played, Keep adds what played inside it as a
 // version that waits, by the agent's name; what plays doesn't change.
 #[test]
@@ -576,7 +600,7 @@ fn a_put_never_waits_for_a_compile() {
             feed: "bass".into(),
             from: beat + 0.5,
             to: beat + 4.0,
-            notes: vec![Note { pitch: 36.0, start: beat + 0.5, length: 2.0, velocity: 0.8 }],
+            notes: vec![Note { pitch: 36.0, start: beat + 0.5, length: 2.0, velocity: 0.8, bend: vec![] }],
         })
         .unwrap();
     let sent_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -624,7 +648,7 @@ fn a_put_never_waits_for_the_session() {
         let g = graph.clone();
         std::thread::spawn(move || {
             let beat = g.status().beat;
-            let notes = vec![Note { pitch: 36.0, start: beat + 0.5, length: 2.0, velocity: 0.8 }];
+            let notes = vec![Note { pitch: 36.0, start: beat + 0.5, length: 2.0, velocity: 0.8, bend: vec![] }];
             let _ = done.send(g.feed_put(Put { feed: "bass".into(), from: beat + 0.5, to: beat + 4.0, notes }));
         });
     }

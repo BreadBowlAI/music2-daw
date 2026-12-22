@@ -875,7 +875,7 @@ fn apply_then(
                 )));
             }
             let pitches = key.stamp(*root, *chord, *inversion).map_err(EditError::Rejected)?;
-            c.notes.extend(pitches.into_iter().map(|pitch| Note { pitch, start: at - c.start, length: *length, velocity }));
+            c.notes.extend(pitches.into_iter().map(|pitch| Note { pitch, start: at - c.start, length: *length, velocity, bend: vec![] }));
             l.keep[i] = Some(Clip::Notes(c));
         }
         Gesture::Groove { clips, notes, groove } => {
@@ -1014,7 +1014,13 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                     continue;
                 }
                 let holds = |c: &Clip| matches!(c, Clip::Notes(c) if within(*a, c.start, c.start + c.length));
-                let hit = |c: &NoteClip| Note { pitch, start: clean(a - c.start), length: clean(b - a), velocity: m2_song::lane::VELOCITY };
+                let hit = |c: &NoteClip| Note {
+                    pitch,
+                    start: clean(a - c.start),
+                    length: clean(b - a),
+                    velocity: m2_song::lane::VELOCITY,
+                    bend: vec![],
+                };
                 // Of the clips that hold it, the one that starts last.
                 let kept = l.keep.iter_mut().flatten().chain(l.added.iter_mut().map(|(c, _)| c)).filter(|c| holds(c));
                 match kept.max_by(|x, y| x.start().total_cmp(&y.start())) {
@@ -1131,7 +1137,8 @@ fn quantized(n: &mut Note, start: f64, grid: f64, ends: bool) {
 /// Notes clips of one lane as one clip, from the earliest start to the latest end, with the first's
 /// id (it is the earliest). Every note keeps its place in time. A note whose sound would change
 /// (part of it hidden by its clip's edge, now inside) is cut to what played, and dropped when
-/// nothing of it played; a note that played whole, or stays as hidden as it was, is kept whole.
+/// nothing of it played; a note that played whole, or stays as hidden as it was, is kept whole. A
+/// note cut at its start keeps its bend where it was in time.
 fn joined(clips: &[&NoteClip]) -> NoteClip {
     let start = clips.iter().map(|c| c.start).fold(f64::INFINITY, f64::min);
     let end = clips.iter().map(|c| c.start + c.length).fold(f64::NEG_INFINITY, f64::max);
@@ -1145,7 +1152,12 @@ fn joined(clips: &[&NoteClip]) -> NoteClip {
             let heard = |(x, y): (f64, f64)| (y > x).then_some((x, y));
             match (heard(was), heard(now)) {
                 (w, n2) if w == n2 => notes.push(Note { start: a - start, ..n.clone() }),
-                (Some((x, y)), _) => notes.push(Note { start: x - start, length: y - x, ..n.clone() }),
+                (Some((x, y)), _) => {
+                    // A bend's points count from its note's start, which is now where it was heard to
+                    // start: it starts part-way along (NOTE-10).
+                    let bend = n.bend.iter().map(|&(b, s)| (b - (x - a), s)).collect();
+                    notes.push(Note { start: x - start, length: y - x, bend, ..n.clone() });
+                }
                 (None, _) => {}
             }
         }

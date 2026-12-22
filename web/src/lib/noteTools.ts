@@ -16,7 +16,11 @@ const MIN_LEN = 1 / 64;
 /** Beats and lengths as the roll writes them: to a millionth of a beat, never -0. */
 const clean = (x: number) => Math.round(x * 1e6) / 1e6 + 0;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
-const same = (a: Note[], b: Note[]) => a.length === b.length && a.every((n, i) => n.pitch === b[i].pitch && n.start === b[i].start && n.length === b[i].length && n.velocity === b[i].velocity);
+
+/** All of a note as one string, its bend too: two notes with the same are the same note (NOTE-10). */
+export const noteKey = (n: Note) => JSON.stringify([n.pitch, n.start, n.length, n.velocity, n.bend ?? []]);
+/** Whether two lists hold the same notes, in the same places. */
+export const sameNotes = (a: readonly Note[], b: readonly Note[]) => a.length === b.length && a.every((n, i) => n === b[i] || noteKey(n) === noteKey(b[i]));
 
 /** The notes a tool acts on: the picked ones, or every note when none is picked. */
 export const targets = (notes: readonly Note[], picked: readonly number[]) => (picked.length ? [...picked] : notes.map((_, i) => i));
@@ -25,7 +29,7 @@ export const targets = (notes: readonly Note[], picked: readonly number[]) => (p
 function change(notes: readonly Note[], which: readonly number[], f: (n: Note, i: number) => Note): Note[] | null {
   const set = new Set(which);
   const out = notes.map((n, i) => (set.has(i) ? f(n, i) : n));
-  return same(out, notes as Note[]) ? null : out;
+  return sameNotes(out, notes) ? null : out;
 }
 
 /**

@@ -146,7 +146,7 @@ export const SUITES = [
   ["playground", "fix", { expect: 72, s: 6 }],
   ["live", "fix", { expect: 23, s: 8 }],
   ["sung", "fix", { expect: 30, s: 8 }],
-  ["pl-notes", "fix", { expect: 104, s: 16 }],
+  ["pl-notes", "fix", { expect: 121, s: 16 }],
   ["nt-notes", "fix", { expect: 63, s: 10 }],
   ["pl-lanes", "fix", { expect: 28, s: 4 }],
   ["ports", "proj", { expect: 50, s: 14 }],

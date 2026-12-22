@@ -11,6 +11,9 @@
 //! in the data. Each is sent at a block's first frame, and ends only by its Off, its source's
 //! release or a panic: a jump or a swap never touches them.
 //!
+//! It sends each note's bend too (RENDER-44): an event for each of its segments that starts while the
+//! note sounds, and after a swap what changed of it.
+//!
 //! And its lane's pitch wheel and mod wheel, as live input last set them (RENDER-14, D8 of track
 //! pm), and its sustain pedal (RENDER-35): one slot each, the latest wins, sent at the next block's
 //! first frame before the notes. A source's release or a panic puts back at rest what it moved; a
@@ -21,7 +24,8 @@ use std::sync::Arc;
 
 use m2_song::{ClipId, ControlLane, Note, NoteClip, TempoMap};
 
-use crate::event::{Event, Events};
+use crate::bend::{Bend, Laid};
+use crate::event::{Event, Events, Expression};
 use crate::transport::{Jump, Run, Runs};
 
 /// The clip a note comes from: its id, or for a clip without a valid one, its start beat.
@@ -65,39 +69,44 @@ struct SchedNote {
     key: NoteKey,
     /// Its place among the notes with the same key (usually 0).
     ord: u16,
+    /// Its bend's events among its data's, from the first to past the last (RENDER-44): none for a
+    /// note without a bend.
+    bends: (u32, u32),
 }
 
-/// What a scheduler must hold: the most notes sounding at once, and the most that start in any
-/// 128 frames.
+/// What a scheduler must hold: the most notes sounding at once, the most that start in any 128
+/// frames, and its bends' events: two for each bent note of the most sounding at once, as a swap may
+/// send a jump and a segment for each, and the most that fall in any 128 frames (RENDER-44).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     pub sounding: usize,
     pub ons: usize,
+    pub bends: usize,
 }
 
 impl Caps {
     /// Room every scheduler has at least, so most edits swap in place.
-    pub const FLOOR: Caps = Caps { sounding: 256, ons: 128 };
+    pub const FLOOR: Caps = Caps { sounding: 256, ons: 128, bends: 64 };
 
     pub fn max(self, o: Caps) -> Caps {
-        Caps { sounding: self.sounding.max(o.sounding), ons: self.ons.max(o.ons) }
+        Caps { sounding: self.sounding.max(o.sounding), ons: self.ons.max(o.ons), bends: self.bends.max(o.bends) }
     }
 
     /// These and a feed's room (FEED-2): what a notes lane's buffer can hold, and so what each of
     /// its consumers is sized for (ABI-8, RENDER-42).
     pub fn with_feed(self) -> Caps {
-        Caps { sounding: self.sounding + FEED.sounding, ons: self.ons + FEED.ons }
+        Caps { sounding: self.sounding + FEED.sounding, ons: self.ons + FEED.ons, bends: self.bends + FEED.bends }
     }
 
     /// Whether data that needs `needs` fits these.
     pub fn fits(&self, needs: Caps) -> bool {
-        needs.sounding <= self.sounding && needs.ons <= self.ons
+        needs.sounding <= self.sounding && needs.ons <= self.ons && needs.bends <= self.bends
     }
 
-    /// Events one block can hold: an Off for every sounding note, and two runs of Ons, each
-    /// with its Off.
+    /// Events one block can hold: an Off for every sounding note, two runs of Ons, each with its
+    /// Off, and the bends of two runs with those a swap sends again or puts back at 0.
     pub fn events(&self) -> usize {
-        self.sounding + 4 * self.ons + 8
+        self.sounding + 4 * self.ons + 3 * self.bends + 8
     }
 }
 
@@ -108,6 +117,8 @@ pub struct NotesData {
     notes: Vec<SchedNote>,
     /// Indexes of `notes` by key, then end, velocity and index: a total order.
     by_key: Vec<u32>,
+    /// What its notes' bends send, each note's together and in order, in the frames its notes are in.
+    bends: Vec<Bend>,
     needs: Caps,
     /// Its clips in their file's order, each by its key, with the frames where it starts and ends:
     /// a stinger's takes (GAME-14).
@@ -119,24 +130,32 @@ impl NotesData {
     /// same samples, as today's offline renders (`m2_song::lane::notes`).
     pub fn build(clips: &[NoteClip], tempo: &TempoMap, rate: f64) -> NotesData {
         let at = |beat: f64| (tempo.seconds_at(beat) * rate).round().max(0.0) as u64;
+        let mut bends = vec![];
         let notes: Vec<SchedNote> = m2_song::lane::notes_keyed(clips)
             .into_iter()
-            .map(|(n, c)| SchedNote {
-                start: at(n.start),
-                end: at(n.end),
-                end_beat: n.end,
-                pitch: n.pitch as f32,
-                velocity: n.velocity as f32,
-                key: NoteKey { clip: ClipKey::of(&clips[c]), pitch: n.pitch.to_bits(), start: n.start.to_bits() },
-                ord: 0,
+            .map(|(n, c, i)| {
+                let (start, end) = (at(n.start), at(n.end));
+                // A note its clip's edge hides the start of plays its bend from part-way along.
+                let zero = clips[c].start + clips[c].notes[i].start;
+                let laid = Laid { zero, beat: n.start, start, end };
+                SchedNote {
+                    start,
+                    end,
+                    end_beat: n.end,
+                    pitch: n.pitch as f32,
+                    velocity: n.velocity as f32,
+                    key: NoteKey { clip: ClipKey::of(&clips[c]), pitch: n.pitch.to_bits(), start: n.start.to_bits() },
+                    ord: 0,
+                    bends: lay(&clips[c].notes[i].bend, &laid, tempo, rate, &mut bends),
+                }
             })
             .filter(|n| n.end > n.start)
             .collect();
         let takes = clips.iter().map(|c| (ClipKey::of(c), at(c.start), at(c.start + c.length))).collect();
-        NotesData { clips: takes, ..NotesData::from_notes(notes) }
+        NotesData { clips: takes, ..NotesData::from_notes(notes, bends) }
     }
 
-    fn from_notes(mut notes: Vec<SchedNote>) -> NotesData {
+    fn from_notes(mut notes: Vec<SchedNote>, bends: Vec<Bend>) -> NotesData {
         let mut by_key: Vec<u32> = (0..notes.len() as u32).collect();
         by_key.sort_unstable_by(|&a, &b| {
             let (x, y) = (&notes[a as usize], &notes[b as usize]);
@@ -148,23 +167,14 @@ impl NotesData {
                 notes[i].ord = notes[prev].ord.saturating_add(1);
             }
         }
-        // The most notes sounding at once: an end and a start at one frame don't overlap.
-        let mut edges: Vec<(u64, i8)> = notes.iter().flat_map(|n| [(n.start, 1), (n.end, -1)]).collect();
-        edges.sort_unstable();
-        let (mut now, mut sounding) = (0i64, 0i64);
-        for (_, d) in edges {
-            now += d as i64;
-            sounding = sounding.max(now);
-        }
-        // The most starts in any 128 frames.
-        let (mut ons, mut j) = (0, 0);
-        for i in 0..notes.len() {
-            while notes[j].start + crate::BLOCK as u64 <= notes[i].start {
-                j += 1;
-            }
-            ons = ons.max(i + 1 - j);
-        }
-        NotesData { notes, by_key, needs: Caps { sounding: sounding as usize, ons }, clips: vec![] }
+        let mut bent: Vec<u64> = bends.iter().map(|b| b.start).collect();
+        bent.sort_unstable();
+        let needs = Caps {
+            sounding: at_once(notes.iter()),
+            ons: in_a_block(notes.iter().map(|n| n.start)),
+            bends: 2 * at_once(notes.iter().filter(|n| n.bends.0 < n.bends.1)) + in_a_block(bent.into_iter()),
+        };
+        NotesData { notes, by_key, bends, needs, clips: vec![] }
     }
 
     pub fn empty() -> NotesData {
@@ -175,22 +185,27 @@ impl NotesData {
     /// and start, as a clip's are, in the order a lane's would play them.
     pub fn feed(notes: &[Note], tempo: &TempoMap, rate: f64) -> NotesData {
         let at = |beat: f64| (tempo.seconds_at(beat) * rate).round().max(0.0) as u64;
+        let mut bends = vec![];
         let mut notes: Vec<SchedNote> = notes
             .iter()
             .filter(|n| n.length > 0.0 && n.start >= 0.0)
-            .map(|n| SchedNote {
-                start: at(n.start),
-                end: at(n.start + n.length),
-                end_beat: n.start + n.length,
-                pitch: n.pitch as f32,
-                velocity: n.velocity.clamp(0.0, 1.0) as f32,
-                key: NoteKey { clip: ClipKey::Feed, pitch: n.pitch.to_bits(), start: n.start.to_bits() },
-                ord: 0,
+            .map(|n| {
+                let (start, end) = (at(n.start), at(n.start + n.length));
+                SchedNote {
+                    start,
+                    end,
+                    end_beat: n.start + n.length,
+                    pitch: n.pitch as f32,
+                    velocity: n.velocity.clamp(0.0, 1.0) as f32,
+                    key: NoteKey { clip: ClipKey::Feed, pitch: n.pitch.to_bits(), start: n.start.to_bits() },
+                    ord: 0,
+                    bends: lay(&n.bend, &Laid { zero: n.start, beat: n.start, start, end }, tempo, rate, &mut bends),
+                }
             })
             .filter(|n| n.end > n.start)
             .collect();
         notes.sort_by(|a, b| a.start.cmp(&b.start).then(a.pitch.total_cmp(&b.pitch)).then(a.end.cmp(&b.end)));
-        NotesData::from_notes(notes)
+        NotesData::from_notes(notes, bends)
     }
 
     pub fn needs(&self) -> Caps {
@@ -218,6 +233,38 @@ impl NotesData {
     }
 }
 
+/// Lay the bend `points` (FMT-26) of a note: what it sends goes to the end of `bends`. Its place there.
+fn lay(points: &[(f64, f64)], laid: &Laid, tempo: &TempoMap, rate: f64, bends: &mut Vec<Bend>) -> (u32, u32) {
+    let from = bends.len() as u32;
+    crate::bend::segments(points, laid, tempo, rate, bends);
+    (from, bends.len() as u32)
+}
+
+/// The most of `notes` sounding at once: an end and a start at one frame don't overlap.
+fn at_once<'a>(notes: impl Iterator<Item = &'a SchedNote>) -> usize {
+    let mut edges: Vec<(u64, i8)> = notes.flat_map(|n| [(n.start, 1), (n.end, -1)]).collect();
+    edges.sort_unstable();
+    let (mut now, mut most) = (0i64, 0i64);
+    for (_, d) in edges {
+        now += d as i64;
+        most = most.max(now);
+    }
+    most as usize
+}
+
+/// The most of `frames`, in order, in any 128 frames.
+fn in_a_block(frames: impl Iterator<Item = u64> + Clone) -> usize {
+    let (mut most, mut now, mut oldest) = (0, 0, frames.clone().peekable());
+    for f in frames {
+        now += 1;
+        while oldest.next_if(|o| o + crate::BLOCK as u64 <= f).is_some() {
+            now -= 1;
+        }
+        most = most.max(now);
+    }
+    most
+}
+
 /// New data for one lane, built off the audio thread (RENDER-26). `SwapLane` carries notes and
 /// control data; an audio lane's new renders come only in an activation, which crossfades them.
 #[derive(Clone, Debug)]
@@ -237,11 +284,94 @@ struct Sounding {
     end_beat: f64,
     key: NoteKey,
     ord: u16,
+    bending: Bending,
+}
+
+/// A stinger's note sounding (GAME-14): the frames from the next block line to its Off, by the
+/// engine's clock; and for its bend, which note of the data it is and the frame of the data that
+/// line is at.
+#[derive(Clone, Copy, Debug)]
+struct Over {
+    id: u32,
+    left: u64,
+    key: NoteKey,
+    ord: u16,
+    start: u64,
+    at: u64,
+    bending: Bending,
+}
+
+/// How far a sounding note is through its bend (RENDER-44): its events still to send, by their places
+/// in the data, and the line the last one sent put its pitch on, as the data has it, by the
+/// scheduler's clock.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bending {
+    next: u32,
+    end: u32,
+    on: Bend,
+}
+
+/// Where a block's first frame is: in the frames of the data being played, below 0 where the block
+/// starts before them, and by the scheduler's clock.
+#[derive(Clone, Copy)]
+struct Origin {
+    data: i64,
+    clock: u64,
+}
+
+impl Bending {
+    fn of(n: &SchedNote) -> Bending {
+        Bending { next: n.bends.0, end: n.bends.1, on: Bend::default() }
+    }
+
+    /// Send note `id`'s bend events before the data's frame `until`, from the first not sent yet.
+    fn send(&mut self, bends: &[Bend], id: u32, until: u64, zero: Origin, events: &mut Events) {
+        while self.next < self.end && bends[self.next as usize].start < until {
+            let b = bends[self.next as usize];
+            self.next += 1;
+            let frame = (b.start as i64 - zero.data) as u32;
+            events.push(Event::NoteExpression { frame, id, kind: Expression::Pitch, value: b.to, length: b.len });
+            self.on = Bend { start: zero.clock + frame as u64, ..b };
+        }
+    }
+
+    /// Note `id` goes on, at the block's frame `frame`, as `n` of new data (RENDER-26a). A bend that is
+    /// the same there sends nothing: the same line, as far along it, or a rest at the same place.
+    /// Another goes to its value there and on along its line; one taken off goes to 0. Its events from
+    /// there on are still to send.
+    fn meet(&mut self, bends: &[Bend], n: &SchedNote, id: u32, frame: u32, zero: Origin, events: &mut Events) {
+        let now = (zero.data + frame as i64) as u64;
+        let (first, end) = n.bends;
+        let mine = &bends[first as usize..end as usize];
+        let past = mine.partition_point(|b| b.start < now);
+        (self.next, self.end) = (first + past as u32, end);
+        let is = past.checked_sub(1).map(|i| mine[i]).unwrap_or_default();
+        let (clock, gone) = (zero.clock + frame as u64, now.wrapping_sub(is.start));
+        let same = match (is.moving(now), self.on.moving(clock)) {
+            (true, true) => (is.from, is.to, is.len, gone) == (self.on.from, self.on.to, self.on.len, clock.wrapping_sub(self.on.start)),
+            (false, false) => is.to == self.on.to,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let mut say = |value, length| {
+            events.push(Event::NoteExpression { frame, id, kind: Expression::Pitch, value, length });
+        };
+        // Its own jump at this frame says where it is.
+        if mine.get(past).is_none_or(|b| b.start != now || b.len != 0) {
+            say(is.at(now), 0);
+        }
+        if is.moving(now) {
+            say(is.to, is.len - gone as u32);
+        }
+        self.on = Bend { start: clock.wrapping_sub(gone), ..is };
+    }
 }
 
 /// The room a scheduler has for its feed (FEED-2), beside its clips': a feed that needs more is
 /// refused.
-pub const FEED: Caps = Caps { sounding: 128, ons: 64 };
+pub const FEED: Caps = Caps { sounding: 128, ons: 64, bends: 32 };
 
 /// The feed of a scheduler that has none: one for every scheduler, held here, so the audio thread
 /// can drop a count of it and never free it (RENDER-28): a scheduler that grows takes the feed of
@@ -397,8 +527,8 @@ pub struct NoteScheduler {
     caps: Caps,
     /// Notes played live (MON-7). Boxed: a lane slot stays small.
     live: Box<[Option<LiveNote>; LIVE_ROOM]>,
-    /// The pitch wheel, the mod wheel and the pedal, as live input last set them.
-    wheels: [Wheel; WHEELS],
+    /// The pitch wheel, the mod wheel and the pedal, as live input last set them. Boxed as the notes are.
+    wheels: Box<[Wheel; WHEELS]>,
     /// Its feed's notes (FEED-2), in [`FEED`]'s room, and the next of them to turn on.
     feed: Arc<NotesData>,
     feed_cursor: usize,
@@ -406,12 +536,15 @@ pub struct NoteScheduler {
     feed_swapped: bool,
     /// A stinger track's lane (GAME-13): the transport plays none of its notes.
     stinger: bool,
-    /// Its stinger, playing or waiting (GAME-14), and its notes sounding, each by its id with the
-    /// frames from the next block line to its Off: by the engine's clock, not the transport's.
+    /// Its stinger, playing or waiting (GAME-14), and its notes sounding: by the engine's clock, not
+    /// the transport's.
     phrase: Option<Phrase>,
-    over: Vec<(u32, u64)>,
+    over: Vec<Over>,
     /// A Stop came: what the stinger sounds ends at the next block's first frame.
     over_ends: bool,
+    /// The frames it has run: what its notes' bends are timed by (RENDER-44), as a tempo change moves
+    /// the transport's frames under a note that sounds.
+    clock: u64,
 }
 
 /// A stinger (GAME-14): the frames of it played before the next block (below 0 while it waits for
@@ -437,7 +570,7 @@ impl NoteScheduler {
             events: Events::with_capacity(caps.with_feed().events() + LIVE_ROOM + WHEEL_EVENTS),
             caps,
             live: Box::new([None; LIVE_ROOM]),
-            wheels: Wheel::AT_REST,
+            wheels: Box::new(Wheel::AT_REST),
             feed: no_feed(),
             feed_cursor: 0,
             feed_swapped: false,
@@ -445,6 +578,7 @@ impl NoteScheduler {
             phrase: None,
             over: Vec::with_capacity(caps.sounding),
             over_ends: false,
+            clock: 0,
         }
     }
 
@@ -590,12 +724,12 @@ impl NoteScheduler {
     /// come as they are (MON-7). Never allocates: it is the bigger of the two.
     pub(crate) fn take_state(&mut self, small: &NoteScheduler) {
         *self.live = *small.live;
-        self.wheels = small.wheels;
+        *self.wheels = *small.wheels;
         // Its feed too (FEED-2): a count taken, nothing allocated; `small` leaves off the audio
         // thread with its own.
         self.feed = small.feed.clone();
         self.feed_swapped = true;
-        (self.phrase, self.over_ends) = (small.phrase, small.over_ends);
+        (self.phrase, self.over_ends, self.clock) = (small.phrase, small.over_ends, small.clock);
         for &o in &small.over {
             if self.over.len() < self.caps.sounding {
                 self.over.push(o);
@@ -691,26 +825,42 @@ impl NoteScheduler {
             if swapped {
                 self.phrase = None;
             }
-            self.play_stinger(next);
+            self.play_stinger(swapped, next);
         }
         self.events.sort();
+        self.clock += crate::BLOCK as u64;
     }
 
     /// This block's stinger notes (GAME-14), by the engine's clock: what sounds ends at its Off,
     /// where a new stinger starts, or at the block's first frame after a Stop; then the notes that
-    /// start in the block, each timed from the lane's first clip. Never allocates.
-    fn play_stinger(&mut self, next: &mut u32) {
+    /// start in the block, each timed from the lane's first clip. A note sounding whose lane was
+    /// `swapped` keeps its Off, and its bend is matched to the new data's (RENDER-44): one no longer
+    /// there stays where its bend is going. Never allocates.
+    fn play_stinger(&mut self, swapped: bool, next: &mut u32) {
         let block = crate::BLOCK as i64;
-        let Self { data, phrase, over, over_ends, events, caps, .. } = self;
+        let Self { data, phrase, over, over_ends, events, caps, clock, .. } = self;
+        let clock = *clock;
         let starts = phrase.filter(|p| p.done <= 0 && p.done > -block).map(|p| (-p.done) as u64);
         let stop = std::mem::take(over_ends);
-        over.retain_mut(|(id, left)| {
-            let end = if stop { 0 } else { starts.map_or(*left, |s| (*left).min(s)) };
+        over.retain_mut(|o| {
+            let end = if stop { 0 } else { starts.map_or(o.left, |s| o.left.min(s)) };
+            if swapped && end > 0 {
+                match data.group(&o.key).get(o.ord as usize).map(|&i| data.notes[i as usize]) {
+                    Some(n) => {
+                        (o.start, o.at) = (n.start, n.start + (o.at - o.start));
+                        o.bending.meet(&data.bends, &n, o.id, 0, Origin { data: o.at as i64, clock }, events);
+                    }
+                    None => o.bending.next = o.bending.end,
+                }
+            }
+            let until = o.at + end.min(crate::BLOCK as u64);
+            o.bending.send(&data.bends, o.id, until, Origin { data: o.at as i64, clock }, events);
             if end < crate::BLOCK as u64 {
-                events.push(Event::Off { frame: end as u32, id: *id, velocity: 0.0 });
+                events.push(Event::Off { frame: end as u32, id: o.id, velocity: 0.0 });
                 return false;
             }
-            *left -= crate::BLOCK as u64;
+            o.left -= crate::BLOCK as u64;
+            o.at += crate::BLOCK as u64;
             true
         });
         let Some(p) = phrase else { return };
@@ -738,10 +888,14 @@ impl NoteScheduler {
             let id = crate::event::take_id(next);
             events.push(Event::On { frame: (rel - lo) as u32, id, pitch: n.pitch, velocity: n.velocity, from_pitch: None });
             let end = n.end as i64 - from as i64;
+            // The next block line, in the data's frames: past the note's start, so never below 0.
+            let at = (from as i64 + hi) as u64;
+            let mut bending = Bending::of(&n);
+            bending.send(&data.bends, id, n.end.min(at), Origin { data: from as i64 + lo, clock }, events);
             if end < hi {
                 events.push(Event::Off { frame: (end - lo) as u32, id, velocity: 0.0 });
             } else {
-                over.push((id, (end - hi) as u64));
+                over.push(Over { id, left: (end - hi) as u64, key: n.key, ord: n.ord, start: n.start, at, bending });
             }
         }
         p.done = hi;
@@ -754,9 +908,10 @@ impl NoteScheduler {
     /// the transport, ends now; one whose end moved is rescheduled. Equal keys are matched by
     /// their place among equals.
     /// A feed's notes are matched against the feed, a clip's against the lane's data, each only when
-    /// it was swapped (FEED-2).
+    /// it was swapped (FEED-2). Its bend goes on as the new data has it (RENDER-44).
     fn reconcile(&mut self, run: &Run) {
-        let Self { data, feed, sounding, events, swapped, feed_swapped, .. } = self;
+        let Self { data, feed, sounding, events, swapped, feed_swapped, clock, .. } = self;
+        let zero = Origin { data: run.at as i64 - run.off as i64, clock: *clock };
         sounding.retain_mut(|s| {
             let fed = s.key.clip == ClipKey::Feed;
             if (fed && !*feed_swapped) || (!fed && !*swapped) {
@@ -767,6 +922,7 @@ impl NoteScheduler {
                 Some(&i) if data.notes[i as usize].end > run.at => {
                     let n = &data.notes[i as usize];
                     (s.end, s.end_beat) = (n.end, n.end_beat);
+                    s.bending.meet(&data.bends, n, s.id, run.off, zero, events);
                     true
                 }
                 _ => {
@@ -779,8 +935,11 @@ impl NoteScheduler {
 
     fn play(&mut self, run: &Run, next_id: &mut u32) {
         let end = run.at + run.n as u64;
-        let Self { data, cursor, sounding, events, feed, feed_cursor, stinger, .. } = self;
-        sounding.retain(|s| {
+        let Self { data, cursor, sounding, events, feed, feed_cursor, stinger, clock, .. } = self;
+        let zero = Origin { data: run.at as i64 - run.off as i64, clock: *clock };
+        sounding.retain_mut(|s| {
+            let bends = if s.key.clip == ClipKey::Feed { &feed.bends } else { &data.bends };
+            s.bending.send(bends, s.id, s.end.min(end), zero, events);
             if s.end >= end {
                 return true;
             }
@@ -791,15 +950,24 @@ impl NoteScheduler {
         // The clips' notes, then the feed's (FEED-2). A stinger track's clips play only as a stinger
         // (GAME-13).
         if !*stinger {
-            start_notes(data, cursor, run, sounding, events, next_id);
+            start_notes(data, cursor, run, zero, sounding, events, next_id);
         }
-        start_notes(feed, feed_cursor, run, sounding, events, next_id);
+        start_notes(feed, feed_cursor, run, zero, sounding, events, next_id);
     }
 }
 
-/// Turn on `data`'s notes that start in `run`, from `cursor` on: each with the next id, and its Off
-/// when it ends in the run, else a place among the sounding. Never allocates.
-fn start_notes(data: &NotesData, cursor: &mut usize, run: &Run, sounding: &mut Vec<Sounding>, events: &mut Events, next_id: &mut u32) {
+/// Turn on `data`'s notes that start in `run`, from `cursor` on: each with the next id, what its bend
+/// sends in the run, and its Off when it ends in the run, else a place among the sounding. Never
+/// allocates.
+fn start_notes(
+    data: &NotesData,
+    cursor: &mut usize,
+    run: &Run,
+    zero: Origin,
+    sounding: &mut Vec<Sounding>,
+    events: &mut Events,
+    next_id: &mut u32,
+) {
     let end = run.at + run.n as u64;
     {
         while *cursor < data.notes.len() && data.notes[*cursor].start < end {
@@ -819,10 +987,12 @@ fn start_notes(data: &NotesData, cursor: &mut usize, run: &Run, sounding: &mut V
             let id = crate::event::take_id(next_id);
             let frame = run.off + (n.start - run.at) as u32;
             events.push(Event::On { frame, id, pitch: n.pitch, velocity: n.velocity, from_pitch: None });
+            let mut bending = Bending::of(&n);
+            bending.send(&data.bends, id, n.end.min(end), zero, events);
             if n.end < end {
                 events.push(Event::Off { frame: run.off + (n.end - run.at) as u32, id, velocity: 0.0 });
             } else {
-                sounding.push(Sounding { id, end: n.end, end_beat: n.end_beat, key: n.key, ord: n.ord });
+                sounding.push(Sounding { id, end: n.end, end_beat: n.end_beat, key: n.key, ord: n.ord, bending });
             }
         }
     }
@@ -1042,7 +1212,7 @@ mod tests {
             .collect();
         let ours: Vec<(u64, u64, f32)> = d.notes.iter().map(|n| (n.start, n.end, n.pitch)).collect();
         assert_eq!(ours, today);
-        assert_eq!(d.needs(), Caps { sounding: 3, ons: 2 });
+        assert_eq!(d.needs(), Caps { sounding: 3, ons: 2, bends: 0 });
         assert_eq!(d.notes.iter().map(|n| n.ord).collect::<Vec<_>>(), [0, 1, 0, 0], "the duplicate is second among equals");
     }
 
@@ -1173,9 +1343,9 @@ mod tests {
         let mut s = Sched::new(data(json!({"clips": [{"start": 0, "length": 8, "notes": [{"pitch": 60, "start": 0, "length": 4}]}]})));
         let many: Vec<Value> = (0..300).map(|k| json!({"pitch": k % 128, "start": 0, "length": 1})).collect();
         let big = data(json!({"clips": [{"start": 0, "length": 8, "notes": many}]}));
-        assert_eq!(big.needs(), Caps { sounding: 300, ons: 300 });
+        assert_eq!(big.needs(), Caps { sounding: 300, ons: 300, bends: 0 });
         assert!(s.swap(big).is_err());
-        assert_eq!(Caps::FLOOR.events(), 256 + 4 * 128 + 8);
+        assert_eq!(Caps::FLOOR.events(), 256 + 4 * 128 + 3 * 64 + 8);
     }
 
     // RENDER-26a: a lane that outgrows its scheduler gets a bigger one at an activation, which
@@ -1255,7 +1425,8 @@ mod feed_tests {
 
     /// A feed's notes, each `(pitch, start, length)` in song beats.
     fn feed(notes: &[(f64, f64, f64)]) -> Arc<NotesData> {
-        let notes: Vec<Note> = notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8 }).collect();
+        let notes: Vec<Note> =
+            notes.iter().map(|&(pitch, start, length)| Note { pitch, start, length, velocity: 0.8, bend: vec![] }).collect();
         Arc::new(NotesData::feed(&notes, &TempoMap::constant(120.0), RATE))
     }
 
@@ -1456,5 +1627,425 @@ mod pedal_tests {
         t.apply(Cmd::Stop, &tempo, 48_000.0);
         assert_eq!(block(&mut s, &mut t), [PEDAL_UP], "a Stop");
         assert!(block(&mut s, &mut t).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bend_tests {
+    use m2_song::{LaneData, LaneKind};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::transport::{Cmd, Transport};
+
+    const RATE: f64 = 48_000.0;
+
+    fn data_in(notes: Value, tempo: &TempoMap) -> Arc<NotesData> {
+        let v = json!({"clips": [{"id": "c", "start": 0, "length": 16, "notes": notes}]});
+        let LaneData::Notes(c) = LaneData::read(&v.to_string(), &LaneKind::Notes).unwrap() else { unreachable!() };
+        Arc::new(NotesData::build(&c, tempo, RATE))
+    }
+
+    /// A lane of `notes` at 120 BPM: a beat is 24 000 frames.
+    fn data(notes: Value) -> Arc<NotesData> {
+        data_in(notes, &TempoMap::constant(120.0))
+    }
+
+    /// A note at `start` for `length`, bent.
+    fn note(pitch: u8, start: impl Into<f64>, length: impl Into<f64>, bend: Value) -> Value {
+        json!({"pitch": pitch, "start": start.into(), "length": length.into(), "bend": bend})
+    }
+
+    /// What a scheduler sends, each event by its frame since the first block.
+    struct Play {
+        s: NoteScheduler,
+        t: Transport,
+        next: u32,
+        block: u64,
+    }
+
+    impl Play {
+        fn new(data: Arc<NotesData>) -> Play {
+            Play { s: NoteScheduler::new(data), t: Transport::new(0, true), next: 1, block: 0 }
+        }
+
+        fn cmd(&mut self, cmd: Cmd) {
+            self.t.apply(cmd, &TempoMap::constant(120.0), RATE);
+        }
+
+        /// The next `blocks` blocks, in words.
+        fn run(&mut self, blocks: usize) -> Vec<String> {
+            let mut out = vec![];
+            for _ in 0..blocks {
+                self.s.run(&self.t.advance(), &mut self.next);
+                let at = |f: u32| self.block * crate::BLOCK as u64 + f as u64;
+                out.extend(self.s.events().as_slice().iter().map(|e| match *e {
+                    Event::On { frame, id, .. } => format!("{}: on {id}", at(frame)),
+                    Event::Off { frame, id, .. } => format!("{}: off {id}", at(frame)),
+                    Event::NoteExpression { frame, id, kind: Expression::Pitch, value, length: 0 } => {
+                        format!("{}: bend {id} to {value}", at(frame))
+                    }
+                    Event::NoteExpression { frame, id, kind: Expression::Pitch, value, length } => {
+                        format!("{}: bend {id} to {value} in {length}", at(frame))
+                    }
+                    Event::Midi { frame, bytes } => format!("{}: midi {bytes:?}", at(frame)),
+                    e => panic!("{e:?}"),
+                }));
+                self.block += 1;
+            }
+            out
+        }
+    }
+
+    /// What `notes` send, played from the top for two beats.
+    fn sent(notes: Value) -> Vec<String> {
+        Play::new(data(notes)).run(375)
+    }
+
+    // RENDER-14, RENDER-44, the design's 3.5: what a lane sends for each row of the order at one
+    // frame: the controllers, the Offs, the Ons, then the bends; one event for a jump or a line, and
+    // none for a level part, a start at 0, or what comes at its note's end.
+    #[test]
+    fn a_bends_events_come_in_the_order_of_one_frame() {
+        // No bend; a note that starts bent; bent and moving; moving from its own pitch.
+        assert_eq!(sent(json!([note(60, 0.25, 0.5, json!([]))])), ["6000: on 1", "18000: off 1"]);
+        assert_eq!(
+            sent(json!([note(60, 0.25, 0.5, json!([[0, -1], [0.1, -1], [0.2, -1]]))])),
+            ["6000: on 1", "6000: bend 1 to -1", "18000: off 1"]
+        );
+        assert_eq!(
+            sent(json!([note(60, 0.25, 0.5, json!([[0, -1], [0.25, 0]]))])),
+            ["6000: on 1", "6000: bend 1 to -1", "6000: bend 1 to 0 in 6000", "18000: off 1"]
+        );
+        assert_eq!(
+            sent(json!([note(60, 0.25, 0.5, json!([[0, 0], [0.25, 2]]))])),
+            ["6000: on 1", "6000: bend 1 to 2 in 6000", "18000: off 1"]
+        );
+        // A bend held level, then on its way: nothing until it moves.
+        assert_eq!(
+            sent(json!([note(60, 0, 1, json!([[0.75, 0], [1, -0.7]]))])),
+            ["0: on 1", "18000: bend 1 to -0.7 in 6000", "24000: off 1"]
+        );
+        // Struck again on its key where it ends: the old note's Off, the new On, the new one's jump.
+        assert_eq!(
+            sent(json!([note(60, 0, 0.5, json!([[0, 1]])), note(60, 0.5, 0.25, json!([[0, -1]]))])),
+            ["0: on 1", "0: bend 1 to 1", "12000: off 1", "12000: on 2", "12000: bend 2 to -1", "18000: off 2"]
+        );
+        // Two notes on one key at once: both on, then each one's bend.
+        assert_eq!(
+            sent(json!([note(60, 0, 0.5, json!([[0, -1]])), note(60, 0, 0.5, json!([[0, 1], [0.25, 3]]))])),
+            ["0: on 1", "0: on 2", "0: bend 1 to -1", "0: bend 2 to 1", "0: bend 2 to 3 in 6000", "12000: off 1", "12000: off 2"]
+        );
+        // A line that ends with its note, one that goes past its end, a step at its end, and points
+        // after it: the Off alone.
+        for bend in [json!([[0, 0], [0.5, 1]]), json!([[0, 0], [0.5, 1], [0.5, 5], [0.75, 7]])] {
+            assert_eq!(sent(json!([note(60, 0, 0.5, bend)])), ["0: on 1", "0: bend 1 to 1 in 12000", "12000: off 1"]);
+        }
+        assert_eq!(sent(json!([note(60, 0, 0.5, json!([[0, 0], [1, 2]]))])), ["0: on 1", "0: bend 1 to 2 in 24000", "12000: off 1"]);
+        // Two steps on one beat, and points a few samples' part apart: one jump, to the last.
+        for bend in [json!([[0.1, 0], [0.1, 1], [0.1, 2]]), json!([[0.1, 0], [0.1000001, 1], [0.1000002, 2]])] {
+            assert_eq!(sent(json!([note(60, 0, 0.5, bend)])), ["0: on 1", "2400: bend 1 to 2", "12000: off 1"]);
+        }
+        // An end exactly where two blocks meet: its Off is the next block's first event.
+        let end = 10.0 * 128.0 / 24_000.0;
+        let mut p = Play::new(data(json!([note(60, 0, end, json!([[0, 0], [1, 2]]))])));
+        assert_eq!(p.run(10), ["0: on 1", "0: bend 1 to 2 in 24000"]);
+        assert_eq!(p.run(1), ["1280: off 1"]);
+        assert_eq!(p.s.events().as_slice()[0].frame(), 0);
+    }
+
+    // RENDER-44, 3.5: at a loop's end the Offs, then the next pass's Ons, then their bends; a seek and
+    // a Stop send the pedal up and the Offs, and no bend for a note that has ended.
+    #[test]
+    fn a_loop_a_seek_and_a_stop_end_notes_before_any_bend() {
+        let notes = json!([note(60, 0, 2, json!([[0, 1], [1, 2]])), note(64, 0, 0.1, json!([[0, -1]]))]);
+        let mut p = Play::new(data(notes.clone()));
+        p.cmd(Cmd::Loop(Some((0.0, 0.25))));
+        let pass = |at: u64, id: u32| {
+            [
+                format!("{at}: on {id}"),
+                format!("{at}: on {}", id + 1),
+                format!("{at}: bend {id} to 1"),
+                format!("{at}: bend {id} to 2 in 24000"),
+                format!("{at}: bend {} to -1", id + 1),
+                format!("{}: off {}", at + 2400, id + 1),
+            ]
+        };
+        assert_eq!(p.run(93), [pass(0, 1).to_vec(), vec!["6000: off 1".into()], pass(6000, 3).to_vec()].concat());
+        for cmd in [Cmd::Stop, Cmd::Seek(8.0)] {
+            let mut p = Play::new(data(notes.clone()));
+            p.s.live(LiveEv::Midi { source: 1, bytes: [0xB0, 64, 127] }, &mut 1);
+            p.run(50);
+            p.cmd(cmd);
+            assert_eq!(p.run(100), ["6400: midi [176, 64, 0]", "6400: off 1"], "{cmd:?}");
+        }
+    }
+
+    // RENDER-44, RENDER-26a: a swap that leaves a sounding note's bend as it was sends nothing for it, on
+    // its line or at rest. One that changed goes to its new value at the block, and on to its next
+    // point in the samples left; taken off, it goes to 0; and Offs of notes that are gone, Ons, then
+    // bends.
+    #[test]
+    fn a_swap_sends_only_the_bends_that_changed() {
+        let line = json!([[0, 0], [0.5, 2], [0.75, 2], [1, 1]]);
+        let with = |bend: Value| json!([note(60, 0, 2, bend)]);
+        let edited = |blocks: usize, next: Value| {
+            let mut p = Play::new(data(json!([note(60, 0, 2, line.clone())])));
+            p.run(blocks);
+            p.s.swap(data(next)).unwrap();
+            p.run(1)
+        };
+        // 50 blocks in it is on its first line, at 6 400 of 12 000; 100 in it rests at 2; 200 in it
+        // rests at 1.
+        for blocks in [50, 100, 150, 200] {
+            assert!(edited(blocks, with(line.clone())).is_empty(), "the same, {blocks} blocks in");
+            let other = note(72, 0.1, 1.5, json!([[0, 3], [1, -3]]));
+            assert!(edited(blocks, json!([note(60, 0, 2, line.clone()), other])).is_empty(), "a note more, already past");
+            assert!(edited(blocks, json!([note(60, 0, 1.75, line.clone())])).is_empty(), "its end");
+        }
+        // What is changed is still to come: nothing now.
+        assert!(edited(100, with(json!([[0, 0], [0.5, 2], [0.8, 2], [1, -5]]))).is_empty());
+        // On another line; at rest elsewhere; taken off.
+        assert_eq!(
+            edited(50, with(json!([[0, 0], [1, 4]]))),
+            [format!("6400: bend 1 to {}", (4.0 * 6400.0 / 24000.0) as f32), "6400: bend 1 to 4 in 17600".into()]
+        );
+        assert_eq!(edited(50, with(json!([[0, -1]]))), ["6400: bend 1 to -1"]);
+        for blocks in [50, 100] {
+            let at = blocks * 128;
+            assert_eq!(edited(blocks, with(json!([]))), [format!("{at}: bend 1 to 0")]);
+        }
+        // A line of its own that starts on the block's first frame: its jump there is the only one.
+        let here = 6400.0 / 24000.0;
+        assert_eq!(edited(50, with(json!([[0, -1], [here, -1], [here, 3], [1, 0]]))), ["6400: bend 1 to 3", "6400: bend 1 to 0 in 17600"]);
+        // A note gone, one that starts here, and one that changed.
+        let mut p = Play::new(data(json!([note(60, 0, 2, json!([[0, 1]])), note(64, 0, 2, json!([[0, 1]]))])));
+        p.run(50);
+        p.s.swap(data(json!([note(64, 0, 2, json!([[0, 2]])), note(67, here, 1, json!([[0, 3]]))]))).unwrap();
+        assert_eq!(p.run(1), ["6400: off 1", "6400: on 3", "6400: bend 2 to 2", "6400: bend 3 to 3"]);
+        // A swap back sends it back, and a note with no bend is given one.
+        let mut p = Play::new(data(with(json!([]))));
+        p.run(50);
+        p.s.swap(data(with(json!([[0, 0], [1, 4]])))).unwrap();
+        assert_eq!(p.run(1).len(), 2);
+        p.s.swap(data(with(json!([])))).unwrap();
+        assert_eq!(p.run(1), ["6528: bend 1 to 0"]);
+        assert!(p.run(100).is_empty());
+    }
+
+    // RENDER-44, RENDER-26a: a scheduler that grows at an activation takes over where each sounding
+    // note's bend is: unchanged, it goes on with nothing sent; changed, it goes to the new one.
+    #[test]
+    fn a_grown_scheduler_goes_on_with_its_notes_bends() {
+        let line = json!([[0, 0], [0.5, 2], [1, 1]]);
+        let grown = |bend: Value| {
+            let mut p = Play::new(data(json!([note(60, 0, 2, line.clone())])));
+            p.run(50);
+            let mut ns: Vec<Value> = (0..300).map(|k| note((k % 100) as u8, 8, 1, json!([[0, 1]]))).collect();
+            ns.push(note(60, 0, 2, bend));
+            let mut big = NoteScheduler::new(data(json!(ns)));
+            assert!(big.caps().bends > p.s.caps().bends);
+            big.take_state(&p.s);
+            p.s = big;
+            p.t.enter();
+            p.run(375)
+        };
+        assert_eq!(grown(line.clone()), ["12000: bend 1 to 1 in 12000", "48000: off 1"]);
+        assert_eq!(grown(json!([[0, -1]])), ["6400: bend 1 to -1", "48000: off 1"]);
+    }
+
+    // RENDER-44, the design's test 9: a tempo change written inside a bent note, a step and a ramp of
+    // steps: the bend has a point at the change, on the line in beats, so it is straight in beats.
+    #[test]
+    fn a_tempo_change_in_a_bent_note_keeps_its_line_straight_in_beats() {
+        let tempo = r#"{"tempo": [{"beat": 0, "bpm": 120}, {"beat": 0.5, "bpm": 60}, {"beat": 3, "bpm": 90}]}"#;
+        let tempo = m2_song::Arrangement::read(tempo).unwrap().tempo_map();
+        let d = data_in(json!([note(60, 0.25, 1.5, json!([[0, 0], [1, 2]]))]), &tempo);
+        // A quarter of a beat at 120 (6 000 frames) then three at 60 (36 000).
+        let mut p = Play::new(d);
+        assert_eq!(p.run(600), ["6000: on 1", "6000: bend 1 to 0.5 in 6000", "12000: bend 1 to 2 in 36000", "72000: off 1"]);
+        // A change on a point, and one in a level part, add nothing.
+        let d = data_in(json!([note(60, 0, 1.5, json!([[0, 0], [0.5, 2], [1.5, 2]]))]), &tempo);
+        assert_eq!(Play::new(d).run(700), ["0: on 1", "0: bend 1 to 2 in 12000", "60000: off 1"]);
+    }
+
+    // RENDER-44, NOTE-10: a note whose clip hides its start plays its bend from part-way along, at the
+    // value it has there; what is before isn't heard.
+    #[test]
+    fn a_note_its_clip_cuts_starts_part_way_along() {
+        let cut = |start: f64, bend: Value| {
+            let v = json!({"clips": [{"id": "c", "start": 1, "length": 4, "notes": [note(60, start, 1, bend)]}]});
+            let LaneData::Notes(c) = LaneData::read(&v.to_string(), &LaneKind::Notes).unwrap() else { unreachable!() };
+            Play::new(Arc::new(NotesData::build(&c, &TempoMap::constant(120.0), RATE))).run(400)
+        };
+        assert_eq!(
+            cut(-0.25, json!([[0, 0], [0.5, 2]])),
+            ["24000: on 1", "24000: bend 1 to 1", "24000: bend 1 to 2 in 6000", "42000: off 1"]
+        );
+        assert_eq!(cut(-0.5, json!([[0, 0], [0.25, 2]])), ["24000: on 1", "24000: bend 1 to 2", "36000: off 1"]);
+        assert_eq!(cut(-0.5, json!([[0, 1], [0.25, 0]])), ["24000: on 1", "36000: off 1"], "it is back at 0 by then");
+    }
+
+    // RENDER-44, FEED-2, GAME-14: a feed's notes bend as a clip's do, and so do a stinger's, from the
+    // frame the stinger starts.
+    #[test]
+    fn a_feeds_and_a_stingers_notes_bend_too() {
+        let bend = vec![(0.0, -1.0), (0.25, 0.0)];
+        let mut p = Play::new(Arc::new(NotesData::empty()));
+        let feed = |bend: &[(f64, f64)]| {
+            let n = Note { pitch: 60.0, start: 0.25, length: 0.5, velocity: 0.8, bend: bend.to_vec() };
+            Arc::new(NotesData::feed(&[n], &TempoMap::constant(120.0), RATE))
+        };
+        p.s.swap_feed(feed(&bend)).unwrap();
+        assert_eq!(p.run(60), ["6000: on 1", "6000: bend 1 to -1", "6000: bend 1 to 0 in 6000"]);
+        p.s.swap_feed(feed(&bend)).unwrap();
+        assert!(p.run(1).is_empty(), "the same feed");
+        p.s.swap(data(json!([]))).unwrap();
+        assert!(p.run(1).is_empty(), "the clips' swap isn't its");
+        p.s.swap_feed(feed(&[])).unwrap();
+        assert_eq!(p.run(100), ["7936: bend 1 to 0", "18000: off 1"]);
+        // A stinger, 100 frames after the third block's line, with two notes; the transport plays none.
+        let notes = |top: Value| json!([note(60, 0, 0.5, json!([[0, -1], [0.25, 0]])), note(64, 0.25, 0.5, top)]);
+        let mut p = Play::new(data(notes(json!([[0, 0], [1, 4]]))));
+        p.s.set_stinger(true);
+        assert!(p.run(3).is_empty());
+        p.s.stinger(100, 0);
+        assert_eq!(p.run(60), ["484: on 1", "484: bend 1 to -1", "484: bend 1 to 0 in 6000", "6484: on 2", "6484: bend 2 to 4 in 24000"]);
+        // Its data swapped for the same: nothing. For another bend: it goes there, and on.
+        p.s.swap(data(notes(json!([[0, 0], [1, 4]])))).unwrap();
+        assert!(p.run(1).is_empty(), "the same data");
+        p.s.swap(data(notes(json!([[0, 1], [0.5, 1], [0.5, 2]])))).unwrap();
+        assert_eq!(p.run(200), ["8192: bend 2 to 1", "12484: off 1", "18484: off 2"], "the step falls where it ends");
+        // Another take replaces it: its notes end, and the new ones start bent.
+        p.s.stinger(100, 0);
+        p.run(60);
+        p.s.stinger(100, 0);
+        let at = p.block * 128 + 100;
+        assert_eq!(
+            p.run(1),
+            [
+                format!("{at}: off 3"),
+                format!("{at}: off 4"),
+                format!("{at}: on 5"),
+                format!("{at}: bend 5 to -1"),
+                format!("{at}: bend 5 to 0 in 6000")
+            ]
+        );
+    }
+
+    // RENDER-44, ABI-8: a lane's room counts its bends: two for each bent note of the most sounding at
+    // once, and the most events in any 128 frames. A swap that needs more is refused, as one with more
+    // notes is.
+    #[test]
+    fn a_lanes_room_counts_its_bends() {
+        assert_eq!(data(json!([note(60, 0, 1, json!([]))])).needs(), Caps { sounding: 1, ons: 1, bends: 0 });
+        // A jump and a line at its start.
+        assert_eq!(data(json!([note(60, 0, 1, json!([[0, 1], [1, 0]]))])).needs(), Caps { sounding: 1, ons: 1, bends: 4 });
+        // Three notes, two bent and one of those after the other: one bent at once, and two events.
+        let ns = json!([note(60, 0, 1, json!([[0, 1], [1, 0]])), note(60, 1, 1, json!([[0, 1]])), note(64, 0, 2, json!([]))]);
+        assert_eq!(data(ns).needs(), Caps { sounding: 2, ons: 2, bends: 4 });
+        // A shake of a point every 12 frames, its line's start at 0: 11 lines start in 128 frames.
+        let shake: Vec<(f64, f64)> = (0..100).map(|i| (i as f64 / 2000.0, (i % 2) as f64)).collect();
+        assert_eq!(data(json!([note(60, 0, 1, json!(shake))])).needs(), Caps { sounding: 1, ons: 1, bends: 2 + 11 });
+        let mut s = NoteScheduler::new(data(json!([])));
+        let chord = |n: usize| data(Value::Array((0..n).map(|k| note(k as u8, 0.0, 1.0, json!([[0, 1]]))).collect()));
+        assert_eq!(chord(21).needs().bends, 63);
+        assert!(s.swap(chord(21)).is_ok());
+        assert!(s.swap(chord(22)).is_err(), "66 bends, past the 64 every lane has room for");
+        assert_eq!(NoteScheduler::new(chord(22)).caps(), Caps { bends: 66, ..Caps::FLOOR });
+        assert_eq!(Caps::FLOOR.with_feed().bends, 96);
+    }
+
+    /// A little generator of numbers, the same every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+
+        /// A lane of notes close together, most of them bent, their points often on one frame.
+        fn notes(&mut self, most: u64) -> Value {
+            let n = self.roll(most);
+            let one = |d: &mut Dice| {
+                let points: Vec<(f64, f64)> = (0..d.roll(6)).map(|_| (d.roll(40) as f64 / 100.0 - 0.05, d.roll(9) as f64 - 4.0)).collect();
+                note(60 + d.roll(3) as u8, d.roll(20) as f64 / 40.0, (1 + d.roll(12)) as f64 / 40.0, json!(points))
+            };
+            Value::Array((0..n).map(|_| one(self)).collect())
+        }
+    }
+
+    // RENDER-14, RENDER-44: whatever is swapped, looped, jumped to or fed while it plays, a lane's
+    // events are in the order of one frame, no bend comes before its note's On or at its Off or later,
+    // each voice is where its note's data says at every block's start, and no buffer grows.
+    #[test]
+    fn bends_keep_their_order_and_their_place_whatever_happens() {
+        let mut d = Dice(7);
+        let mut bends = 0;
+        for round in 0..200 {
+            let first = d.notes(16);
+            let mut p = Play::new(data(first));
+            let room = p.s.events().capacity();
+            // Each sounding note's line, as a voice keeps it.
+            let mut on: std::collections::HashMap<u32, Bend> = Default::default();
+            for block in 0..220u64 {
+                match d.roll(14) {
+                    // One that needs more room is refused, and the lane goes on as it was.
+                    0 => drop(p.s.swap(data(d.notes(16)))),
+                    1 => {
+                        let notes: Vec<Note> = serde_json::from_value(d.notes(8)).unwrap();
+                        let mut feed = Arc::new(NotesData::feed(&notes, &TempoMap::constant(120.0), RATE));
+                        if !FEED.fits(feed.needs()) {
+                            feed = Arc::new(NotesData::empty());
+                        }
+                        p.s.swap_feed(feed).unwrap();
+                    }
+                    2 => p.cmd(Cmd::Seek(d.roll(20) as f64 / 40.0)),
+                    3 if d.roll(3) == 0 => p.cmd(Cmd::Stop),
+                    3 | 4 => p.cmd(Cmd::Play),
+                    5 => p.cmd(Cmd::Loop(Some((0.0, (1 + d.roll(20)) as f64 / 40.0)))),
+                    6 => p.cmd(Cmd::Loop(None)),
+                    _ => {}
+                }
+                let runs = p.t.advance();
+                p.s.run(&runs, &mut p.next);
+                let ev = p.s.events().as_slice();
+                let rank = |e: &Event| match e {
+                    Event::Midi { .. } => 0,
+                    Event::Off { .. } => 1,
+                    Event::On { .. } => 2,
+                    _ => 3,
+                };
+                assert!(ev.windows(2).all(|w| (w[0].frame(), rank(&w[0])) <= (w[1].frame(), rank(&w[1]))), "round {round}: {ev:?}");
+                for e in ev {
+                    let at = block * 128 + e.frame() as u64;
+                    match *e {
+                        Event::On { id, .. } => assert!(on.insert(id, Bend::default()).is_none()),
+                        Event::Off { id, .. } => assert!(on.remove(&id).is_some(), "round {round}: an Off alone"),
+                        Event::NoteExpression { id, value, length, .. } => {
+                            bends += 1;
+                            let b = on.get_mut(&id).unwrap_or_else(|| panic!("round {round}: a bend for {id}, which doesn't sound"));
+                            *b = Bend { start: at, len: length, from: b.at(at), to: value };
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(on.len(), p.s.held());
+                // Where the block ends, each note is where its data has it.
+                let clock = (block + 1) * 128;
+                let now = p.t.pos();
+                for s in &p.s.sounding {
+                    let d = if s.key.clip == ClipKey::Feed { &p.s.feed } else { &p.s.data };
+                    let n = d.notes[d.group(&s.key)[s.ord as usize] as usize];
+                    let mine = &d.bends[n.bends.0 as usize..n.bends.1 as usize];
+                    let last = mine.iter().rev().find(|b| b.start < now).copied().unwrap_or_default();
+                    let (is, want) = (on[&s.id].at(clock), last.at(now));
+                    assert!((is - want).abs() < 1e-4, "round {round}, block {block}: note {} is at {is}, not {want}", s.id);
+                }
+                assert_eq!((p.s.events().capacity(), p.s.events().dropped_ons()), (room, 0));
+            }
+        }
+        assert!(bends > 5_000, "{bends} bends");
     }
 }

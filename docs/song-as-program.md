@@ -107,7 +107,7 @@ The **note** type is defined by the core, because both the timeline and `poly` d
 
 ```ts
 type Note = {
-  pitch: Control<Semitones>;    // includes the lane's pitch wheel; per-note bends later
+  pitch: Control<Semitones>;    // includes the note's own bend and the lane's pitch wheel
   velocity: Control<Unit01>;    // 0..1
   gate: Control<Unit01>;        // 1 while held
   pressure: Control<Unit01>;

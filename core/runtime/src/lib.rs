@@ -41,6 +41,7 @@
 
 mod abi;
 pub mod audio;
+mod bend;
 pub mod cells;
 pub mod click;
 pub mod data;
@@ -621,6 +622,8 @@ struct VoiceNote {
     count: u32,
     /// Its Off came while its lane's pedal was down: held until the pedal lifts (RENDER-38).
     held: bool,
+    /// Its own bend (RENDER-44). A one-note poly keeps its notes' itself ([`poly::Mono`]).
+    bend: bend::Own,
 }
 
 impl poly::Pedalled for VoiceNote {
@@ -644,13 +647,18 @@ impl poly::Pedalled for VoiceNote {
     fn held(&mut self) -> &mut bool {
         &mut self.held
     }
+
+    fn let_go(&mut self, at: u64) {
+        self.bend.let_go(at);
+    }
 }
 
-/// What a voice's note fields read: its note, or in a one-note poly (`"mono"`, `"legato"`) the
-/// pool's pitch, gate and velocity at each frame of the block; and its lane's wheels.
+/// What a voice's note fields read: its note, with its own bend at each frame of the block when it is
+/// bent (RENDER-44), or in a one-note poly (`"mono"`, `"legato"`) the pool's pitch, gate, velocity and
+/// bend at each frame; and its lane's wheels.
 #[derive(Clone, Copy)]
 enum Voiced<'a> {
-    Note(VoiceNote, poly::Wheels),
+    Note(VoiceNote, Option<&'a [f32; BLOCK]>, poly::Wheels),
     Cv(&'a poly::Cv, poly::Wheels),
 }
 
@@ -1643,7 +1651,8 @@ impl Builder<'_> {
             bail!("{}: a note effect takes its notes from a lane", n.name)
         };
         let from = self.notes_slot(nodes, src)?;
-        let room_in = events_room(self.caps(from), false);
+        // It isn't given its notes' bends (RENDER-41).
+        let room_in = events_room(Caps { bends: 0, ..self.caps(from) }, false);
         let mut fed = Vec::with_capacity(inputs.len());
         for (k, input) in inputs.iter().enumerate() {
             fed.push(match input {
@@ -1756,7 +1765,8 @@ impl Builder<'_> {
         // or the node it took its instance from held.
         // Live notes too (MON-7): as many more held, and a NoteOn and a Tuning for each struck; and
         // the lane's wheels.
-        let caps = notes.map_or(Caps::default(), |s| self.caps(s));
+        // Its notes' bends aren't sent to it yet (RENDER-44).
+        let caps = notes.map_or(Caps::default(), |s| Caps { bends: 0, ..self.caps(s) });
         let held = |c: Caps| c.sounding + 2 * c.ons + 8 + sched::LIVE_ROOM;
         let held = held(caps).max(room.map_or(0, held));
         let events =
@@ -2062,7 +2072,10 @@ fn step<R: Reads>(
         Exec::NoteField(field) => {
             let o = &mut out[0][seg.range(0)];
             let voiced = note.expect("note fields only run in voices");
-            let (Voiced::Cv(_, wheels) | Voiced::Note(_, wheels)) = voiced;
+            let (own, wheels) = match voiced {
+                Voiced::Cv(cv, wheels) => (cv.bent.then_some(&cv.bend), wheels),
+                Voiced::Note(_, own, wheels) => (own, wheels),
+            };
             match voiced {
                 Voiced::Cv(cv, _) => {
                     let at = seg.off..seg.off + n;
@@ -2076,7 +2089,7 @@ fn step<R: Reads>(
                         NoteField::Bend => o.fill(wheels.bend),
                     }
                 }
-                Voiced::Note(note, _) => match field {
+                Voiced::Note(note, ..) => match field {
                     NoteField::Pitch => o.fill(note.pitch),
                     NoteField::Velocity => o.fill(note.velocity),
                     NoteField::Pressure | NoteField::Timbre => o.fill(0.0),
@@ -2092,10 +2105,13 @@ fn step<R: Reads>(
                     }
                 },
             }
-            // The lane's bend, on top of the note's pitch and its slide. Centred, nothing is added:
-            // the pitch is the note's, bit for bit.
-            if *field == NoteField::Pitch && wheels.bend != 0.0 {
-                o.iter_mut().for_each(|x| *x += wheels.bend);
+            // The note's own bend and its lane's, on top of its pitch and its slide (RENDER-44). Not
+            // bent and centred, nothing is added: the pitch is the note's, bit for bit.
+            match (field, own.map(|own| &own[seg.range(0)])) {
+                (NoteField::Pitch, Some(own)) => o.iter_mut().zip(own).for_each(|(x, b)| *x += b + wheels.bend),
+                (NoteField::Bend, Some(own)) => o.iter_mut().zip(own).for_each(|(x, b)| *x = b + wheels.bend),
+                (NoteField::Pitch, None) if wheels.bend != 0.0 => o.iter_mut().for_each(|x| *x += wheels.bend),
+                _ => {}
             }
             Ok(())
         }
@@ -2357,10 +2373,11 @@ impl Graph {
                 for n in pool.voices.iter_mut().filter_map(|v| v.note.as_mut()) {
                     n.off = n.off.min(clock);
                     n.held = false;
+                    n.bend.let_go(clock);
                 }
                 // A one-note pool's held notes are its own: dropped, so none sounds again.
                 if let Some(m) = &mut pool.mono {
-                    m.release();
+                    m.release(clock);
                 }
                 // The old lane's wheels stay with it; the new lane sends its own (a ghost keeps
                 // them through its release).
@@ -2594,6 +2611,10 @@ impl PolyNode {
         let out_ch = out.len() / BLOCK;
         let glide = glide.map(|g| &outer.buf(g.node, g.port)[..BLOCK]);
         let outer = (outer, &captures[..]);
+        // The notes' own bends (RENDER-44): looked for in the block's events once, and one note's at
+        // each frame.
+        let bends = if events.iter().any(|e| matches!(e, Event::NoteExpression { .. })) { events } else { &[] };
+        let mut own = [0.0; BLOCK];
         // Sum the voice's frames `seg` into `out`, keeping their peak.
         let segment = |v: &mut VoiceSlot, seg: Seg, note: Voiced, peak: &mut f32, out: &mut Buf, sandboxes: &mut [Sandbox]| -> Result<()> {
             v.graph.process_in(b, seg, Some(outer), Some(note), &[], sandboxes)?;
@@ -2640,7 +2661,7 @@ impl PolyNode {
             v.note = match (m.sounding(), v.note) {
                 (Some((id, pitch, velocity)), n) => {
                     let on = n.filter(|n| n.id == id).map_or(start, |n| n.on);
-                    Some(VoiceNote { id, pitch, velocity, on, off: u64::MAX, count: 0, held: false })
+                    Some(VoiceNote { id, pitch, velocity, on, off: u64::MAX, count: 0, held: false, bend: bend::Own::NONE })
                 }
                 (None, Some(n)) if peak >= QUIET || v.graph.active_in(sandboxes)? => Some(VoiceNote { off: n.off.min(start), ..n }),
                 (None, _) => None,
@@ -2685,7 +2706,7 @@ impl PolyNode {
                 plan.push(Planned {
                     voice: slot as u16,
                     frame: frame as u16,
-                    note: VoiceNote { id, pitch, velocity, on: at, off: u64::MAX, count, held: false },
+                    note: VoiceNote { id, pitch, velocity, on: at, off: u64::MAX, count, held: false, bend: bend::Own::NONE },
                 });
             }
         }
@@ -2708,10 +2729,11 @@ impl PolyNode {
             for p in plan.iter().filter(|p| p.voice as usize == vi) {
                 let off = p.frame as usize;
                 let mut note = p.note;
-                if let Some(c) = current
+                if let Some(mut c) = current
                     && off > at
                 {
-                    segment(v, Seg { off: at, n: off - at }, Voiced::Note(c, wheels), &mut peak, out, sandboxes)?;
+                    let bent = c.bend.play(bends, c.id, start, at..off, &mut own).then_some(&own);
+                    segment(v, Seg { off: at, n: off - at }, Voiced::Note(c, bent, wheels), &mut peak, out, sandboxes)?;
                 }
                 if alloc.retrigger {
                     if v.dirty {
@@ -2730,8 +2752,10 @@ impl PolyNode {
                 current = Some(note);
                 at = off;
             }
-            if let Some(c) = current {
-                segment(v, Seg { off: at, n: BLOCK - at }, Voiced::Note(c, wheels), &mut peak, out, sandboxes)?;
+            if let Some(mut c) = current {
+                let bent = c.bend.play(bends, c.id, start, at..BLOCK, &mut own).then_some(&own);
+                v.note = Some(c);
+                segment(v, Seg { off: at, n: BLOCK - at }, Voiced::Note(c, bent, wheels), &mut peak, out, sandboxes)?;
             }
             v.last_peak = peak;
             if let Some(n) = v.note
