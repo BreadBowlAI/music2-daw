@@ -56,9 +56,8 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
-2. **Check**: `m2 check . --strict` builds the song and says what is wrong. Exit status 1 means the
-   song isn't whole: a part with an `error:` is left out, and plays as silence. Fix that first. (An
-   older `m2` has no `--strict`: run `m2 check .` and look for lines that start with `error:`.)
+2. **Check**: `m2 check . --strict` builds the song. Exit status 1: a part with an `error:` is left
+   out, and silent. Fix that first. (An older `m2` has no `--strict`: look for `error:` lines.)
 3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
    bars as before the change. Say what you heard separately from what the meters measured.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
