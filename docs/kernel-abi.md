@@ -158,6 +158,7 @@ A kernel's input of kind `events<note>` in its manifest (ABI-8). Built in track 
 | Order | by frame; at one frame the controllers (MIDI) first, then Offs, then Ons, then note expressions. So a key can be struck again where it was let go, and a note that starts bent has its bend at its first sample. A note expression never comes before its note's On, nor at its Off's frame or after it |
 | What comes | the lane's notes, live ones (a keyboard, the window's keys) included, the bends drawn on them ([RENDER-44](architecture.md#voices); a note effect isn't given these yet), and its controllers from live input: pitch bend, CC 1 (the mod wheel), CC 64 (the sustain pedal), CC 121. Late with the lane when the kernel is late |
 | When | written by the host before each `k_process`, in the state's own block, placed at birth. Read-only: a kernel never writes it (ABI-1), and debug builds check the whole header and its events after each call |
+| `bends` | in its `[[kernel]]`: `bends = true` when the kernel follows a note's bend, below. Left out, music2 takes a kernel with a notes input not to |
 | Room (`cap`) | all its lane's buffer can bring in a block, so no event is ever left out: 1,484 for most lanes, more for a lane whose notes need more than 256 sounding at once, 128 starting in one block or 64 bends, twice that through a note delay |
 | Shape | its lane, how late it comes and its room are part of the kernel's shape: rewired to another lane, made late or on time by latency compensation, or its lane grown past its room, the kernel is new, and the old one plays out the edit's window hearing no notes. So a kernel never hears one lane's notes start and another's end |
 
@@ -174,6 +175,18 @@ A kernel's input of kind `events<note>` in its manifest (ABI-8). Built in track 
 The Rust kit reads all this for you (ABI-9): name the inputs in `Kernel::NOTES`, and `io.events(i)` gives this call's events, each as an `Event`, its frame counted from the call's first frame, so `frame` indexes the call's other inputs. A kind the kit doesn't know is skipped. Of a note expression it gives the value, not yet the length.
 
 **Why it keeps v1:** this shape was fixed among v1's reservations, and a module without an events input sees nothing new. So it is an addition, as an optional export is.
+
+## Whether it follows a bend (ABI-16)
+
+A note may hold a bend, a line its pitch follows ([RENDER-44](architecture.md#voices)). music2 warns when a song bends a note for a kernel that can't play it (`bend.unheard`, [DIAG-7](architecture.md#codes)). It can't see that in a module, so the `[[kernel]]` entry may say it:
+
+| The kernel | Left out, music2 takes | So write |
+|---|---|---|
+| takes `pitch` as an input, in a voice | that it follows: the pitch it is given is the bent one | nothing, or `bends = false` when it reads `note.bend` only to find the written pitch, as a drum's does |
+| takes notes, `events<note>` | that it doesn't | `bends = true` when it reads note expressions of kind 2, which 0, and plays them |
+| gives notes, or is offline | it is refused there | nothing |
+
+It changes nothing the module sees and no sound: the ABI stays v1. A pack that says it asks for `@m2/core` "2.7" ([PACK-23](architecture.md#packs)).
 
 ## Event outputs (ABI-15)
 
