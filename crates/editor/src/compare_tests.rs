@@ -18,7 +18,9 @@ const FAIR: Options = Options { target: None, ceiling: None };
 
 /// A side that reads `lufs` and `true_peak`.
 fn side(lufs: f64, true_peak: f64) -> Measures {
-    Measures { lufs: Some(lufs), true_peak: Some(true_peak), ..Measures::default() }
+    // One block at that loudness: BS.1770 reads a mean power `z` as -0.691 + 10 log10(z).
+    let blocks = Blocks(vec![10f64.powf((lufs + 0.691) / 10.0)]);
+    Measures { lufs: Some(lufs), blocks, true_peak: Some(true_peak), ..Measures::default() }
 }
 
 /// `seconds` of a sine of `hz` with its peak at `dbfs`, the same on both sides.
@@ -60,7 +62,8 @@ fn the_notes_real_pair_gets_the_notes_gains() {
 }
 
 // AGENT-52: over sides of every loudness and peak, asked for anything: no gain is above 0 dB, no
-// side is over what was asked, and both end within a hundredth of each other.
+// side is over what was asked, and both end within a hundredth of each other. Asked for less than
+// the meter reads, there is no match.
 #[test]
 fn no_gain_is_ever_above_0_db_and_nothing_asked_is_passed() {
     let levels = [-60.0, -31.337, -14.05, -13.996, -9.3, 1.2];
@@ -71,7 +74,13 @@ fn no_gain_is_ever_above_0_db_and_nothing_asked_is_passed() {
             for (pa, pb) in peaks.into_iter().flat_map(|a| peaks.map(|b| (a, b))) {
                 for (target, ceiling) in asks.into_iter().flat_map(|t| asks.map(|c| (t, c))) {
                     let case = format!("{la} / {pa} and {lb} / {pb}, asked for {target:?} and {ceiling:?}");
-                    let m = matched([&side(la, pa), &side(lb, pb)], [8.0; 2], &Options { target, ceiling }).unwrap();
+                    let m = matched([&side(la, pa), &side(lb, pb)], [8.0; 2], &Options { target, ceiling });
+                    let most = |l: f64, p: f64| l.min(target.unwrap_or(l)).min(l + ceiling.unwrap_or(p) - p);
+                    if most(la, pa).min(most(lb, pb)) <= -70.0 {
+                        assert!(matches!(m, Err(Why::TurnedUnder(_))), "{case}: {m:?}");
+                        continue;
+                    }
+                    let m = m.unwrap();
                     let after = [la + m.gains[0], lb + m.gains[1]];
                     for ((gain, lufs), peak) in m.gains.into_iter().zip(after).zip([pa, pb]) {
                         assert!(gain <= 0.0 && gain.is_finite() && !(gain == 0.0 && gain.is_sign_negative()), "{case}: a gain of {gain}");
@@ -125,6 +134,53 @@ fn under_a_fifth_of_a_db_apart_is_the_same_loudness() {
     let lower = Options { target: Some(-15.0), ceiling: None };
     let asked = matched([&side(-13.9, -1.0), &side(-14.0, -1.0)], [8.0; 2], &lower).unwrap();
     assert_eq!((asked.gains, asked.same), ([-1.1, -1.0], true));
+}
+
+// AGENT-52: what is asked holds of two sides at the same loudness too: when the louder one is over
+// the ceiling or the target as it is, they are matched as any two are.
+#[test]
+fn the_same_loudness_still_keeps_what_is_asked() {
+    let asked = |target, ceiling| Options { target, ceiling };
+    let under = asked(None, Some(-1.0));
+    // (the sides as LUFS and dBTP, what is asked, the gains)
+    let cases = [
+        ("the louder one is over the ceiling", [(-1.08, -1.08), (-0.92, -0.92)], under, [0.0, -0.16]),
+        ("the quieter one is", [(-14.1, -0.9), (-14.0, -3.0)], under, [-0.1, -0.2]),
+        ("both are", [(-14.1, -0.5), (-14.0, -0.8)], under, [-0.5, -0.6]),
+        ("neither is", [(-14.1, -1.0), (-14.0, -1.2)], under, [0.0, 0.0]),
+        ("the target is between them", [(-14.1, -3.0), (-14.0, -3.0)], asked(Some(-14.05), None), [0.0, -0.1]),
+        ("neither is over the target", [(-14.1, -3.0), (-14.0, -3.0)], asked(Some(-14.0), None), [0.0, 0.0]),
+        ("under the target, over the ceiling", [(-15.2, -3.0), (-15.1, -0.95)], asked(Some(-15.0), Some(-1.0)), [0.0, -0.1]),
+        ("over both", [(-14.1, -0.5), (-14.0, -0.8)], asked(Some(-15.0), Some(-1.0)), [-0.9, -1.0]),
+        ("nothing is asked, and one is over 0 dBTP", [(-14.1, 0.4), (-14.0, 0.7)], FAIR, [0.0, 0.0]),
+    ];
+    for (what, [a, b], options, gains) in cases {
+        for (sides, gains) in [([a, b], gains), ([b, a], [gains[1], gains[0]])] {
+            let [x, y] = sides.map(|(lufs, true_peak)| side(lufs, true_peak));
+            let m = matched([&x, &y], [8.0; 2], &options).unwrap();
+            assert_eq!((m.gains, m.same), (gains, true), "{what}: {sides:?}");
+        }
+    }
+    // Exactly a fifth of a dB apart isn't under it.
+    let m = matched([&side(-0.2, -9.0), &side(0.0, -9.0)], [8.0; 2], &FAIR).unwrap();
+    assert_eq!((m.gains, m.same), ([0.0, -0.2], false));
+}
+
+// AGENT-52: from no difference to a little over a fifth of a dB, and with a peak from a little under
+// the ceiling to a little over it, no side ends over the ceiling and no gain is above 0 dB.
+#[test]
+fn no_two_close_sides_pass_the_ceiling() {
+    let options = Options { target: None, ceiling: Some(-1.0) };
+    for apart in 0..=22 {
+        for (pa, pb) in (-12..=12).flat_map(|a| (-12..=12).map(move |b| (a, b))) {
+            let [pa, pb] = [pa, pb].map(|p| -1.0 + p as f64 / 50.0);
+            let (a, b) = (side(-14.0 - apart as f64 / 100.0, pa), side(-14.0, pb));
+            let m = matched([&a, &b], [8.0; 2], &options).unwrap();
+            let case = format!("{apart} hundredths apart, peaks of {pa} and {pb}: {:?}", m.gains);
+            assert!(m.gains.iter().all(|&g| g <= 0.0), "{case}");
+            assert!(pa + m.gains[0] <= -1.0 + 1e-5 && pb + m.gains[1] <= -1.0 + 1e-5, "{case}");
+        }
+    }
 }
 
 // AGENT-52: a side under 3 s is matched, roughly.
@@ -333,6 +389,173 @@ fn two_files_are_matched_each_whole() {
     let gone = [files[0].clone(), f.0.join("gone.wav")];
     let e = pair(Sides::Files(gone), ["one.wav", "gone.wav"], &FAIR, &AtomicBool::new(false)).err().unwrap();
     assert!(format!("{e:#}").contains("gone.wav"), "{e:#}");
+}
+
+/// Both sides of `p` written at their gains and read again from the files, as `m2 listen` reads one.
+fn written_again(f: &Fixture, p: &Pair) -> [Measures; 2] {
+    [0, 1].map(|i| {
+        let mut bytes = Cursor::new(vec![]);
+        p.sounds[i].write(&mut bytes, p.compared.gains()[i]).unwrap();
+        let name = format!("written-{i}.wav");
+        f.write(&name, bytes.into_inner());
+        listen::measure(&m2_runtime::decode::load(&f.0.join(name)).unwrap(), false).0
+    })
+}
+
+// AGENT-52: two files under a fifth of a dB apart, the louder one over the ceiling asked for: the
+// files written are under it, whichever comes first. With none asked they are written as they are.
+#[test]
+fn two_close_files_are_written_under_the_ceiling() {
+    let f = Fixture::new();
+    let quieter = wav(&f, "a.wav", &sine(1000.0, -1.08, 8.0), 2);
+    let louder = wav(&f, "b.wav", &sine(1000.0, -0.92, 8.0), 2);
+    let ceiling = Options { target: None, ceiling: Some(-1.0) };
+    for files in [[&quieter, &louder], [&louder, &quieter]] {
+        let made = |options| pair(Sides::Files(files.map(PathBuf::clone)), NAMES, options, &AtomicBool::new(false)).unwrap();
+        let p = made(&ceiling);
+        assert!(p.compared.gains().iter().all(|&g| g <= 0.0), "{:?}", p.compared.gains());
+        let read = written_again(&f, &p);
+        for m in &read {
+            assert!(m.true_peak.unwrap() <= -1.0 + 1e-5, "{:?} dBTP written, at gains of {:?}", m.true_peak, p.compared.gains());
+        }
+        let lufs = [0, 1].map(|i| read[i].lufs.unwrap());
+        assert!((lufs[0] - lufs[1]).abs() < SAME, "{lufs:?} LUFS written");
+        assert_eq!(made(&FAIR).compared.gains(), [0.0; 2], "with no ceiling, the same loudness is left alone");
+    }
+}
+
+/// `parts` one after the other: each a level in dBFS and its seconds, of one 1 kHz sine.
+fn parts(parts: &[(f64, f64)]) -> Sound {
+    Sound { rate: SR, frames: parts.iter().flat_map(|&(dbfs, seconds)| sine(1000.0, dbfs, seconds).frames).collect() }
+}
+
+/// `sound` turned by `gain` dB.
+fn turned(sound: &Sound, gain: f64) -> Sound {
+    let by = 10f64.powf(gain / 20.0) as f32;
+    Sound { rate: sound.rate, frames: sound.frames.iter().map(|f| f.map(|s| s * by)).collect() }
+}
+
+/// The match of two files that hold `sides`.
+fn files_pair(f: &Fixture, sides: [&Sound; 2], options: &Options) -> Pair {
+    let files = [wav(f, "a.wav", sides[0], 2), wav(f, "b.wav", sides[1], 2)];
+    pair(Sides::Files(files), NAMES, options, &AtomicBool::new(false)).unwrap()
+}
+
+// AGENT-52: both files measured again from what was written read within 0.2 LU of each other, read
+// what they were said to, and are under what was asked: also where a part of one, turned down, falls
+// under the meter's gate and so out of its loudness. Whichever side comes first.
+#[test]
+fn matched_files_measured_again_read_what_was_said() {
+    let f = Fixture::new();
+    // Falling 5.5 dB a second through the gate, to nothing.
+    let fade = Sound {
+        rate: SR,
+        frames: sine(1000.0, -14.0, 12.0)
+            .frames
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x.map(|s| s * 10f64.powf(-5.5 * i as f64 / SR as f64 / 20.0) as f32))
+            .collect(),
+    };
+    let hits: Vec<(f64, f64)> = (0..8).flat_map(|_| [(-12.0, 0.1), (-55.0, 0.9)]).collect();
+    let two = parts(&[(-28.0, 4.0), (-20.0, 4.0)]);
+    let song = parts(&[(-62.0, 3.0), (-15.0, 6.0), (-23.0, 3.0)]);
+    let asked = |target, ceiling| Options { target, ceiling };
+    let cases = [
+        ("the report's own", &two, &parts(&[(-68.0, 8.0)]), FAIR),
+        ("a fade to nothing", &fade, &parts(&[(-61.0, 8.0)]), FAIR),
+        ("a few hits over a quiet room", &parts(&hits), &parts(&[(-66.0, 8.0)]), FAIR),
+        ("a song at a record's level", &song, &parts(&[(-61.0, 3.0), (-13.0, 6.0), (-24.0, 3.0)]), FAIR),
+        ("turned down only, a little", &song, &turned(&song, -1.1), FAIR),
+        ("turned down only, a lot", &two, &turned(&two, -45.63), FAIR),
+        ("a target far down", &two, &song, asked(Some(-66.0), None)),
+        ("a ceiling far down", &two, &song, asked(None, Some(-62.0))),
+        ("both", &two, &fade, asked(Some(-64.0), Some(-60.0))),
+    ];
+    for (what, a, b, options) in &cases {
+        for sides in [[*a, b], [b, *a]] {
+            let p = files_pair(&f, sides, options);
+            let c = &p.compared;
+            assert!(c.matched.is_some(), "{what}: {:?}", c.why);
+            assert!(!what.ends_with("a lot") || c.says[0].ends_with("er: 45.6 dB"), "{what}: {:?}", c.says);
+            assert!(c.gains().iter().all(|&g| g <= 0.0 && (g * 100.0 - (g * 100.0).round()).abs() < 1e-9), "{what}: {:?}", c.gains());
+            let read = written_again(&f, &p);
+            let lufs = [0, 1].map(|i| read[i].lufs.unwrap());
+            assert!((lufs[0] - lufs[1]).abs() < SAME, "{what}: {lufs:?} LUFS written, at gains of {:?}", c.gains());
+            for (m, said) in read.iter().zip([c.a, c.b]) {
+                let said = said.matched.unwrap();
+                assert!((m.lufs.unwrap() - said.lufs.unwrap()).abs() < 0.01, "{what}: {:?} LUFS written, {:?} said", m.lufs, said.lufs);
+                assert!((m.true_peak.unwrap() - said.true_peak.unwrap()).abs() < 0.01, "{what}: {:?}, {said:?}", m.true_peak);
+                assert!(options.target.is_none_or(|t| m.lufs.unwrap() <= t + 1e-4), "{what}: {:?} LUFS written", m.lufs);
+                assert!(options.ceiling.is_none_or(|t| m.true_peak.unwrap() <= t + 1e-4), "{what}: {:?} dBTP written", m.true_peak);
+            }
+        }
+    }
+}
+
+// AGENT-52: the gain found is the highest that does, as trying each hundredth from the top finds it:
+// over sounds whose parts lie on both sides of the gate, some of them a fade through it.
+#[test]
+fn the_gain_found_is_the_highest_that_does() {
+    // Numbers that look drawn, from 0 to 1, the same each run.
+    let mut seed = 7u32;
+    let mut drawn = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed as f64 / u32::MAX as f64
+    };
+    let block = |lufs: f64| 10f64.powf((lufs + 0.691) / 10.0);
+    let mut none = 0;
+    for case in 0..400 {
+        let (top, deep, n) = (-60.0 + 50.0 * drawn(), 30.0 * drawn(), 1 + (60.0 * drawn()) as usize);
+        let side = Blocks(match case % 2 {
+            0 => (0..n).map(|_| block(top - deep * drawn())).collect(),
+            _ => (0..n).map(|i| block(top - deep * i as f64 / n as f64)).collect(),
+        });
+        let most = if case % 3 == 0 { 0.0 } else { -20.0 * drawn() };
+        let Some(at_most) = side.loudness(most) else { continue };
+        let target = at_most - (at_most + 70.5) * drawn();
+        let mut by_hand = (most * 100.0 + 1e-6).floor();
+        let want = loop {
+            match side.loudness(by_hand / 100.0) {
+                None => break None,
+                Some(l) if l <= target + 1e-8 => break Some(by_hand / 100.0),
+                Some(_) => by_hand -= 1.0,
+            }
+        };
+        none += want.is_none() as u32;
+        assert_eq!(down_to(&side, most, target), want, "case {case}: {most} dB at most, to {target} LUFS");
+    }
+    assert!((5..200).contains(&none), "{none} of them end under the gate");
+}
+
+// AGENT-52: a side that is all under the meter's gate once it is turned as far down as the other
+// side or what is asked needs isn't matched, and says so; one that is under it as it is says that.
+#[test]
+fn a_side_turned_under_the_gate_is_not_matched() {
+    let f = Fixture::new();
+    let song = parts(&[(-20.0, 4.0)]);
+    // Quiet, with its one peak 40 dB over its loudness.
+    let mut click = parts(&[(-62.0, 8.0)]);
+    click.frames[SR as usize] = [0.1; 2];
+    let under = "is too quiet to measure once it is turned down: all of it is then under -70 LUFS";
+    let asked = |target, ceiling| Options { target, ceiling };
+    let cases = [
+        ("a target under the gate", &song, &song, asked(Some(-75.0), None), format!("Before {under}")),
+        ("a ceiling that far down", &song, &click, asked(None, Some(-35.0)), format!("After {under}")),
+        ("both asked", &click, &song, asked(Some(-30.0), Some(-35.0)), format!("Before {under}")),
+        (
+            "under it as it is",
+            &song,
+            &parts(&[(-80.0, 4.0)]),
+            FAIR,
+            "After is too quiet here to measure: all of it is under -70 LUFS".into(),
+        ),
+    ];
+    for (what, a, b, options, why) in cases {
+        let c = files_pair(&f, [a, b], &options).compared;
+        assert_eq!((c.why.as_deref(), c.matched), (Some(why.as_str()), None), "{what}");
+        assert!(c.gains() == [0.0; 2] && c.a.matched.is_none() && c.b.matched.is_none() && c.left_over.is_none(), "{what}: {c:?}");
+    }
 }
 
 // AGENT-52: the numbers a caller gives on, as the design note writes them; when there is no

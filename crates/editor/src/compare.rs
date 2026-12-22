@@ -25,7 +25,7 @@ use m2_session::Revision;
 use m2_song::Sha;
 use serde::{Serialize, Serializer};
 
-use crate::listen::{self, Ask, Measures, Meter, Overlaid, Range, Span, Wants};
+use crate::listen::{self, Ask, Blocks, Measures, Meter, Overlaid, Range, Span, Wants};
 use crate::render::Threads;
 
 /// Two sides less than this apart, in dB, are the same loudness: too little to change a choice.
@@ -77,6 +77,8 @@ pub enum Why {
     TooShort(usize),
     /// All of it is under −70 LUFS, where the meter reads nothing.
     TooQuiet(usize),
+    /// All of it is, once it is turned as far down as the other side or an option needs.
+    TurnedUnder(usize),
 }
 
 impl Why {
@@ -87,16 +89,21 @@ impl Why {
             Why::Silent(i) => format!("{} is silent here", names[i]),
             Why::TooShort(i) => format!("{} is too short here to measure: under {SHORTEST} s", names[i]),
             Why::TooQuiet(i) => format!("{} is too quiet here to measure: all of it is under -70 LUFS", names[i]),
+            Why::TurnedUnder(i) => {
+                format!("{} is too quiet to measure once it is turned down: all of it is then under -70 LUFS", names[i])
+            }
         }
     }
 }
 
 /// The match of two sides by what the meter read of each, and how many seconds each lasts
 /// (AGENT-52). Both go down to the quieter one's loudness: `min(L_A, L_B)`, or lower where
-/// `options` ask for it. So a gain is never above 0 dB, and matching never makes a side clip.
+/// `options` ask for it. So a gain is never above 0 dB, and matching never makes a side clip. Both
+/// then read within a hundredth of a dB of each other, by the meter ([`Blocks::loudness`]).
 ///
-/// Sides less than [`SAME`] apart keep a gain of 0, unless `options` ask for less than both have.
-/// A side the meter has no loudness for, or with a sample that isn't a number, gives no gain.
+/// Sides less than [`SAME`] apart keep a gain of 0, unless one of them is over what `options` ask.
+/// A side the meter has no loudness for, as it is or once turned down, or with a sample that isn't a
+/// number, gives no gain.
 pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> Result<Match, Why> {
     for (i, side) in sides.iter().enumerate() {
         if side.non_finite > 0 {
@@ -110,21 +117,42 @@ pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> R
         None => Err(Why::TooQuiet(i)),
     };
     let lufs = [loudness(0)?, loudness(1)?];
-    let quieter = lufs[0].min(lufs[1]);
-    let mut target = quieter.min(options.target.unwrap_or(f64::INFINITY));
-    if let Some(ceiling) = options.ceiling {
-        for (side, lufs) in sides.iter().zip(lufs) {
-            target = target.min(lufs + ceiling - side.true_peak.unwrap_or(f64::NEG_INFINITY));
-        }
-    }
+    let short = seconds.iter().any(|&s| s < SHORT);
     let same = (lufs[0] - lufs[1]).abs() < SAME;
-    let gains = match same && target == quieter {
-        true => [0.0; 2],
-        // Down to a hundredth, never up past the target or the ceiling; the millionth keeps -1.1
-        // from becoming -1.11 by the last bit of a subtraction.
-        false => lufs.map(|l| ((target - l) * 100.0 + 1e-6).floor() / 100.0),
-    };
-    Ok(Match { target, gains, same, short: seconds.iter().any(|&s| s < SHORT) })
+    let over = |x: Option<f64>, most: Option<f64>| x.zip(most).is_some_and(|(x, most)| x > most);
+    let asked = sides.iter().any(|s| over(s.lufs, options.target) || over(s.true_peak, options.ceiling));
+    if same && !asked {
+        return Ok(Match { target: lufs[0].min(lufs[1]), gains: [0.0; 2], same, short });
+    }
+    // The highest gain each may have: 0 dB, or what puts its peak at the ceiling.
+    let most = sides.map(|s| options.ceiling.zip(s.true_peak).map_or(0.0, |(ceiling, peak)| (ceiling - peak).min(0.0)));
+    let mut target = options.target.unwrap_or(f64::INFINITY);
+    for (i, side) in sides.iter().enumerate() {
+        target = target.min(side.blocks.loudness(most[i]).ok_or(Why::TurnedUnder(i))?);
+    }
+    let gain = |i: usize| down_to(&sides[i].blocks, most[i], target).ok_or(Why::TurnedUnder(i));
+    Ok(Match { target, gains: [gain(0)?, gain(1)?], same, short })
+}
+
+/// The gain that brings a side down to `target`: the highest whole hundredth of a dB, `most` or
+/// under, at which the meter reads `target` or less. None when it reads nothing there.
+///
+/// Each step takes off what the side still reads over the target, and asks the meter again: one
+/// step, unless parts of it went under the meter's gate, where what is left reads louder. What a
+/// side reads over its gain only rises as it goes down, so a step never passes a gain that would
+/// do, and one that no block went out at is the last: there are never more steps than blocks.
+fn down_to(side: &Blocks, most: f64, target: f64) -> Option<f64> {
+    // Down to a hundredth, never up past the target or the ceiling; the millionth keeps -1.1 from
+    // becoming -1.11 by the last bit of a subtraction.
+    let hundredths = |gain: f64| (gain * 100.0 + 1e-6).floor();
+    let mut gain = hundredths(most);
+    loop {
+        let over = side.loudness(gain / 100.0)? - target;
+        if over <= 1e-8 {
+            return Some(gain / 100.0);
+        }
+        gain = hundredths(gain / 100.0 - over).min(gain - 1.0);
+    }
 }
 
 // ---------------------------------------------------------------- the sound
@@ -355,7 +383,7 @@ fn number(x: f32) -> f32 {
 }
 
 fn reading(m: &Measures, gain: Option<f64>) -> Reading {
-    let after = |g: f64| Level { lufs: m.lufs.map(|l| l + g), true_peak: m.true_peak.map(|p| p + g) };
+    let after = |g: f64| Level { lufs: m.blocks.loudness(g), true_peak: m.true_peak.map(|p| p + g) };
     Reading { own: Level { lufs: m.lufs, true_peak: m.true_peak }, gain, matched: gain.map(after) }
 }
 
@@ -363,7 +391,7 @@ fn reading(m: &Measures, gain: Option<f64>) -> Reading {
 fn says(sides: [&Measures; 2], names: [&str; 2], matched: Option<&Match>, left_over: Option<f64>) -> Vec<String> {
     let mut says = vec![];
     if let Some(m) = matched {
-        let louder = sides[1].lufs.unwrap_or_default() - sides[0].lufs.unwrap_or_default();
+        let louder = m.gains[0] - m.gains[1];
         if m.same {
             says.push("Same loudness".to_string());
         } else if left_over.is_some_and(|l| l < ONLY_VOLUME) {
