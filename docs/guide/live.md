@@ -63,7 +63,7 @@ A note is a lane file's note, but its `start` is in **song beats**, not beats fr
  {"pitch": "E2", "start": 65, "length": 0.5}]
 ```
 
-Each note starts inside `[from, to)`. Its `bend` counts from the note's start, as in a lane file ([Bend a note](code.md#bend-a-note)). A put that writes nothing (`[]`) makes those beats a rest. A feed holds at most 4,096 notes, and plays at most 128 at once and 64 starting in the same 128 samples (about 3 ms): a put past either is refused, and changes nothing.
+Each note starts inside `[from, to)`. Its `bend` counts from the note's start, as in a lane file ([Bend a note](code.md#bend-a-note)). A put that writes nothing (`[]`) makes those beats a rest. A feed holds at most 4,096 notes, and plays at most 128 at once and 64 starting in the same 128 samples (about 3 ms). About 15 bent notes can sound at once. A put past any of these is refused, and changes nothing.
 
 ### What a put does
 
