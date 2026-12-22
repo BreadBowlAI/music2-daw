@@ -59,7 +59,7 @@ It refuses, and writes nothing, when the song:
 | Has | What to do |
 |---|---|
 | a CLAP plugin | A web page can't load plugins. In a copy of the song (**Save As**), bounce the track to audio (the track's menu, **Bounce to audio**), delete the track with the plugin, then export the copy. Bounce to audio alone keeps the track (muted), so its plugin is still there. |
-| a problem `m2 check` calls an error (a lane file that doesn't read, a sample that is missing) | Fix it first: the page would play something else than the app. |
+| a problem `m2 check` calls an error, which `m2 check --strict` exits 1 for (a lane file that doesn't read, a sample that is missing) | Fix it first: the page would play something else than the app. |
 
 **Recorded instruments.** Of each recording a pack's instrument plays (a piano's, a drum kit's), the bundle keeps only what the song's notes reach: the first part of the file, and none of one no note plays. `m2 export` prints what it kept for each track, its size and the memory a page needs. A page then can't feed that track new notes, or raise its sampler's tune or release: `--whole <track>` keeps that track's recordings whole, and `--whole` all of them ([A song in your web page](web-page.md#recorded-instruments-only-what-the-song-plays)).
 

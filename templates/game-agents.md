@@ -5,7 +5,7 @@
   this repo, `audio/music` (the music) and `audio/sounds` (the sound bank: one track per sound
   effect). A song is TypeScript (`song.ts`, `tracks/*.ts`) and JSON (`data/`, `layout.json`).
 - Read `node_modules/@music2/web/docs/games.md` first. Other audio libraries work differently.
-- Edit a song with `npx @music2/web`, and run `npx @music2/web check <song>` after each edit.
+- Edit a song with `npx @music2/web`, and run `npx @music2/web check <song> --strict` after each edit.
 
 ### The API
 
@@ -77,7 +77,7 @@ After `npm install`, run `npx @music2/web` in the game folder. Never use the unr
 | Command | What it does |
 |---|---|
 | `npx @music2/web new audio/music` | a new song (`--template game-sounds` for twelve designed sound effects, `--template empty` for no tracks) |
-| `npx @music2/web check audio/music` | build the song, and say what is wrong |
+| `npx @music2/web check audio/music --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
 | `npx @music2/web search <words>` | find instruments, effects and samples, each with its id |
 | `npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
 | `npx @music2/web clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx @music2/web docs api` shows each) |

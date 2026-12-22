@@ -40,13 +40,13 @@
 
 ## Make a song
 
-Every line below was run on music2 0.5.0. `m2` here is the one from the table above.
+Every line below was run with the `m2` this page came with. `m2` here is the one from the table above.
 
 ```bash
 m2 new ~/Music/music2/rainy-day             # a new song: the starter beat, with its AGENTS.md
 cd ~/Music/music2/rainy-day
 m2 tempo . 80 --as agent --why "slower and calmer"
-m2 check .                                  # builds the song, and says what's wrong
+m2 check . --strict                         # builds the song, says what's wrong, exits 1 on an error
 m2 listen .                                 # measure loudness, peaks and bands
 m2 render . ../rainy-day.wav                # the whole song as a WAV, outside its folder
 ```

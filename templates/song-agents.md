@@ -32,7 +32,7 @@ Below, `.` is this song's folder.
 
 | Command | What it does |
 |---|---|
-| `m2 check .` | build the song, and say what is wrong |
+| `m2 check . --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
 | `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write that changes code can renumber the ids in its file: `add-track`, `add-effect`, an `edit` of code…, and `m2 set` of a level the code doesn't write yet, which writes `db(…)`. A value set where it is written moves none. `m2` says when ids moved: list them again |
 | `m2 set . <id> <value>` | turn one knob |
 | `m2 tempo . 80`, `m2 key . A minor` | set the tempo, or the song's key (`m2 key . none` takes it out) |
@@ -66,7 +66,7 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 1. Every command that writes ends with `--as <your name> --why "<a few words>"`.
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
-3. Run `m2 check .` after every edit, and fix what it says.
+3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent.
 4. Open the WAV with audio input or view the PNG with image input. Otherwise report measurements alone. Ask the musician to listen.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.
