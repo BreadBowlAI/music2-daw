@@ -95,7 +95,7 @@ impl Why {
 /// (AGENT-52). Both go down to the quieter one's loudness: `min(L_A, L_B)`, or lower where
 /// `options` ask for it. So a gain is never above 0 dB, and matching never makes a side clip.
 ///
-/// Sides less than [`SAME`] apart keep a gain of 0, unless `options` ask for less than both have.
+/// Sides less than [`SAME`] apart keep a gain of 0, unless one of them is over what `options` ask.
 /// A side the meter has no loudness for, or with a sample that isn't a number, gives no gain.
 pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> Result<Match, Why> {
     for (i, side) in sides.iter().enumerate() {
@@ -118,7 +118,9 @@ pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> R
         }
     }
     let same = (lufs[0] - lufs[1]).abs() < SAME;
-    let gains = match same && target == quieter {
+    let over = |x: Option<f64>, most: Option<f64>| x.zip(most).is_some_and(|(x, most)| x > most);
+    let asked = sides.iter().any(|s| over(s.lufs, options.target) || over(s.true_peak, options.ceiling));
+    let gains = match same && !asked {
         true => [0.0; 2],
         // Down to a hundredth, never up past the target or the ceiling; the millionth keeps -1.1
         // from becoming -1.11 by the last bit of a subtraction.
