@@ -106,6 +106,11 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 | The tempo or meter changed (`moved`) | V matches as usual. The blind compare plays one after the other, never "the same place" | The same bars are at other seconds |
 | Clipped sound, or a broken number in it | Says so. A broken number: not matched | A gain can't repair it |
 
+**Quiet parts and the meter's gate.** `T − L` is exact while everything that counts stays over −70 LUFS, as in any finished song. Below that, taking a side down takes parts out of what the meter counts. So the match keeps the meter's own blocks (one number for each tenth of a second) and asks them what the side reads at a gain, in the code `m2 listen` measures with. It takes off what is still over `T` and asks again, until nothing is. No second render, no sound kept. On our Linux server that took 0.1 ms for two sides of 3 minutes, and 6 ms at most for two of an hour. What it can't do:
+
+- Two gains can read the same loudness, when a part goes under the gate between them. The one that turns the side down less is taken. So a very quiet song and a louder copy of it may be matched a few dB off the copy's own change, though both read the same.
+- A steady part within about a thousandth of a dB of the gate can count in one reading and not in the next, as the render has heard a second before the range and a file hasn't.
+
 A meter is not an ear. Two sides at the same LUFS can still *feel* different in loudness, most of all when one has much more bass. The UI says "Matched", never "equal".
 
 ### V in the app (step 3)
