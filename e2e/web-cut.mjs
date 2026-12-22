@@ -108,6 +108,29 @@ const server = await serve({ engine: ENGINE, bundles: dir });
 const errors = [];
 const { browser, page } = await open(server.url, errors);
 const ev = (f, ...args) => page.evaluate(f, ...args);
+/** Opens the bundle `song` as the page's `song`, what it tells kept in `heard`, and plays it from a
+ * click. A script's own play() may wait for the player's gesture for good (WEB-10): Firefox counts
+ * puppeteer's scripts as one for 5 s only, from the page's first script on. */
+const play = async (song) => {
+  await ev(async (song) => {
+    const { open } = await import("/js/index.mjs");
+    const s = await open(`/bundles/${song}/`, { cache: false });
+    const heard = { faults: [], times: 0, beat: 0 };
+    s.on("fault", (f) => heard.faults.push(f));
+    s.on("state", (st) => {
+      if (st.why === "time") heard.times++;
+      heard.beat = Math.max(heard.beat, st.beat ?? 0);
+    });
+    const go = document.createElement("button");
+    go.id = "go";
+    go.style.cssText = "position: fixed; inset: 0";
+    document.body.append(go);
+    const played = new Promise((r) => (go.onclick = () => (go.remove(), r(s.play()))));
+    Object.assign(globalThis, { song: s, heard, played });
+  }, song);
+  await page.click("#go");
+  await ev(() => globalThis.played);
+};
 try {
   // 1. What a page refuses on a cut track, and what it takes.
   const got = await ev(
@@ -160,26 +183,19 @@ try {
   check(got.render === want.get(`${SONG}.wav`), `render() of the cut bundle is the record's file (${got.render?.slice(0, 12)})`);
 
   // 2. A miss made on purpose: told once while the song plays on, and render() fails in its words.
-  const missed = await ev(async (song) => {
-    const { open } = await import("/js/index.mjs");
-    const s = await open(`/bundles/${song}/`, { cache: false });
-    const faults = [];
-    let times = 0;
-    s.on("fault", (f) => faults.push(f));
-    s.on("state", (st) => {
-      if (st.why === "time") times++;
-    });
-    await s.play();
+  await play(SHORT);
+  const missed = await ev(async () => {
+    const { song: s, heard } = globalThis;
     const t0 = performance.now();
-    while (performance.now() - t0 < 4000 && !(faults.length && times > 20)) await new Promise((r) => setTimeout(r, 20));
+    while (performance.now() - t0 < 4000 && !(heard.faults.length && heard.times > 20)) await new Promise((r) => setTimeout(r, 20));
     // Past the first note, which misses, the rest plays on: more of its notes read past the part.
     await new Promise((r) => setTimeout(r, 1500));
     s.stop();
-    const after = times;
+    const { faults, times } = heard;
     const render = await s.render().then(() => "rendered", (e) => String(e?.message ?? e));
     await s.close();
-    return { faults, times: after, render };
-  }, SHORT);
+    return { faults, times, render };
+  });
   check(
     missed.faults.length === 1 && missed.faults[0].code === "asset.cut" && missed.faults[0].words === MISSED,
     `a read past the part the bundle holds is told once, as asset.cut, in words: ${JSON.stringify(missed.faults)}`,
@@ -193,22 +209,19 @@ try {
   const [flat, high] = [kept(SONG), kept(BENT)];
   check(high.kept > flat.kept && high.kept < high.frames, `bent up an octave, more of the WAV is kept, not all: ${flat.kept}, then ${high.kept} of ${high.frames} frames`);
   // What the bundle of `song` does played past `until`, and its render.
-  const through = (song, until) => ev(async (song, until) => {
-    const { open } = await import("/js/index.mjs");
-    const s = await open(`/bundles/${song}/`, { cache: false });
-    const faults = [];
-    s.on("fault", (f) => faults.push(f.code));
-    let beat = 0;
-    s.on("state", (st) => (beat = Math.max(beat, st.beat ?? 0)));
-    await s.play();
-    const t0 = performance.now();
-    while (performance.now() - t0 < 15_000 && !(beat > until || faults.length)) await new Promise((r) => setTimeout(r, 20));
-    s.stop();
-    const r = await s.render().then((r) => r.wav().arrayBuffer(), (e) => String(e?.message ?? e));
-    const render = typeof r === "string" ? r : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", r)), (b) => b.toString(16).padStart(2, "0")).join("");
-    await s.close();
-    return { faults, beat, render };
-  }, song, until);
+  const through = async (song, until) => {
+    await play(song);
+    return ev(async (until) => {
+      const { song: s, heard } = globalThis;
+      const t0 = performance.now();
+      while (performance.now() - t0 < 15_000 && !(heard.beat > until || heard.faults.length)) await new Promise((r) => setTimeout(r, 20));
+      s.stop();
+      const r = await s.render().then((r) => r.wav().arrayBuffer(), (e) => String(e?.message ?? e));
+      const render = typeof r === "string" ? r : Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", r)), (b) => b.toString(16).padStart(2, "0")).join("");
+      await s.close();
+      return { faults: heard.faults.map((f) => f.code), beat: heard.beat, render };
+    }, until);
+  };
   // Past the last bent note, on beat 9.
   const up = await through(BENT, 9.5);
   check(up.beat > 9.5 && !up.faults.includes("asset.cut"), `it plays to beat ${up.beat.toFixed(1)} and reads nothing past the part it holds: ${JSON.stringify(up.faults)}`);
