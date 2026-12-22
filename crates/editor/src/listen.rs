@@ -93,8 +93,10 @@ pub struct Wants {
 /// or of a signal too short to read it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Measures {
-    /// Integrated loudness, in LUFS.
+    /// Integrated loudness, in LUFS: that of `blocks` as they are.
     pub lufs: Option<f64>,
+    /// What `lufs` was read from: what the sound reads at another gain comes from it too.
+    pub blocks: Blocks,
     /// The loudest short-term (3 s) loudness, in LUFS.
     pub lufs_short_max: Option<f64>,
     /// dBTP.
@@ -113,6 +115,30 @@ pub struct Measures {
     /// Each octave band's level, in dBFS ([`OCTAVES`]).
     pub bands: Option<[Option<f64>; 10]>,
     pub stereo: Option<Stereo>,
+}
+
+/// The mean power of each 400 ms of a sound, one every 100 ms (BS.1770): 80 bytes for a second.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Blocks(pub(crate) Vec<f64>);
+
+impl Blocks {
+    /// The integrated loudness, in LUFS, of the sound turned by `gain` dB, as the meter reads it
+    /// (EBU R128). That isn't its loudness plus the gain: a block turned under −70 LUFS is out, and
+    /// what is left, being louder, reads louder. None when all of it is out.
+    pub fn loudness(&self, gain: f64) -> Option<f64> {
+        let by = 10f64.powf(gain / 10.0);
+        let gated = |above: f64| {
+            let passed = self.0.iter().map(|z| z * by).filter(|&z| lufs(z).is_some_and(|l| l > above));
+            let (sum, n) = passed.fold((0.0, 0), |(sum, n), z| (sum + z, n + 1));
+            (n > 0).then(|| sum / n as f64)
+        };
+        gated(ABSOLUTE_GATE).and_then(lufs).and_then(|l| gated(ABSOLUTE_GATE.max(l - RELATIVE_GATE))).and_then(lufs)
+    }
+}
+
+/// The loudness of a mean power of both sides, in LUFS.
+fn lufs(power: f64) -> Option<f64> {
+    db(power).map(|d| K_OFFSET + d)
 }
 
 /// How the two sides relate.
@@ -629,9 +655,10 @@ impl Meter {
         let peak = db(self.peak * self.peak);
         let rms = db(self.squares / (2.0 * frames));
         let true_peak = self.peaks[0].max.max(self.peaks[1].max).max(self.peak);
-        let (lufs, lufs_short_max) = self.loudness();
+        let (blocks, lufs_short_max) = self.loudness();
         Measures {
-            lufs,
+            lufs: blocks.loudness(0.0),
+            blocks,
             lufs_short_max,
             true_peak: db(true_peak * true_peak),
             peak,
@@ -661,32 +688,27 @@ impl Meter {
         self.picture.as_ref().map(|c| Picture { columns: c.done.clone() })
     }
 
-    /// Integrated loudness and the short-term maximum, from the 10 ms steps (BS.1770, EBU R128).
-    fn loudness(&self) -> (Option<f64>, Option<f64>) {
-        let lufs = |power: f64| db(power).map(|d| K_OFFSET + d);
+    /// The blocks of the integrated loudness, and the short-term maximum, from the 10 ms steps
+    /// (BS.1770, EBU R128).
+    fn loudness(&self) -> (Blocks, Option<f64>) {
         let mut sums = Vec::with_capacity(self.steps.len() + 1);
         sums.push(0.0);
         for s in &self.steps {
             sums.push(sums.last().copied().unwrap_or(0.0) + s);
         }
         let mean = |from: usize, n: usize| (sums[from + n] - sums[from]) / n as f64;
-        let blocks: Vec<f64> = (0..)
+        let blocks = (0..)
             .map(|j| j * BLOCK_EVERY)
             .take_while(|&at| at + STEPS_PER_BLOCK <= self.steps.len())
             .map(|at| mean(at, STEPS_PER_BLOCK))
             .collect();
-        let gated = |above: f64| {
-            let passed: Vec<f64> = blocks.iter().copied().filter(|&z| lufs(z).is_some_and(|l| l > above)).collect();
-            (!passed.is_empty()).then(|| passed.iter().sum::<f64>() / passed.len() as f64)
-        };
-        let integrated = gated(ABSOLUTE_GATE).and_then(lufs).and_then(|l| gated(ABSOLUTE_GATE.max(l - RELATIVE_GATE))).and_then(lufs);
         let short = (0..=self.steps.len().saturating_sub(STEPS_PER_WINDOW))
             .filter(|_| self.steps.len() >= STEPS_PER_WINDOW)
             .map(|at| mean(at, STEPS_PER_WINDOW))
             .fold(None, |m: Option<f64>, z| Some(m.map_or(z, |m| m.max(z))))
             .and_then(lufs)
             .filter(|&l| l > ABSOLUTE_GATE);
-        (integrated, short)
+        (Blocks(blocks), short)
     }
 
     /// The rate it measures at.
