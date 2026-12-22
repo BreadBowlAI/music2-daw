@@ -34,7 +34,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 
 | Command | What it does |
 |---|---|
-| `npx @music2/web check .` | build the song, and say what is wrong |
+| `npx @music2/web check . --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
 | `npx @music2/web controls .` | every knob and game value, with its id. A write that changes code can renumber the ids in its file (`add-track`, an `edit` of code, a level the code doesn't write yet); a value set where it is written moves none. `npx @music2/web` says when ids moved: list them again |
 | `npx @music2/web set . <id> <value>` | turn one knob, or set a game value's default: what the music starts with |
 | `npx @music2/web search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
@@ -65,7 +65,8 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 
 1. Change the song's files only with `npx @music2/web`, never directly: each change is checked, and
    is one step `npx @music2/web undo .` takes back.
-2. Run `npx @music2/web check .` after every edit, and fix what it says.
+2. Run `npx @music2/web check . --strict` after every edit, and fix what it says. Exit status 1 means
+   the song isn't whole: a part with an `error:` is left out of what plays.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
 4. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the

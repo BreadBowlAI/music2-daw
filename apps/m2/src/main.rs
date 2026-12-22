@@ -283,23 +283,31 @@ fn packages() -> Result<PackageSet> {
     Ok(p)
 }
 
-/// Read a project, printing why it can't be (DIAG-4).
-fn open(dir: &Path) -> Result<Project> {
-    Project::open(dir).map_err(|d| report(d.into_iter().map(m2_session::diagnostic).collect()))
+/// Compile a project, printing what needs attention in it, then why it can't be compiled if it
+/// can't (DIAG-4).
+fn compile(dir: &Path, packages: &mut PackageSet) -> Result<(Project, Compiled)> {
+    let (built, problems) = built(dir, packages);
+    attention(dir, &problems);
+    built.map_err(report)
 }
 
-/// Compile a project, printing diagnostics on failure, and what needs attention on success. An
-/// interrupted commit is said either way, with its fixes, when the project's lock is free: it may
-/// be why the code doesn't compile (WRITE-16, the step 6 design's 6a.4).
-fn compile(dir: &Path, packages: &mut PackageSet) -> Result<(Project, Compiled)> {
-    let project = open(dir)?;
+/// A project compiled, or why it can't be; and what needs attention in it, nothing printed. An
+/// interrupted commit is among them either way, with its fixes, when the project's lock is free:
+/// it may be why the code doesn't compile (WRITE-16, the step 6 design's 6a.4).
+#[allow(clippy::type_complexity)]
+fn built(dir: &Path, packages: &mut PackageSet) -> (Result<(Project, Compiled), Vec<Diagnostic>>, Vec<m2_song::Diagnostic>) {
+    let project = match Project::open(dir) {
+        Ok(p) => p,
+        Err(d) => return (Err(d.into_iter().map(m2_session::diagnostic).collect()), vec![]),
+    };
     let journals = m2_session::journal_problems(dir);
-    let c = m2_session::compile(&project, packages).map_err(|d| {
-        attention(dir, &journals);
-        report(d)
-    })?;
-    attention(dir, &[journals, package_problems(packages), c.problems.clone()].concat());
-    Ok((project, c))
+    match m2_session::compile(&project, packages) {
+        Ok(c) => {
+            let problems = [journals, package_problems(packages), c.problems.clone()].concat();
+            (Ok((project, c)), problems)
+        }
+        Err(d) => (Err(d), journals),
+    }
 }
 
 /// The packages' own problems (`pkg.invalid`: a module that doesn't load, an invalid descriptor,
@@ -502,13 +510,26 @@ fn run(args: Vec<String>) -> Result<()> {
             attention_if_it_compiles(&made);
         }
         Some("check" | "build") => {
-            let mut pk = packages()?;
-            let (project, c) = compile(Path::new(&arg(1)?), &mut pk)?;
-            if on(&args, "--json") {
-                println!("{}", serde_json::to_string_pretty(&c.ir)?);
-                return Ok(());
+            let (dir, json, strict) = (PathBuf::from(arg(1)?), on(&args, "--json"), on(&args, "--strict"));
+            let (built, problems) = built(&dir, &mut packages()?);
+            attention(&dir, &problems);
+            // DIAG-8: an error leaves a part of the song out, though the rest plays.
+            let errors = problems.iter().filter(|d| d.severity == m2_song::Severity::Error).count();
+            let ok = built.is_ok() && errors == 0;
+            if json && strict {
+                let stopped = built.as_ref().err().into_iter().flatten().map(serde_json::to_value);
+                let all = problems.iter().map(serde_json::to_value).chain(stopped).collect::<Result<Vec<_>, _>>()?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "ok": ok, "problems": all }))?);
             }
-            summary(&project, &c.ir, &c.flat);
+            let (project, c) = built.map_err(report)?;
+            match (json, strict) {
+                (true, true) => {}
+                (true, false) => println!("{}", serde_json::to_string_pretty(&c.ir)?),
+                (false, _) => summary(&project, &c.ir, &c.flat),
+            }
+            if strict && !ok {
+                bail!("{errors} problem{} to fix first", if errors == 1 { "" } else { "s" });
+            }
         }
         Some("export") => {
             // WEB-1 to WEB-6: the accepted revision, read as `m2 controls` reads it; refused in
