@@ -193,6 +193,49 @@ fn wav_previews_compare_without_applying() {
     assert_eq!(tree(&song), before);
 }
 
+// AGENT-52, AGENT-46: each side of a pair, written as it is, is byte for byte the WAV `m2 listen
+// --with --wav` writes of the same bars, and its own numbers are the listen's: with bars before
+// the range that ring into it, and at another tempo. The gain is beside them, in neither.
+#[test]
+fn a_pairs_raw_side_is_the_listens_wav() {
+    use m2_editor::compare::{Options, Pair, Sides, pair};
+    use m2_editor::listen::{Named, Range};
+    let (temp, song, home) = first_song("listen-compare");
+    let mut s = m2_session::Session::open_read_only(&song, app::packages()).unwrap();
+    let louder = tx_text(&song, &temp.0, "louder", "song.ts", "db(-5)", "db(4)");
+    let slower = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let mut turned = false;
+    for tx in [louder, slower] {
+        let base = temp.0.join("x.wav");
+        let args = [song.to_str().unwrap(), "--bars", "5-6", "--with", tx.to_str().unwrap(), "--wav", base.to_str().unwrap(), "--json"];
+        let said = json_of(&listen(&home, &args));
+        let change = m2_song::Tx::from_json(&serde_json::from_slice(&std::fs::read(&tx).unwrap()).unwrap()).unwrap();
+        let after = std::sync::Arc::new(s.check(&change).unwrap_or_else(|r| panic!("{r}")).candidate().duplicate());
+        let sides = Sides::Song {
+            revs: [s.accepted_arc(), after],
+            packages: &s.packages,
+            range: Range { bars: (5, 6), beats: (16.0, 24.0), named: Named::Bars },
+            overlays: None,
+            threads: m2_editor::render::Threads::Beside,
+        };
+        let going = std::sync::atomic::AtomicBool::new(false);
+        let Pair { compared, sounds } = pair(sides, ["Before", "After"], &Options::default(), &going).unwrap();
+        turned |= compared.gains().iter().any(|&g| g < 0.0);
+        let report = serde_json::to_value(&compared).unwrap();
+        for ((side, letter), sound) in [("before", "a"), ("after", "b")].into_iter().zip(&sounds) {
+            let mut raw = std::io::Cursor::new(vec![]);
+            sound.write(&mut raw, 0.0).unwrap();
+            let wav = temp.0.join(format!("x.{side}.wav"));
+            assert!(raw.into_inner() == std::fs::read(&wav).unwrap(), "{side} of {} isn't the listen's WAV", tx.display());
+            for level in ["lufs", "true_peak"] {
+                assert_eq!(report[letter][level], said[side]["mix"][level], "{side}'s {level}");
+            }
+            std::fs::remove_file(&wav).unwrap();
+        }
+    }
+    assert!(turned, "no side was turned down, so nothing here shows a gain is in neither");
+}
+
 // AGENT-46, AGENT-33: refuse unsafe paths before rendering. Leave no half of a failed pair.
 #[test]
 fn wav_preview_protects_the_song_and_existing_files() {

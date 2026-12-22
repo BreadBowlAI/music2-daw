@@ -18,6 +18,7 @@ pub mod cable;
 pub mod changed;
 pub mod clips;
 pub mod comp;
+pub mod compare;
 pub mod controls;
 pub mod data;
 pub mod drums;
