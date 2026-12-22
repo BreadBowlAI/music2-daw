@@ -268,7 +268,6 @@ Each line is one small gap, without a number.
 
 ### Notes
 
-- **A bend can go unheard with no word**, where one component is given the same lane twice, to play it and as its `sidechain` (a drum its own notes cut): the lane counts as only listened to (DIAG-7).
 - **Many bent notes slow a zoom of Notes**: each bend's line is a small picture of its own, about half what its note costs to draw. Notes with no bend cost nothing more. Drawn without a graphics card, 150 bent notes in view added 4 ms to a frame and still kept up; 900 added 20 ms. One picture for all the lines would cost less (NOTE-11).
 - **The Playground opens on a whole clip, not on selected bars** ([VER-6](architecture.md#a-clips-versions), [the design](designs/versions/design.md)): the design cuts the clip at a marquee's edges first, in one undo step. That needs a clip gesture that cuts at two places at once, and it isn't built. Split the clip (⌘E) before it has versions.
 - **The Playground, small things left** ([the build note](designs/versions/build.md)): the desktop app's menu bar has no Open Playground row (the clip's menu and ⌥P have it); a version is renamed from its row's ⋯ menu only; while it is open, ← and → flip versions and don't nudge the selected clip; a song with no loop set before gets its loop turned off on closing, since a loop can't be unset; the list doesn't scroll to the playing row by itself in a clip with more versions than fit.
