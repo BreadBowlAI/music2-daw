@@ -71,6 +71,11 @@ pub fn waited() -> Option<Duration> {
     os::waited()
 }
 
+/// The processor time this process has used: all its threads', those that have ended too.
+pub fn cpu_time() -> Duration {
+    os::process_cpu_time()
+}
+
 /// Standard output, for this process's own use alone: what it was is returned, and standard output
 /// now goes to standard error. The plugin host process (HOST-3) speaks to the app on it, so a
 /// plugin that prints can't break a message. Windows (designed): `GetStdHandle` and
@@ -143,5 +148,24 @@ mod tests {
     fn the_load_average_is_three_numbers() {
         let l = load_average().expect("both OSes say");
         assert!(l.iter().all(|x| x.is_finite() && *x >= 0.0), "{l:?}");
+    }
+
+    // What a measurement costs is its workers' time, and they have ended when it is read.
+    #[test]
+    fn the_processor_time_counts_a_thread_that_ended() {
+        let before = cpu_time();
+        let used = std::thread::spawn(|| {
+            let (first, t) = (crate::thread::cpu_time(), std::time::Instant::now());
+            let mut x = 0u64;
+            // Until its own clock says 20 ms, as thread.rs's test does.
+            while crate::thread::cpu_time() - first < Duration::from_millis(20) && t.elapsed() < Duration::from_secs(5) {
+                x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+            }
+            crate::thread::cpu_time() - first
+        })
+        .join()
+        .unwrap();
+        let all = cpu_time() - before;
+        assert!(used >= Duration::from_millis(20) && all >= used, "the process {all:?}, its thread {used:?}");
     }
 }

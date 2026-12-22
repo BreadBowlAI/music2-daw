@@ -203,6 +203,10 @@ pub(crate) fn cpu_time() -> Duration {
     Duration::ZERO
 }
 
+pub(crate) fn process_cpu_time() -> Duration {
+    Duration::ZERO
+}
+
 pub(crate) fn one_cpu() -> io::Result<()> {
     Err(crate::unsupported(NO_SCHEDULING))
 }
