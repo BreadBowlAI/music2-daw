@@ -488,12 +488,22 @@ impl<'a> Walk<'a> {
         let at = |beat: f64| (tempo.seconds_at(beat) * rate).round().max(0.0);
         let regions = regions(values, assets.len());
         let release = release.clamp(0.0, 60.0) * rate;
-        for n in m2_song::lane::notes(clips) {
+        let told = matches!(ins[6], In::Field(_));
+        let notes = clips.iter().flat_map(|c| c.notes.iter().filter_map(move |n| Some((c.start + n.start, n, c.plays(n)?))));
+        for (start, n, (from, to)) in notes {
             // As the kernel reads them (std/kernels-src/src/sampler.rs): in f32.
-            let pitch = if (n.pitch as f32).is_nan() { 60.0 } else { (n.pitch as f32).clamp(-48.0, 160.0) };
-            let key = pitch.round();
+            let read = |p: f32| if p.is_nan() { 60.0 } else { p.clamp(-48.0, 160.0) };
+            let (own, first) = (n.pitch as f32, n.bend_at(from) as f32);
+            // The key is the note's own, its bend taken off again to a thousandth; a kernel not told
+            // the bend knows only the pitch the note starts at (RENDER-43).
+            let key = match told {
+                true if first != 0.0 => ((own + first - first) * 1_000.0).round() / 1_000.0,
+                true => own,
+                false => own + first,
+            };
+            let (key, pitch) = (read(key).round(), read(own + n.highest_bend() as f32));
             let v = ((velocity.unwrap_or(n.velocity) as f32).clamp(0.0, 1.0) * 127.0).round().clamp(1.0, 127.0) as u32;
-            let held = at(n.end) - at(n.start);
+            let held = at(start + to) - at(start + from);
             for r in regions.iter().filter(|r| key >= r.lo && key <= r.hi && r.soft <= v && v <= r.loud) {
                 let name = &assets[r.file];
                 let Some(h) = self.headers.get(name) else { continue };

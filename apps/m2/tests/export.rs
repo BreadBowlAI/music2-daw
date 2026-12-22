@@ -577,6 +577,67 @@ fn a_sampler_bent_by_more_than_its_notes_is_kept_whole() {
     }
 }
 
+/// Note `k` of the fixture's keys lane, bent by `bend` (FMT-26).
+fn bend_note(song: &Path, k: usize, bend: &Value) {
+    let file = song.join("data/keys/notes.json");
+    let mut lane: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    lane["clips"][0]["notes"][k]["bend"] = bend.clone();
+    std::fs::write(&file, lane.to_string()).unwrap();
+}
+
+// WEB-55: a bend up plays its recording faster, so its note reads further into it: the reach counts
+// the highest the bend gets in the note, its end included, as if it were there all along. A bend
+// down, and a point past the note's end, reach no further than the other notes do.
+#[test]
+fn a_bend_up_reads_further_and_the_cut_counts_it() {
+    let t = Temp::new("export-bent");
+    let song = pack_cut(&t);
+    // B3, a quarter beat, reaches farthest of the low recording's notes as they are.
+    let (as_is, low) = (reach(0.25, 59.0, 48.0, None), recorded("samples/long-low.wav"));
+    let up = reach(0.25, 48.0 + 12.0, 48.0, None);
+    assert!(up > as_is && up < 28_800, "{up} is past {as_is}, inside the recording");
+    let bends = [
+        (serde_json::json!([[0.1, 0], [0.25, 12]]), up),
+        (serde_json::json!([[0.05, 12], [0.1, 0]]), up),
+        (serde_json::json!([[0, -12]]), as_is),
+        (serde_json::json!([[0.25, 0], [0.5, 12]]), as_is),
+    ];
+    for (n, (bend, kept)) in bends.iter().enumerate() {
+        // The first note, C3: a quarter beat, at the recording's own pitch.
+        bend_note(&song, 0, bend);
+        let out = t.0.join(format!("web{n}"));
+        export(&song, &out);
+        let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
+        assert_eq!(recording(&m, &low)["kept"], *kept, "{bend}");
+    }
+}
+
+// WEB-55, RENDER-43: a kernel given no `bend` can't tell a bent note from a higher one, so it picks
+// by the pitch bent where the note starts, and that recording is the one kept.
+#[test]
+fn a_sampler_given_no_bend_keeps_what_the_bent_pitch_picks() {
+    let t = Temp::new("export-no-bend");
+    let song = pack_cut(&t);
+    let keys = |bend: &str| {
+        format!(
+            "import {{ kernel, poly, track }} from \"@m2/core\";\n\
+             export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => poly(lane.notes(\"notes\"), (n) =>\n\
+             kernel(\"std:regions\", {{ pitch: n.pitch, gate: n.gate, velocity: n.velocity, count: n.keyCount, mode: 1, tune: 0, release: 0.3{bend} }},\n\
+             {{ assets: [\"@test/recorded:samples/long-low.wav\", \"@test/recorded:samples/long-top.flac\"], values: [4, 0, 48, 36, 83, 1, 96, 84, 108] }})));\n"
+        )
+    };
+    // C5 held 3 beats, two octaves up from its start: C7, the top keys' recording.
+    bend_note(&song, 4, &serde_json::json!([[0, 24], [1, 0]]));
+    for (n, (bend, picked)) in [("", true), (", bend: n.bend", false)].into_iter().enumerate() {
+        std::fs::write(song.join("tracks/keys.ts"), keys(bend)).unwrap();
+        let out = t.0.join(format!("web{n}"));
+        export(&song, &out);
+        let m: Value = serde_json::from_slice(&std::fs::read(out.join("m2web.json")).unwrap()).unwrap();
+        let kept = recording(&m, &recorded("samples/long-top.flac"))["kept"].as_u64().unwrap();
+        assert_eq!(kept > 0, picked, "`{bend}` kept {kept}");
+    }
+}
+
 // WEB-55, the web packs note's proof: in a copy of the pack, every frame of each recording from what
 // the bundle keeps of it on set to silence (its length, rate, channels and bits kept; a FLAC's
 // numbers written as a WAV, which plays the same bits, FMT-24), the song renders the very file it
