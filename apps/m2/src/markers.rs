@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
 use m2_editor::markers::{self, Marker};
-use m2_song::Arrangement;
+use m2_editor::notes::clip_place as place;
 
 /// Run it, with the words `words::read` handed on (`args[0]` is `markers`).
 pub fn run(args: &[String]) -> Result<()> {
@@ -18,14 +18,6 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("add") => add(dir, &words[2], &words[3]),
         Some("remove") => remove(dir, &words[2]),
         _ => unreachable!("its usage takes only these"),
-    }
-}
-
-/// Where a marker or a clip is, as a musician says it: `bar 9`, or `bar 9 beat 2.5` off a bar line.
-pub(crate) fn place(arrangement: &Arrangement, beat: f64) -> String {
-    match arrangement.bar_at(beat) {
-        (bar, into) if into.abs() < 1e-6 => format!("bar {}", bar + 1),
-        _ => m2_editor::notes::place(arrangement, beat),
     }
 }
 

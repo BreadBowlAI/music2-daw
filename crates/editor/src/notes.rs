@@ -236,31 +236,53 @@ pub fn place(arrangement: &Arrangement, beat: f64) -> String {
     format!("bar {} beat {}", bar + 1, number(at + 1.0))
 }
 
+/// Where a clip or a marker is: `bar 9`, or as [`place`] says it, `bar 9 beat 2.5`, off a bar line.
+pub fn clip_place(arrangement: &Arrangement, beat: f64) -> String {
+    match arrangement.bar_at(beat) {
+        (bar, into) if into.abs() < 1e-6 => format!("bar {}", bar + 1),
+        _ => place(arrangement, beat),
+    }
+}
+
 /// A lane's clips before and after an edit that changed which clips it has (AGENT-27), from how
 /// many it had and has, and the spans (`start`, `length`, in beats) only one side has: clips added
 /// to a lane that had some say how many it had and has, and which were added; taken from a lane
-/// that keeps some, the same; otherwise the clips only each side has.
+/// that keeps some, the same; otherwise the clips only each side has, by their beat where their
+/// bars read the same.
 pub(crate) fn clips_said(had: usize, has: usize, gone: &[(f64, f64)], new: &[(f64, f64)], arrangement: &Arrangement) -> (String, String) {
     let count = |n: usize| match n {
         0 => "no clip".to_string(),
         1 => "1 clip".to_string(),
         n => format!("{n} clips"),
     };
+    let clip = |at: String, (start, length): (f64, f64)| {
+        let bars = length / arrangement.meter_at(start).bar();
+        format!("clip at {at} ({} {})", number(bars), if bars == 1.0 { "bar" } else { "bars" })
+    };
     let listed = |spans: &[(f64, f64)]| match spans {
         [] => "no clip".to_string(),
-        [(start, length)] => {
-            let bars = length / arrangement.meter_at(*start).bar();
-            format!("clip at bar {} ({} {})", arrangement.bar_at(*start).0 + 1, number(bars), if bars == 1.0 { "bar" } else { "bars" })
-        }
+        [one] => clip(format!("bar {}", arrangement.bar_at(one.0).0 + 1), *one),
         cs => format!("{} clips", cs.len()),
+    };
+    // The same, by the beat the first of them starts on.
+    let placed = |spans: &[(f64, f64)]| match spans {
+        [one] => clip(clip_place(arrangement, one.0), *one),
+        cs => format!("{} from {}", listed(cs), clip_place(arrangement, cs.iter().map(|c| c.0).fold(f64::INFINITY, f64::min))),
     };
     // A clip by its place, else how many: "clip at bar 9 (1 bar) added", "2 added".
     let which = |spans: &[(f64, f64)]| if spans.len() == 1 { listed(spans) } else { spans.len().to_string() };
-    match (gone.is_empty(), new.is_empty()) {
+    let (was, mut is) = match (gone.is_empty(), new.is_empty()) {
         (true, false) if had > 0 => (count(had), format!("{}, {} added", count(has), which(new))),
         (false, true) if has > 0 => (count(had), format!("{}, {} taken out", count(has), which(gone))),
-        _ => (listed(gone), listed(new)),
+        // One more, or one less, right where another is.
+        (true, true) => (count(had), count(has)),
+        _ if listed(gone) != listed(new) => (listed(gone), listed(new)),
+        _ => (placed(gone), placed(new)),
+    };
+    if was == is {
+        is += ", changed";
     }
+    (was, is)
 }
 
 /// What an edit of a lane changed, to show it and its undo: the clips or notes only one
@@ -318,6 +340,9 @@ pub fn describe(before: &[NoteClip], after: &[NoteClip], arrangement: &Arrangeme
         let (x, y) = apart(&gone, &new, arrangement);
         was += &x;
         is += &y;
+    }
+    if was == is && before != after {
+        is += ", changed";
     }
     (was, is)
 }
@@ -426,6 +451,29 @@ mod tests {
         assert_eq!(said(&[], &two), "no clip → 2 clips", "a lane that had none");
         assert_eq!(said(&two, &[]), "2 clips → no clip", "a lane that keeps none");
         assert_eq!(said(&two[..1], &[at(8.0)]), "clip at bar 1 (1 bar) → clip at bar 3 (1 bar)", "each side its own");
+    }
+
+    // AGENT-27: clips whose bars read the same on both sides say the beat they start on, so an edit
+    // never reads as if it had changed nothing.
+    #[test]
+    fn clips_moved_inside_a_bar_say_their_beat() {
+        let arr = Arrangement::default();
+        let at = |start: f64, length: f64| NoteClip { id: None, other_id: None, versions: vec![], start, length, notes: vec![] };
+        let said = |a: &[NoteClip], b: &[NoteClip]| {
+            let (x, y) = describe(a, b, &arr);
+            format!("{x} → {y}")
+        };
+        assert_eq!(said(&[at(4.0, 6.0)], &[at(4.5, 6.0)]), "clip at bar 2 (1.5 bars) → clip at bar 2 beat 1.5 (1.5 bars)");
+        assert_eq!(said(&[at(4.5, 4.0)], &[at(5.0, 4.0)]), "clip at bar 2 beat 1.5 (1 bar) → clip at bar 2 beat 2 (1 bar)");
+        let two = |by: f64| [at(4.0 + by, 1.0), at(6.0 + by, 1.0)];
+        assert_eq!(said(&two(0.0), &two(0.5)), "2 clips from bar 2 → 2 clips from bar 2 beat 1.5");
+        assert_eq!(said(&two(0.0), &two(4.0)), "2 clips from bar 2 → 2 clips from bar 3", "and moved by bars, as many");
+        assert_eq!(
+            said(&two(0.0), &[at(4.0, 2.0), at(6.0, 2.0)]),
+            "2 clips from bar 2 → 2 clips from bar 2, changed",
+            "longer, where they were"
+        );
+        assert_eq!(said(&[at(4.0, 4.0)], &[at(4.0, 4.0), at(4.0, 4.0)]), "1 clip → 2 clips", "a copy right on the clip");
     }
 
     fn clips(s: &Session, module: &str, lane: &str) -> Vec<NoteClip> {

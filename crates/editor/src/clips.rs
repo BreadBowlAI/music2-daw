@@ -2109,7 +2109,7 @@ fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangeme
         format!("clip at bar {} ({n} {})", arr.bar_at(c.start()).0 + 1, if bars == 1.0 { "bar" } else { "bars" })
     };
     let (gone, new) = (only(&a, &b), only(&b, &a));
-    if !gone.is_empty() || !new.is_empty() {
+    if !gone.is_empty() || !new.is_empty() || a.len() != b.len() {
         // AGENT-27: how many the lane had and has, where only one side has clips of its own.
         let spans = |cs: &[Clip]| cs.iter().map(span).collect::<Vec<_>>();
         return crate::notes::clips_said(a.len(), b.len(), &spans(&gone), &spans(&new), arr);
@@ -2125,6 +2125,8 @@ fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangeme
             inside(x),
             match y {
                 Clip::Audio(_) => format!("{}, changed", words(y)),
+                // As many points: one of them moved, or its value did (AGENT-27).
+                y if inside(y) == inside(x) => format!("{}, changed", inside(y)),
                 y => inside(y),
             },
         ),
