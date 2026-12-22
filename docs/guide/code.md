@@ -262,7 +262,7 @@ The app shows the same problems in the status pill's popover (click **Code doesn
 
 Problems that don't stop the song (data no lane reads, a lane file that doesn't read, a missing asset or plugin) are printed by every `m2` command that opens the song, each with its code in square brackets, such as `[data.unclaimed]`, and the commands that fix it.
 
-One of those that starts with `error:` leaves its part of the song out: the rest plays, and that part is silent. `m2 check` still exits 0, as the song builds. To have a script or an agent stop there, run `m2 check <project> --strict`: it exits 1 until no error is left, and `--strict --json` prints every problem as data ([its page](commands.md#m2-check)).
+One of those that starts with `error:` leaves its part of the song out: the rest plays, and that part is silent. `m2 check` still exits 0, as the song builds. To have a script or an agent stop there, run `m2 check <project> --strict`: it exits 1 until no error is left, and `--strict --json` prints every problem as data ([its page](commands.md#m2-check)). `m2 listen` and `m2 render` take `--strict` too: nothing is rendered until then ([Listening](listening.md#preview-a-change)).
 
 ## Editing from the app
 

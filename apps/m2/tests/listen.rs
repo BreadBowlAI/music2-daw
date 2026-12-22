@@ -1292,6 +1292,8 @@ fn m2_listen_measures_a_wav_or_flac_file() {
     // A song's flags, and a file that is neither, are refused in words.
     let o = listen(&home, &[file, "--bars", "1-2"]);
     assert!(!o.status.success() && said(&o).contains("--bars is for a song: a file is measured whole."), "{}", said(&o));
+    let o = listen(&home, &["--strict", file]);
+    assert!(!o.status.success() && said(&o).contains("--strict is for a song"), "{}", said(&o));
     let mp3 = temp.0.join("roar.mp3");
     std::fs::write(&mp3, b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x54\xc4").unwrap();
     let o = listen(&home, &[mp3.to_str().unwrap()]);

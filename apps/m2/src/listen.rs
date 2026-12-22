@@ -57,6 +57,8 @@ struct Args {
     to: Option<String>,
     png: Option<PathBuf>,
     wav: Option<PathBuf>,
+    /// DIAG-9: refuse a song with a part left out.
+    strict: bool,
     json: bool,
 }
 
@@ -84,6 +86,7 @@ fn args(all: &[String]) -> Result<Args> {
         to: None,
         png: None,
         wav: None,
+        strict: false,
         json: false,
     };
     let mut dir: Option<PathBuf> = None;
@@ -129,6 +132,7 @@ fn args(all: &[String]) -> Result<Args> {
             "--png" => a.png = Some(PathBuf::from(value()?)),
             "--wav" => a.wav = Some(PathBuf::from(value()?)),
             "--as-heard" => a.as_heard = true,
+            "--strict" => a.strict = true,
             "--json" => a.json = true,
             other => bail!("m2 listen doesn't know {other}: {}", usage()),
         }
@@ -229,7 +233,7 @@ fn either(words: &[String]) -> String {
 }
 
 /// The flags of a song's listen, which a file's refuses (AGENT-33).
-const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav"];
+const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav", "--strict"];
 
 /// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
 /// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
@@ -343,7 +347,7 @@ pub fn listen(all: &[String]) -> Result<()> {
             first = Some(w);
             break;
         }
-        if !["--as-heard", "--json"].contains(&w.as_str()) {
+        if !["--as-heard", "--strict", "--json"].contains(&w.as_str()) {
             given.next();
         }
     }
@@ -389,8 +393,14 @@ pub fn listen(all: &[String]) -> Result<()> {
         let tx = m2_editor::value::game_values_tx(&s, &a.values).map_err(|e| anyhow::anyhow!("{e}"))?;
         if let Some(tx) = tx {
             let c = s.check(&tx).map_err(|r| anyhow::anyhow!("--value: nothing was rendered: {r}"))?;
+            crate::attention_with("--value", &c.diagnostics);
             rev = Arc::new(c.candidate().duplicate());
         }
+    }
+    // Checked on the session that read the song as it is: both share one base.
+    let candidate = a.with.as_deref().map(|file| checked(&mut s, file)).transpose()?;
+    if a.strict {
+        whole(&s, &rev, candidate.as_deref(), a.json)?;
     }
     // GAME-44: the stinger, named as this revision has it.
     let sting = a.stinger.as_deref().map(|track| stinger(&rev, track, a.take.as_deref())).transpose()?;
@@ -435,15 +445,16 @@ pub fn listen(all: &[String]) -> Result<()> {
     // Where a move lands is said in the song as it is (GAME-51).
     let arrangement = rev.project.arrangement.clone();
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
-    let (heard, preroll) = match &a.with {
+    if a.strict {
+        out["ok"] = json!(true);
+    }
+    let (heard, preroll) = match candidate {
         None => {
             let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
             merge(&mut out, report);
             (heard, (span.preroll_bar, span.first_bar))
         }
-        Some(file) => {
-            // Checked on the session that read the song as it is: both share one base.
-            let candidate = checked(&mut s, file)?;
+        Some(candidate) => {
             let (after_span, second) = ask(&candidate)?;
             let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref())?;
             let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref())?;
@@ -1055,7 +1066,32 @@ fn checked(s: &mut Session, file: &str) -> Result<Arc<Revision>> {
     };
     crate::text_bases(s, &mut tx);
     let c = s.check(&tx).map_err(|r| anyhow::anyhow!("--with {file}: nothing was rendered: {r}"))?;
+    // A lane it makes unreadable plays what it had, and measures as no difference (DIAG-9).
+    crate::attention_with("the change", &c.diagnostics);
     Ok(Arc::new(c.candidate().duplicate()))
+}
+
+/// DIAG-9: refuse what would be heard with a part of it left out, `json` with the problems of each
+/// side: the song's, and with a change the changed song's too.
+fn whole(s: &Session, rev: &Revision, candidate: Option<&Revision>, json: bool) -> Result<()> {
+    let was = s.problems_of(rev);
+    let now = candidate.map(|c| s.problems_of(c));
+    let (before, after) = (crate::error_count(&was), now.as_deref().map_or(0, crate::error_count));
+    if before + after == 0 {
+        return Ok(());
+    }
+    if json {
+        let out = match &now {
+            None => json!({"ok": false, "problems": was}),
+            Some(now) => json!({"ok": false, "before": {"problems": was}, "after": {"problems": now}}),
+        };
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    }
+    let (before, after) = (crate::problem_count(before), crate::problem_count(after));
+    match now {
+        None => bail!("{before} to fix first: nothing was rendered"),
+        Some(_) => bail!("{before} to fix first in the song as it is, {after} with the change: nothing was rendered"),
+    }
 }
 
 /// What `m2 listen` says of its own priority, as the OS has it (AGENT-7): its threads', and its

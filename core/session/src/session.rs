@@ -537,12 +537,18 @@ impl Session {
     }
 
     pub(crate) fn gather_problems(&self) -> Vec<m2_song::Diagnostic> {
+        self.problems_of(&self.accepted)
+    }
+
+    /// [`Session::problems`] with `rev` in place of the accepted revision: a checked change's
+    /// candidate, say, before it is written (DIAG-9).
+    pub fn problems_of(&self, rev: &Revision) -> Vec<m2_song::Diagnostic> {
         // Only std's and the accepted revision's packs': a module of a store pack the song doesn't
         // use that doesn't load leaves its components out of the lists, and is no problem of the
         // song's (PACK-11). Each names its file, `<package>/src/…`.
         let used = |d: &&Diagnostic| d.src.as_deref().is_none_or(|src| self.packages.get(m2_script::package_of(src).0).is_some());
         let packages = self.catalog.problems.iter().filter(used).cloned().map(crate::problem);
-        self.own.iter().cloned().chain(packages).chain(self.accepted.compiled.problems.iter().cloned()).collect()
+        self.own.iter().cloned().chain(packages).chain(rev.compiled.problems.iter().cloned()).collect()
     }
 
     /// Every component the packages declare, and where each is exported (PKG-11).
