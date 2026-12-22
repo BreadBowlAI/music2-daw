@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use m2_ir::check::{FNode, FOp, Input, NoteField, Voice};
-use m2_ir::{Flat, Frame, Ir, Kernels, Kind, Module, Op, split_ref};
+use m2_ir::{Flat, Frame, Ir, Kernels, Kind, Module, Node, Op, split_ref};
 use m2_runtime::PackageSet;
 use m2_script::Descriptor;
 use m2_script::component::PortKind;
@@ -104,6 +104,17 @@ enum Player {
     Node(usize),
 }
 
+/// What a player makes of the lane.
+struct Played {
+    player: Player,
+    /// Where its first part is: a node.
+    node: usize,
+    /// Any part of it plays a bend.
+    bends: bool,
+    /// It is given the lane to listen to as well.
+    listens: bool,
+}
+
 /// A checked song and what its frames and nodes name.
 struct Graph<'a> {
     ir: &'a Ir,
@@ -115,32 +126,47 @@ struct Graph<'a> {
 impl Graph<'_> {
     /// What takes `lane` (`takers`, each with the lane's node it takes) and can't play a bend.
     fn of(&self, lane: LaneAddr, takers: &[(usize, usize)]) -> Vec<Unbent> {
-        // Each player once, where its first part is, with whether any part of it plays a bend.
-        let mut players: Vec<(Player, usize, bool)> = vec![];
+        let mut players: Vec<Played> = vec![];
         for &(node, from) in takers {
-            let Some(at) = self.module_of(&self.flat.nodes[node]) else { continue };
-            let chain = self.chain(at, &self.flat.nodes[node]);
-            // A lane it only listens to isn't one it plays (PKG-18).
-            let listens = chain.iter().flat_map(|(_, f)| &f.sidechain).any(|s| self.lane_at(&self.ir.modules[at], &s.source) == Some(from));
-            if listens {
+            let taker = &self.flat.nodes[node];
+            let Some(at) = self.module_of(taker) else { continue };
+            let chain = self.chain(at, taker);
+            // A lane it only listens to isn't one it plays (PKG-18); one given to it both ways is.
+            let wires = self.wires(at, taker, from);
+            let listens = |r: &str| chain.iter().flat_map(|(_, f)| &f.sidechain).any(|s| s.source == r && !s.played);
+            if wires.iter().all(|r| listens(r)) {
                 continue;
             }
             // A plugin that isn't installed plays nothing: `plugin.missing` says so.
-            let Some(plays) = self.plays(&self.flat.nodes[node]) else { continue };
+            let Some(bends) = self.plays(taker) else { continue };
             let player = match self.component(&chain) {
                 Some((frame, _)) => Player::Component(at, frame),
-                None if matches!(self.flat.nodes[node].op, FOp::Poly { .. }) => Player::Voice(at),
+                None if matches!(taker.op, FOp::Poly { .. }) => Player::Voice(at),
                 None => Player::Node(node),
             };
-            match players.iter_mut().find(|(p, ..)| *p == player) {
-                Some((.., any)) => *any |= plays,
-                None => players.push((player, node, plays)),
+            match players.iter_mut().find(|p| p.player == player) {
+                Some(p) => p.bends |= bends,
+                None => {
+                    let hears = |f: &Frame| f.sidechain.iter().any(|s| wires.contains(&s.source.as_str()));
+                    let listens = chain.iter().any(|(i, f)| player == Player::Component(at, *i) && hears(f));
+                    players.push(Played { player, node, bends, listens });
+                }
             }
         }
+        // A song's own component may give what it plays to an instrument it calls, and make itself
+        // only what it listens for: then that instrument is what plays the lane.
+        let calls = |p: &Played| {
+            let Player::Component(at, frame) = p.player else { return false };
+            let inside = |q: &Played| {
+                matches!(q.player, Player::Component(m, f) if m == at && f != frame)
+                    && self.chain(at, &self.flat.nodes[q.node]).iter().any(|(f, _)| *f == frame)
+            };
+            players.iter().any(inside)
+        };
         let track = self.ir.modules.iter().find(|m| m.key == lane.module.as_str()).map_or(lane.module.as_str(), |m| m.label());
         let mut out: Vec<Unbent> = vec![];
-        for (_, node, _) in players.iter().filter(|(.., plays)| !plays) {
-            let node = &self.flat.nodes[*node];
+        for p in players.iter().filter(|p| !p.bends && !(p.listens && calls(p))) {
+            let node = &self.flat.nodes[p.node];
             let (what, effect) = self.name(node);
             let on = self.module_of(node).map(|at| &self.ir.modules[at]).filter(|m| m.key != lane.module.as_str());
             let what = on.map_or(what.clone(), |m| format!("{what} on {}", m.label()));
@@ -219,11 +245,27 @@ impl Graph<'_> {
         taking.find(|(_, id, _)| id.contains(':')).or(first).map(|(i, _, d)| (i, d))
     }
 
+    /// `node` as its module's code made it.
+    fn made(&self, module: usize, node: &FNode) -> Option<&Node> {
+        let m = &self.ir.modules[module];
+        let id = node.name.strip_prefix(&m.key).and_then(|r| r.strip_prefix('/')).unwrap_or(&node.name);
+        m.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The refs by which `node` takes the lane's node `from`: two when the code names it twice.
+    fn wires(&self, module: usize, node: &FNode, from: usize) -> Vec<&str> {
+        let refs: Vec<&str> = match self.made(module, node).map(|n| &n.op) {
+            Some(Op::Poly { events, .. }) => vec![events],
+            Some(Op::Kernel { inputs, .. } | Op::Plugin { inputs, .. }) => inputs.values().map(String::as_str).collect(),
+            _ => vec![],
+        };
+        refs.into_iter().filter(|r| self.lane_at(&self.ir.modules[module], r) == Some(from)).collect()
+    }
+
     /// The frames `node` was made in, outermost first, each with its index.
     fn chain(&self, module: usize, node: &FNode) -> Vec<(u32, &Frame)> {
         let m = &self.ir.modules[module];
-        let id = node.name.strip_prefix(&m.key).and_then(|r| r.strip_prefix('/')).unwrap_or(&node.name);
-        let frame = m.nodes.iter().find(|n| n.id == id).and_then(|n| n.frame);
+        let frame = self.made(module, node).and_then(|n| n.frame);
         m.chain(frame).into_iter().filter_map(|f| m.frames.iter().position(|g| std::ptr::eq(f, g)).map(|i| (i as u32, f))).collect()
     }
 

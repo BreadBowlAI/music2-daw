@@ -1689,7 +1689,7 @@ return when(env, kernel("std:sine"));"#,
     let m = &b.ir.modules[0];
     let lp_out = b.outputs.iter().find(|o| o.site == frames_of(&b, "lowpass")[0].1.site).unwrap();
     let (_, f) = frames_of(&b, "follow")[0];
-    assert_eq!(f.sidechain, [m2_ir::Sidechain { input: "in".into(), source: lp_out.port.clone() }]);
+    assert_eq!(f.sidechain, [m2_ir::Sidechain { input: "in".into(), source: lp_out.port.clone(), played: false }]);
     assert!(m.frames.iter().filter(|f| f.component.as_deref() != Some("follow")).all(|f| f.sidechain.is_empty()));
 }
 
@@ -1725,6 +1725,45 @@ export default song(() => {
     let got: Vec<(&str, &str)> = f.sidechain.iter().map(|s| (s.input.as_str(), s.source.as_str())).collect();
     let (k, h, s) = (made("std:sine"), made("std:square"), made("std:tri"));
     assert_eq!(got, [("key", k.as_str()), ("others.hats.side", h.as_str()), ("others.snare.side", s.as_str())]);
+}
+
+// PKG-13, DIAG-7: a signal a call listens to and plays too, given to one of its other inputs as well
+// (an entry's counts), is recorded as both. Written only then, so every other frame keeps its bytes.
+#[test]
+fn a_sidechains_signal_the_call_plays_too_says_so() {
+    let song = r#"import { component, each, kernel, port, song, type Audio, type Params } from "@m2/core";
+const duckBy = component(
+  {
+    id: "duck-by",
+    inputs: { in: port.audio(), key: port.audio({ sidechain: true }) },
+    controls: { others: each({ in: port.audio(), side: port.audio({ sidechain: true }) }) },
+    output: port.audio(),
+  },
+  (x: Audio, key: Audio, { others }: Params) =>
+    Object.values(others).reduce(
+      (y: any, o: any) => kernel("std:add", { a: y, b: kernel("std:duck", { in: o.in, side: o.side }) }),
+      kernel("std:duck", { in: x, side: key }),
+    ),
+);
+export default song(() => {
+  const x = kernel("std:saw", { freq: 110 });
+  const h = kernel("std:square", { freq: 3000 });
+  const s = kernel("std:tri", { freq: 2000 });
+  const k = kernel("std:sine", { freq: 50 });
+  return duckBy(x, x, { others: { hats: { in: h, side: s }, snare: { in: s, side: k } } });
+});
+"#;
+    let b = build_full(&options(&[("song.ts", song)])).unwrap_or_else(|e| panic!("{e:?}"));
+    let m = &b.ir.modules[0];
+    let made = |k: &str| m.nodes.iter().find(|n| matches!(&n.op, Op::Kernel { kernel, .. } if kernel == k)).unwrap().id.clone();
+    let (x, s, k) = (made("std:saw"), made("std:tri"), made("std:sine"));
+    let got = serde_json::to_value(&frames_of(&b, "duck-by")[0].1.sidechain).unwrap();
+    let want = serde_json::json!([
+        { "input": "key", "ref": x, "played": true },
+        { "input": "others.hats.side", "ref": s, "played": true },
+        { "input": "others.snare.side", "ref": k },
+    ]);
+    assert_eq!(got, want);
 }
 
 // PKG-1, design 1.2 and 1.3: the call type's options are `options?`, so a helper may forward
