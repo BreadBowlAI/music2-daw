@@ -31,6 +31,7 @@ use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
+use crate::outputs::{Inputs, NewWav, Place, place};
 
 /// How `m2 listen` is called: its usage in the one table (AGENT-12).
 fn usage() -> &'static str {
@@ -558,46 +559,6 @@ fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav
     Ok((heard, report))
 }
 
-/// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
-/// files it measures or checks, by what they are, whatever names them.
-struct Inputs {
-    song: Option<FileId>,
-    files: Vec<FileId>,
-}
-
-impl Inputs {
-    fn of(song: Option<&Path>, files: &[&Path]) -> Result<Inputs> {
-        let song = song.map(|s| m2_os::fs::file_id(s).with_context(|| format!("reading {}", s.display()))).transpose()?;
-        // A file that can't be read is refused by what reads it, later.
-        let files = files.iter().filter_map(|f| m2_os::fs::file_id(f).ok()).collect();
-        Ok(Inputs { song, files })
-    }
-}
-
-/// Where an output goes (AGENT-47): its folder as the disk has it, outside the song, and known by
-/// what it is, so two spellings of one folder are one; and its name there.
-#[derive(Clone)]
-struct Place {
-    folder: PathBuf,
-    id: FileId,
-    name: OsString,
-}
-
-fn place(path: &Path, flag: &str, inputs: &Inputs) -> Result<Place> {
-    let said = path.display();
-    let Some(name) = path.file_name() else {
-        bail!("{flag} {said} names no file, so nothing was rendered. Name a new file");
-    };
-    let missing = || format!("{flag} {said}: its folder isn't there, so nothing was rendered");
-    let folder = m2_os::fs::folder_of(path).canonicalize().with_context(missing)?;
-    let id = m2_os::fs::file_id(&folder).with_context(missing)?;
-    // The song by what it is, among the folder and every folder above it, however they are spelled.
-    if inputs.song.is_some_and(|song| folder.ancestors().any(|f| m2_os::fs::file_id(f).is_ok_and(|f| f == song))) {
-        bail!("{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
-    }
-    Ok(Place { folder, id, name: name.to_os_string() })
-}
-
 /// The hidden name beside `name` that its picture is drawn into, byte for byte:
 /// `.<name>.<pid>.listen.part`.
 fn hidden_name(name: &OsStr) -> OsString {
@@ -605,41 +566,6 @@ fn hidden_name(name: &OsStr) -> OsString {
     hidden.push(name);
     hidden.push(format!(".{}.listen.part", std::process::id()));
     hidden
-}
-
-/// A WAV made new before anything renders (AGENT-46, AGENT-47): never a file or a link that was
-/// there. Removed again unless the listen succeeds.
-struct NewWav {
-    path: PathBuf,
-    place: Place,
-    file: File,
-    id: FileId,
-    done: bool,
-}
-
-impl NewWav {
-    fn new(path: &Path, inputs: &Inputs) -> Result<NewWav> {
-        let said = path.display();
-        let place = place(path, "--wav", inputs)?;
-        let file = match File::options().write(true).create_new(true).open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                bail!("--wav {said} is already there, and m2 listen never replaces a file: nothing was rendered. Name a new file")
-            }
-            Err(e) => return Err(e).with_context(|| format!("--wav {said} can't be written, so nothing was rendered")),
-        };
-        let id = m2_os::fs::file_id_of(&file).with_context(|| format!("--wav {said} can't be read back, so nothing was rendered"))?;
-        Ok(NewWav { path: path.to_path_buf(), place, file, id, done: false })
-    }
-}
-
-impl Drop for NewWav {
-    fn drop(&mut self) {
-        // Only the file it made: a file someone put there since stays.
-        if !self.done && m2_os::fs::entry(&self.path).is_ok_and(|e| e.id == self.id) {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
 }
 
 /// PNG's first eight bytes.
