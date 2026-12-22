@@ -84,7 +84,8 @@ After `npm install`, run `npx @music2/web` in the game folder. Never use the unr
 | `npx @music2/web write audio/music layout.json -` | write a whole file of the song, from standard input |
 | `npx @music2/web controls audio/music` | every knob and game value, with its id |
 | `npx @music2/web render audio/music mix.wav` | the song as a WAV |
-| `npx @music2/web listen audio/music --bars 1-2 --wav mix.wav --png bands.png --json` | loudness, peaks, bands and previews. Add `--with edit.json` for `mix.before.wav` and `mix.after.wav` without applying the edit |
+| `npx @music2/web listen audio/music --bars 1-2 --wav mix.wav --png bands.png --json` | loudness, peaks, bands and previews |
+| `npx @music2/web compare audio/music --with edit.json --wav try.wav` | a change against the song, matched in loudness: `try.before.wav`, `try.after.wav` |
 | `npx @music2/web listen audio/music --value danger=1` | measure it with a game value set, never written |
 | `npx @music2/web listen audio/music --bars 5 --stinger win` | measure a stinger's take, from bar 5, over the music |
 | `npx @music2/web listen audio/music --bars 3-10 --to boss@bar` | measure a move to a part, as `to()` makes it |

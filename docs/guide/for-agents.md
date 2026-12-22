@@ -87,15 +87,34 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 |---|---|
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
 | preview and measure the mix | `m2 listen` with `--wav` for audio, `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
+| compare a change with the song before you make it, and hand both to something that can hear | `m2 compare` ([below](#compare-before-you-change)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |
 
 - Playing, recording, mute and solo, and what the window shows are the musician's. Ask them.
 - With audio input, open a short WAV as audio. With image input, view the bands. Otherwise report
-  the measurements alone. Ask the musician to listen. [How to compare previews](listening.md#preview-a-change).
+  the measurements alone. Ask the musician to listen. [How to open a preview](listening.md#preview-a-change).
 - Change a song only with `m2`, never by editing its files yourself, and never touch its `.music2/`
   folder or `music2.lock`.
+
+## Compare before you change
+
+The louder of two sounds seems better, whatever changed. `m2 compare` measures the song as it is and
+with your change, and turns the louder one down to the other. The app needn't be open, and the song
+stays as it was.
+
+1. **Change**: write it as a Tx (one edit, as JSON: [how](api.md#edits)) in `../edit.json`, outside the song.
+2. **Compare**: `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav --json`.
+3. **Read the numbers**: each side's loudness and true peak, each file's gain, and `says`: is it only louder?
+4. **Send the two files**, `../try.before.wav` and `../try.after.wav`, to something that can hear: your
+   own audio input, another agent, or the musician. Say they are matched, and each one's gain.
+5. **Land it**, if it's better: `m2 tx . ../edit.json --as <your name> --why "<a few words>"`.
+
+- `--levels raw` writes both as loud as they come out; `--levels both` writes the two kinds.
+- `--wav ../blind/pair.wav --blind --key ../key.json` names the files 1 and 2, at random, so whoever
+  listens doesn't know which one is the change. The key says, and has to be in another folder than
+  the files. [All of it](listening.md#compare-a-change).
 
 ## Where everything is
 
