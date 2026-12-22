@@ -81,7 +81,7 @@ fn refused(revs: &[Arc<Revision>; 2], range: &Range) -> Option<&'static str> {
         let span = range.span(r);
         span.to - span.from > LONGEST
     };
-    revs.iter().any(long).then_some("the loop is longer than 3 minutes")
+    revs.iter().any(long).then_some("the loop is over 3 minutes")
 }
 
 /// Two builds of a song, Before and After, measured over `range` with `set` muted and soloed, and

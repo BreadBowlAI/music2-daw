@@ -263,7 +263,7 @@ fn v_matches_no_song_with_plugins_and_no_loop_over_3_minutes() {
     let revs = [plain, plugin];
     assert!(refused(&revs, &range(&revs[1], Some((0.0, 360.0)), 1)).is_none());
     let long = matched_by_v(&s, revs.clone(), range(&revs[1], Some((0.0, 361.0)), 1));
-    assert_eq!(long, Matching::Not("the loop is longer than 3 minutes".into()));
+    assert_eq!(long, Matching::Not("the loop is over 3 minutes".into()));
     assert_eq!((long.gains(), &long.wire((1, 91), true)["state"]), ([0.0; 2], &json!("not matched")));
 }
 
