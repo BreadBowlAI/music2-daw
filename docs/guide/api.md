@@ -296,7 +296,7 @@ Every route is in one table, declared once with its method, its path, the larges
 | `graph` | the song changed and should be fetched again: with its `session`, `revision`, `problems`, `diagnostics` and the drags in progress (`leases`) |
 | `step` | a change that is one undo step landed, whoever made it: its id (`step`), the revision it made (`made`), `source` (`page`, `agent` with its name in `by`, or `outside` for a file saved in another program), its `name`, its `files`, whether undo can take it back now (`undoable`), and the `tracks`, `lanes` (`[track, lane]`) and `knobs` (by the view's ids) it changed |
 | `undo`, `redo` | a step went or came back: its id (`step`), `source`, `by` and `name` |
-| `compare` | the Compare pill opened, flipped or closed: the `step` it compares, `open`, `after` (true: After plays, the song as it is; false: Before), its `name`, `n` (counting up: the newest wins), and when it closed, `why`: `closed` (Esc, which on Before undid the step and says `after: false`, or another action), `changed` (another change to undo's history), `outside` (a file saved in another program), `page` (the window that opened it went away), `song` (the song closed or another opened) or `failed` (Before couldn't be got ready to play) |
+| `compare` | the Compare pill opened, flipped or closed: the `step` it compares, `open`, `after` (true: After plays, the song as it is; false: Before), its `name`, `n` (counting up: the newest wins), `match` (how its two sides are matched in loudness, below; it is told again each time that changes), and when it closed, `why`: `closed` (Esc, which on Before undid the step and says `after: false`, or another action), `changed` (another change to undo's history), `outside` (a file saved in another program), `page` (the window that opened it went away), `song` (the song closed or another opened) or `failed` (Before couldn't be got ready to play) |
 | `focus` | what the musician looks at changed: `focus`, as `GET /api/focus` says it |
 | `point` | a pointer shown, or taken away (`point` is null) |
 | `lagged` | this socket fell behind and missed `missed` events: read the song again (the window reads its pointer and the Compare pill again too). `m2 watch` says its own, with `"by": "m2"`, when whoever reads it falls behind |
@@ -307,6 +307,25 @@ Every route is in one table, declared once with its method, its path, the larges
 | `looks` | with the meters, to the window that asked for looks with `POST /api/graph/look` alone: each look's `module`, `node`, `kind` and `at`, and what it saw ([Looks](#looks)), or `why` it can't show now. An agent gets the same in each answer to its ask |
 | `audition` | why a note this window asked to hear plays nothing |
 | `feed` | a feed's state ([Playing live](live.md#events)): with `why` `low` when its buffer drops under the low mark, `empty` when it runs out, `jump` at Stop, a seek or the loop going round, `open` and `closed`; with none, at most every quarter second while playing |
+
+## The match in V
+
+While the Compare pill is open, music2 measures Before and After and turns the louder one down for the musician's ears only ([Saving and undo](saving.md)). The `compare` event and the open song's `comparing` (`GET /api/graph`) say how it went in `match`. An agent reads it and can't switch it (403).
+
+| In `match` | What it is |
+|---|---|
+| `state` | `matching` (still measuring), `matched` or `not matched` |
+| `on` | whether the musician has the match on. Off, both play as they are, and the numbers are still told |
+| `bars` | the first and last bar measured, counted from 1: the loop, or 8 bars from where V was pressed |
+| `a`, `b` | Before and After: each one's own `lufs` and `true_peak`, its `gain` in dB (never above 0), and in `matched` the same two after that gain |
+| `match` | `gains` (Before's and After's, in dB) and `target`, the loudness both end at, in LUFS. null when they aren't matched |
+| `why` | why they aren't matched, in words. Only then |
+| `says` | what else to know: "Same loudness", "Only louder: 2.0 dB", "Short: a rough match", a side that clips. Left out when there is nothing |
+| `left_over` | how much of the change is left once both are equally loud, in dB under the song: −40 or lower when it was only a change of volume |
+| `approximate`, `moved` | words when the measuring began a few bars before these, and when the change moved these bars to other seconds; else null |
+| `words` | what the pill says while Before plays, and while After does |
+
+While it is measuring, and when V has its own reason (plugins, a loop over 3 minutes), only `state`, `on`, `bars`, `why` and `words` say something: the rest is null or left out.
 
 ## Looks
 
