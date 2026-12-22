@@ -528,7 +528,7 @@ pub fn live(lab: &mut Lab, o: &Opts, asked: &Asked) -> Result<Outcome> {
     // G14: the pair V would flip between, measured on V's bars; each run is played alone, then again
     // with it, on the same machine in the same minutes.
     let sides = match asked.beside {
-        Beside::Compare => Some(crate::compare::change(lab, &dir)?),
+        Beside::Compare => Some(crate::compare::change(&dir)?),
         _ => None,
     };
     let turns: &[bool] = if sides.is_some() { &[false, true] } else { &[false] };
