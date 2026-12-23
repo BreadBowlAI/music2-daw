@@ -912,6 +912,31 @@ fn an_edit_of_the_arrangement_is_the_txs_own() {
     assert!(r.to_string().contains("outside the ranges it declares"), "{r}");
 }
 
+// WRITE-21, R22 (#290): a text edit of a data file is undone and redone as any change of data is. Its
+// inverse edits text too, so the expectation worked out for it lets it change its own files' text:
+// without that it was refused for its bytes (rule 4), and a data file's edit could never be taken back.
+#[test]
+fn a_text_edit_of_data_is_undone_and_redone() {
+    let d = Dir::first_song();
+    let mut s = d.open();
+    let lane = LaneAddr::new("keys", "chords").unwrap();
+    for (file, old, new, lanes) in [
+        ("data/keys/chords.json", "\"velocity\": 0.75", "\"velocity\": 0.5", vec![lane]),
+        ("data/arrangement.json", "\"bpm\": 124", "\"bpm\": 100", vec![]),
+    ] {
+        let before = d.read(file);
+        let (op, _) = replace(file, &before, old, old, new);
+        let c = Confined { ranges: [(p(file), Declared::Whole)].into(), lanes, ..Confined::default() };
+        s.commit(based(&d, vec![op], Expect::Confined(c))).unwrap();
+        let after = d.read(file);
+        assert_ne!(after, before, "{file}");
+        s.undo().unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        assert_eq!(d.read(file), before, "{file}: undone, byte for byte");
+        s.redo().unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        assert_eq!(d.read(file), after, "{file}: redone");
+    }
+}
+
 // WRITE-21, the step 6 design's 10.3: the number an inverse writes back is read as the code spells
 // it, so undo is offered for every spelling it can undo.
 #[test]
