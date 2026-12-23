@@ -66,13 +66,13 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 - Start with the bars in question (`m2 focus .` shows the selection in the open app).
   Use fresh paths outside the song. From the song run
-  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json`. Omit files you won't use.
+  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json`. Omit files you won't use.
 - With audio input, open the WAV as audio in your own tools. A path or printed bytes won't do.
   If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
   file inside that tool. Don't print it. Check the result contains audio before judging sound.
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
 - Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying
-  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json` and compare
+  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --strict --json` and compare
   `../try.before.wav` and `../try.after.wav`. Check `exact` and `seconds` for each.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use
   `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.

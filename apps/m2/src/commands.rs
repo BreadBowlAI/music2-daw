@@ -110,7 +110,7 @@ pub const COMMANDS: &[Command] = &[
         name: "render",
         also: &[],
         short: "render the song, or part of it, to a WAV",
-        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…]",
+        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…] [--strict]",
         words: "render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls \
                 silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the \
                 project's `sample_rate`. `--from` starts S seconds in, or `--from-bar` at bar N (counted from 1), \
@@ -119,7 +119,9 @@ pub const COMMANDS: &[Command] = &[
                 held from before then, and the tails of what played earlier, are missing), so it is never written \
                 into `assets/`. `--threads` renders on N threads (1 to 64, or `M2_THREADS`), the same file on any \
                 number. `--value danger=1` renders with a game value set, as `m2 set` would write it, never writing it \
-                (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`",
+                (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`. \
+                `--strict` refuses a song with a part left out, as `m2 check --strict` judges it: it exits 1, and a \
+                file that was there stays as it was",
         more: "It is the same file the app's Export (Song) writes, which falls silent when the sound has been silent \
                for half a second. 3 hours at most. If a part breaks while it renders, it fails and names it.",
     },
@@ -163,7 +165,7 @@ pub const COMMANDS: &[Command] = &[
         name: "listen",
         also: &[],
         short: "measure the song and optionally save a WAV preview",
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--strict] [--json]",
         words: "measure loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
@@ -183,8 +185,10 @@ pub const COMMANDS: &[Command] = &[
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
                 place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
                 rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \
-                and `--png` only",
-        more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
+                and `--png` only. `--strict` refuses a song with a part left out, as `m2 check --strict` judges it, and \
+                with `--with` the changed song too: it exits 1, renders nothing and writes no file",
+        more: "It works with the app open or closed. [Listening](listening.md) says what each number means, and how \
+               `--strict` answers with `--json`.",
     },
     Command {
         name: "kernels",

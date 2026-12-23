@@ -47,8 +47,8 @@ m2 new ~/Music/music2/rainy-day             # a new song: the starter beat, with
 cd ~/Music/music2/rainy-day
 m2 tempo . 80 --as agent --why "slower and calmer"
 m2 check . --strict                         # builds the song, says what's wrong, exits 1 on an error
-m2 listen .                                 # measure loudness, peaks and bands
-m2 render . ../rainy-day.wav                # the whole song as a WAV, outside its folder
+m2 listen . --strict                        # measure loudness, peaks and bands; stops if a part is left out
+m2 render . ../rainy-day.wav --strict       # the whole song as a WAV, outside its folder
 ```
 
 - `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
