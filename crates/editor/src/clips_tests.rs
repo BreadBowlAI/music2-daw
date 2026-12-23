@@ -1745,6 +1745,7 @@ fn gesture_name(g: &Gesture) -> &'static str {
     match g {
         Gesture::Create { .. } => "create",
         Gesture::Move { .. } => "move",
+        Gesture::MovePhrase { .. } => "move_phrase",
         Gesture::Resize { .. } => "resize",
         Gesture::Split { .. } => "split",
         Gesture::Join { .. } => "join",
@@ -1765,9 +1766,10 @@ fn gesture_name(g: &Gesture) -> &'static str {
         Gesture::Set { .. } => "set",
     }
 }
-const EVERY_GESTURE: [&str; 20] = [
+const EVERY_GESTURE: [&str; 21] = [
     "create",
     "move",
+    "move_phrase",
     "resize",
     "split",
     "join",
@@ -1818,6 +1820,8 @@ fn every_gesture_keeps_a_notes_bend() {
         takes: vec![Taken { lane: addr(CHORDS), clip: take(start, 1.0, &[(57.0, 0.25, 0.5)]), how }],
     };
     let hits = |to: Hit| Gesture::Hits { lane: addr("kick/hits"), at: vec![65.0], step: 0.25, to };
+    // The clip's first half, with the rise and the fall, to beat 36: the scoop's note stays.
+    let phrase = |copy: bool| Gesture::MovePhrase { lanes: vec![addr(CHORDS)], start: 4.0, end: 6.0, by: 32.0, copy };
     let json = |v: Value| serde_json::from_value::<Gesture>(v).unwrap_or_else(|e| panic!("{e}"));
     // The page's own edit of the notes, sent back whole with the fall's note moved up a tone.
     let mut edited = clip["notes"].clone();
@@ -1830,6 +1834,8 @@ fn every_gesture_keeps_a_notes_bend() {
         (Gesture::Move { clips: vec![it()], by: 4.0, to: None, copy: false }, CHORDS, all.clone()),
         (Gesture::Move { clips: vec![it()], by: 28.0, to: None, copy: true }, CHORDS, twice.clone()),
         (Gesture::Move { clips: vec![it()], by: 0.0, to: Some(addr("hats/hits")), copy: false }, "hats/hits", all.clone()),
+        (phrase(false), CHORDS, vec![(60.0, scoop.clone()), (64.0, rise.clone()), (69.0, fall.clone())]),
+        (phrase(true), CHORDS, [all.clone(), all[..2].to_vec()].concat()),
         // Shorter, so the scoop's note is hidden; and from later, so the fall's is too.
         (Gesture::Resize { clip: it(), start: 4.0, length: 0.5 }, CHORDS, all.clone()),
         (Gesture::Resize { clip: it(), start: 5.5, length: 2.0 }, CHORDS, all.clone()),
