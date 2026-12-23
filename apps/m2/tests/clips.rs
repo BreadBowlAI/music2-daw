@@ -100,6 +100,48 @@ fn clip_gestures_from_the_terminal() {
     drop(held);
 }
 
+// AGENT-27: an edit that wrote a file says so, however little it moved, its two sides told apart;
+// only one that wrote nothing says "nothing to write".
+#[test]
+fn only_an_edit_that_wrote_nothing_says_nothing_to_write() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-clips-cli-said-{}", std::process::id())));
+    let song = temp.0.join("first-song");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/first-song"), &song);
+    let dir = song.to_str().unwrap();
+    let read = || ["bass/notes", "bass/cutoff"].map(|l| std::fs::read_to_string(song.join(format!("data/{l}.json"))).unwrap());
+    let points = song.join("points.json");
+    let point = r#"{"op": "points", "clip": {"module": "bass", "lane": "cutoff", "id": "adp0sw76"}, "points": [[0, 300], [16, 2100]], "length": 16}"#;
+    std::fs::write(&points, point).unwrap();
+    let points = points.to_str().unwrap();
+    let (notes, cutoff) = ("bass/notes:db9f9t5s", "bass/cutoff:adp0sw76");
+    for (args, says) in [
+        // Half a beat on: a clip, then two lanes' together.
+        (
+            &["move", notes, "--by", "0.5", "--beats"][..],
+            "data/bass/notes.json: clip at bar 1 (8 bars) → clip at bar 1 beat 1.5 (8 bars) (revision ",
+        ),
+        (
+            &["move", notes, cutoff, "--by", "0.25", "--beats"],
+            "2 files (data/bass/cutoff.json, data/bass/notes.json): \
+             Bass cutoff: clip at bar 1 (4 bars); Bass notes: clip at bar 1 beat 1.5 (8 bars) → \
+             Bass cutoff: clip at bar 1 beat 1.25 (4 bars); Bass notes: clip at bar 1 beat 1.75 (8 bars) (revision ",
+        ),
+        // A point's value, with as many points.
+        (
+            &["json", points],
+            "data/bass/cutoff.json: clip at bar 1 (4 bars), 2 points → clip at bar 1 (4 bars), 2 points, changed (revision ",
+        ),
+        // Nothing asked, and the same again.
+        (&["move", notes, "--by", "0", "--beats"], "no change: nothing to write"),
+        (&["json", points], "no change: nothing to write"),
+    ] {
+        let before = read();
+        let out = ok(dir, args);
+        assert_eq!(out.contains("nothing to write"), read() == before, "{args:?}: {out}");
+        assert!(out.starts_with(says), "{args:?}: {out}");
+    }
+}
+
 // Split at a place, join back, quantize: each one edit, from the terminal.
 #[test]
 fn split_join_and_quantize_from_the_terminal() {

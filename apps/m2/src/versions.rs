@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let done = m2_editor::clips::edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     let e = &done.edited;
-    match e.before == e.after {
+    match done.files.is_empty() {
         true => println!("{}: nothing to write", e.after),
         false => println!("{}: {} → {} (revision {}, verified in {ms:.0} ms)", e.file, e.before, e.after, e.revision),
     }
