@@ -59,7 +59,7 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 2. **Check**: `m2 check . --strict` builds the song. Exit status 1: a part with an `error:` is left
    out, and silent. Fix that first. (An older `m2` has no `--strict`: look for `error:` lines.)
 3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
-   bars as before the change. Say what you heard separately from what the meters measured.
+   bars as before the change. Say which bars you heard, which you only measured, and which neither.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
 
 ## Hear a short preview
@@ -71,8 +71,8 @@ m2 tempo . 80 --as agent --why "slower and calmer"
   If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
   file inside that tool. Don't print it. Check the result contains audio before judging sound.
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
-- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying an
-  edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`. Read the numbers,
+- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts, or `--every 4` to
+  cut a long stretch into files that join up. Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`. Read the numbers,
   hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder always seems
   better), then land it: `m2 tx . ../edit.json`. An m2 without `compare` has `m2 listen --with`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use

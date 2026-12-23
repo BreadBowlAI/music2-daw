@@ -141,7 +141,7 @@ fn compare_song(a: &Args, dir: &Path) -> Result<()> {
     if a.out.is_some() {
         for rev in [&before, &after] {
             let span = range.span(rev);
-            listen::bars_fit(span.from, span.to, rev.project.sample_rate())?;
+            listen::bars_fit(span.from, span.to, rev.project.sample_rate(), "")?;
         }
     }
     let overlays = heard_as.as_ref().map(|h| listen::overlaid(h.set.clone()));

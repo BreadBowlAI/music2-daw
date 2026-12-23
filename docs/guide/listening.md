@@ -1,11 +1,11 @@
 # Listening
 
 **In short**
-- `m2 listen` measures loudness, peaks, octave bands, stereo and masking. It can also save a [WAV preview](#preview-a-change) and a picture of the bands.
+- `m2 listen` measures loudness, peaks, octave bands, stereo and masking. It can also save a [WAV preview](#preview-a-change), whole or in [short files that join up](#a-long-stretch-in-short-files), and a picture of the bands.
 - `m2 compare` measures a change against the song as it is, turns the louder one down to the other, and saves both, for you or something that can hear: [Compare a change](#compare-a-change).
 - Both render in a program of their own, at background priority, and write nothing into the song.
 - Neither reads pitch: they can't say which notes play, or if one is in tune. That takes ears, or the notes' file.
-- Report what you measured separately from what you heard. Ask the musician to listen.
+- Report what you measured separately from what you heard, and [which bars nobody has heard](#say-which-bars-were-heard). Ask the musician to listen.
 - A song meant for streaming aims at about −14 LUFS, its true peak at −1 dBTP or under: [How loud a song should be](#how-loud-a-song-should-be).
 - A track more than about 20 dB under the mix before the master is hardly heard: [Will a track be heard?](#will-a-track-be-heard)
 
@@ -158,6 +158,48 @@ m2 compare . --with ../edit.json --bars 5-6 --wav ../blind/pair.wav --blind --ke
   someone else listen: one agent makes the pair, another hears it.
 - What the files can't hide, it says (`may_tell`): with `--levels raw`, that the loudness may tell; and
   that they have different lengths or sample rates.
+
+### A long stretch, in short files
+
+Some listeners take only a few seconds of sound at a time. `--every 4` cuts the preview into files
+of 4 bars each:
+
+```bash
+m2 listen . --bars 1-10 --wav ../mix.wav --every 4 --json
+```
+
+It writes `../mix.01-04.wav`, `../mix.05-08.wav` and `../mix.09-10.wav`, and no `../mix.wav`. They
+are cut from one render, so what rings on at the end of one file goes on in the next. Joined
+together, they are the one file `--wav` makes, sample for sample. Three listens of their own don't
+join up: each starts 2 bars early with nothing playing, so held notes and long tails are missing.
+
+| In the JSON, under `parts` | It says |
+|---|---|
+| `files` | each file's `path`, its `bars` (`[5, 8]`), and its `start`, `end` and `frames`. `start` and `end` count frames from the song's first one. `end` isn't in the file: it is where the next one starts |
+| `every`, `rate`, `channels`, `bits` | the bars in each file, frames a second, 2 channels, 24 bits |
+| `music2`, `song` | the version that rendered, and a hash of the song it rendered. If both are the same as in an older listen, the song hasn't changed since. (Not for a pack you try from a folder: a change to its code doesn't show) |
+
+- A second is about 290 KB at 48,000 frames a second. Choose the number of bars by what your
+  listener takes.
+- With `--with`, both versions are cut at the same bars: `../mix.before.01-04.wav` and
+  `../mix.after.01-04.wav`. The JSON has `parts` under `before` and under `after`.
+- The last file stops where the bars stop. What still rings after the song's last clip is in
+  `m2 render`'s file.
+- It needs `--wav`, and doesn't go with `--to`.
+
+### Say which bars were heard
+
+A report says three things apart, by bars:
+
+| Say | For |
+|---|---|
+| heard | bars whose audio you opened as sound, or the musician played |
+| measured | bars you only have numbers or a picture for |
+| not checked | the rest |
+
+If you can't hear, give the musician the files and ask one question they can answer by ear about
+bars you name: "In `../mix.05-08.wav`, can you hear the bass under the kick in bar 6?" Not "does it
+sound good?".
 
 ## How loud a song should be
 

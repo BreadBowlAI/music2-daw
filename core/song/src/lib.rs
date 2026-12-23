@@ -296,6 +296,17 @@ impl Snapshot {
         }
     }
 
+    /// One hash of the song this snapshot read from the disk (AGENT-54): the [`dir_hash`] of its text
+    /// files (the manifest, the lock, the code and the data), its state blobs, the assets a lane
+    /// names, and `played`, the ones its code does ([`DataSet::kernel_assets`]). An asset nothing
+    /// plays isn't in it, nor is what no revision has (`layout.json`, `.music2/`). The lock stands for
+    /// the packs; one tried from a folder isn't locked, so only what `played` names of it counts.
+    pub fn hash(&self, played: &BTreeMap<String, Sha>) -> Sha {
+        let read = self.files.keys().chain(self.binaries.keys()).filter_map(|p| Some((path::slashed(p), self.sha(p)?)));
+        let played = played.iter().map(|(name, sha)| (format!("plays {name}"), *sha));
+        dir_hash(&read.chain(played).collect::<Vec<_>>())
+    }
+
     /// The TypeScript files, by absolute path.
     pub fn sources(&self) -> impl Iterator<Item = (PathBuf, &str)> {
         self.files.iter().filter(|(p, _)| matches!(DataPath::parse(p), DataPath::Code(_))).map(|(p, t)| (self.dir.join(p), &**t))
