@@ -25,7 +25,7 @@
 
 m2 for this song: `music2.app/Contents/MacOS/m2` in the Mac app, `/usr/bin/m2` from the Linux `.deb`, `bin/m2` in the `.tar.gz` of m2 beside the AppImage, or `target/release/m2` in music2's source folder
 
-If `m2` alone isn't found, use that whole path. If it doesn't run, ask the musician where music2 is. Below, `.` is this song's folder.
+If `m2` alone isn't found, use that whole path. If it isn't there, music2 or the song moved: look for `/Applications/music2.app/Contents/MacOS/m2` (Mac) or `/usr/bin/m2` (Linux), else ask the musician. Below, `.` is this song's folder.
 
 ## The commands you'll use most
 
@@ -66,7 +66,7 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 1. Every command that writes ends with `--as <your name> --why "<a few words>"`.
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
-3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent.
+3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask the musician.
 4. Open the WAV with audio input or view the PNG with image input. Otherwise report measurements alone. Ask the musician to listen.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.
