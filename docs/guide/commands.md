@@ -94,10 +94,12 @@ Make a new song in exactly `<folder>` from a template (`starter`, the default, `
 ## m2 check
 
 ```
-m2 check <project> [--json]
+m2 check <project> [--strict] [--json]
 ```
 
-Run the TypeScript, check the graph and the data, and print a summary; `--json` prints the compiled graph instead. `m2 build` is the same. A problem is printed as the file, line and column, then what is wrong; one in the sound graph also names the module's key and the node in square brackets ([How a song is written](code.md#when-somethings-wrong)).
+Run the TypeScript, check the graph and the data, and print a summary; `--json` prints the compiled graph instead. A song that builds but has an error in it (a lane file that is refused, a sample or a plugin that is missing) plays with that part left out, and exits 0; with `--strict` it exits 1, and `--json` prints the problems. `m2 build` is the same. A problem is printed as the file, line and column, then what is wrong; one in the sound graph also names the module's key and the node in square brackets ([How a song is written](code.md#when-somethings-wrong)).
+
+`m2 check <project> --strict` is how a script or an agent asks if a song is whole. It exits 0 when every part of the song can play as it is written, and 1 when the song doesn't build or any problem is an error. A warning alone passes, and so does a track that rests: it can't tell a rest you meant from notes you forgot. With `--json` it prints `{"ok": false, "problems": […]}`, whether the song builds or not: each problem has its `severity` (`error`, `warning` or `notice`), its `code` (such as `lane.invalid`, which stays the same from version to version), its `message`, and where they apply its `module` (the track's key), its `src` (the file: `data/<track>/<lane>.json` for a lane) and its `fixes`.
 
 ## m2 render
 

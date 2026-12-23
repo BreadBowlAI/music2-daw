@@ -56,7 +56,8 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
-2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
+2. **Check**: `m2 check . --strict` builds the song. Exit status 1: a part with an `error:` is left
+   out, and silent. Fix that first. (An older `m2` has no `--strict`: look for `error:` lines.)
 3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
    bars as before the change. Say what you heard separately from what the meters measured.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
@@ -84,7 +85,7 @@ For levels, masking and streaming loudness (about −14 LUFS), see `m2 docs list
 1. Change a song only with `m2`, never by editing its files yourself. Never touch its `.music2/`
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
-3. Run `m2 check .` after every change, and fix what it says.
+3. Run `m2 check . --strict` after every change, and fix what it says.
 4. Only describe sound you received as audio. Label measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
