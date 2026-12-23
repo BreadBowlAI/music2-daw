@@ -35,7 +35,7 @@ const REFUSED: &str = r#"{"pitch": 72, "start": 0, "length": 3, "velocity": 0.5,
 impl Song {
     fn new(tag: &str) -> Song {
         let s = Song(std::env::temp_dir().join(format!("m2-check-{tag}-{}", std::process::id())));
-        let _ = std::fs::remove_dir_all(&s.0);
+        s.remove();
         s.put("music2.toml", TOML);
         s.put("song.ts", CODE);
         s.put("data/lead/notes.json", &clip(NOTE));
@@ -53,6 +53,12 @@ impl Song {
         self.0.to_str().unwrap()
     }
 
+    fn remove(&self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        // Read-only files too: a pack m2 installed in it (PACK-16).
+        let _ = m2_song::pack::remove_tree(&self.home());
+    }
+
     /// Every file of the song, with its bytes.
     fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
@@ -63,6 +69,16 @@ impl Song {
         let mut out = BTreeMap::new();
         walk(&self.0, &mut out);
         out
+    }
+
+    /// `m2 <args>` with a HOME of this song's own: a listen or a compare waits for another of the same
+    /// HOME, and says so, and the tests of other files listen in the one they share.
+    fn heard(&self, args: &[&str]) -> Output {
+        m2_in(&self.home(), args)
+    }
+
+    fn home(&self) -> PathBuf {
+        self.0.with_extension("home")
     }
 
     /// `m2 check --strict --json`: its exit status, and its problems as (severity, code, module,
@@ -89,13 +105,17 @@ impl Song {
 
 impl Drop for Song {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.remove();
     }
 }
 
 fn m2(args: &[&str]) -> Output {
+    m2_in(&m2_song::pack::test_home(), args)
+}
+
+fn m2_in(home: &Path, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_m2"));
-    c.env("HOME", m2_song::pack::test_home()).env("M2_AUDIO", "none").env("M2_MIDI", "none").env("M2_REGISTRY", "none");
+    c.env("HOME", home).env("M2_AUDIO", "none").env("M2_MIDI", "none").env("M2_REGISTRY", "none");
     c.args(args).output().unwrap()
 }
 
@@ -255,7 +275,7 @@ impl Drop for Outputs {
 /// printed beside it. It wrote nothing in the song.
 fn listen(s: &Song, more: &[&str]) -> (i32, Value, String) {
     let before = s.files();
-    let o = m2(&[&["listen", s.dir(), "--bars", "1", "--json"], more].concat());
+    let o = s.heard(&[&["listen", s.dir(), "--bars", "1", "--json"], more].concat());
     assert!(s.files() == before, "it wrote in the song");
     let said = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
     let printed = String::from_utf8(o.stderr).unwrap();
@@ -308,7 +328,7 @@ fn a_strict_listen_refuses_a_part_left_out() {
         assert!(out.files() == was, "{more:?} left {:?}", out.files().keys());
     }
     // In words too, its status is what tells.
-    assert_eq!(m2(&["listen", s.dir(), "--bars", "1", "--strict"]).status.code(), Some(1));
+    assert_eq!(s.heard(&["listen", s.dir(), "--bars", "1", "--strict"]).status.code(), Some(1));
 }
 
 // DIAG-9, #275: a change that makes a lane unreadable leaves it playing what it had, so it measures
@@ -354,7 +374,7 @@ fn a_strict_compare_refuses_a_change_that_isnt_read() {
     let (s, out) = (Song::new("compare"), Outputs::new("compare"));
     let compare = |tx: &str, more: &[&str]| -> (i32, Value, String) {
         let before = s.files();
-        let o = m2(&[&["compare", s.dir(), "--with", tx, "--bars", "1", "--json"], more].concat());
+        let o = s.heard(&[&["compare", s.dir(), "--with", tx, "--bars", "1", "--json"], more].concat());
         assert!(s.files() == before, "it wrote in the song");
         let said = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
         (o.status.code().unwrap(), said, String::from_utf8(o.stderr).unwrap())
@@ -376,7 +396,7 @@ fn a_strict_compare_refuses_a_change_that_isnt_read() {
         assert!(out.files() == was && keys.files().is_empty(), "{more:?} left {:?}, {:?}", out.files().keys(), keys.files().keys());
     }
     // In words, its status is what tells.
-    let o = m2(&["compare", s.dir(), "--with", &refused, "--bars", "1", "--strict"]);
+    let o = s.heard(&["compare", s.dir(), "--with", &refused, "--bars", "1", "--strict"]);
     assert!(o.status.code() == Some(1) && o.stdout.is_empty(), "{o:?}");
 
     // A change that is read is compared as without the flag, and `ok` says so; blind, and in its key.
@@ -395,7 +415,7 @@ fn a_strict_compare_refuses_a_change_that_isnt_read() {
     assert_eq!((status, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![LANE]));
 
     // Two files have no parts to leave out.
-    let o = m2(&["compare", &out.at("try.1.wav"), &out.at("try.2.wav"), "--strict"]);
+    let o = s.heard(&["compare", &out.at("try.1.wav"), &out.at("try.2.wav"), "--strict"]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
 }
 
