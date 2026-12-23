@@ -1,9 +1,9 @@
 //! Audio files in the open song (lane A): where an asset's file is, for its waveform's peaks
 //! (A1); and bringing files in (A2): copied on the calling thread to a hidden part file in
 //! `assets/`, their peaks made from that one decode, then named and placed by one actor job as one
-//! undo step, named on the server (by an agent's words when it gives some, AGENT-2). An agent's is
-//! checked before anything is copied, and again in that job: refused, nothing of it is left
-//! (AGENT-3).
+//! undo step, named on the server (by an agent's words when it gives some, AGENT-2); or named and
+//! placed nowhere, with no undo step (AGENT-53). An agent's is checked before anything is copied,
+//! and again in that job: refused, nothing of it is left (AGENT-3).
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::Graph;
+use super::actor::Before;
 use crate::peaks::{Peaks, Store};
 
 /// One import at a time in this server, from its copy to the job that names its files: two never
@@ -43,8 +44,8 @@ impl Graph {
 
     /// The open song's folder, once what an import of `target` needs is known to be there: the song
     /// is `token`'s and writable, the lane is an audio lane, and a new track can be added (the code
-    /// compiles). Checked before anything is copied (D16).
-    fn import_dir(&self, token: u64, target: &Target) -> Result<PathBuf> {
+    /// compiles); with no target, the first two (AGENT-53). Checked before anything is copied (D16).
+    fn import_dir(&self, token: u64, target: Option<&Target>) -> Result<PathBuf> {
         let cp = self.inner.control.lock();
         let p = cp.open.as_ref().context("no project is open")?;
         if p.engine.token != token {
@@ -55,7 +56,7 @@ impl Graph {
         }
         let compiles = p.shown.state["view"]["draft_errors"].as_array().is_none_or(Vec::is_empty);
         match target {
-            Target::Lane { module, lane, .. } => {
+            Some(Target::Lane { module, lane, .. }) => {
                 let l = p.shown.timeline.lane(module, lane).with_context(|| format!("There's no lane `{lane}` on `{module}` now."))?;
                 if l.json["kind"] != "audio" {
                     bail!("That lane plays notes or automation: drop audio on an audio track.");
@@ -64,7 +65,7 @@ impl Graph {
                     bail!("The code doesn't compile, so nothing can be added now. Fix the code first.");
                 }
             }
-            Target::Track { .. } | Target::Below { .. } if !compiles => {
+            Some(Target::Track { .. } | Target::Below { .. }) if !compiles => {
                 bail!("The code doesn't compile, so no track can be added now. Drop it on an audio track, or fix the code first.")
             }
             _ => {}
@@ -108,15 +109,17 @@ impl Graph {
     /// peaks made, here ([`Graph::stage`]); then one actor job names them into `assets/` and places
     /// their clips (one Tx, one undo step named "importing vox.wav", or by an agent's words).
     /// Answers the edit with `made` (the clips, to select), `tracks` (any added), `assets` and
-    /// `reused` (each file's asset, and whether its bytes were there already) and `notes` (what to
-    /// tell: a file whose extra channels don't play). A file refused says why, and nothing is added
-    /// to the song; nor is anything while the musician holds the song (AGENT-3), which is checked
-    /// before anything is copied, and again when the files would be named.
-    pub fn import_audio(&self, token: u64, sources: Vec<Source>, target: Target) -> Result<Value> {
+    /// `reused` (each file's asset, and whether its bytes were there already), `files` (each whole:
+    /// [`Imported::json`]) and `notes` (what to tell: a file whose extra channels don't play). With
+    /// no `target` they are placed nowhere, with no undo step ([`Graph::name_staged`], AGENT-53). A
+    /// file refused says why, and nothing is added to the song; nor is anything while the musician
+    /// holds the song (AGENT-3), which is checked before anything is copied, and again when the
+    /// files would be named.
+    pub fn import_audio(&self, token: u64, sources: Vec<Source>, target: Option<Target>) -> Result<Value> {
         if sources.is_empty() {
             bail!("No file to bring in.");
         }
-        let dir = self.import_dir(token, &target)?;
+        let dir = self.import_dir(token, target.as_ref())?;
         self.arriving(token)?;
         let assets = dir.join(m2_song::path::ASSETS);
         let _one = IMPORTING.lock();
@@ -137,36 +140,69 @@ impl Graph {
     }
 
     /// [`Graph::import_audio`]'s copy, then its job.
-    fn import_staged(&self, token: u64, dir: &Path, sources: Vec<Source>, target: Target) -> Result<Value> {
+    fn import_staged(&self, token: u64, dir: &Path, sources: Vec<Source>, target: Option<Target>) -> Result<Value> {
         let staged = Graph::stage(dir, sources)?;
         let files: Vec<Imported> = staged.iter().map(|f| f.file().clone()).collect();
-        // AGENT-2: an agent's step is named by its words.
-        let name = crate::caller::now().why().unwrap_or_else(|| step_name(&files));
-        let structural = !matches!(target, Target::Lane { .. });
         let notes: Vec<String> = files
             .iter()
             .filter(|f| f.dropped_channels > 0)
             .map(|f| format!("{} has {} channels: music2 plays the first two.", f.name, f.dropped_channels + 2))
             .collect();
+        let Some(target) = target else {
+            let mut done = self.name_staged(token, staged)?;
+            done["notes"] = json!(notes);
+            return Ok(done);
+        };
+        // AGENT-2: an agent's step is named by its words.
+        let name = crate::caller::now().why().unwrap_or_else(|| step_name(&files));
+        let structural = !matches!(target, Target::Lane { .. });
         let named = name.clone();
         let mut done = self.call(move |a| {
             a.edit_and(token, |s| {
                 // Into the song only now, after this job's check (AGENT-3).
-                let files = staged.into_iter().map(Staged::name).collect::<Result<Vec<_>, _>>()?;
+                let files = import::name_all(staged)?;
                 let p = import::place(s, &files, &target)?;
                 s.name_step(p.edited.revision, &named, structural);
                 let made: Vec<Value> =
                     p.made.iter().map(|(l, id)| json!({"module": l.module.as_str(), "lane": l.lane.as_str(), "id": id})).collect();
                 let tracks: Vec<Value> = p.tracks.iter().map(|(m, l)| json!({"module": m, "label": l})).collect();
-                let assets: Vec<&str> = files.iter().map(|f| f.asset.as_str()).collect();
-                let reused: Vec<bool> = files.iter().map(|f| f.reused).collect();
-                Ok((p.edited, json!({"made": made, "tracks": tracks, "assets": assets, "reused": reused})))
+                let mut answer = came_in(&files);
+                answer["made"] = json!(made);
+                answer["tracks"] = json!(tracks);
+                Ok((p.edited, answer))
             })
         })?;
         done["name"] = json!(name);
         done["notes"] = json!(notes);
         Ok(done)
     }
+
+    /// `staged` named into `assets/` and taken in, placed nowhere (AGENT-53): one actor job, checked
+    /// as an edit is, that writes no Tx, so it makes no undo step; the song knows the files from
+    /// here on, with no wait for the folder's watcher.
+    fn name_staged(&self, token: u64, staged: Vec<Staged>) -> Result<Value> {
+        self.call(move |a| {
+            a.open.as_ref().context("no project is open")?.check_token(token)?;
+            a.arrive(None)?;
+            let o = a.open.as_mut().context("no project is open")?;
+            let before = Before::of(&o.session);
+            let named = import::name_all(staged).and_then(|files| import::take_in(&mut o.session, &files).map(|_| files));
+            a.settle_as(vec![], true);
+            let mut answer = came_in(&named.map_err(|e| anyhow!("{}", words(&e)))?);
+            before.tell(&a.open.as_ref().context("no project is open")?.session, &mut answer);
+            Ok(answer)
+        })
+    }
+}
+
+/// What an import's answer says of its files, in the order given: each whole (AGENT-53), and its
+/// asset and whether its bytes were there already.
+fn came_in(files: &[Imported]) -> Value {
+    json!({
+        "files": files.iter().map(Imported::json).collect::<Vec<_>>(),
+        "assets": files.iter().map(|f| f.asset.as_str()).collect::<Vec<_>>(),
+        "reused": files.iter().map(|f| f.reused).collect::<Vec<_>>(),
+    })
 }
 
 impl Graph {
@@ -259,7 +295,7 @@ impl Graph {
     /// edit with `made`, `tracks`, `asset`, `reused`, `noted` (the note was written now) and
     /// `follows` (the loop's tempo it follows, or null).
     pub fn add_sample(&self, token: u64, sample: m2_editor::library::Sample, target: Target) -> Result<Value> {
-        let dir = self.import_dir(token, &target)?;
+        let dir = self.import_dir(token, Some(&target))?;
         self.arriving(token)?;
         let assets = dir.join(m2_song::path::ASSETS);
         let _one = IMPORTING.lock();

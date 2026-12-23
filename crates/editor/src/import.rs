@@ -12,6 +12,8 @@
 //! The app does it in two parts ([`stage`], then [`Staged::name`]), so the copy is made before the
 //! session is asked, but becomes an asset only inside the change that places it, after that
 //! change's check (AGENT-3): a part file is no file of the song, and one dropped unnamed goes.
+//! Several files come in so too ([`bring`]): every one staged before [`name_all`] names the first,
+//! so one that is refused leaves nothing of the others (AGENT-53).
 //!
 //! [`place`] puts the files' clips in the song as one Tx, one undo step, after taking the new
 //! files in (D1): onto an audio lane, one after another; or onto a new audio track each
@@ -76,6 +78,22 @@ pub struct Imported {
     pub reused: bool,
     /// The FLAC its WAV was made from (FMT-24); none for a WAV, copied as it was.
     pub made_from: Option<MadeFrom>,
+}
+
+impl Imported {
+    /// As a program reads it (AGENT-53): what a Sampler's `regions` name, `path`, and its bytes'
+    /// whole SHA-256.
+    pub fn json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "asset": self.asset.as_str(),
+            "path": format!("{ASSETS}/{}", self.asset),
+            "sha256": self.hash.hex(),
+            "seconds": self.seconds,
+            "rate": self.rate,
+            "reused": self.reused,
+        })
+    }
 }
 
 /// The FLAC a WAV in `assets/` was made from (FMT-24): its name where it came from, and the hash
@@ -194,6 +212,46 @@ pub fn audio(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
     stage(dir, from, each)?.name()
 }
 
+/// [`audio`] for every file of one import (AGENT-53): all of them staged before one is an asset, so
+/// one that is refused leaves nothing of the others, nor an `assets/` this made.
+pub fn bring(dir: &Path, from: Vec<Source>, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Vec<Imported>, EditError> {
+    let folder = dir.join(ASSETS);
+    let made_folder = !folder.exists();
+    let staged = from.into_iter().map(|f| stage(dir, f, each)).collect::<Result<Vec<_>, _>>();
+    let done = staged.and_then(name_all);
+    if done.is_err() && made_folder {
+        // Only while it is empty: a file named before the disk failed keeps it.
+        let _ = std::fs::remove_dir(&folder);
+    }
+    done
+}
+
+/// [`Staged::name`] for every file of one import, in order (AGENT-53): one whose bytes an earlier
+/// one of them has is that one's asset. A name the disk refuses ends it, saying what came in
+/// before; what didn't goes.
+pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
+    let mut named: Vec<Imported> = vec![];
+    for mut f in staged {
+        if let Some(same) = named.iter().find(|n| n.hash == f.file.hash) {
+            f.is_there_as(same.asset.clone());
+        }
+        match f.name() {
+            Ok(file) => named.push(file),
+            Err(EditError::Io(why)) => {
+                let new: Vec<String> = named.iter().filter(|n| !n.reused).map(|n| format!("{ASSETS}/{}", n.asset)).collect();
+                let before = match &new[..] {
+                    [] => String::new(),
+                    [one] => format!("; one file came in before it, as {one}"),
+                    many => format!("; {} files came in before it, as {}", many.len(), many.join(", ")),
+                };
+                return Err(EditError::Io(format!("{why}{before}")));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(named)
+}
+
 /// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, locked
 /// (so no sweep takes it), pushed and decoded; or the same bytes found there already. It is no
 /// file of the song yet: [`Staged::name`] makes it an asset, inside the change that places it.
@@ -241,6 +299,19 @@ impl Staged {
         Ok((file, noted))
     }
 
+    /// Its bytes became `asset` since it was staged: it is that asset, and its part goes.
+    fn is_there_as(&mut self, asset: AssetName) {
+        self.drop_part();
+        self.file = Imported { asset, reused: true, ..self.file.clone() };
+    }
+
+    fn drop_part(&mut self) {
+        if let Some((part, lock)) = self.part.take() {
+            let _ = std::fs::remove_file(&part);
+            drop(lock);
+        }
+    }
+
     fn name_only(mut self) -> Result<Imported, EditError> {
         let Some((part, lock)) = self.part.take() else { return Ok(self.file.clone()) };
         let named = (|| -> std::io::Result<AssetName> {
@@ -273,10 +344,7 @@ impl Staged {
 
 impl Drop for Staged {
     fn drop(&mut self) {
-        if let Some((part, lock)) = self.part.take() {
-            let _ = std::fs::remove_file(&part);
-            drop(lock);
-        }
+        self.drop_part();
     }
 }
 
