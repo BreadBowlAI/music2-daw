@@ -23,6 +23,7 @@ There's no AI inside the app. Scripts and AI agents (such as a Claude Code sessi
 | Set the song's key, keep notes in it, and place whole chords at once | **Key** in the top bar; then in **Notes**, **Lock to key** and **Chord ▾** ([Key, scale and chords](music-basics.md#key-scale-and-chords)) |
 | Play a pattern, a chord or echoes from each note you play: an arpeggiator, Chord, Note echo and Lock to key | **+** on the notes wire into the instrument, in its **Graph** ([how](sounds.md#note-effects)) |
 | Edit clips: move, copy, trim, split, join, repeat | the timeline |
+| Move or copy a phrase from one part, its automation with it | `m2 clips <song> move-phrase` in a terminal ([Clips](commands.md#m2-clips)) |
 | Copy a chorus, or insert and delete bars, on every track at once | drag across the ruler, then ⌘C and ⌘V, or right-click ([Sections](sections.md)) |
 | Keep several ideas for one clip's notes, and pick one | `m2 versions` in a terminal; an agent proposes ideas this way ([Versions](versions.md)) |
 | Change values, add effects, connect wires | **Graph** (⌥1) |

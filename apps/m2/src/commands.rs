@@ -581,12 +581,18 @@ pub const COMMANDS: &[Command] = &[
                 m2 clips <project> duplicate <clip>… [--grid B] [--beats]\n\
                 m2 clips <project> quantize <clip>… --grid B [--ends] [--beats]\n\
                 m2 clips <project> delete <clip>… [--beats]\n\
+                m2 clips <project> move-phrase <track>/<lane>… --from <place> --until <place> --by B [--copy] [--beats]\n\
                 m2 clips <project> json <gesture.json | ->",
         words: "one clip gesture, as one edit that undo takes back. A clip is `track/lane:id` (`bass/notes:k3f9q2zt`), \
                 or `track/lane@place` for the clip that starts there. Places are bar.beat.sixteenth (`9.3.1`), or \
-                beats with `--beats`; `--by`, `--length` and `--grid` are beats. `json` takes any gesture, as the app \
-                sends it",
-        more: "Besides the gestures above, `json` takes the others `POST /api/graph/clips` takes: `paste` (with \
+                beats with `--beats`; `--by`, `--length` and `--grid` are beats. `move-phrase` moves what the lanes play \
+                from one place up to another, notes and automation together, or with `--copy` puts a copy there. `json` \
+                takes any gesture, as the app sends it",
+        more: "`m2 clips . move-phrase bass/notes bass/cutoff --from 9 --until 11 --by 0.5` plays the bass of bars 9 \
+               and 10 half a beat later, its cutoff's curve with it, and `m2 undo` takes it back whole. Clips that cross \
+               an edge are cut there. A note goes with the beats it starts in and is never cut short; the curve holds \
+               its value where the phrase was. A lane you leave out stays: a track's lanes are the files of `data/<track>/`.\n\n\
+               Besides the gestures above, `json` takes the others `POST /api/graph/clips` takes: `paste` (with \
                `into`, copied notes into a clip), `notes`, `points`, `audio`, `set`, `stamp` (a chord built on the \
                song's key), `groove` (swing, laid back, pushed or accents) and `hits` (the beat grid's steps on a \
                Drum's lane: `{\"op\": \"hits\", \"module\": \"kick\", \"lane\": \"hits\", \"at\": [0, 1], \"step\": 0.25, \
