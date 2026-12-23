@@ -45,6 +45,11 @@ export interface Copied extends LaneAddr {
 export type Gesture =
   | ({ op: "create"; start: number; length?: number } & LaneAddr)
   | { op: "move"; clips: ServerRef[]; by: number; to?: LaneAddr; copy?: boolean }
+  /**
+   * A phrase (ARR-10): what `lanes` play from `start` up to `end`, notes and automation together,
+   * `by` beats later; a copy put there with `copy`. Clips that cross an edge are cut there.
+   */
+  | { op: "move_phrase"; lanes: LaneAddr[]; start: number; end: number; by: number; copy?: boolean }
   | { op: "resize"; clip: ServerRef; start: number; length: number }
   | { op: "delete"; clips: ServerRef[] }
   /** Each clip that crosses `at` becomes two there. */

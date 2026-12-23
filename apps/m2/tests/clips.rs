@@ -168,6 +168,61 @@ fn split_join_and_quantize_from_the_terminal() {
     assert!(!o.status.success() && said(&o).contains("--grid"), "{}", said(&o));
 }
 
+// ARR-10: a phrase of the bass, bars 3 and 4, half a beat later with its cutoff's curve: one command,
+// and one `m2 undo` puts both files back; `--copy` leaves them and puts a copy bars later.
+#[test]
+fn a_phrase_from_the_terminal() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-clips-cli-phrase-{}", std::process::id())));
+    let song = temp.0.join("first-song");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/first-song"), &song);
+    let dir = song.to_str().unwrap();
+    let files = || {
+        ["bass/notes", "bass/cutoff", "bass/drop", "kick/hits"]
+            .map(|l| std::fs::read_to_string(song.join(format!("data/{l}.json"))).unwrap())
+    };
+    let before = files();
+    let phrase = ["move-phrase", "bass/notes", "bass/cutoff", "--from", "3", "--until", "5", "--by"];
+
+    let out = ok(dir, &[&phrase[..], &["0.5"]].concat());
+    assert!(out.contains("2 files (data/bass/cutoff.json, data/bass/notes.json)"), "{out}");
+    let made = out.lines().filter(|l| l.trim().starts_with("made bass/")).count();
+    assert_eq!(made, 3, "the notes' two parts, and the curve, which ends with the phrase: {out}");
+    let now = files();
+    assert!(now[0] != before[0] && now[1] != before[1]);
+    assert_eq!(now[2..], before[2..], "a lane it doesn't name stays");
+    for (i, id) in [(0, "db9f9t5s"), (1, "adp0sw76")] {
+        assert!(now[i].contains(&format!("{{\"id\": \"{id}\", \"start\": 0, \"length\": 8")), "{}", now[i]);
+        assert!(now[i].contains("\"start\": 8.5, \"length\": 8"), "{}", now[i]);
+    }
+    let o = m2(&["undo", dir]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert_eq!(files(), before, "one step back");
+
+    // In beats, and a copy: the clips there stay whole.
+    let copied = ["move-phrase", "bass/notes", "bass/cutoff", "--from", "8", "--until", "16", "--by", "32", "--copy", "--beats"];
+    let out = ok(dir, &copied);
+    assert_eq!(out.matches("(bar 11)").count(), 2, "{out}");
+    for (now, before) in files().iter().zip(&before).take(2) {
+        let kept = before.lines().find(|l| l.contains("\"start\": 0, \"length\"")).unwrap();
+        assert!(now.contains(kept.trim_end_matches(',')), "{now}");
+    }
+
+    let was = files();
+    for (args, says) in [
+        (&phrase[..], "--by"),
+        (&["move-phrase", "bass/notes", "--from", "3", "--by", "1"], "--until"),
+        (&["move-phrase", "bass/notes:db9f9t5s", "--from", "3", "--until", "5", "--by", "1"], "bass/notes:db9f9t5s"),
+        (
+            &["move-phrase", "bass/notes", "--from", "30", "--until", "32", "--by", "1"],
+            "Nothing on the lanes picked is between bar 30 beat 1 and bar 32 beat 1",
+        ),
+    ] {
+        let o = m2(&[&["clips", dir][..], args].concat());
+        assert!(!o.status.success() && said(&o).contains(says), "{args:?}: {}", said(&o));
+    }
+    assert_eq!(files(), was, "nothing written");
+}
+
 // HOME-2, G9: `m2 unautomate` puts what the lane plays at a place (else its fallback) back in the
 // code and takes the lane file away; it takes the lock.
 #[test]

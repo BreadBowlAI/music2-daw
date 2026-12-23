@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::grooves::{self, Groove};
+use crate::phrase::{self, Cut};
 use crate::plan;
 use crate::scales::Chord;
 use crate::songkey::SongKey;
@@ -78,6 +79,17 @@ pub enum Gesture {
         by: f64,
         #[serde(default)]
         to: Option<LaneAddr>,
+        #[serde(default)]
+        copy: bool,
+    },
+    /// A phrase (ARR-10): what `lanes` play from beat `start` up to `end`, notes and automation
+    /// together, moved by `by` beats; a copy put there when `copy`. Clips that cross an edge are cut.
+    #[serde(rename = "move_phrase")]
+    MovePhrase {
+        lanes: Vec<LaneAddr>,
+        start: f64,
+        end: f64,
+        by: f64,
         #[serde(default)]
         copy: bool,
     },
@@ -748,6 +760,58 @@ fn apply_then(
                 if !kept[k] {
                     l.keep[*i] = None;
                 }
+            }
+        }
+        Gesture::MovePhrase { lanes, start, end, by, copy } => {
+            starts(*start)?;
+            finite("the phrase's end", *end)?;
+            finite("how far it moves", *by)?;
+            let no = |why: String| Err(EditError::Rejected(why));
+            if lanes.is_empty() {
+                return no("Name at least one lane the phrase is on.".into());
+            }
+            if *end < *start + SHORTEST {
+                return no("A phrase has to end after it starts, by at least 1/64 of a beat.".into());
+            }
+            if *by == 0.0 {
+                return no("Say how far to move the phrase: 0 beats leaves it where it is.".into());
+            }
+            let lanes: BTreeSet<&LaneAddr> = lanes.iter().collect();
+            let mut any = false;
+            for lane in lanes {
+                let l = w.lane(lane)?;
+                let (mut moved, mut after) = (vec![], vec![]);
+                for i in 0..l.was.len() {
+                    let c = &l.was[i];
+                    let Some(cut) = Cut::of(c, *start, *end, rev.compiled.data.tempo())? else { continue };
+                    starts(cut.inside.start() + by)?;
+                    if *copy {
+                        let mut inside = cut.inside;
+                        inside.set_start(inside.start() + by);
+                        inside.set_id(None);
+                        moved.push((inside, true));
+                        continue;
+                    }
+                    if !cut.whole() && c.versions_wait() {
+                        return no(format!("A clip with versions that wait can't be cut at a phrase's edge. {KEEP_ONE}."));
+                    }
+                    let first = cut.before.is_none();
+                    let cut = cut.moved(*by);
+                    l.keep[i] = cut.before;
+                    moved.push((cut.inside, !first));
+                    after.extend(cut.after);
+                }
+                any |= !moved.is_empty();
+                let stays = l.keep.iter_mut().flatten().chain(&mut after).collect();
+                phrase::on_top(&mut moved, stays, &mut || mint(lane));
+                l.added.extend(moved.into_iter().chain(after.into_iter().map(|c| (c, true))));
+            }
+            if !any {
+                return no(format!(
+                    "Nothing on the lanes picked is between {} and {}, so there is no phrase to move.",
+                    crate::notes::place(arr, *start),
+                    crate::notes::place(arr, *end)
+                ));
             }
         }
         Gesture::Split { clips, at } => {
@@ -1944,6 +2008,7 @@ pub fn pinned(rev: &Revision, g: &Gesture) -> Result<Gesture, EditError> {
         | Gesture::Paste { into: None, .. }
         | Gesture::Hits { .. }
         | Gesture::Set { .. }
+        | Gesture::MovePhrase { .. }
         | Gesture::Record { .. } => {}
     }
     Ok(g)
@@ -1955,8 +2020,8 @@ pub fn edit_as(s: &mut Session, g: &Gesture, tx_id: &str) -> Result<ClipsEdited,
 }
 
 /// [`edit_as`] for a gesture that goes from revision `since` (AGENT-2): a clip it names that changed
-/// after it is refused, saying who changed it; so are the Beat grid's steps (`hits`), named by their
-/// beats, when their lane changed after it.
+/// after it is refused, saying who changed it; so are the Beat grid's steps (`hits`) and a phrase
+/// (`move_phrase`), named by their beats, when a lane of theirs changed after it.
 pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>) -> Result<ClipsEdited, EditError> {
     ready(s)?;
     // Named by beats (all but an audio clip's own settings): another's change that moved beats
@@ -1968,10 +2033,16 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     }
     // A comp acts on every piece of its comp, not only the clip it names (VOX-1), as the Beat
     // grid's steps act on their lane; and `set` writes clips whole, as a voice's roll sends them,
-    // so another's change to the lane since is refused rather than written over (the review's S7).
-    if let (Gesture::Hits { lane, .. } | Gesture::Comp { clip: ClipRef { lane, .. }, .. } | Gesture::Set { lane, .. }, Some(since)) =
-        (g, since)
-    {
+    // so another's change to the lane since is refused rather than written over (the review's S7). A
+    // phrase is all that is between two beats of its lanes, whatever clips that was (ARR-10).
+    let lanes = match g {
+        Gesture::Hits { lane, .. } | Gesture::Comp { clip: ClipRef { lane, .. }, .. } | Gesture::Set { lane, .. } => {
+            std::slice::from_ref(lane)
+        }
+        Gesture::MovePhrase { lanes, .. } => lanes,
+        _ => &[],
+    };
+    for (lane, since) in lanes.iter().zip(since.into_iter().cycle()) {
         let file = DataPath::lane(lane).to_string();
         let folder = format!("data/{}/", lane.module);
         crate::unchanged_since(s, since, &file, |p| p == file || p == folder.trim_end_matches('/'))?;

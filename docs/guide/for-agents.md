@@ -89,6 +89,7 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 | preview and measure the mix | `m2 listen` with `--wav` for audio (`--every 4` for short files that [join up](listening.md#a-long-stretch-in-short-files)), `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
 | compare a change with the song before you make it, and hand both to something that can hear | `m2 compare` ([below](#compare-before-you-change)) |
 | slide a note's pitch: a fall, a slide into it, a quarter tone | the note's `bend`, `[[0.76, 0], [1, -0.7]]`, as `[beat, semitones]` points, in `m2 clips . json -`. Organs, drums, plugins and note effects can't play one, and `m2 check` says so ([Bend a note](code.md#bend-a-note)) |
+| move a phrase with its automation, or copy it, as one undo step | `m2 clips <song> move-phrase` ([Clips](commands.md#m2-clips)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |
