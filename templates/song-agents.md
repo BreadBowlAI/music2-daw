@@ -47,7 +47,7 @@ Below, `.` is this song's folder.
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `m2 write . <file> -` | write a whole file, from standard input |
 | `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. How loud to aim, and when a track is heard: `m2 docs listening` |
-| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--tracks kick,bass` to hear those alone. With `--with ../edit.json`, compare `../mix.before.wav` and `../mix.after.wav` before applying the edit |
+| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--tracks kick,bass` to hear those alone, `--every 4` to cut a long stretch into files that join up. With `--with ../edit.json`, compare `../mix.before.wav` and `../mix.after.wav` before applying the edit |
 | `m2 render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `m2 undo .` | take back your own newest change, with the app open or closed |
 | `m2 focus .` ¹, `m2 point . bars:9-16 "<words>"` ¹ | what the musician looks at now; show them where to listen |
