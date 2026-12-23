@@ -72,7 +72,7 @@ m2 tempo . 80 --as agent --why "slower and calmer"
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
 - Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts, or `--every 4` to
   cut a long stretch into files that join up.
-- Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`.
+- Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --strict --json`.
   Read the numbers, hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder
   always seems better), then land it: `m2 tx . ../edit.json`. No `compare`? `m2 listen --with`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use

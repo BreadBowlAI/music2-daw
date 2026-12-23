@@ -86,7 +86,7 @@ You can do all of this before the change is in the song, with the app open or cl
 2. **Compare.** From the song's folder, the bars it changes, and a fresh name for the files:
 
    ```bash
-   m2 compare . --with ../edit.json --bars 5-6 --wav ../try.wav
+   m2 compare . --with ../edit.json --bars 5-6 --wav ../try.wav --strict
    ```
 
 3. **Read the numbers.** Here the hook is 3 dB louder:
@@ -129,14 +129,17 @@ You can do all of this before the change is in the song, with the app open or cl
   peak is over −1 dBTP, which leaves room for an MP3.
 - **The same as `m2 listen`.** `--bars`, the 2 bars it plays first, `--as-heard`, plugins, and
   [what it refuses to write over](#preview-a-change).
+- **A part left out.** A change that music2 can't read in full leaves that part playing what it had,
+  so it measures as no change at all. `--strict` stops there: it prints the problems, exits 1 and
+  makes no file, as [`m2 listen --strict`](#preview-a-change) does. Two files take no `--strict`.
 - **Two files.** `m2 compare old.wav new.wav --wav ../pair.wav` compares two WAV or FLAC files, each
   whole and at its own sample rate, and writes `../pair.a.wav` and `../pair.b.wav`.
 - **`--json`** has it all: `a` and `b`, the two sides; `match`, with the loudness both end at
   (`target`) and the two `gains`, or `why` there is none; `left_over`; and `files`, each with its
   `side`, `levels` (`matched` or `raw`), `gain`, and its loudness and true peak
   `without_gain` and `with_gain`.
-- **Exit status.** 0: done, also when you only measured and there is no match. 1: it failed, or you
-  asked for matched files and there is no match; no file is left. 2: a word it doesn't take.
+- **Exit status.** 0: done, also when you only measured and there is no match. 1: it failed, `--strict`
+  found a part left out, or you asked for matched files and there is no match; no file is left. 2: a word it doesn't take.
 
 ### Without knowing which is which
 
@@ -144,7 +147,7 @@ Who knows which side is the change hears what they expect. With `--blind` the fi
 
 ```bash
 mkdir ../blind
-m2 compare . --with ../edit.json --bars 5-6 --wav ../blind/pair.wav --blind --key ../key.json
+m2 compare . --with ../edit.json --bars 5-6 --wav ../blind/pair.wav --blind --key ../key.json --strict
 ```
 
 - It writes `../blind/pair.1.wav` and `../blind/pair.2.wav`. Which is 1 is drawn at random, each time.

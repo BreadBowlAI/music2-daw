@@ -107,7 +107,8 @@ with your change, and turns the louder one down to the other. The app needn't be
 stays as it was.
 
 1. **Change**: write it as a Tx (one edit, as JSON: [how](api.md#edits)) in `../edit.json`, outside the song.
-2. **Compare**: `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav --json`.
+2. **Compare**: `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav --strict --json`.
+   Exit 1 with `"ok": false`: a part is left out, so your change may not be heard at all. Fix it first.
 3. **Read the numbers**: each side's loudness and true peak, each file's gain, and `says`: is it only louder?
 4. **Send the two files**, `../try.before.wav` and `../try.after.wav`, to something that can hear: your
    own audio input, another agent, or the musician. Say they are matched, and each one's gain.

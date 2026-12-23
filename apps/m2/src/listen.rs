@@ -1038,7 +1038,7 @@ pub fn checked(s: &mut Session, file: &str) -> Result<Arc<Revision>> {
 
 /// DIAG-9: refuse what would be heard with a part of it left out, `json` with the problems of each
 /// side: the song's, and with a change the changed song's too.
-fn whole(s: &Session, rev: &Revision, candidate: Option<&Revision>, json: bool) -> Result<()> {
+pub fn whole(s: &Session, rev: &Revision, candidate: Option<&Revision>, json: bool) -> Result<()> {
     let was = s.problems_of(rev);
     let now = candidate.map(|c| s.problems_of(c));
     let (before, after) = (crate::error_count(&was), now.as_deref().map_or(0, crate::error_count));
