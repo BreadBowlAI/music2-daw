@@ -26,7 +26,7 @@
 | `compare/` | a fair before and after: V with both sides at the same loudness, a blind compare that hides which is which, and `m2 compare`, all on one engine (proposed, 2026-12-22) |
 | `measure2/` | pictures that measure the real sound: which of the pictures drawn from copied sums are worth measuring, a narrowed general `measure` step for later, the costs measured, and why the copies stay for now (accepted) |
 | `drums/` | drums the FL way: one drum per track, a kit is a group of tracks under one bus, a beat grid across them (proposed) |
-| `vocals/` | vocals: Tune (pitch correction as an effect), editing a recorded voice's notes, comping the best take from a loop's passes (accepted) |
+| `vocals/` | vocals: Tune (pitch correction as an effect), editing a recorded voice's notes, comping the best take from a loop's passes (accepted); and [interchangeable vocals](vocals/sources.md): a singing synth, a singer and a guide swapped on one phrase, the synth outside music2 (proposed) |
 | `events/` | sounds that make notes: note effects (an arpeggiator, chords, note echo, scale) before the instrument, a kernel that gives notes, and Bake to notes (accepted, with a mockup) |
 | `expression/` | per-note pitch: a bend drawn on one note while the others hold still, sent to its voice as straight pieces; room for pressure and timbre (proposed, 2026-12-22) |
 | `graph/` | the graph: one view of a sound, each node collapsed until you expand it, five primitives, one value control (the bar), and + on a wire to put a sound there (accepted and built: the Graph, ⌥1; revised after review, with a mockup) |
