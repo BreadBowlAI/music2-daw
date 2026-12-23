@@ -561,6 +561,12 @@ impl Grammar {
         };
         let furthest = misses.iter().map(far).max().expect("a form was meant");
         let (form, m) = misses.iter().find(|miss| far(miss) == furthest).expect("the furthest");
+        // Two flags, each of another form: which two, not that one isn't the command's.
+        if let (0, Some(flag)) = (m.stage, m.word)
+            && let Some(other) = apart(&forms, &given, flag)
+        {
+            return refuse(format!("`{flag}` doesn't go with `{other}`"), &forms);
+        }
         let mut longer = misses.iter().filter(|(f, _)| f.places.len() > form.places.len());
         let flag = longer.find_map(|(_, o)| o.word.filter(|w| o.stage == 0 && form.flag(w).is_some()));
         match (m.stage, m.word, flag) {
@@ -585,6 +591,13 @@ impl Grammar {
         let at = all.iter().filter_map(|f| if let Meant::No(i) = f.meant(places) { Some(i) } else { None }).min().expect("not meant");
         format!("{} takes {} next, not `{}`", prefix(cmd, all[0], places, at), one_of(&all, at), places[at])
     }
+}
+
+/// The flag given that `flag` doesn't go with: one that no form of `forms` with `flag` takes. None
+/// when no two are apart (three that no form takes together).
+fn apart<'a>(forms: &[&Form], given: &Given<'a>, flag: &str) -> Option<&'a str> {
+    let with: Vec<_> = forms.iter().filter(|f| f.flag(flag).is_some()).collect();
+    given.flags.iter().map(|(w, _)| *w).find(|w| !with.is_empty() && with.iter().all(|f| f.flag(w).is_none()))
 }
 
 /// `m2 <cmd>` and the place words of `form` before `at`, those it names by a word as given:

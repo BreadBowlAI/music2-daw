@@ -36,6 +36,30 @@ fn m2s_notes_say_a_write_with_the_app_closed_is_kept_for_undo() {
     assert!(notes.contains("an undo step of the song's history"), "{notes}");
 }
 
+// AGENT-4 (#290): `m2 undo` names every file it put back, with the app open or closed. A phrase moved
+// on two lanes is one step, named by the first of them.
+#[test]
+fn m2_undo_names_every_file_it_put_back() {
+    const MOVE: [&str; 9] = ["move-phrase", "bass/notes", "bass/cutoff", "--from", "3", "--until", "5", "--by", "8"];
+    const FILES: [&str; 2] = ["data/bass/cutoff.json", "data/bass/notes.json"];
+    let names = |o: &std::process::Output| {
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(o.status.success() && FILES.iter().all(|f| out.contains(f)), "{}", said(o));
+    };
+    let a = App::open("first-song", |song| {
+        let home = song.parent().unwrap().join("m2-home");
+        let dir = song.to_str().unwrap();
+        let o = m2_in(&home, &[&["clips", dir][..], &MOVE, &["--as", "Claude"]].concat(), &[]);
+        assert!(o.status.success(), "{}", said(&o));
+        names(&m2_in(&home, &["undo", dir, "--as", "Claude"], &[]));
+    });
+    let o = a.m2(&[&["clips", a.dir()][..], &MOVE, &["--as", "Claude", "--why", "the pickup later"]].concat());
+    assert!(o.status.success(), "{}", said(&o));
+    let o = a.m2(&["undo", a.dir(), "--as", "Claude"]);
+    names(&o);
+    assert!(said(&o).contains("undid the pickup later in the open app"), "{}", said(&o));
+}
+
 // AGENT-4, WRITE-23: with the app closed, `m2 undo` takes back the agent's own newest step from the
 // song's history, by the rule the app keeps: another agent's step is refused, changing nothing.
 #[test]
