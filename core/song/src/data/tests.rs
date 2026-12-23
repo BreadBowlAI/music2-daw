@@ -142,6 +142,50 @@ fn a_bad_lane_keeps_its_last_accepted_data() {
     assert!(data.control("kick", "hits").is_empty());
 }
 
+// FMT-8: a field this music2 doesn't know may be another music2's: the error gives this one's
+// version, and says to keep the field before it says how to fix a mistake.
+#[test]
+fn a_field_of_another_music2_is_kept_not_fixed() {
+    let lane = |text: String| {
+        let d = Dir::new(&[("data/kick/hits.json", text.as_bytes())]);
+        let (_, diags) = d.project().data(&lanes(&[("kick", "hits", LaneKind::Notes)]), None);
+        assert_eq!(codes(&diags), ["lane.invalid"], "{text}");
+        diags[0].message.clone()
+    };
+    let opened = |file: &str, text: String, code: &str| {
+        let d = Dir::new(&[(file, text.as_bytes())]);
+        let diags = Project::open(&d.0).map(drop).unwrap_err();
+        assert_eq!(codes(&diags), [code], "{text}");
+        diags[0].message.clone()
+    };
+    let lock = "[[pack]]\nname = \"@me/a\"\nversion = \"1.0.0\"\nsize = 1\n";
+    for (said, field, fix) in [
+        (
+            lane(HITS.replace("\"velocity\": 1", "\"velocity\": 1, \"glow\": [[0, 0]]")),
+            "glow",
+            "ix the file so lane `hits` of kick can read it",
+        ),
+        (lane(HITS.replace("\"length\": 4", "\"length\": 4, \"slices\": 2")), "slices", "ix the file so lane `hits` of kick can read it"),
+        (lane(HITS.replace("{\"clips\"", "{\"swing\": 1, \"clips\"")), "swing", "ix the file so lane `hits` of kick can read it"),
+        (
+            opened("data/arrangement.json", "{\"tempo\": [{\"beat\": 0, \"bpm\": 120}], \"feel\": 1}".into(), "arrangement.invalid"),
+            "feel",
+            "ix the file",
+        ),
+        (opened("music2.toml", MANIFEST.replace("[project]", "[project]\nmood = 1"), "manifest.invalid"), "mood", "ix the file"),
+        (opened("music2.lock", lock.into(), "manifest.invalid"), "size", "ix the file"),
+    ] {
+        let at = |s: &str| said.find(s).unwrap_or_else(|| panic!("no {s:?} in: {said}"));
+        assert!(at(&format!("unknown field `{field}`")) < at(concat!("music2 ", env!("CARGO_PKG_VERSION"))), "{said}");
+        assert!(at("another music2") < at(&format!("keep `{field}`")) && at(&format!("keep `{field}`")) < at(fix), "{said}");
+    }
+    // A field music2 knows, in the wrong place, and any other mistake are only mistakes.
+    for text in [HITS.replace("{\"clips\"", "{\"unit\": \"hz\", \"clips\""), HITS.replace("\"velocity\": 1", "\"velocity\": \"loud\"")] {
+        let said = lane(text);
+        assert!(!said.contains("another music2") && said.contains("Fix the file so lane `hits` of kick can read it"), "{said}");
+    }
+}
+
 // FMT-10: a control lane in another unit is lane.unit-mismatch, with a Retag fix.
 #[test]
 fn unit_mismatch_offers_retag() {

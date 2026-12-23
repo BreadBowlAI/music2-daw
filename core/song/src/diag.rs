@@ -12,6 +12,21 @@ use serde::Serialize;
 
 use crate::tx::{Base, Expect, Op, Tx, TxPath};
 
+/// `why`, a strict reader's refusal of a field it doesn't know, with what to do (FMT-8): another
+/// music2 may have written the field, so it is kept, and only a mistake is fixed. It ends "fix the
+/// file". None for any other refusal: serde goes on with the fields it `expected`, and the message
+/// for a field music2 knows in the wrong place doesn't.
+pub(crate) fn other_music2(why: &str) -> Option<String> {
+    let (field, rest) = why.split_once("unknown field `")?.1.split_once('`')?;
+    rest.starts_with(", expected ").then(|| {
+        format!(
+            "{why}. This is music2 {}, which doesn't know `{field}`. If another music2 wrote it, whatever that one's number, open the song \
+             there and keep `{field}`. If it's a mistake, fix the file",
+            env!("CARGO_PKG_VERSION")
+        )
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {

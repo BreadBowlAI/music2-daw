@@ -65,7 +65,7 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 
 1. Change the song's files only with `npx @music2/web`, never directly: each change is checked, and
    is one step `npx @music2/web undo .` takes back.
-2. Run `npx @music2/web check .` after every edit, and fix what it says.
+2. Run `npx @music2/web check .` after every edit, and fix what it says. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask first.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
 4. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the

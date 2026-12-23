@@ -188,6 +188,41 @@ fn m2_new_gives_the_song_agents_md_and_claude_md() {
     assert_eq!(std::fs::read_to_string(song.join("CLAUDE.md")).unwrap(), "@AGENTS.md\n");
 }
 
+// FMT-8, FMT-23: a song that went elsewhere, to an m2 that doesn't know something in it. The m2 says
+// so with its own version, leaves the file as it is and plays the rest; and the song's page for agents
+// says to keep what m2 doesn't know, and where to look when the m2 it names isn't there.
+#[test]
+fn a_song_of_another_music2_says_so() {
+    let home = Home::new("other");
+    let made = home.0.join("made/song");
+    let out = m2_in(&home.0, &["new", made.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let song = home.0.join("moved");
+    std::fs::rename(&made, &song).unwrap();
+    let bass = song.join("data/bass/notes.json");
+    let text = std::fs::read_to_string(&bass).unwrap().replacen("\"velocity\"", "\"glow\": [[0, 0], [1, 2]], \"velocity\"", 1);
+    assert!(text.contains("glow"));
+    std::fs::write(&bass, &text).unwrap();
+    for args in [&["check", song.to_str().unwrap()][..], &["clips", song.to_str().unwrap(), "delete", "bass/notes@1.1.1"]] {
+        let out = m2_in(&home.0, args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), args[0] == "check", "{said}");
+        for word in
+            ["data/bass/notes.json", concat!("music2 ", env!("CARGO_PKG_VERSION")), "another music2", "keep `glow`", "[lane.invalid]"]
+        {
+            assert!(said.contains(word), "no {word:?} in: {said}");
+        }
+        assert_eq!(std::fs::read_to_string(&bass).unwrap(), text, "the file is left as it is");
+    }
+    let page = std::fs::read_to_string(song.join("AGENTS.md")).unwrap();
+    for word in ["another music2", "/Applications/music2.app/Contents/MacOS/m2", "/usr/bin/m2"] {
+        assert!(page.contains(word), "no {word:?} in the song's AGENTS.md");
+    }
+    for file in ["templates/game-song-agents.md", "skills/music2/SKILL.md"] {
+        assert!(std::fs::read_to_string(root().join(file)).unwrap().contains("another music2"), "{file}");
+    }
+}
+
 // FMT-23: an `m2` started by @music2/web's launcher (`npx @music2/web`), which says so in its environment
 // (WEB-31), names `npx @music2/web` in a new song's AGENTS.md, not its path inside node_modules, which a
 // reinstall moves. Another launcher's word is no launcher's.
