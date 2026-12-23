@@ -1080,18 +1080,25 @@ fn run(args: Vec<String>) -> Result<()> {
             if let Some(holder) = app::holder(&dir) {
                 return import_in_app(&dir, &holder, &files, &args);
             }
+            let words = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
+            let bring = || {
+                let from = files.iter().cloned().map(m2_editor::import::Source::Path).collect();
+                let imported = m2_editor::import::bring(&dir, from, &mut |_| {}).map_err(words)?;
+                for i in imported.iter().filter(|i| i.dropped_channels > 0) {
+                    eprintln!("{} has {} channels: music2 plays the first two.", i.name, i.dropped_channels + 2);
+                }
+                anyhow::Ok(imported)
+            };
+            if words::form_with(&args, "--files-only") {
+                // AGENT-53: the song's lock, whether its code builds or not.
+                let _held = locked(&dir, "")?;
+                said_files(&bring()?.iter().map(|i| i.json()).collect(), on(&args, "--json"));
+                return Ok(());
+            }
             let mut s = session(&dir)?;
             let target = import_target(&s, &args)?;
             let beat = target.beat();
-            let words = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
-            let mut imported = vec![];
-            for f in files {
-                let i = m2_editor::import::audio(&dir, m2_editor::import::Source::Path(f), &mut |_| {}).map_err(words)?;
-                if i.dropped_channels > 0 {
-                    eprintln!("{} has {} channels: music2 plays the first two.", i.name, i.dropped_channels + 2);
-                }
-                imported.push(i);
-            }
+            let imported = bring()?;
             let placed = m2_editor::import::place(&mut s, &imported, &target).map_err(words)?;
             for i in &imported {
                 println!("imported {} as assets/{}{}", i.name, i.asset, if i.reused { " (the same bytes were there)" } else { "" });
@@ -1885,14 +1892,23 @@ fn import_target(s: &Session, args: &[String]) -> Result<m2_editor::import::Targ
 /// import prints.
 fn import_in_app(dir: &Path, holder: &m2_session::lock::Holder, files: &[PathBuf], args: &[String]) -> Result<()> {
     let mut app = app::reach(dir, holder, "")?;
-    let target = import_target(&reader(dir)?, args)?;
-    let beat = target.beat();
     // The app reads each file where it is: by its whole path.
     let paths: Vec<PathBuf> = files.iter().map(std::path::absolute).collect::<std::io::Result<_>>()?;
-    let v = app.import(serde_json::json!({"paths": paths, "to": target}))?;
-    for note in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
-        eprintln!("{note}");
+    let mut import = |to: serde_json::Value| -> Result<serde_json::Value> {
+        let v = app.import(serde_json::json!({"paths": paths, "to": to}))?;
+        for note in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+            eprintln!("{note}");
+        }
+        Ok(v)
+    };
+    if words::form_with(args, "--files-only") {
+        let v = import(serde_json::json!({"kind": "files"}))?;
+        said_files(&v["files"], on(args, "--json"));
+        return Ok(());
     }
+    let target = import_target(&reader(dir)?, args)?;
+    let beat = target.beat();
+    let v = import(serde_json::to_value(&target)?)?;
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
     for (i, f) in files.iter().enumerate() {
         let name = f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -1910,6 +1926,22 @@ fn import_in_app(dir: &Path, holder: &m2_session::lock::Holder, files: &[PathBuf
     };
     println!("onto {} from beat {} (revision {})", onto.join(", "), m2_song::lane::number(beat), v["revision"].as_u64().unwrap_or(0));
     Ok(())
+}
+
+/// What `m2 import --files-only` did (AGENT-53), as it prints it: `files` (each as
+/// `Imported::json` says it) as one JSON object, or in words.
+fn said_files(files: &serde_json::Value, json: bool) {
+    if json {
+        println!("{}", serde_json::json!({"files": files}));
+        return;
+    }
+    for f in files.as_array().into_iter().flatten() {
+        let word = |k: &str| f[k].as_str().unwrap_or("?");
+        let again = if f["reused"] == serde_json::json!(true) { " (the same bytes were there)" } else { "" };
+        println!("imported {} as {}{again}", word("name"), word("path"));
+        println!("  {} s at {} Hz, SHA-256 {}", m2_song::lane::number(f["seconds"].as_f64().unwrap_or(0.0)), f["rate"], word("sha256"));
+    }
+    println!("nothing else in the song changed");
 }
 
 /// What `m2 add-sample` did, as it prints it: the file, its note, where its clip went, and the

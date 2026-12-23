@@ -513,3 +513,95 @@ fn a_tagged_flac_comes_in_as_its_audio() {
         assert_eq!(i.made_from.unwrap().hash, m2_song::Sha::of(&source), "{name}");
     }
 }
+
+// AGENT-53: every file of an import is read whole before one becomes an asset: a bad one midway
+// leaves nothing of the others, nor an `assets/` the import made.
+#[test]
+fn a_bad_file_midway_leaves_nothing_of_an_import() {
+    let song = fixture("examples/first-song");
+    let sources = |song: &Fixture| {
+        bring(
+            &song.0,
+            vec![bytes("a.wav", tone(0.25, 1.0)), bytes("b.wav", b"words".to_vec()), bytes("c.wav", tone(0.25, 2.0))],
+            &mut |_| {},
+        )
+    };
+    let why = sources(&song).unwrap_err().to_string();
+    assert!(why.contains("b.wav isn't a WAV or FLAC file."), "{why}");
+    assert!(!song.0.join("assets").exists(), "no folder left");
+    // One that was there stays, with what it holds.
+    let song = fixture("examples/resample");
+    sources(&song).unwrap_err();
+    assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "nothing of a.wav");
+}
+
+// AGENT-53: files with the same bytes in one import are one asset, whatever they are called; two
+// of one name with other bytes are two, one numbered; and each is said in the order given.
+#[test]
+fn the_same_bytes_twice_in_one_import_are_one_asset() {
+    let song = fixture("examples/resample");
+    let there = std::fs::read(song.0.join("assets/keys-bounce.wav")).unwrap();
+    let files = vec![
+        bytes("C4.wav", tone(0.25, 1.0)),
+        bytes("again.wav", tone(0.25, 1.0)),
+        bytes("C4.wav", tone(0.25, 2.0)),
+        bytes("mine.wav", there.clone()),
+    ];
+    let done = bring(&song.0, files, &mut |_| {}).unwrap();
+    let said: Vec<(&str, &str, bool)> = done.iter().map(|i| (i.name.as_str(), i.asset.as_str(), i.reused)).collect();
+    assert_eq!(
+        said,
+        [("C4.wav", "C4.wav", false), ("again.wav", "C4.wav", true), ("C4.wav", "C4 2.wav", false), ("mine.wav", "keys-bounce.wav", true)]
+    );
+    assert_eq!(assets(&song), ["C4 2.wav", "C4.wav", "keys-bounce.wav", "keys-bounce.wav.json"], "no part left");
+    assert_eq!(std::fs::read(song.0.join("assets/keys-bounce.wav")).unwrap(), there);
+}
+
+// AGENT-53, FMT-24: two FLACs of one sound in one import are one asset, with the note of the first.
+#[test]
+fn the_same_flac_twice_in_one_import_is_one_asset_with_its_note() {
+    let song = fixture("examples/first-song");
+    let files = vec![bytes("kick.flac", flac("16bit-mono.flac")), bytes("other.flac", flac("16bit-mono.flac"))];
+    let done = bring(&song.0, files, &mut |_| {}).unwrap();
+    assert_eq!(done.iter().map(|i| (i.asset.as_str(), i.reused)).collect::<Vec<_>>(), [("kick.wav", false), ("kick.wav", true)]);
+    assert_eq!(assets(&song), ["kick.wav", "kick.wav.json"]);
+    let note: Value = serde_json::from_slice(&std::fs::read(song.0.join("assets/kick.wav.json")).unwrap()).unwrap();
+    assert_eq!(note["made_from"]["file"], "kick.flac");
+}
+
+// AGENT-53: the disk failing between two names says which file, and what came in before it; what
+// didn't is gone.
+#[test]
+fn a_name_the_disk_refuses_says_what_came_in_before_it() {
+    let song = fixture("examples/first-song");
+    let staged: Vec<Staged> = ["a.wav", "b.wav", "c.wav"]
+        .iter()
+        .zip(1..)
+        .map(|(n, i)| stage(&song.0, bytes(n, tone(0.25, i as f32)), &mut |_| {}).unwrap())
+        .collect();
+    std::fs::remove_file(&staged[1].part.as_ref().unwrap().0).unwrap();
+    let why = name_all(staged).unwrap_err().to_string();
+    assert!(why.contains("couldn't bring b.wav in"), "{why}");
+    assert!(why.contains("; one file came in before it, as assets/a.wav"), "{why}");
+    assert_eq!(assets(&song), ["a.wav"], "c.wav's part is gone");
+}
+
+// AGENT-53: what an import says of a file, for a program to read: what a Sampler's `regions` name.
+#[test]
+fn an_imported_file_says_its_asset_and_hash_as_json() {
+    let song = fixture("examples/first-song");
+    let wav = tone(0.25, 1.0);
+    let done = bring(&song.0, vec![bytes("Sax C4.WAV", wav.clone())], &mut |_| {}).unwrap();
+    assert_eq!(
+        done[0].json(),
+        json!({
+            "name": "Sax C4.WAV",
+            "asset": "Sax C4.wav",
+            "path": "assets/Sax C4.wav",
+            "sha256": m2_song::Sha::of(&wav).hex(),
+            "seconds": 0.25,
+            "rate": 48_000,
+            "reused": false,
+        })
+    );
+}

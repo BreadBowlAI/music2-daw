@@ -110,6 +110,8 @@ A song made before std 0.8 is moved to the packs in one step by **Upgrade it** i
   });
   ```
 
+  To bring the recordings in: `m2 import <song> piano/*.wav --files-only`. It puts each file in the song's `assets/` folder, adds no track or clip, and says the name to write as `file` (a taken name gets a number) and its sample rate, which is what `offset` and `loop` count in. With `--json`, a script or an agent can read them.
+
   How it plays:
   - A note's velocity, 0 to 1 in the piano roll, is a number from 1 to 127 here: velocity × 127, rounded. So 0.5 is 64.
   - Every region whose `keys`, `velocity` and turn match plays, all at once (layers). A pad region under every note, say, plays with the piano's.

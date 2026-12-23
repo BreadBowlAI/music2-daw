@@ -166,6 +166,21 @@ fn an_upload_and_paths_import_through_the_route() {
         serde_json::json!({"session": session, "paths": [outside], "to": {"kind": "lane", "module": "vox", "lane": "clips", "beat": 12}});
     let (status, done) = post(&running.url, "/api/graph/audio/import", "application/json", json.to_string().as_bytes());
     assert_eq!((status, &done["assets"]), (200, &serde_json::json!(["b.wav"])), "{done:#}");
+    // AGENT-53: `to` can say the files are placed nowhere, both ways; one with no `to` is refused,
+    // as one that doesn't read is.
+    let before = clips_of(&dir);
+    let nowhere = |to: serde_json::Value| serde_json::json!({"session": session, "paths": [outside], "to": to}).to_string();
+    let (status, done) =
+        post(&running.url, "/api/graph/audio/import", "application/json", nowhere(serde_json::json!({"kind": "files"})).as_bytes());
+    assert_eq!((status, &done["files"][0]["path"], done.get("step")), (200, &serde_json::json!("assets/b.wav"), None), "{done:#}");
+    let up = format!("/api/graph/audio/import?session={session}&files={}&to={}", enc(&files), enc(r#"{"kind":"files"}"#));
+    let (status, done) = post(&running.url, &up, "application/octet-stream", &body);
+    assert_eq!((status, &done["reused"]), (200, &serde_json::json!([true, true])), "{done:#}");
+    assert_eq!(clips_of(&dir), before);
+    for to in [serde_json::json!(null), serde_json::json!({"kind": "nowhere"}), serde_json::json!({"kind": "lane"})] {
+        let (status, why) = post(&running.url, "/api/graph/audio/import", "application/json", nowhere(to.clone()).as_bytes());
+        assert_eq!(status, 400, "{to}: {why:#}");
+    }
     // A body cut short is refused.
     let (status, why) = post(&running.url, &path, "application/octet-stream", &body[..10]);
     assert!(status == 400 && why["error"].as_str().unwrap().contains("cut short"), "{why:#}");

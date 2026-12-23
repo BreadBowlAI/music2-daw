@@ -110,6 +110,14 @@ pub fn on(args: &[String], name: &str) -> bool {
     flag_given(args, name).is_some()
 }
 
+/// Whether the form that took `args` is the one that shows flag `name`: how a command with several
+/// forms tells them apart, before it reads what only one of them has.
+pub fn form_with(args: &[String], name: &str) -> bool {
+    let g = Grammar::of_command(&args[0]);
+    let Taken::Run { form, .. } = g.take(&args[0], &args[1..]) else { panic!("m2 handed on words its usage doesn't take: {args:?}") };
+    g.forms[form].flag(name).is_some()
+}
+
 /// Whether flag `name`, whose value may be left out (`--whole [<track>]…`), was given without one
 /// in `args`, at least once.
 pub fn bare(args: &[String], name: &str) -> bool {

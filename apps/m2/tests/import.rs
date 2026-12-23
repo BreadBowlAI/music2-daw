@@ -1,8 +1,9 @@
 //! `m2 import` (studio lane A's A4): WAV files into a song from the terminal, as the app's File ▸
 //! Import Audio… brings them: copied into `assets/`, their clips on a track's audio lane one after
-//! another, or each on a new audio track; one edit that undo takes back. It takes the project's
-//! lock (WRITE-18).
+//! another, or each on a new audio track; one edit that undo takes back. With `--files-only` they
+//! come into `assets/` and nothing else changes (AGENT-53). It takes the project's lock (WRITE-18).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -89,4 +90,167 @@ fn import_places_a_clip_and_takes_the_lock() {
     assert!(!out.status.success() && err.contains("nothing was changed") && err.contains("music2"), "{err}");
     assert!(!song.join("assets/c.wav").exists(), "nothing copied");
     drop(held);
+}
+
+/// Every file of the song outside `assets/` and `.music2/`, with its bytes.
+fn song_files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let (mut out, mut todo) = (BTreeMap::new(), vec![dir.to_path_buf()]);
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            let rel = p.strip_prefix(dir).unwrap().to_path_buf();
+            if rel == Path::new("assets") || rel == Path::new(".music2") {
+                continue;
+            }
+            if p.is_dir() { todo.push(p) } else { drop(out.insert(rel, std::fs::read(&p).unwrap())) }
+        }
+    }
+    out
+}
+
+/// The names in the song's `assets/`, hidden ones too.
+fn assets(song: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(song.join("assets"))
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn example(temp: &Temp, name: &str) -> PathBuf {
+    let song = temp.0.join(name);
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name), &song);
+    song
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+// AGENT-53: `--files-only` brings files into `assets/` and says what each is now, as a program
+// reads it: its name can take a number, so a Sampler's `regions` can't be written without asking.
+// Nothing else of the song changes: no track, no clip, no undo step, not a byte of another file.
+#[test]
+fn files_only_brings_files_in_and_changes_nothing_else() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-files-{}", std::process::id())));
+    let song = example(&temp, "resample");
+    let dir = song.to_str().unwrap();
+    let (one, two) = (temp.0.join("one"), temp.0.join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    // Two of one name; the same bytes twice in one command; and bytes the song has already.
+    wav(&one.join("C4.wav"), 0.5);
+    wav(&two.join("C4.wav"), 0.25);
+    std::fs::copy(one.join("C4.wav"), two.join("copy.wav")).unwrap();
+    std::fs::copy(song.join("assets/keys-bounce.wav"), one.join("mine.wav")).unwrap();
+    let shared = std::fs::read(song.join("assets/keys-bounce.wav")).unwrap();
+    // A step of its own to find on top of the undo after.
+    assert!(m2(&["title", dir, "Night Drive"]).status.success());
+    let (files, checked) = (song_files(&song), text(&m2(&["check", dir]).stdout));
+    let given = [one.join("C4.wav"), two.join("C4.wav"), two.join("copy.wav"), one.join("mine.wav")];
+    let given: Vec<&str> = given.iter().map(|p| p.to_str().unwrap()).collect();
+    let args = [&["import", dir][..], &given, &["--files-only", "--json"]].concat();
+    let out = m2(&args);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", text(&out.stdout)));
+    let said = v["files"].as_array().unwrap();
+    let sha = |p: &str| m2_song::Sha::of(&std::fs::read(p).unwrap()).hex();
+    for (i, (asset, seconds, reused)) in [("C4.wav", 0.5, false), ("C4 2.wav", 0.25, false), ("C4.wav", 0.5, true)].into_iter().enumerate()
+    {
+        let f = &said[i];
+        assert_eq!((&f["asset"], &f["path"]), (&asset.into(), &format!("assets/{asset}").into()), "{f}");
+        assert_eq!((&f["seconds"], &f["rate"], &f["reused"]), (&seconds.into(), &48_000.into(), &reused.into()), "{f}");
+        assert_eq!(f["sha256"], sha(given[i]), "{f}");
+        assert_eq!(sha(song.join("assets").join(asset).to_str().unwrap()), sha(given[i]), "the bytes given");
+    }
+    assert_eq!((&said[3]["asset"], &said[3]["reused"]), (&"keys-bounce.wav".into(), &true.into()), "{}", said[3]);
+    assert_eq!(said.len(), 4);
+    assert_eq!(std::fs::read(song.join("assets/keys-bounce.wav")).unwrap(), shared, "an asset there is never touched");
+    assert_eq!(assets(&song), ["C4 2.wav", "C4.wav", "keys-bounce.wav", "keys-bounce.wav.json"]);
+    // The song is as it was.
+    assert_eq!(song_files(&song), files);
+    assert_eq!(text(&m2(&["check", dir]).stdout), checked, "the same tracks and problems");
+    let undone = m2(&["undo", dir]);
+    assert!(undone.status.success(), "{}", text(&undone.stderr));
+    assert_ne!(song_files(&song), files, "undo takes back the title, the step before");
+    assert!(song.join("assets/C4.wav").exists(), "and no asset");
+    // In words: the same, for a person.
+    let out = m2(&["import", dir, given[1], "--files-only"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let words = text(&out.stdout);
+    assert!(words.contains("imported C4.wav as assets/C4 2.wav (the same bytes were there)"), "{words}");
+    assert!(words.contains(&sha(given[1])) && words.contains("nothing else in the song changed"), "{words}");
+}
+
+// AGENT-53: a file midway that can't come in leaves nothing of the others, placed or not.
+#[test]
+fn a_bad_file_midway_leaves_nothing_of_the_others() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-midway-{}", std::process::id())));
+    let song = example(&temp, "first-song");
+    let dir = song.to_str().unwrap();
+    let (a, bad, c) = (temp.0.join("a.wav"), temp.0.join("bad.wav"), temp.0.join("c.wav"));
+    wav(&a, 0.25);
+    std::fs::write(&bad, "words").unwrap();
+    wav(&c, 0.5);
+    let files = song_files(&song);
+    for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
+        let out = m2(&[&["import", dir, a.to_str().unwrap(), bad.to_str().unwrap(), c.to_str().unwrap()][..], more].concat());
+        assert_eq!(out.status.code(), Some(1), "{more:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains("bad.wav isn't a WAV or FLAC file."), "{more:?}: {}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "", "{more:?}: nothing came in, so nothing is said to have");
+        assert!(!song.join("assets").exists(), "{more:?}: {:?}", assets(&song));
+        assert_eq!(song_files(&song), files, "{more:?}");
+    }
+}
+
+// AGENT-53: where a clip would go means nothing with no clip: refused before anything is copied.
+#[test]
+fn files_only_takes_no_place() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-place-{}", std::process::id())));
+    let song = example(&temp, "first-song");
+    let a = temp.0.join("a.wav");
+    wav(&a, 0.25);
+    for place in [["--track", "keys"], ["--at", "3"]] {
+        let out = m2(&["import", song.to_str().unwrap(), a.to_str().unwrap(), "--files-only", place[0], place[1]]);
+        assert_eq!(out.status.code(), Some(2), "{place:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains("--files-only"), "{}", text(&out.stderr));
+    }
+    assert!(!song.join("assets").exists());
+}
+
+// AGENT-53: it reads none of the song's code, so sounds come in while the code doesn't build: an
+// instrument's code is often written before the recordings it names are there. Placing still can't.
+#[test]
+fn files_only_works_while_the_code_doesnt_build() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-broken-{}", std::process::id())));
+    let song = example(&temp, "first-song");
+    let dir = song.to_str().unwrap();
+    let a = temp.0.join("a.wav");
+    wav(&a, 0.25);
+    std::fs::write(song.join("song.ts"), "export default nonsense(;\n").unwrap();
+    let placed = m2(&["import", dir, a.to_str().unwrap()]);
+    assert!(!placed.status.success() && !song.join("assets").exists(), "{}", text(&placed.stdout));
+    let out = m2(&["import", dir, a.to_str().unwrap(), "--files-only"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(assets(&song), ["a.wav"]);
+}
+
+// AGENT-53, WRITE-18, FMT-14: another program holding the song keeps the files out, and a file's
+// name never leads out of `assets/` or hides what it is.
+#[test]
+fn files_only_takes_the_lock_and_keeps_to_assets() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-held-{}", std::process::id())));
+    let song = example(&temp, "first-song");
+    let dir = song.to_str().unwrap();
+    let a = temp.0.join(".a:b.wav");
+    wav(&a, 0.25);
+    let held = m2_session::lock::acquire(&song, "music2", m2_session::lock::RETRY).unwrap();
+    let out = m2(&["import", dir, a.to_str().unwrap(), "--files-only"]);
+    let err = text(&out.stderr);
+    assert!(!out.status.success() && err.contains("nothing was changed") && err.contains("music2"), "{err}");
+    assert!(!song.join("assets").exists(), "nothing copied");
+    drop(held);
+    let out = m2(&["import", dir, a.to_str().unwrap(), "--files-only"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(assets(&song), ["a-b.wav"]);
 }
