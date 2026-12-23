@@ -538,7 +538,9 @@ impl Report {
         let mut said =
             json!({"blind": true, "compared": self.blind, "matched": !raw, "may_tell": may_tell, "key": key.path, "files": shown});
         // Only what is of both sides alike. No number, gain or name of one, nor a word about one.
-        for name in ["ok", "song", "bars", "beats", "range", "approximate", "as_heard", "muted", "soloed", "app", "unsaved_plugins", "priority"] {
+        for name in
+            ["ok", "song", "bars", "beats", "range", "approximate", "as_heard", "muted", "soloed", "app", "unsaved_plugins", "priority"]
+        {
             if let Some(v) = self.out.get(name) {
                 said[name] = v.clone();
             }
