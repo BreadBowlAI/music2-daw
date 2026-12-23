@@ -95,7 +95,7 @@ impl Args {
             with: of_song("--with"),
             bars: of_song("--bars"),
             as_heard: song && words::on(args, "--as-heard"),
-            strict: words::on(args, "--strict"),
+            strict: song && words::on(args, "--strict"),
             options,
             out: wav.map(|wav| Output { wav: PathBuf::from(wav), raws, key }),
             json: words::on(args, "--json"),
