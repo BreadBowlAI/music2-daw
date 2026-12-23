@@ -76,11 +76,11 @@ After `npm install`, run `npx @music2/web` in the game folder. Never use the unr
 
 | Command | What it does |
 |---|---|
-| `npx @music2/web new audio/music` | a new song (`--template game-sounds` for twelve designed sound effects, `--template empty` for no tracks) |
-| `npx @music2/web check audio/music --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
+| `npx @music2/web new audio/music` | a new song (`--template game-sounds`: twelve designed sound effects; `--template empty`: no tracks) |
+| `npx @music2/web check audio/music --strict` | build the song, say what is wrong; exit 1 on an `error:` |
 | `npx @music2/web search <words>` | find instruments, effects and samples, each with its id |
 | `npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
-| `npx @music2/web clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx @music2/web docs api` shows each) |
+| `npx @music2/web clips audio/sounds json -` | write clips and notes: one gesture as JSON, on standard input (`docs api` shows each) |
 | `npx @music2/web write audio/music layout.json -` | write a whole file of the song, from standard input |
 | `npx @music2/web controls audio/music` | every knob and game value, with its id |
 | `npx @music2/web render audio/music mix.wav` | the song as a WAV |

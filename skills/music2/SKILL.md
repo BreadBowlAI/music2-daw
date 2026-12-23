@@ -48,8 +48,7 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 - `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
   screen: **Open Project Folder…**.
 - The starter is in A minor at 116 BPM, 8 bars, with six tracks: `kick`, `clap`, `hats`, `bass`,
-  `chords` (a pad) and `hook` (a plucked tune). Change what's there, or start empty.
-- `--template empty` starts with no tracks.
+  `chords` (a pad) and `hook` (a plucked tune). Change them, or start with none: `--template empty`.
 - Now read the song's own `AGENTS.md`: the commands for tracks, notes, drums, effects and the mix.
 
 ## The loop
@@ -72,9 +71,10 @@ m2 tempo . 80 --as agent --why "slower and calmer"
   file inside that tool. Don't print it. Check the result contains audio before judging sound.
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
 - Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts, or `--every 4` to
-  cut a long stretch into files that join up. Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`. Read the numbers,
-  hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder always seems
-  better), then land it: `m2 tx . ../edit.json`. An m2 without `compare` has `m2 listen --with`.
+  cut a long stretch into files that join up.
+- Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --json`.
+  Read the numbers, hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder
+  always seems better), then land it: `m2 tx . ../edit.json`. No `compare`? `m2 listen --with`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use
   `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.
 
@@ -85,7 +85,8 @@ For levels, masking and streaming loudness (about −14 LUFS), see `m2 docs list
 1. Change a song only with `m2`, never by editing its files yourself. Never touch its `.music2/`
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
-3. Run `m2 check . --strict` after every change, and fix what it says. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask first.
+3. Run `m2 check . --strict` after every change, and fix what it says. But keep a field it
+   doesn't know, and ask: it may be another music2's, whatever that one's number.
 4. Only describe sound you received as audio. Label measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
@@ -112,12 +113,11 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 - Then the game's code: the Vite plugin in `vite.config.ts` (`plugins: [music2()]`, from
   `@music2/web/vite`), each song imported with `?music2`, `gameAudio({ music, sounds })`, `start()`
   on a click, and `audio.play("jump")`.
-
-- Read `node_modules/@music2/web/docs/games.md` (there once it's installed) before you write that code. What you know
-  of Howler, Tone.js or three.js audio is wrong here.
+- Read `node_modules/@music2/web/docs/games.md` (there once it's installed) before you write that
+  code. What you know of Howler, Tone.js or three.js audio is wrong here.
 - A whole small three.js game to copy from: `node_modules/@music2/web/examples/three-game/`.
 - Each song has its own `AGENTS.md`. Change it with `npx @music2/web`, and run
-  `npx @music2/web check audio/music` after each change.
+  `npx @music2/web check audio/music --strict` after each change.
 - `m2` from npm runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). The game
   itself plays in every browser.
 
@@ -148,5 +148,4 @@ file, [llms-full.txt](https://music2.breadbowl.ai/llms-full.txt).
 
 - `npx skills add BreadBowlAI/music2-daw`, or
 - copy the folder `skills/music2/` of [music2's repo](https://github.com/BreadBowlAI/music2-daw)
-  into a project's `.claude/skills/` or `.agents/skills/`, or into `~/.claude/skills/` for every
-  project.
+  into a project's `.claude/skills/` or `.agents/skills/`, or `~/.claude/skills/` for every project.
