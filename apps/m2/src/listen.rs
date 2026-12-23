@@ -13,6 +13,7 @@
 //! and never waited on for long: a song it holds that it doesn't answer for is read from its files,
 //! and the listen says so.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read, Write};
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use m2_editor::clips::bar_start;
-use m2_editor::listen::{self, Ask, Heard, Overlaid};
+use m2_editor::listen::{self, Ask, Heard, Named, Overlaid, Range, Span};
 use m2_editor::render::Threads;
 use m2_os::fs::{FileId, Rename};
 use m2_server::graph::overlay::{self, Overlays};
@@ -31,13 +32,19 @@ use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
+use crate::outputs::{Inputs, NewFile, Place, fits_a_wav, place};
+use parts::Parts;
+
+#[path = "listen_parts.rs"]
+mod parts;
+
+/// This command, in what it says.
+const M2_LISTEN: &str = "m2 listen";
 
 /// How `m2 listen` is called: its usage in the one table (AGENT-12).
 fn usage() -> &'static str {
     crate::commands::find("listen").map_or("", |c| c.usage)
 }
-/// Bars rendered before the range and dropped (RENDER-4).
-const PREROLL_BARS: u64 = 2;
 /// How long `m2 listen` waits for the open app's answer before it reads the song's files instead.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -57,6 +64,10 @@ struct Args {
     to: Option<String>,
     png: Option<PathBuf>,
     wav: Option<PathBuf>,
+    /// DIAG-9: refuse a song with a part left out.
+    strict: bool,
+    /// AGENT-54: the `--wav` preview as files of so many bars.
+    every: Option<u64>,
     json: bool,
 }
 
@@ -84,6 +95,8 @@ fn args(all: &[String]) -> Result<Args> {
         to: None,
         png: None,
         wav: None,
+        strict: false,
+        every: None,
         json: false,
     };
     let mut dir: Option<PathBuf> = None;
@@ -128,7 +141,17 @@ fn args(all: &[String]) -> Result<Args> {
             "--to" => a.to = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
             "--wav" => a.wav = Some(PathBuf::from(value()?)),
+            "--every" => {
+                let word = value()?;
+                let Some(n) = word.parse().ok().filter(|n| *n >= 1) else {
+                    return Err(crate::words::untaken(format!(
+                        "--every takes how many bars each file holds, such as --every 4: not {word}."
+                    )));
+                };
+                a.every = Some(n);
+            }
             "--as-heard" => a.as_heard = true,
+            "--strict" => a.strict = true,
             "--json" => a.json = true,
             other => bail!("m2 listen doesn't know {other}: {}", usage()),
         }
@@ -139,6 +162,12 @@ fn args(all: &[String]) -> Result<Args> {
     }
     if a.take.is_some() && a.stinger.is_none() {
         bail!("--take is a stinger's take: give --stinger too.");
+    }
+    if a.every.is_some() && a.wav.is_none() {
+        bail!("--every cuts the --wav preview into files of so many bars: give --wav too.");
+    }
+    if a.every.is_some() && a.to.is_some() {
+        bail!("Give --every or --to, not both: after a move, the files wouldn't hold the bars they are named by.");
     }
     Ok(a)
 }
@@ -229,7 +258,8 @@ fn either(words: &[String]) -> String {
 }
 
 /// The flags of a song's listen, which a file's refuses (AGENT-33).
-const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav"];
+const SONG_FLAGS: &[&str] =
+    &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav", "--strict", "--every"];
 
 /// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
 /// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
@@ -259,11 +289,9 @@ fn listen_file(all: &[String], file: &Path) -> Result<()> {
             "m2 listen measures a song's folder, or a WAV or FLAC file: {name} is neither (music2 has no MP3 decoder). Measure the WAV or FLAC it was made from."
         );
     };
-    if let Err(e) = m2_os::process::background() {
-        eprintln!("m2: couldn't lower its priority ({e})");
-    }
+    in_background();
     // The picture's path, before anything is decoded: never the file measured (AGENT-47).
-    let inputs = Inputs::of(None, &[file])?;
+    let inputs = Inputs::of(M2_LISTEN, None, &[file])?;
     let mut png = png.as_deref().map(|p| Picture::new(p, &inputs, &[], &[])).transpose()?;
     let h = m2_runtime::decode::header_of(file).with_context(|| format!("reading {name}"))?;
     let asset = m2_runtime::decode::load(file).with_context(|| format!("reading {name}"))?;
@@ -343,7 +371,7 @@ pub fn listen(all: &[String]) -> Result<()> {
             first = Some(w);
             break;
         }
-        if !["--as-heard", "--json"].contains(&w.as_str()) {
+        if !["--as-heard", "--strict", "--json"].contains(&w.as_str()) {
             given.next();
         }
     }
@@ -351,36 +379,34 @@ pub fn listen(all: &[String]) -> Result<()> {
         return listen_file(all, Path::new(file));
     }
     let a = args(all)?;
-    // Its own process at background priority, every thread of it, and its plugin host too: first,
-    // so every thread it starts takes it (AGENT-7).
-    if let Err(e) = m2_os::process::background() {
-        eprintln!("m2: couldn't lower its priority ({e})");
-    }
-    m2_plugins::background_host();
+    in_background();
     // Every output before anything renders, none of them what this listen reads (AGENT-47): the
     // WAVs made new first, then the picture, which may take none of their names, the `--wav`
     // name a comparison was given included.
     let tx: Vec<&Path> = a.with.iter().filter(|w| *w != "-").map(Path::new).collect();
-    let inputs = Inputs::of(Some(&a.dir), &tx)?;
-    let claim = |p: &Path| NewWav::new(p, &inputs);
+    let inputs = Inputs::of(M2_LISTEN, Some(&a.dir), &tx)?;
+    let claim = |p: &Path| NewFile::new(p, "--wav", &inputs);
     let (mut before_wav, mut wav) = match a.wav.as_deref() {
+        // Named by the song's bars, so made once it is read (AGENT-54).
+        Some(_) if a.every.is_some() => (None, None),
         Some(p) if a.with.is_some() => (Some(claim(&p.with_extension("before.wav"))?), Some(claim(&p.with_extension("after.wav"))?)),
         Some(p) => (None, Some(claim(p)?)),
         None => (None, None),
     };
+    let wav_place = a.wav.as_deref().map(|w| place(w, "--wav", &inputs)).transpose()?;
     let mut png = match a.png.as_deref() {
         None => None,
         Some(p) => {
-            let wavs: Vec<&NewWav> = before_wav.iter().chain(&wav).collect();
+            let wavs: Vec<&NewFile> = before_wav.iter().chain(&wav).collect();
             let mut names: Vec<Place> = wavs.iter().map(|w| w.place.clone()).collect();
-            names.extend(a.wav.as_deref().map(|w| place(w, "--wav", &inputs)).transpose()?);
+            names.extend(wav_place.clone());
             Some(Picture::new(p, &inputs, &wavs, &names)?)
         }
     };
     // The open app, only for what the range or --as-heard need, before the lock: a busy app holds
     // up no other listen.
     let app = Asked::of(&a.dir, a.bars.is_none(), a.as_heard);
-    let _one = one_at_a_time()?;
+    let _one = one_at_a_time(M2_LISTEN)?;
     let mut s = crate::reader(&a.dir)?;
     let mut rev = Arc::new(s.accepted().duplicate());
     // GAME-43: with game values set, the Tx `m2 set` would write for them, checked and never
@@ -389,12 +415,18 @@ pub fn listen(all: &[String]) -> Result<()> {
         let tx = m2_editor::value::game_values_tx(&s, &a.values).map_err(|e| anyhow::anyhow!("{e}"))?;
         if let Some(tx) = tx {
             let c = s.check(&tx).map_err(|r| anyhow::anyhow!("--value: nothing was rendered: {r}"))?;
+            crate::attention_with("--value", &c.diagnostics);
             rev = Arc::new(c.candidate().duplicate());
         }
     }
+    // Checked on the session that read the song as it is: both share one base.
+    let candidate = a.with.as_deref().map(|file| checked(&mut s, file)).transpose()?;
+    if a.strict {
+        whole(&s, &rev, candidate.as_deref(), a.json)?;
+    }
     // GAME-44: the stinger, named as this revision has it.
     let sting = a.stinger.as_deref().map(|track| stinger(&rev, track, a.take.as_deref())).transpose()?;
-    let range = range(&rev, a.bars.as_deref(), app.state(), &a.dir)?;
+    let range = range(&rev, a.bars.as_deref(), app.state(), &a.dir, M2_LISTEN)?;
     let heard_as = a.as_heard.then(|| listening(app.state(), &a.dir));
     // AGENT-25: `--tracks` hears those tracks alone, as their listening solo does; with
     // `--as-heard`, the musician's mute holds, and a solo of theirs keeps only the tracks both name.
@@ -402,7 +434,7 @@ pub fn listen(all: &[String]) -> Result<()> {
         (h, None) => h.as_ref().map(|h| h.set.clone()),
         (h, Some(keys)) => {
             let mut mute = h.as_ref().map(|h| h.set.mute.clone()).unwrap_or_default();
-            let mut solo: std::collections::BTreeSet<String> = keys.iter().cloned().collect();
+            let mut solo: BTreeSet<String> = keys.iter().cloned().collect();
             if let Some(theirs) = h.as_ref().map(|h| &h.set.solo).filter(|s| !s.is_empty()) {
                 solo.retain(|k| theirs.contains(k));
                 if solo.is_empty() {
@@ -414,9 +446,9 @@ pub fn listen(all: &[String]) -> Result<()> {
             Some(Overlays { mute, solo })
         }
     };
-    let overlays: Option<Overlaid> = set.map(|set| Arc::new(move |rev: &Revision| values(rev, &set)) as Overlaid);
+    let overlays: Option<Overlaid> = set.map(overlaid);
     let ask = |rev: &Revision| -> Result<(Span, Ask)> {
-        let span = span(rev, &range);
+        let span = range.span(rev);
         let ask = Ask {
             from: span.from,
             to: span.to,
@@ -432,44 +464,47 @@ pub fn listen(all: &[String]) -> Result<()> {
         Ok((span, ask))
     };
     let (span, first) = ask(&rev)?;
+    let parts = |rev: &Revision, span: &Span, side: &str| {
+        let (Some(every), Some(wav)) = (a.every, a.wav.as_deref()) else { return Ok(None) };
+        Parts::new(rev, (&range, span), every, (wav, side), &inputs, png.as_ref()).map(Some)
+    };
     // Where a move lands is said in the song as it is (GAME-51).
     let arrangement = rev.project.arrangement.clone();
-    let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
-    let (heard, preroll) = match &a.with {
+    let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.named.word()});
+    if a.strict {
+        out["ok"] = json!(true);
+    }
+    // AGENT-54: the preview's files, when it is cut into several: one side's, or a comparison's two.
+    let mut cuts: Vec<Parts> = vec![];
+    let (heard, heard_span) = match candidate {
         None => {
-            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
+            let mut cut = parts(&rev, &span, "")?;
+            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref(), cut.as_mut())?;
             merge(&mut out, report);
-            (heard, (span.preroll_bar, span.first_bar))
+            cuts.extend(cut);
+            (heard, span)
         }
-        Some(file) => {
-            // Checked on the session that read the song as it is: both share one base.
-            let candidate = checked(&mut s, file)?;
+        Some(candidate) => {
             let (after_span, second) = ask(&candidate)?;
-            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref())?;
-            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref())?;
+            let (mut before_cut, mut after_cut) = (parts(&rev, &span, "before.")?, parts(&candidate, &after_span, "after.")?);
+            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref(), before_cut.as_mut())?;
+            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref(), after_cut.as_mut())?;
+            cuts.extend(before_cut.into_iter().chain(after_cut));
             out["before"] = was;
             out["after"] = now;
             out["difference"] = listen::difference(&before, &after);
             for k in ["exact", "reproducible", "seconds"] {
                 out[k] = out["after"][k].clone();
             }
-            if (span.from - after_span.from).abs() > 5e-4 || (span.to - after_span.to).abs() > 5e-4 {
-                out["moved"] = json!(format!(
-                    "the change moves these bars from {:.3}-{:.3} s to {:.3}-{:.3} s: its tempo or meter changed, and both measure the same bars",
-                    span.from, span.to, after_span.from, after_span.to
-                ));
+            if let Some(moved) = span.moved(&after_span) {
+                out["moved"] = json!(moved);
             }
-            (after, (after_span.preroll_bar, after_span.first_bar))
+            (after, after_span)
         }
     };
     if !heard.exact {
         // AGENT-32: why, and where it started.
-        let (from, first) = preroll;
-        out["approximate"] = json!(format!(
-            "it played from bar {from}, {} bars before bar {first}, so what rings on into bar {first} is heard; nothing before bar {from} \
-             played, so a note held from before then, and the tails of what played earlier, are missing",
-            first - from
-        ));
+        out["approximate"] = json!(heard_span.approximate());
     }
     if !a.values.is_empty() {
         out["values"] = Value::Object(a.values.iter().map(|(n, v)| (n.clone(), json!(v))).collect());
@@ -520,6 +555,7 @@ pub fn listen(all: &[String]) -> Result<()> {
     for file in before_wav.iter_mut().chain(&mut wav) {
         file.done = true;
     }
+    cuts.iter_mut().for_each(Parts::keep);
     out["priority"] = priority();
     if a.json {
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -530,72 +566,58 @@ pub fn listen(all: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// AGENT-46: stream the mix as it reaches the meter, using the same conversion as export.
-fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav: Option<&NewWav>) -> Result<(Heard, Value)> {
+/// AGENT-46: hear `rev`, its mix written into `wav` as it reaches the meter, or into `cut`'s files
+/// (AGENT-54).
+fn measure(
+    rev: Arc<Revision>,
+    packages: &m2_runtime::PackageSet,
+    ask: &Ask,
+    wav: Option<&NewFile>,
+    cut: Option<&mut Parts>,
+) -> Result<(Heard, Value)> {
+    if let Some(cut) = cut {
+        return cut.measure(rev, packages, ask);
+    }
     let Some(wav) = wav else {
         let heard = listen::hear(rev, packages, ask)?;
         let report = heard.json();
         return Ok((heard, report));
     };
     let rate = rev.project.sample_rate();
-    // RIFF counts bytes in a u32. A frame is two 24-bit samples, the header at most 68 bytes.
-    let frame = |s: f64| (s * rate as f64).round() as u64;
-    if frame(ask.to).saturating_sub(frame(ask.from)) > (u32::MAX as u64 - 68) / 6 {
-        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars.");
-    }
+    bars_fit(ask.from, ask.to, rate, ", or cut them into files with --every")?;
     let writing = || format!("writing --wav {}", wav.path.display());
     let mut writer = m2_runtime::export::Out::new(BufWriter::new(&wav.file), rate, false, None).with_context(writing)?;
-    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
-    let heard = listen::hear_with_mix(rev, packages, ask, |left, right| {
-        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
-            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
-        }
-        writer.push(&block[..left.len()]).with_context(writing)
-    })?;
+    let heard = streamed(rev, packages, ask, |frames| writer.push(frames).with_context(writing))?;
     let written = writer.finish().with_context(writing)?;
     let mut report = heard.json();
     report["wav"] = json!({"path":wav.path, "rate":rate, "channels":2, "bits":24, "frames":written.frames});
     Ok((heard, report))
 }
 
-/// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
-/// files it measures or checks, by what they are, whatever names them.
-struct Inputs {
-    song: Option<FileId>,
-    files: Vec<FileId>,
-}
-
-impl Inputs {
-    fn of(song: Option<&Path>, files: &[&Path]) -> Result<Inputs> {
-        let song = song.map(|s| m2_os::fs::file_id(s).with_context(|| format!("reading {}", s.display()))).transpose()?;
-        // A file that can't be read is refused by what reads it, later.
-        let files = files.iter().filter_map(|f| m2_os::fs::file_id(f).ok()).collect();
-        Ok(Inputs { song, files })
+/// Whether the seconds `from` to `to` of a song at `rate` fit in the WAV asked for; `or` is what else to try.
+pub fn bars_fit(from: f64, to: f64, rate: u32, or: &str) -> Result<()> {
+    let frame = |s: f64| (s * rate as f64).round() as u64;
+    if !fits_a_wav(frame(to).saturating_sub(frame(from))) {
+        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars{or}.");
     }
+    Ok(())
 }
 
-/// Where an output goes (AGENT-47): its folder as the disk has it, outside the song, and known by
-/// what it is, so two spellings of one folder are one; and its name there.
-#[derive(Clone)]
-struct Place {
-    folder: PathBuf,
-    id: FileId,
-    name: OsString,
-}
-
-fn place(path: &Path, flag: &str, inputs: &Inputs) -> Result<Place> {
-    let said = path.display();
-    let Some(name) = path.file_name() else {
-        bail!("{flag} {said} names no file, so nothing was rendered. Name a new file");
-    };
-    let missing = || format!("{flag} {said}: its folder isn't there, so nothing was rendered");
-    let folder = m2_os::fs::folder_of(path).canonicalize().with_context(missing)?;
-    let id = m2_os::fs::file_id(&folder).with_context(missing)?;
-    // The song by what it is, among the folder and every folder above it, however they are spelled.
-    if inputs.song.is_some_and(|song| folder.ancestors().any(|f| m2_os::fs::file_id(f).is_ok_and(|f| f == song))) {
-        bail!("{flag} {said} is in the song, and m2 listen writes nothing into the song: nothing was rendered. Name a path outside it");
-    }
-    Ok(Place { folder, id, name: name.to_os_string() })
+/// Hear `rev`, each block of its mix given to `write` as an export writes it (AGENT-46): in frames,
+/// what isn't a number as 0.
+fn streamed(
+    rev: Arc<Revision>,
+    packages: &m2_runtime::PackageSet,
+    ask: &Ask,
+    mut write: impl FnMut(&[[f32; 2]]) -> Result<()>,
+) -> Result<Heard> {
+    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
+    listen::hear_with_mix(rev, packages, ask, |left, right| {
+        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
+            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
+        }
+        write(&block[..left.len()])
+    })
 }
 
 /// The hidden name beside `name` that its picture is drawn into, byte for byte:
@@ -605,41 +627,6 @@ fn hidden_name(name: &OsStr) -> OsString {
     hidden.push(name);
     hidden.push(format!(".{}.listen.part", std::process::id()));
     hidden
-}
-
-/// A WAV made new before anything renders (AGENT-46, AGENT-47): never a file or a link that was
-/// there. Removed again unless the listen succeeds.
-struct NewWav {
-    path: PathBuf,
-    place: Place,
-    file: File,
-    id: FileId,
-    done: bool,
-}
-
-impl NewWav {
-    fn new(path: &Path, inputs: &Inputs) -> Result<NewWav> {
-        let said = path.display();
-        let place = place(path, "--wav", inputs)?;
-        let file = match File::options().write(true).create_new(true).open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                bail!("--wav {said} is already there, and m2 listen never replaces a file: nothing was rendered. Name a new file")
-            }
-            Err(e) => return Err(e).with_context(|| format!("--wav {said} can't be written, so nothing was rendered")),
-        };
-        let id = m2_os::fs::file_id_of(&file).with_context(|| format!("--wav {said} can't be read back, so nothing was rendered"))?;
-        Ok(NewWav { path: path.to_path_buf(), place, file, id, done: false })
-    }
-}
-
-impl Drop for NewWav {
-    fn drop(&mut self) {
-        // Only the file it made: a file someone put there since stays.
-        if !self.done && m2_os::fs::entry(&self.path).is_ok_and(|e| e.id == self.id) {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
 }
 
 /// PNG's first eight bytes.
@@ -700,7 +687,7 @@ impl Picture {
     /// `wavs`: this listen's new WAVs; `names`: every place a WAV takes or was given (a comparison's
     /// `--wav` name too, though nothing is written there). The hidden file is made first: it proves
     /// the folder can be written, and the volume tells by it which names are the picture's.
-    fn new(path: &Path, inputs: &Inputs, wavs: &[&NewWav], names: &[Place]) -> Result<Picture> {
+    fn new(path: &Path, inputs: &Inputs, wavs: &[&NewFile], names: &[Place]) -> Result<Picture> {
         let said = path.display();
         let place = place(path, "--png", inputs)?;
         let refuse = |why: &str| anyhow!("--png {said} {why}: nothing was rendered. Name a new file, or a picture m2 listen drew");
@@ -839,8 +826,17 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     copied
 }
 
+/// This process at background priority, every thread of it, and its plugin host too (AGENT-7).
+/// Called first, so every thread it starts takes it.
+pub fn in_background() {
+    if let Err(e) = m2_os::process::background() {
+        eprintln!("m2: couldn't lower its priority ({e})");
+    }
+    m2_plugins::background_host();
+}
+
 /// The open app, as far as a listen asked it.
-enum Asked {
+pub enum Asked {
     /// Not asked: it doesn't have the song open, or the listen needs nothing from it.
     Not,
     /// Its state, for this song.
@@ -852,7 +848,7 @@ enum Asked {
 impl Asked {
     /// Ask the app that has the song at `dir` open, when the listen needs its loop (`range`) or
     /// its mute and solo (`as_heard`), waiting no longer than [`PATIENCE`].
-    fn of(dir: &Path, range: bool, as_heard: bool) -> Asked {
+    pub fn of(dir: &Path, range: bool, as_heard: bool) -> Asked {
         if !range && !as_heard {
             return Asked::Not;
         }
@@ -863,7 +859,7 @@ impl Asked {
         }
     }
 
-    fn state(&self) -> Option<&Value> {
+    pub fn state(&self) -> Option<&Value> {
         match self {
             Asked::Answered(v) => Some(v),
             _ => None,
@@ -871,7 +867,7 @@ impl Asked {
     }
 
     /// What was read from the app, or instead of it, in words: None when it wasn't asked.
-    fn said(&self, range: bool, as_heard: bool) -> Option<String> {
+    pub fn said(&self, range: bool, as_heard: bool) -> Option<String> {
         let what = match (range, as_heard) {
             (true, true) => "its loop and its listening mute and solo",
             (true, false) => "its loop",
@@ -891,7 +887,7 @@ impl Asked {
 
 /// The plugins whose window changed their sound, not saved yet, in the app's state: by their
 /// track's and their own names where the view names them, else their node's.
-fn unsaved_plugins(state: &Value) -> Vec<String> {
+pub fn unsaved_plugins(state: &Value) -> Vec<String> {
     let named = |node: &str| -> Option<String> {
         state["view"]["modules"].as_array()?.iter().find_map(|m| {
             let n = m["nodes"].as_array()?.iter().find(|n| n["plugin"].as_str() == Some(node))?;
@@ -902,34 +898,30 @@ fn unsaved_plugins(state: &Value) -> Vec<String> {
     plugins.iter().filter(|(_, p)| p["unsaved"] == json!(true)).map(|(node, _)| named(node).unwrap_or_else(|| node.clone())).collect()
 }
 
-/// One `m2 listen` at a time on this machine (AGENT-7): `~/.music2/listen.lock`, held while it
-/// runs. A second waits, saying so.
-fn one_at_a_time() -> Result<File> {
+/// One `m2 listen` or `m2 compare` at a time on this machine (AGENT-7, AGENT-48):
+/// `~/.music2/listen.lock`, held while it runs. A second waits, saying so: for another of `whom`.
+pub fn one_at_a_time(whom: &str) -> Result<File> {
     let home = m2_os::dirs::home().context("no home folder for ~/.music2/listen.lock")?;
     let path = home.join(".music2").join("listen.lock");
     std::fs::create_dir_all(path.parent().expect("in .music2"))?;
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     if !m2_os::fs::try_lock(&f).unwrap_or(true) {
-        eprintln!("waiting for another m2 listen to finish (one at a time on a machine: {})", path.display());
+        eprintln!("waiting for another {whom} to finish (one at a time on a machine: {})", path.display());
         f.lock()?;
     }
     Ok(f)
 }
 
-/// What a listen renders, in music: its bars (from 1), its beats, and where it came from: `bars`,
-/// `loop` or `song`. Each revision turns it into seconds of its own ([`span`]).
-struct Range {
-    bars: (u64, u64),
-    beats: (f64, f64),
-    from: &'static str,
+/// That a song with no clips has no bars to listen to, for the command `by`.
+fn no_clips(by: &str) -> anyhow::Error {
+    anyhow!(
+        "the song has no clips, so it has no bars to listen to: {by} measures a song's bars up to the end of its last clip, or the loop \
+         when one is on"
+    )
 }
 
-/// A song with no clips has no bars to listen to.
-const NO_CLIPS: &str = "the song has no clips, so it has no bars to listen to: m2 listen measures a song's bars up to the end of its last \
-                        clip, or the loop when one is on";
-
-/// The range `--bars` names, else the loop when one is on, else the whole song.
-fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) -> Result<Range> {
+/// The range `--bars` names, else the loop when one is on, else the whole song, for the command `by`.
+pub fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path, by: &str) -> Result<Range> {
     let data = &rev.compiled.data;
     let arr = &data.arrangement;
     let end = data.end();
@@ -938,8 +930,8 @@ fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) ->
     while count < 100_000 && bar_start(arr, count) < end - 1e-9 {
         count += 1;
     }
-    let ((first, last), beats, from) = match bars {
-        Some(_) if count == 0 => bail!("{NO_CLIPS}"),
+    Ok(match bars {
+        Some(_) if count == 0 => return Err(no_clips(by)),
         Some(text) => {
             let bar = |s: &str| s.trim().parse::<u64>().ok().filter(|n| *n >= 1);
             let (a, b) = match text.split_once('-') {
@@ -957,48 +949,14 @@ fn range(rev: &Revision, bars: Option<&str>, app: Option<&Value>, dir: &Path) ->
                 let one = if count == 1 { "bar" } else { "bars" };
                 bail!("the song has {count} {one}, so --bars {text} is past its end");
             }
-            ((a, b), (bar_start(arr, a - 1), bar_start(arr, b)), "bars")
+            Range::of_bars(rev, a, b)
         }
         None => match looped(app, dir) {
-            Some((start, stop)) => {
-                let bar = |beat: f64| arr.bar_at(beat).0 + 1;
-                ((bar(start), bar((stop - 1e-9).max(start))), (start, stop), "loop")
-            }
-            None if count == 0 => bail!("{NO_CLIPS}"),
-            None => ((1, count), (0.0, end), "song"),
+            Some((start, stop)) => Range::looped(rev, start, stop),
+            None if count == 0 => return Err(no_clips(by)),
+            None => Range { bars: (1, count), beats: (0.0, end), named: Named::Song },
         },
-    };
-    Ok(Range { bars: (first, last), beats, from })
-}
-
-/// A range in one revision's seconds: where its render starts (its preroll), and the range.
-struct Span {
-    start: f64,
-    from: f64,
-    to: f64,
-    preroll_bar: u64,
-    /// The first bar of the range, counted from 1: the preroll ends where it starts.
-    first_bar: u64,
-}
-
-/// `r` in `rev`'s own tempo and meter: bars named are those bars of it, and a loop or the whole
-/// song the same beats.
-fn span(rev: &Revision, r: &Range) -> Span {
-    let data = &rev.compiled.data;
-    let arr = &data.arrangement;
-    let (beats, first) = match r.from {
-        "bars" => ((bar_start(arr, r.bars.0 - 1), bar_start(arr, r.bars.1)), r.bars.0),
-        _ => (r.beats, arr.bar_at(r.beats.0).0 + 1),
-    };
-    let preroll_bar = first.saturating_sub(PREROLL_BARS).max(1);
-    let tempo = data.tempo();
-    Span {
-        start: tempo.seconds_at(bar_start(arr, preroll_bar - 1)),
-        from: tempo.seconds_at(beats.0),
-        to: tempo.seconds_at(beats.1),
-        preroll_bar,
-        first_bar: first,
-    }
+    })
 }
 
 /// The loop's beats when one is on: the open app's, else the one `.music2/view.json` keeps.
@@ -1017,14 +975,27 @@ fn looped(app: Option<&Value>, dir: &Path) -> Option<(f64, f64)> {
 }
 
 /// The listening mute and solo, and where they were read.
-struct Listening {
-    set: Overlays,
+pub struct Listening {
+    pub set: Overlays,
     /// From the open app; else `.music2/overlays.json`.
     from_app: bool,
 }
 
+impl Listening {
+    /// What is muted and soloed, in words.
+    pub fn words(&self) -> String {
+        let named = |what: &str, keys: &BTreeSet<String>| {
+            (!keys.is_empty()).then(|| format!("{what} {}", keys.iter().cloned().collect::<Vec<_>>().join(", ")))
+        };
+        let how: Vec<String> = [named("muted", &self.set.mute), named("soloed", &self.set.solo)].into_iter().flatten().collect();
+        let how = if how.is_empty() { "nothing muted or soloed".to_string() } else { how.join("; ") };
+        let source = if self.from_app { "" } else { " (as .music2/overlays.json keeps it)" };
+        format!("as you hear it{source}: {how}")
+    }
+}
+
 /// The listening mute and solo: the open app's, else `.music2/overlays.json`'s.
-fn listening(app: Option<&Value>, dir: &Path) -> Listening {
+pub fn listening(app: Option<&Value>, dir: &Path) -> Listening {
     match app {
         Some(state) => {
             let keys =
@@ -1033,6 +1004,11 @@ fn listening(app: Option<&Value>, dir: &Path) -> Listening {
         }
         None => Listening { set: overlay::read(dir), from_app: false },
     }
+}
+
+/// The mute and solo `set`, for each revision by its tracks' keys (MON-3).
+pub fn overlaid(set: Overlays) -> Overlaid {
+    Arc::new(move |rev: &Revision| values(rev, &set))
 }
 
 /// Each overlay site's value in `rev` that the mute and solo `set` give, by its tracks' keys (MON-3).
@@ -1045,7 +1021,7 @@ fn values(rev: &Revision, set: &Overlays) -> Vec<f32> {
 /// The candidate of the Tx in `file`, checked on `s`, the read-only session that read the song as
 /// it is, and written nowhere (AGENT-7). A Tx that doesn't read or apply is refused, as
 /// `m2 tx --check` would.
-fn checked(s: &mut Session, file: &str) -> Result<Arc<Revision>> {
+pub fn checked(s: &mut Session, file: &str) -> Result<Arc<Revision>> {
     let mut tx = match crate::read_tx(file)? {
         Ok(tx) => tx,
         Err(d) => {
@@ -1055,12 +1031,37 @@ fn checked(s: &mut Session, file: &str) -> Result<Arc<Revision>> {
     };
     crate::text_bases(s, &mut tx);
     let c = s.check(&tx).map_err(|r| anyhow::anyhow!("--with {file}: nothing was rendered: {r}"))?;
+    // A lane it makes unreadable plays what it had, and measures as no difference (DIAG-9).
+    crate::attention_with("the change", &c.diagnostics);
     Ok(Arc::new(c.candidate().duplicate()))
+}
+
+/// DIAG-9: refuse what would be heard with a part of it left out, `json` with the problems of each
+/// side: the song's, and with a change the changed song's too.
+fn whole(s: &Session, rev: &Revision, candidate: Option<&Revision>, json: bool) -> Result<()> {
+    let was = s.problems_of(rev);
+    let now = candidate.map(|c| s.problems_of(c));
+    let (before, after) = (crate::error_count(&was), now.as_deref().map_or(0, crate::error_count));
+    if before + after == 0 {
+        return Ok(());
+    }
+    if json {
+        let out = match &now {
+            None => json!({"ok": false, "problems": was}),
+            Some(now) => json!({"ok": false, "before": {"problems": was}, "after": {"problems": now}}),
+        };
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    }
+    let (before, after) = (crate::problem_count(before), crate::problem_count(after));
+    match now {
+        None => bail!("{before} to fix first: nothing was rendered"),
+        Some(_) => bail!("{before} to fix first in the song as it is, {after} with the change: nothing was rendered"),
+    }
 }
 
 /// What `m2 listen` says of its own priority, as the OS has it (AGENT-7): its threads', and its
 /// plugin host's when one runs.
-fn priority() -> Value {
+pub fn priority() -> Value {
     let said = |b: Option<bool>| match b {
         Some(true) => json!("background"),
         Some(false) => json!("normal"),
@@ -1072,14 +1073,14 @@ fn priority() -> Value {
     })
 }
 
-fn merge(out: &mut Value, more: Value) {
+pub fn merge(out: &mut Value, more: Value) {
     if let (Some(o), Value::Object(m)) = (out.as_object_mut(), more) {
         o.extend(m);
     }
 }
 
-/// In words: the range, how it was heard, the measures, and that they are numbers, not listening.
-fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, app_open: bool) {
+/// The bars of a report, in words: "bars 9-16", "bars 1-4 (the loop)".
+pub fn bars_words(out: &Value) -> String {
     let (a, b) = (out["bars"][0].as_u64().unwrap_or(1), out["bars"][1].as_u64().unwrap_or(1));
     let bars = if a == b { format!("bar {a}") } else { format!("bars {a}-{b}") };
     let from = match out["range"].as_str() {
@@ -1087,7 +1088,25 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
         Some("song") => " (the whole song)",
         _ => "",
     };
-    println!("{bars}{from}: {:.1} s from {:.1} s", heard.to - heard.from, heard.from);
+    bars + from
+}
+
+/// That a report's plugins are heard as saved, not as the open app plays them: None when none
+/// changed. `this` is what the command calls itself: "listen".
+pub fn unsaved_words(out: &Value, this: &str) -> Option<String> {
+    let unsaved: Vec<&str> = out["unsaved_plugins"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    (!unsaved.is_empty()).then(|| {
+        format!(
+            "unsaved: {} changed in its window and not saved yet: this {this} hears the saved state, not what plays in the app",
+            unsaved.join(", ")
+        )
+    })
+}
+
+/// In words: the range, how it was heard, the measures, and that they are numbers, not listening.
+fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, app_open: bool) {
+    let (a, b) = (out["bars"][0].as_u64().unwrap_or(1), out["bars"][1].as_u64().unwrap_or(1));
+    println!("{}: {:.1} s from {:.1} s", bars_words(out), heard.to - heard.from, heard.from);
     if let Some(words) = out["approximate"].as_str() {
         println!("approximate: {words}");
     }
@@ -1095,23 +1114,10 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
         println!("app: {words}");
     }
     if let Some(h) = as_heard {
-        let mut how = vec![];
-        if !h.set.mute.is_empty() {
-            how.push(format!("muted {}", h.set.mute.iter().cloned().collect::<Vec<_>>().join(", ")));
-        }
-        if !h.set.solo.is_empty() {
-            how.push(format!("soloed {}", h.set.solo.iter().cloned().collect::<Vec<_>>().join(", ")));
-        }
-        let how = if how.is_empty() { "nothing muted or soloed".to_string() } else { how.join("; ") };
-        let source = if h.from_app { "" } else { " (as .music2/overlays.json keeps it)" };
-        println!("as you hear it{source}: {how}");
+        println!("{}", h.words());
     }
-    let unsaved: Vec<&str> = out["unsaved_plugins"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !unsaved.is_empty() {
-        println!(
-            "unsaved: {} changed in its window and not saved yet: this listen hears the saved state, not what plays in the app",
-            unsaved.join(", ")
-        );
+    if let Some(words) = unsaved_words(out, "listen") {
+        println!("{words}");
     }
     if let Some(values) = out["values"].as_object() {
         let set: Vec<String> = values.iter().map(|(n, v)| format!("{n} = {}", crate::number(v.as_f64().unwrap_or(0.0)))).collect();
@@ -1151,6 +1157,9 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
     for (label, result) in [("preview", out), ("before", &out["before"]), ("after", &out["after"])] {
         if let Some(path) = result["wav"]["path"].as_str() {
             println!("{label:<10}{path}");
+        }
+        if result["parts"].is_object() {
+            parts::words(label, &result["parts"]);
         }
     }
     if let Some(p) = out["png"]["path"].as_str() {
@@ -1207,7 +1216,7 @@ mod tests {
     }
 
     fn picture(at: &Path) -> Result<Picture> {
-        Picture::new(at, &Inputs { song: None, files: vec![] }, &[], &[])
+        Picture::new(at, &Inputs { by: M2_LISTEN, song: None, files: vec![] }, &[], &[])
     }
 
     // AGENT-47: a picture is put in place only if what is at its path is still what was checked.
@@ -1355,7 +1364,7 @@ mod tests {
     fn a_picture_knows_the_names_its_volume_treats_as_one() {
         let f = Folder::new("names");
         std::fs::create_dir(f.0.join("x")).unwrap();
-        let inputs = Inputs { song: None, files: vec![] };
+        let inputs = Inputs { by: M2_LISTEN, song: None, files: vec![] };
         let at = |name: &str| place(&f.0.join(name), "--wav", &inputs).unwrap();
         let p = picture(&f.0.join("MIX.wav")).unwrap();
         assert!(p.takes(&at("MIX.wav")) && p.takes(&at("x/../MIX.wav")));

@@ -91,17 +91,26 @@ pub const COMMANDS: &[Command] = &[
         name: "check",
         also: &["build"],
         short: "build the song and say what is wrong",
-        usage: "m2 check <project> [--json]",
+        usage: "m2 check <project> [--strict] [--json]",
         words: "run the TypeScript, check the graph and the data, and print a summary; `--json` prints the compiled \
-                graph instead. `m2 build` is the same",
+                graph instead. A song that builds but has an error in it (a lane file that is refused, a sample or a \
+                plugin that is missing) plays with that part left out, and exits 0; with `--strict` it exits 1, and \
+                `--json` prints the problems. `m2 build` is the same",
         more: "A problem is printed as the file, line and column, then what is wrong; one in the sound graph also \
-               names the module's key and the node in square brackets ([How a song is written](code.md#when-somethings-wrong)).",
+               names the module's key and the node in square brackets ([How a song is written](code.md#when-somethings-wrong)).\n\n\
+               `m2 check <project> --strict` is how a script or an agent asks if a song is whole. It exits 0 when every \
+               part of the song can play as it is written, and 1 when the song doesn't build or any problem is an error. \
+               A warning alone passes, and so does a track that rests: it can't tell a rest you meant from notes you forgot. \
+               With `--json` it prints `{\"ok\": false, \"problems\": […]}`, whether the song builds or not: each problem has its \
+               `severity` (`error`, `warning` or `notice`), its `code` (such as `lane.invalid`, which stays the same from \
+               version to version), its `message`, and where they apply its `module` (the track's key), its `src` (the file: \
+               `data/<track>/<lane>.json` for a lane) and its `fixes`.",
     },
     Command {
         name: "render",
         also: &[],
         short: "render the song, or part of it, to a WAV",
-        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…]",
+        usage: "m2 render <project> <out.wav> [--from S | --from-bar N] [--seconds N] [--preroll P] [--threads N] [--value <name=number>…] [--strict]",
         words: "render to a 24-bit WAV, as the app's Export Audio does: to the last clip's end and on until it falls \
                 silent (10 s more at most, where a sound still playing fades out over the last 50 ms), at the \
                 project's `sample_rate`. `--from` starts S seconds in, or `--from-bar` at bar N (counted from 1), \
@@ -110,7 +119,9 @@ pub const COMMANDS: &[Command] = &[
                 held from before then, and the tails of what played earlier, are missing), so it is never written \
                 into `assets/`. `--threads` renders on N threads (1 to 64, or `M2_THREADS`), the same file on any \
                 number. `--value danger=1` renders with a game value set, as `m2 set` would write it, never writing it \
-                (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`",
+                (give it once for each value); such a render isn't the song as it is, so it never goes into `assets/`. \
+                `--strict` refuses a song with a part left out, as `m2 check --strict` judges it: it exits 1, and a \
+                file that was there stays as it was",
         more: "It is the same file the app's Export (Song) writes, which falls silent when the sound has been silent \
                for half a second. 3 hours at most. If a part breaks while it renders, it fails and names it.",
     },
@@ -154,7 +165,7 @@ pub const COMMANDS: &[Command] = &[
         name: "listen",
         also: &[],
         short: "measure the song and optionally save a WAV preview",
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--every 4] [--strict] [--json]",
         words: "measure loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
@@ -169,13 +180,42 @@ pub const COMMANDS: &[Command] = &[
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. \
                 `--wav out.wav` saves the bars of the mix it measures as 24-bit stereo at the song's rate. \
                 With `--with` it saves `out.before.wav` and `out.after.wav` instead, and the picture shows the change applied. \
+                `--every 4` cuts those bars into files of 4 bars each, `out.01-04.wav` and on, of one render: they join \
+                up again with nothing missing, for a listener who takes a few seconds at a time. \
                 Give new WAV names outside the song. No output may be a link, a hard link or a file it reads, \
                 and `--png` draws over only a PNG, beside it first. Its own \
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \
                 place of the project (`m2 listen roar.wav`) is measured whole with the mix's meters, its length, \
                 rate and channels first: to balance a sound that came as a file against a song; it takes `--json` \
-                and `--png` only",
-        more: "It works with the app open or closed. [Listening](listening.md) says what each number means.",
+                and `--png` only. `--strict` refuses a song with a part left out, as `m2 check --strict` judges it, and \
+                with `--with` the changed song too: it exits 1, renders nothing and writes no file",
+        more: "It works with the app open or closed. [Listening](listening.md) says what each number means, and how \
+               `--strict` answers with `--json`.",
+    },
+    Command {
+        name: "compare",
+        also: &[],
+        short: "measure a change against the song, or two files, matched in loudness",
+        usage: "m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]\n\
+                m2 compare <project> --with <tx.json | -> --wav out.wav --blind --key <file> [--bars 25-32] [--as-heard] [--levels <matched|raw>] [--json]\n\
+                m2 compare <a.wav> <b.wav> [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]\n\
+                m2 compare <a.wav> <b.wav> --wav out.wav --blind --key <file> [--levels <matched|raw>] [--json]",
+        words: "render the song as it is and with a change (`--with`: a Tx from a file, or standard input, checked and never \
+                written), measure both, and turn the louder one down to the other, so that louder isn't taken for better: \
+                each side's loudness and true peak, its gain, and how much is left of the change once its loudness is \
+                taken away. The same bars and preroll as `m2 listen`; `--as-heard` with the musician's listening mute and \
+                solo. Or two WAV or FLAC files, each whole, at its own rate. `--wav out.wav` writes `out.before.wav` and \
+                `out.after.wav` (`out.a.wav` and `out.b.wav` of two files), 24-bit stereo, matched; `--levels raw` writes \
+                them as they are, `--levels both` also `out.before.raw.wav` and `out.after.raw.wav`; each file's gain is \
+                said. No side is ever turned up: `--target -15` turns both down to -15 LUFS, and changes nothing \
+                when one is quieter than that; `--ceiling -1` turns both down until no peak is over -1 dBTP. \
+                `--blind` writes `out.1.wav` and `out.2.wav` in an order drawn at random, and says which is which, with \
+                every number, only in the `--key` file: a new file in another folder. Silence, or a side too short to \
+                measure, can't be matched: it says why, and `--levels raw` still writes. It plays nothing and writes \
+                nothing into the song. At background priority, one `m2 listen` or `m2 compare` at a time. Exit code 1 \
+                when it failed or matched files were asked and there is no match, 2 for a word it doesn't take",
+        more: "It works with the app open or closed. A meter matches loudness, not taste: \
+               [Compare a change](listening.md#compare-a-change) shows the way to use it.",
     },
     Command {
         name: "kernels",
@@ -291,14 +331,22 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "import",
         also: &[],
-        short: "bring WAV or FLAC files into the song",
-        usage: "m2 import <project> <file.wav|file.flac>… [--track ID] [--at BAR]",
-        words: "bring WAV or FLAC files into `assets/` (a copy, or the same bytes already there; a taken name numbered; \
-                a FLAC as the WAV of its samples, with a note of what it was made from) and \
+        short: "bring WAV, FLAC or AIFF files into the song",
+        usage: "m2 import <project> <file.wav|file.flac|file.aiff>… [--track ID] [--at BAR]\n\
+                m2 import <project> <file.wav|file.flac|file.aiff>… --files-only [--json]",
+        words: "bring WAV, FLAC or AIFF files into `assets/` (a copy, or the same bytes already there; a taken name numbered; \
+                a FLAC or an AIFF as the WAV of its samples, with a note of what it was made from) and \
                 place their clips from bar BAR (1 if not given): on a track's audio lane one after another, or \
-                without `--track` each on a new audio track named after it, at the end; one edit that undo takes back",
-        more: "With the song open in the app, the app brings them in, as one undo step, and nothing is copied while \
-               the musician holds the song (a take, V's Compare): it waits, as every write does.",
+                without `--track` each on a new audio track named after it, at the end; one edit that undo takes back. \
+                With `--files-only`, into `assets/` and nowhere else, for an instrument's recordings: it says each \
+                file's asset, seconds, sample rate and SHA-256",
+        more: "A file that can't come in leaves nothing of the others, and files with the same bytes are one asset. \
+               With the song open in the app, the app brings them in, as one undo step, and nothing is copied while \
+               the musician holds the song (a take, V's Compare): it waits, as every write does. `--files-only` \
+               makes no undo step, as nothing else in the song changes, and works while the code doesn't build; \
+               `m2 delete-data` takes out an asset nothing names. With `--json` it prints one object, `files`, in \
+               the order given: each `name`, `asset`, `path` (`assets/C4.wav`, what a Sampler's `regions` name), \
+               `sha256`, `seconds`, `rate` and `reused` (the same bytes were there).",
     },
     Command {
         name: "add-sample",
@@ -581,12 +629,18 @@ pub const COMMANDS: &[Command] = &[
                 m2 clips <project> duplicate <clip>… [--grid B] [--beats]\n\
                 m2 clips <project> quantize <clip>… --grid B [--ends] [--beats]\n\
                 m2 clips <project> delete <clip>… [--beats]\n\
+                m2 clips <project> move-phrase <track>/<lane>… --from <place> --until <place> --by B [--copy] [--beats]\n\
                 m2 clips <project> json <gesture.json | ->",
         words: "one clip gesture, as one edit that undo takes back. A clip is `track/lane:id` (`bass/notes:k3f9q2zt`), \
                 or `track/lane@place` for the clip that starts there. Places are bar.beat.sixteenth (`9.3.1`), or \
-                beats with `--beats`; `--by`, `--length` and `--grid` are beats. `json` takes any gesture, as the app \
-                sends it",
-        more: "Besides the gestures above, `json` takes the others `POST /api/graph/clips` takes: `paste` (with \
+                beats with `--beats`; `--by`, `--length` and `--grid` are beats. `move-phrase` moves what the lanes play \
+                from one place up to another, notes and automation together, or with `--copy` puts a copy there. `json` \
+                takes any gesture, as the app sends it",
+        more: "`m2 clips . move-phrase bass/notes bass/cutoff --from 9 --until 11 --by 0.5` plays the bass of bars 9 \
+               and 10 half a beat later, its cutoff's curve with it, and `m2 undo` takes it back whole. Clips that cross \
+               an edge are cut there. A note goes with the beats it starts in and is never cut short; the curve holds \
+               its value where the phrase was. A lane you leave out stays: a track's lanes are the files of `data/<track>/`.\n\n\
+               Besides the gestures above, `json` takes the others `POST /api/graph/clips` takes: `paste` (with \
                `into`, copied notes into a clip), `notes`, `points`, `audio`, `set`, `stamp` (a chord built on the \
                song's key), `groove` (swing, laid back, pushed or accents) and `hits` (the beat grid's steps on a \
                Drum's lane: `{\"op\": \"hits\", \"module\": \"kick\", \"lane\": \"hits\", \"at\": [0, 1], \"step\": 0.25, \

@@ -72,7 +72,7 @@ The open song as the app shows it: its session, the graph view with its revision
 
 ### `POST /api/graph/audio/import`
 
-Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below. It writes the song: one undo step. Bodies up to 1024 MiB.
+Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below; or, with `to` {"kind": "files"}, into assets/ and nowhere else, with no undo step. Each of `files` says its asset, path, sha256, seconds and rate. It writes the song: one undo step. Bodies up to 1024 MiB.
 
 An example body:
 
@@ -146,7 +146,7 @@ Its query, as JSON:
 
 ### `POST /api/graph/clips`
 
-A clip gesture: create, move, resize, split, join, duplicate, paste, delete, quantize, notes, points, audio, set, stamp (a chord), groove, hits (the beat grid's steps), find_notes (a voice's notes) or versions (a notes clip's versions: add, play, star, rename, remove, keep). It writes the song: one undo step.
+A clip gesture: create, move, move_phrase (a span of beats on the lanes it names, notes and automation together), resize, split, join, duplicate, paste, delete, quantize, notes, points, audio, set, stamp (a chord), groove, hits (the beat grid's steps), find_notes (a voice's notes) or versions (a notes clip's versions: add, play, star, rename, remove, keep). It writes the song: one undo step.
 
 An example body:
 
@@ -344,7 +344,7 @@ An example body:
 
 ### `POST /api/graph/midifile/export`
 
-Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports.
+Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports. It answers the path, and how many bends the file leaves out (`bends`).
 
 An example body:
 
@@ -816,7 +816,7 @@ Close the open song.
 
 ### `POST /api/graph/compare`
 
-Hear the newest change made elsewhere Before or After it (V), or close the pill.
+Hear the newest change made elsewhere Before or After it (V), switch the match of their loudness on or off, or close the pill.
 
 ### `POST /api/graph/draft`
 

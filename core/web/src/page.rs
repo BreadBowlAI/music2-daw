@@ -640,7 +640,7 @@ pub unsafe extern "C" fn m2_feed(meta: *mut u8, meta_len: usize, notes: *mut u8,
         .as_chunks::<4>()
         .0
         .iter()
-        .map(|&[pitch, start, length, velocity]| m2_song::Note { pitch, start, length, velocity })
+        .map(|&[pitch, start, length, velocity]| m2_song::Note { pitch, start, length, velocity, bend: vec![] })
         .collect();
     let done = serde_json::from_slice::<serde_json::Value>(&meta).map_err(anyhow::Error::from).and_then(|m| {
         let (feed, lane) = (m["feed"].as_str().unwrap_or_default(), m["lane"].as_str().unwrap_or_default());

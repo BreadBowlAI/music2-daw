@@ -1,0 +1,1268 @@
+$ m2 listen <temp>/song
+bars 1-8 (the whole song): 15.5 s from 0.0 s
+mix          -11.8 LUFS, short-term max -11.4; true peak -3.1 dBTP; crest 12.3 dB; correlation 1.00, width -60.0 dB, lows mono
+  bands      31.5 -64 · 63 -35 · 125 -17 · 250 -50 · 500 -76 · 1000 -87 · 2000 -68 · 4000 -27 · 8000 -21 · 16000 -52 (Hz dBFS)
+             before the master: -11.8 LUFS, true peak -3.1 dBTP, every track as heard, summed in the mixer; the master and what follows the mixer move it +0.0 dB to the mix. A track's "as heard" compares with this
+bass         own -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB · as heard -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB
+hats         own -7.6 LUFS, true peak 0.0 dBTP, crest 14.4 dB · as heard -13.6 LUFS, true peak -6.0 dBTP, crest 14.4 dB
+masking      none
+These are measures, not listening.
+
+$ m2 listen <temp>/song --bars 3-4
+bars 3-4: 3.9 s from 3.9 s
+mix          -11.7 LUFS, short-term max -11.4; true peak -3.1 dBTP; crest 12.3 dB; correlation 1.00, width -60.0 dB, lows mono
+  bands      31.5 -70 · 63 -35 · 125 -17 · 250 -50 · 500 -80 · 1000 -93 · 2000 -68 · 4000 -27 · 8000 -21 · 16000 -52 (Hz dBFS)
+             before the master: -11.7 LUFS, true peak -3.1 dBTP, every track as heard, summed in the mixer; the master and what follows the mixer move it +0.0 dB to the mix. A track's "as heard" compares with this
+bass         own -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB · as heard -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB
+hats         own -7.6 LUFS, true peak 0.0 dBTP, crest 14.4 dB · as heard -13.6 LUFS, true peak -6.0 dBTP, crest 14.4 dB
+masking      none
+These are measures, not listening.
+
+$ m2 listen <temp>/song --bars 3-4 --json
+{
+  "app": null,
+  "as_heard": false,
+  "bars": [
+    3,
+    4
+  ],
+  "beats": [
+    8.0,
+    16.0
+  ],
+  "before_master": {
+    "bands": {
+      "1000": -93.0,
+      "125": -17.0,
+      "16000": -52.3,
+      "2000": -68.0,
+      "250": -50.1,
+      "31.5": -69.9,
+      "4000": -27.4,
+      "500": -79.9,
+      "63": -35.2,
+      "8000": -21.4
+    },
+    "clipped": 0,
+    "crest": 12.3,
+    "lufs": -11.7,
+    "lufs_short_max": -11.4,
+    "non_finite": 0,
+    "peak": -3.1,
+    "rms": -15.4,
+    "silent": false,
+    "stereo": {
+      "correlation": 1.0,
+      "lows_mono": true,
+      "width": -60.0
+    },
+    "true_peak": -3.1
+  },
+  "exact": true,
+  "masking": [],
+  "mix": {
+    "bands": {
+      "1000": -93.0,
+      "125": -17.0,
+      "16000": -52.3,
+      "2000": -68.0,
+      "250": -50.1,
+      "31.5": -69.9,
+      "4000": -27.4,
+      "500": -79.9,
+      "63": -35.2,
+      "8000": -21.4
+    },
+    "clipped": 0,
+    "crest": 12.3,
+    "lufs": -11.7,
+    "lufs_short_max": -11.4,
+    "non_finite": 0,
+    "peak": -3.1,
+    "rms": -15.4,
+    "silent": false,
+    "stereo": {
+      "correlation": 1.0,
+      "lows_mono": true,
+      "width": -60.0
+    },
+    "true_peak": -3.1
+  },
+  "non_finite": 0,
+  "priority": {
+    "plugin_host": null,
+    "threads": "background"
+  },
+  "range": "bars",
+  "reproducible": true,
+  "seconds": [
+    3.871,
+    7.742
+  ],
+  "silent": [],
+  "song": "<temp>/song",
+  "tracks": {
+    "bass": {
+      "channel": "bass",
+      "heard": {
+        "bands": {
+          "1000": -105.3,
+          "125": -17.0,
+          "16000": -168.6,
+          "2000": -129.5,
+          "250": -50.1,
+          "31.5": -69.9,
+          "4000": -152.9,
+          "500": -79.9,
+          "63": -35.2,
+          "8000": -168.0
+        },
+        "clipped": 0,
+        "crest": 3.0,
+        "lufs": -15.6,
+        "lufs_short_max": -15.6,
+        "non_finite": 0,
+        "peak": -14.0,
+        "rms": -17.0,
+        "silent": false,
+        "stereo": {
+          "correlation": 1.0,
+          "lows_mono": true,
+          "width": -60.0
+        },
+        "true_peak": -14.0
+      },
+      "label": "bass",
+      "own": {
+        "clipped": 0,
+        "crest": 3.0,
+        "lufs": -15.6,
+        "lufs_short_max": -15.6,
+        "non_finite": 0,
+        "peak": -14.0,
+        "rms": -17.0,
+        "silent": false,
+        "true_peak": -14.0
+      }
+    },
+    "hats": {
+      "channel": "hats",
+      "heard": {
+        "bands": {
+          "1000": -93.3,
+          "125": -107.4,
+          "16000": -52.3,
+          "2000": -68.0,
+          "250": -102.5,
+          "31.5": -121.4,
+          "4000": -27.4,
+          "500": -102.7,
+          "63": -114.8,
+          "8000": -21.4
+        },
+        "clipped": 0,
+        "crest": 14.4,
+        "lufs": -13.6,
+        "lufs_short_max": -13.5,
+        "non_finite": 0,
+        "peak": -6.0,
+        "rms": -20.4,
+        "silent": false,
+        "stereo": {
+          "correlation": 1.0,
+          "lows_mono": true,
+          "width": -60.0
+        },
+        "true_peak": -6.0
+      },
+      "label": "Hats",
+      "own": {
+        "clipped": 0,
+        "crest": 14.4,
+        "lufs": -7.6,
+        "lufs_short_max": -7.5,
+        "non_finite": 0,
+        "peak": 0.0,
+        "rms": -14.4,
+        "silent": false,
+        "true_peak": 0.0
+      }
+    }
+  }
+}
+
+$ m2 listen <temp>/song --bars 5 --wav <temp>/one.wav
+bar 5: 1.9 s from 7.7 s
+approximate: it played from bar 3, 2 bars before bar 5, so what rings on into bar 5 is heard; nothing before bar 3 played, so a note held from before then, and the tails of what played earlier, are missing
+mix          -11.8 LUFS, short-term max —; true peak -3.2 dBTP; crest 12.2 dB; correlation 1.00, width -60.0 dB, lows mono
+  bands      31.5 -70 · 63 -35 · 125 -17 · 250 -50 · 500 -80 · 1000 -93 · 2000 -68 · 4000 -27 · 8000 -21 · 16000 -52 (Hz dBFS)
+             before the master: -11.8 LUFS, true peak -3.2 dBTP, every track as heard, summed in the mixer; the master and what follows the mixer move it +0.0 dB to the mix. A track's "as heard" compares with this
+bass         own -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB · as heard -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB
+hats         own -7.5 LUFS, true peak 0.0 dBTP, crest 14.4 dB · as heard -13.5 LUFS, true peak -6.0 dBTP, crest 14.4 dB
+masking      none
+preview   <temp>/one.wav
+These are measures, not listening.
+wrote one.wav: sha256 b5e8f05cf8563a62107932866f1847b3c819ffd7f3b79f33e3d746fbe8fe6c28
+
+$ m2 listen <temp>/song --bars 5 --wav <temp>/two.wav --json
+{
+  "app": null,
+  "approximate": "it played from bar 3, 2 bars before bar 5, so what rings on into bar 5 is heard; nothing before bar 3 played, so a note held from before then, and the tails of what played earlier, are missing",
+  "as_heard": false,
+  "bars": [
+    5,
+    5
+  ],
+  "beats": [
+    16.0,
+    20.0
+  ],
+  "before_master": {
+    "bands": {
+      "1000": -93.1,
+      "125": -17.0,
+      "16000": -52.3,
+      "2000": -68.0,
+      "250": -50.1,
+      "31.5": -69.9,
+      "4000": -27.4,
+      "500": -79.9,
+      "63": -35.2,
+      "8000": -21.4
+    },
+    "clipped": 0,
+    "crest": 12.2,
+    "lufs": -11.8,
+    "lufs_short_max": null,
+    "non_finite": 0,
+    "peak": -3.2,
+    "rms": -15.4,
+    "silent": false,
+    "stereo": {
+      "correlation": 1.0,
+      "lows_mono": true,
+      "width": -60.0
+    },
+    "true_peak": -3.2
+  },
+  "exact": false,
+  "masking": [],
+  "mix": {
+    "bands": {
+      "1000": -93.1,
+      "125": -17.0,
+      "16000": -52.3,
+      "2000": -68.0,
+      "250": -50.1,
+      "31.5": -69.9,
+      "4000": -27.4,
+      "500": -79.9,
+      "63": -35.2,
+      "8000": -21.4
+    },
+    "clipped": 0,
+    "crest": 12.2,
+    "lufs": -11.8,
+    "lufs_short_max": null,
+    "non_finite": 0,
+    "peak": -3.2,
+    "rms": -15.4,
+    "silent": false,
+    "stereo": {
+      "correlation": 1.0,
+      "lows_mono": true,
+      "width": -60.0
+    },
+    "true_peak": -3.2
+  },
+  "non_finite": 0,
+  "priority": {
+    "plugin_host": null,
+    "threads": "background"
+  },
+  "range": "bars",
+  "reproducible": true,
+  "seconds": [
+    7.742,
+    9.677
+  ],
+  "silent": [],
+  "song": "<temp>/song",
+  "tracks": {
+    "bass": {
+      "channel": "bass",
+      "heard": {
+        "bands": {
+          "1000": -105.3,
+          "125": -17.0,
+          "16000": -168.5,
+          "2000": -129.5,
+          "250": -50.1,
+          "31.5": -69.9,
+          "4000": -152.9,
+          "500": -79.9,
+          "63": -35.2,
+          "8000": -168.0
+        },
+        "clipped": 0,
+        "crest": 3.0,
+        "lufs": -15.6,
+        "lufs_short_max": null,
+        "non_finite": 0,
+        "peak": -14.0,
+        "rms": -17.0,
+        "silent": false,
+        "stereo": {
+          "correlation": 1.0,
+          "lows_mono": true,
+          "width": -60.0
+        },
+        "true_peak": -14.0
+      },
+      "label": "bass",
+      "own": {
+        "clipped": 0,
+        "crest": 3.0,
+        "lufs": -15.6,
+        "lufs_short_max": null,
+        "non_finite": 0,
+        "peak": -14.0,
+        "rms": -17.0,
+        "silent": false,
+        "true_peak": -14.0
+      }
+    },
+    "hats": {
+      "channel": "hats",
+      "heard": {
+        "bands": {
+          "1000": -93.4,
+          "125": -107.8,
+          "16000": -52.3,
+          "2000": -68.0,
+          "250": -103.0,
+          "31.5": -121.3,
+          "4000": -27.4,
+          "500": -103.0,
+          "63": -115.0,
+          "8000": -21.4
+        },
+        "clipped": 0,
+        "crest": 14.4,
+        "lufs": -13.5,
+        "lufs_short_max": null,
+        "non_finite": 0,
+        "peak": -6.0,
+        "rms": -20.4,
+        "silent": false,
+        "stereo": {
+          "correlation": 1.0,
+          "lows_mono": true,
+          "width": -60.0
+        },
+        "true_peak": -6.0
+      },
+      "label": "Hats",
+      "own": {
+        "clipped": 0,
+        "crest": 14.4,
+        "lufs": -7.5,
+        "lufs_short_max": null,
+        "non_finite": 0,
+        "peak": 0.0,
+        "rms": -14.4,
+        "silent": false,
+        "true_peak": 0.0
+      }
+    }
+  },
+  "wav": {
+    "bits": 24,
+    "channels": 2,
+    "frames": 92903,
+    "path": "<temp>/two.wav",
+    "rate": 48000
+  }
+}
+wrote two.wav: sha256 b5e8f05cf8563a62107932866f1847b3c819ffd7f3b79f33e3d746fbe8fe6c28
+
+$ m2 listen <temp>/song --bars 3-4 --with <temp>/louder.json --wav <temp>/pair.wav
+bars 3-4: 3.9 s from 3.9 s
+with the change (--with), checked and never written: as it would be after it
+mix          -7.3 LUFS, short-term max -6.9; true peak 1.6 dBTP; crest 14.1 dB; correlation 1.00, width -60.0 dB, lows mono; 1730 samples over 0 dBFS
+  bands      31.5 -70 · 63 -35 · 125 -17 · 250 -50 · 500 -80 · 1000 -87 · 2000 -62 · 4000 -21 · 8000 -15 · 16000 -46 (Hz dBFS)
+             before the master: -7.3 LUFS, true peak 1.6 dBTP, every track as heard, summed in the mixer; the master and what follows the mixer move it +0.0 dB to the mix. A track's "as heard" compares with this
+bass         own -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB · as heard -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB
+hats         own -7.6 LUFS, true peak 0.0 dBTP, crest 14.4 dB · as heard -7.6 LUFS, true peak 0.0 dBTP, crest 14.4 dB
+masking      none
+change       mix +4.4 LUFS; +4.7 dB true peak; bands 500 Hz +0.1, 1000 Hz +5.8, 2000 Hz +6.0, 4000 Hz +6.0, 8000 Hz +6.0, 16000 Hz +6.0 dB
+             hats as heard +6.0 LUFS; +6.0 dB true peak
+before    <temp>/pair.before.wav
+after     <temp>/pair.after.wav
+These are measures, not listening.
+wrote pair.after.wav: sha256 b8530fd8240a86b449208db5d30e02e8f189b8021b27256d2f58220065c3d565
+wrote pair.before.wav: sha256 296e61e73bd9ea69661764bb17ae124952114104c93592e7bb14d4d5e2a8fcb6
+
+$ m2 listen <temp>/song --bars 3-4 --with <temp>/louder.json --json
+{
+  "after": {
+    "before_master": {
+      "bands": {
+        "1000": -87.2,
+        "125": -17.0,
+        "16000": -46.3,
+        "2000": -62.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -21.4,
+        "500": -79.8,
+        "63": -35.2,
+        "8000": -15.4
+      },
+      "clipped": 1730,
+      "crest": 14.1,
+      "lufs": -7.3,
+      "lufs_short_max": -6.9,
+      "non_finite": 0,
+      "peak": 1.6,
+      "rms": -12.5,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": 1.6
+    },
+    "exact": true,
+    "masking": [],
+    "mix": {
+      "bands": {
+        "1000": -87.2,
+        "125": -17.0,
+        "16000": -46.3,
+        "2000": -62.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -21.4,
+        "500": -79.8,
+        "63": -35.2,
+        "8000": -15.4
+      },
+      "clipped": 1730,
+      "crest": 14.1,
+      "lufs": -7.3,
+      "lufs_short_max": -6.9,
+      "non_finite": 0,
+      "peak": 1.6,
+      "rms": -12.5,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": 1.6
+    },
+    "non_finite": 0,
+    "reproducible": true,
+    "seconds": [
+      3.871,
+      7.742
+    ],
+    "silent": [],
+    "tracks": {
+      "bass": {
+        "channel": "bass",
+        "heard": {
+          "bands": {
+            "1000": -105.3,
+            "125": -17.0,
+            "16000": -168.6,
+            "2000": -129.5,
+            "250": -50.1,
+            "31.5": -69.9,
+            "4000": -152.9,
+            "500": -79.9,
+            "63": -35.2,
+            "8000": -168.0
+          },
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -14.0
+        },
+        "label": "bass",
+        "own": {
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "true_peak": -14.0
+        }
+      },
+      "hats": {
+        "channel": "hats",
+        "heard": {
+          "bands": {
+            "1000": -87.3,
+            "125": -101.4,
+            "16000": -46.3,
+            "2000": -62.0,
+            "250": -96.5,
+            "31.5": -115.4,
+            "4000": -21.4,
+            "500": -96.7,
+            "63": -108.8,
+            "8000": -15.4
+          },
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -7.6,
+          "lufs_short_max": -7.5,
+          "non_finite": 0,
+          "peak": 0.0,
+          "rms": -14.4,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": 0.0
+        },
+        "label": "Hats",
+        "own": {
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -7.6,
+          "lufs_short_max": -7.5,
+          "non_finite": 0,
+          "peak": 0.0,
+          "rms": -14.4,
+          "silent": false,
+          "true_peak": 0.0
+        }
+      }
+    }
+  },
+  "app": null,
+  "as_heard": false,
+  "bars": [
+    3,
+    4
+  ],
+  "beats": [
+    8.0,
+    16.0
+  ],
+  "before": {
+    "before_master": {
+      "bands": {
+        "1000": -93.0,
+        "125": -17.0,
+        "16000": -52.3,
+        "2000": -68.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -27.4,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -21.4
+      },
+      "clipped": 0,
+      "crest": 12.3,
+      "lufs": -11.7,
+      "lufs_short_max": -11.4,
+      "non_finite": 0,
+      "peak": -3.1,
+      "rms": -15.4,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.1
+    },
+    "exact": true,
+    "masking": [],
+    "mix": {
+      "bands": {
+        "1000": -93.0,
+        "125": -17.0,
+        "16000": -52.3,
+        "2000": -68.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -27.4,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -21.4
+      },
+      "clipped": 0,
+      "crest": 12.3,
+      "lufs": -11.7,
+      "lufs_short_max": -11.4,
+      "non_finite": 0,
+      "peak": -3.1,
+      "rms": -15.4,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.1
+    },
+    "non_finite": 0,
+    "reproducible": true,
+    "seconds": [
+      3.871,
+      7.742
+    ],
+    "silent": [],
+    "tracks": {
+      "bass": {
+        "channel": "bass",
+        "heard": {
+          "bands": {
+            "1000": -105.3,
+            "125": -17.0,
+            "16000": -168.6,
+            "2000": -129.5,
+            "250": -50.1,
+            "31.5": -69.9,
+            "4000": -152.9,
+            "500": -79.9,
+            "63": -35.2,
+            "8000": -168.0
+          },
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -14.0
+        },
+        "label": "bass",
+        "own": {
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "true_peak": -14.0
+        }
+      },
+      "hats": {
+        "channel": "hats",
+        "heard": {
+          "bands": {
+            "1000": -93.3,
+            "125": -107.4,
+            "16000": -52.3,
+            "2000": -68.0,
+            "250": -102.5,
+            "31.5": -121.4,
+            "4000": -27.4,
+            "500": -102.7,
+            "63": -114.8,
+            "8000": -21.4
+          },
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -13.6,
+          "lufs_short_max": -13.5,
+          "non_finite": 0,
+          "peak": -6.0,
+          "rms": -20.4,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -6.0
+        },
+        "label": "Hats",
+        "own": {
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -7.6,
+          "lufs_short_max": -7.5,
+          "non_finite": 0,
+          "peak": 0.0,
+          "rms": -14.4,
+          "silent": false,
+          "true_peak": 0.0
+        }
+      }
+    }
+  },
+  "difference": {
+    "masking": {
+      "began": [],
+      "changed": [],
+      "ended": []
+    },
+    "mix": {
+      "bands": {
+        "1000": 5.8,
+        "16000": 6.0,
+        "2000": 6.0,
+        "4000": 6.0,
+        "500": 0.1,
+        "8000": 6.0
+      },
+      "clipped": 1730.0,
+      "crest": 1.8,
+      "lufs": 4.4,
+      "lufs_short_max": 4.5,
+      "peak": 4.7,
+      "rms": 2.9,
+      "true_peak": 4.7
+    },
+    "tracks": {
+      "hats": {
+        "heard": {
+          "bands": {
+            "1000": 6.0,
+            "125": 6.0,
+            "16000": 6.0,
+            "2000": 6.0,
+            "250": 6.0,
+            "31.5": 6.0,
+            "4000": 6.0,
+            "500": 6.0,
+            "63": 6.0,
+            "8000": 6.0
+          },
+          "lufs": 6.0,
+          "lufs_short_max": 6.0,
+          "peak": 6.0,
+          "rms": 6.0,
+          "true_peak": 6.0
+        }
+      }
+    }
+  },
+  "exact": true,
+  "priority": {
+    "plugin_host": null,
+    "threads": "background"
+  },
+  "range": "bars",
+  "reproducible": true,
+  "seconds": [
+    3.871,
+    7.742
+  ],
+  "song": "<temp>/song"
+}
+
+$ m2 listen <temp>/song --bars 4 --with <temp>/slower.json --wav <temp>/slow.wav
+bar 4: 3.9 s from 11.6 s
+approximate: it played from bar 2, 2 bars before bar 4, so what rings on into bar 4 is heard; nothing before bar 2 played, so a note held from before then, and the tails of what played earlier, are missing
+with the change (--with), checked and never written: as it would be after it
+moved: the change moves these bars from 5.806-7.742 s to 11.613-15.484 s: its tempo or meter changed, and both measure the same bars
+mix          -11.9 LUFS, short-term max -11.5; true peak -3.2 dBTP; crest 12.4 dB; correlation 1.00, width -60.0 dB, lows mono
+  bands      31.5 -70 · 63 -35 · 125 -17 · 250 -50 · 500 -80 · 1000 -95 · 2000 -69 · 4000 -28 · 8000 -22 · 16000 -53 (Hz dBFS)
+             before the master: -11.9 LUFS, true peak -3.2 dBTP, every track as heard, summed in the mixer; the master and what follows the mixer move it +0.0 dB to the mix. A track's "as heard" compares with this
+bass         own -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB · as heard -15.6 LUFS, true peak -14.0 dBTP, crest 3.0 dB
+hats         own -5.8 LUFS, true peak -0.0 dBTP, crest 15.0 dB · as heard -11.8 LUFS, true peak -6.0 dBTP, crest 15.0 dB
+masking      none
+change       mix -0.1 LUFS; bands 1000 Hz -2.0 dB
+             hats's own sound +1.7 LUFS
+             hats as heard +1.7 LUFS; bands 31.5 Hz -5.7, 63 Hz -6.4, 125 Hz -6.7, 250 Hz -6.7, 500 Hz -6.2, 1000 Hz -2.2, 2000 Hz -0.7, 4000 Hz -0.6, 8000 Hz -0.6, 16000 Hz -0.6 dB
+before    <temp>/slow.before.wav
+after     <temp>/slow.after.wav
+These are measures, not listening.
+wrote slow.after.wav: sha256 f4f9f85d28d81ec3a132c7217abe650fc6d620f33d259ac14b5353ac00a2a019
+wrote slow.before.wav: sha256 001b5895000c1bbc426c2c069addd9adcb0af92c7c840bf657449232209cceb9
+
+$ m2 listen <temp>/song --bars 4 --with <temp>/slower.json --json
+{
+  "after": {
+    "before_master": {
+      "bands": {
+        "1000": -94.8,
+        "125": -17.0,
+        "16000": -52.9,
+        "2000": -68.7,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -28.0,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -22.0
+      },
+      "clipped": 0,
+      "crest": 12.4,
+      "lufs": -11.9,
+      "lufs_short_max": -11.5,
+      "non_finite": 0,
+      "peak": -3.2,
+      "rms": -15.6,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.2
+    },
+    "exact": false,
+    "masking": [],
+    "mix": {
+      "bands": {
+        "1000": -94.8,
+        "125": -17.0,
+        "16000": -52.9,
+        "2000": -68.7,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -28.0,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -22.0
+      },
+      "clipped": 0,
+      "crest": 12.4,
+      "lufs": -11.9,
+      "lufs_short_max": -11.5,
+      "non_finite": 0,
+      "peak": -3.2,
+      "rms": -15.6,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.2
+    },
+    "non_finite": 0,
+    "reproducible": true,
+    "seconds": [
+      11.613,
+      15.484
+    ],
+    "silent": [],
+    "tracks": {
+      "bass": {
+        "channel": "bass",
+        "heard": {
+          "bands": {
+            "1000": -105.3,
+            "125": -17.0,
+            "16000": -168.6,
+            "2000": -129.5,
+            "250": -50.1,
+            "31.5": -69.9,
+            "4000": -152.9,
+            "500": -79.9,
+            "63": -35.2,
+            "8000": -168.0
+          },
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -14.0
+        },
+        "label": "bass",
+        "own": {
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": -15.6,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "true_peak": -14.0
+        }
+      },
+      "hats": {
+        "channel": "hats",
+        "heard": {
+          "bands": {
+            "1000": -95.3,
+            "125": -113.7,
+            "16000": -52.9,
+            "2000": -68.7,
+            "250": -108.8,
+            "31.5": -126.6,
+            "4000": -28.0,
+            "500": -108.4,
+            "63": -120.7,
+            "8000": -22.0
+          },
+          "clipped": 0,
+          "crest": 15.0,
+          "lufs": -11.8,
+          "lufs_short_max": -13.6,
+          "non_finite": 0,
+          "peak": -6.0,
+          "rms": -21.0,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -6.0
+        },
+        "label": "Hats",
+        "own": {
+          "clipped": 0,
+          "crest": 15.0,
+          "lufs": -5.8,
+          "lufs_short_max": -7.6,
+          "non_finite": 0,
+          "peak": -0.0,
+          "rms": -15.0,
+          "silent": false,
+          "true_peak": -0.0
+        }
+      }
+    }
+  },
+  "app": null,
+  "approximate": "it played from bar 2, 2 bars before bar 4, so what rings on into bar 4 is heard; nothing before bar 2 played, so a note held from before then, and the tails of what played earlier, are missing",
+  "as_heard": false,
+  "bars": [
+    4,
+    4
+  ],
+  "beats": [
+    12.0,
+    16.0
+  ],
+  "before": {
+    "before_master": {
+      "bands": {
+        "1000": -92.8,
+        "125": -17.0,
+        "16000": -52.3,
+        "2000": -68.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -27.4,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -21.4
+      },
+      "clipped": 0,
+      "crest": 12.2,
+      "lufs": -11.8,
+      "lufs_short_max": null,
+      "non_finite": 0,
+      "peak": -3.2,
+      "rms": -15.4,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.2
+    },
+    "exact": false,
+    "masking": [],
+    "mix": {
+      "bands": {
+        "1000": -92.8,
+        "125": -17.0,
+        "16000": -52.3,
+        "2000": -68.0,
+        "250": -50.1,
+        "31.5": -69.9,
+        "4000": -27.4,
+        "500": -79.9,
+        "63": -35.2,
+        "8000": -21.4
+      },
+      "clipped": 0,
+      "crest": 12.2,
+      "lufs": -11.8,
+      "lufs_short_max": null,
+      "non_finite": 0,
+      "peak": -3.2,
+      "rms": -15.4,
+      "silent": false,
+      "stereo": {
+        "correlation": 1.0,
+        "lows_mono": true,
+        "width": -60.0
+      },
+      "true_peak": -3.2
+    },
+    "non_finite": 0,
+    "reproducible": true,
+    "seconds": [
+      5.806,
+      7.742
+    ],
+    "silent": [],
+    "tracks": {
+      "bass": {
+        "channel": "bass",
+        "heard": {
+          "bands": {
+            "1000": -105.3,
+            "125": -17.0,
+            "16000": -168.5,
+            "2000": -129.5,
+            "250": -50.1,
+            "31.5": -69.9,
+            "4000": -152.9,
+            "500": -79.9,
+            "63": -35.2,
+            "8000": -168.0
+          },
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": null,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -14.0
+        },
+        "label": "bass",
+        "own": {
+          "clipped": 0,
+          "crest": 3.0,
+          "lufs": -15.6,
+          "lufs_short_max": null,
+          "non_finite": 0,
+          "peak": -14.0,
+          "rms": -17.0,
+          "silent": false,
+          "true_peak": -14.0
+        }
+      },
+      "hats": {
+        "channel": "hats",
+        "heard": {
+          "bands": {
+            "1000": -93.1,
+            "125": -107.0,
+            "16000": -52.3,
+            "2000": -68.0,
+            "250": -102.1,
+            "31.5": -120.9,
+            "4000": -27.4,
+            "500": -102.2,
+            "63": -114.3,
+            "8000": -21.4
+          },
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -13.5,
+          "lufs_short_max": null,
+          "non_finite": 0,
+          "peak": -6.0,
+          "rms": -20.4,
+          "silent": false,
+          "stereo": {
+            "correlation": 1.0,
+            "lows_mono": true,
+            "width": -60.0
+          },
+          "true_peak": -6.0
+        },
+        "label": "Hats",
+        "own": {
+          "clipped": 0,
+          "crest": 14.4,
+          "lufs": -7.5,
+          "lufs_short_max": null,
+          "non_finite": 0,
+          "peak": 0.0,
+          "rms": -14.4,
+          "silent": false,
+          "true_peak": 0.0
+        }
+      }
+    }
+  },
+  "difference": {
+    "masking": {
+      "began": [],
+      "changed": [],
+      "ended": []
+    },
+    "mix": {
+      "bands": {
+        "1000": -2.0,
+        "16000": -0.6,
+        "2000": -0.7,
+        "4000": -0.6,
+        "8000": -0.6
+      },
+      "crest": 0.2,
+      "lufs": -0.1,
+      "lufs_short_max": {
+        "now": -11.5,
+        "was": null
+      },
+      "rms": -0.2
+    },
+    "tracks": {
+      "bass": {
+        "heard": {
+          "bands": {
+            "16000": -0.1
+          },
+          "lufs_short_max": {
+            "now": -15.6,
+            "was": null
+          }
+        },
+        "own": {
+          "lufs_short_max": {
+            "now": -15.6,
+            "was": null
+          }
+        }
+      },
+      "hats": {
+        "heard": {
+          "bands": {
+            "1000": -2.2,
+            "125": -6.7,
+            "16000": -0.6,
+            "2000": -0.7,
+            "250": -6.7,
+            "31.5": -5.7,
+            "4000": -0.6,
+            "500": -6.2,
+            "63": -6.4,
+            "8000": -0.6
+          },
+          "crest": 0.6,
+          "lufs": 1.7,
+          "lufs_short_max": {
+            "now": -13.6,
+            "was": null
+          },
+          "rms": -0.6
+        },
+        "own": {
+          "crest": 0.6,
+          "lufs": 1.7,
+          "lufs_short_max": {
+            "now": -7.6,
+            "was": null
+          },
+          "rms": -0.6
+        }
+      }
+    }
+  },
+  "exact": false,
+  "moved": "the change moves these bars from 5.806-7.742 s to 11.613-15.484 s: its tempo or meter changed, and both measure the same bars",
+  "priority": {
+    "plugin_host": null,
+    "threads": "background"
+  },
+  "range": "bars",
+  "reproducible": true,
+  "seconds": [
+    11.613,
+    15.484
+  ],
+  "song": "<temp>/song"
+}
+
+$ m2 listen <temp>/tone.wav
+tone.wav: a WAV file, 4 s, 48000 Hz, mono, 16-bit: measured whole
+file         -20.0 LUFS, short-term max -20.0; true peak -20.0 dBTP; crest 3.0 dB; correlation 1.00, width -60.0 dB, lows mono
+  bands      31.5 -85 · 63 -82 · 125 -79 · 250 -75 · 500 -49 · 1000 -23 · 2000 -49 · 4000 -79 · 8000 -95 · 16000 -101 (Hz dBFS)
+These are measures, not listening.
+
+$ m2 listen <temp>/tone.wav --json
+{
+  "bits": 16,
+  "channels": 1,
+  "file": "<temp>/tone.wav",
+  "kind": "WAV",
+  "measures": {
+    "bands": {
+      "1000": -23.0,
+      "125": -79.2,
+      "16000": -101.2,
+      "2000": -49.0,
+      "250": -74.6,
+      "31.5": -85.4,
+      "4000": -79.3,
+      "500": -49.1,
+      "63": -82.4,
+      "8000": -94.7
+    },
+    "clipped": 0,
+    "crest": 3.0,
+    "lufs": -20.0,
+    "lufs_short_max": -20.0,
+    "non_finite": 0,
+    "peak": -20.0,
+    "rms": -23.0,
+    "silent": false,
+    "stereo": {
+      "correlation": 1.0,
+      "lows_mono": true,
+      "width": -60.0
+    },
+    "true_peak": -20.0
+  },
+  "priority": {
+    "plugin_host": null,
+    "threads": "background"
+  },
+  "rate": 48000,
+  "seconds": 4.0
+}
+

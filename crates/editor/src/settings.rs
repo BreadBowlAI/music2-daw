@@ -398,7 +398,7 @@ pub fn can_take(s: &Session, at: u64, id: &str) -> Result<String, EditError> {
     ready(s)?;
     let (_, now, title) = resolve(s, at, id)?;
     if now.kind != Kind::Recording {
-        return Err(EditError::Rejected(format!("{title}'s {} isn't a recording: drop a WAV or FLAC file on one", now.label)));
+        return Err(EditError::Rejected(format!("{title}'s {} isn't a recording: drop a WAV, FLAC or AIFF file on one", now.label)));
     }
     match &now.readonly {
         Some(why) => Err(EditError::Rejected(format!("{title}'s {} can be changed only in its code: {why}", now.label))),

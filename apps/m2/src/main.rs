@@ -35,6 +35,7 @@ mod agents;
 mod app;
 mod call;
 mod commands;
+mod compare;
 mod docs;
 mod edits;
 mod export;
@@ -43,6 +44,7 @@ mod get;
 mod listen;
 mod markers;
 mod npx;
+mod outputs;
 mod search;
 mod see;
 mod text;
@@ -283,23 +285,31 @@ fn packages() -> Result<PackageSet> {
     Ok(p)
 }
 
-/// Read a project, printing why it can't be (DIAG-4).
-fn open(dir: &Path) -> Result<Project> {
-    Project::open(dir).map_err(|d| report(d.into_iter().map(m2_session::diagnostic).collect()))
+/// Compile a project, printing what needs attention in it, then why it can't be compiled if it
+/// can't (DIAG-4).
+fn compile(dir: &Path, packages: &mut PackageSet) -> Result<(Project, Compiled)> {
+    let (built, problems) = built(dir, packages);
+    attention(dir, &problems);
+    built.map_err(report)
 }
 
-/// Compile a project, printing diagnostics on failure, and what needs attention on success. An
-/// interrupted commit is said either way, with its fixes, when the project's lock is free: it may
-/// be why the code doesn't compile (WRITE-16, the step 6 design's 6a.4).
-fn compile(dir: &Path, packages: &mut PackageSet) -> Result<(Project, Compiled)> {
-    let project = open(dir)?;
+/// A project compiled, or why it can't be; and what needs attention in it, nothing printed. An
+/// interrupted commit is among them either way, with its fixes, when the project's lock is free:
+/// it may be why the code doesn't compile (WRITE-16, the step 6 design's 6a.4).
+#[allow(clippy::type_complexity)]
+fn built(dir: &Path, packages: &mut PackageSet) -> (Result<(Project, Compiled), Vec<Diagnostic>>, Vec<m2_song::Diagnostic>) {
+    let project = match Project::open(dir) {
+        Ok(p) => p,
+        Err(d) => return (Err(d.into_iter().map(m2_session::diagnostic).collect()), vec![]),
+    };
     let journals = m2_session::journal_problems(dir);
-    let c = m2_session::compile(&project, packages).map_err(|d| {
-        attention(dir, &journals);
-        report(d)
-    })?;
-    attention(dir, &[journals, package_problems(packages), c.problems.clone()].concat());
-    Ok((project, c))
+    match m2_session::compile(&project, packages) {
+        Ok(c) => {
+            let problems = [journals, package_problems(packages), c.problems.clone()].concat();
+            (Ok((project, c)), problems)
+        }
+        Err(d) => (Err(d), journals),
+    }
 }
 
 /// The packages' own problems (`pkg.invalid`: a module that doesn't load, an invalid descriptor,
@@ -410,12 +420,7 @@ fn reader(dir: &Path) -> Result<Session> {
 fn attention(dir: &Path, problems: &[m2_song::Diagnostic]) {
     let dir = quote(&dir.display().to_string());
     for d in problems {
-        let severity = match d.severity {
-            m2_song::Severity::Error => "error",
-            m2_song::Severity::Warning => "warning",
-            m2_song::Severity::Notice => "notice",
-        };
-        eprintln!("{severity}: {d}");
+        eprintln!("{}: {d}", severity(d));
         let src = quote(d.src.as_deref().unwrap_or_default());
         for fix in &d.fixes {
             // Each fix is a Tx (DIAG-1); its first op says which command applies it.
@@ -428,6 +433,33 @@ fn attention(dir: &Path, problems: &[m2_song::Diagnostic]) {
             }
         }
     }
+}
+
+fn severity(d: &m2_song::Diagnostic) -> &'static str {
+    match d.severity {
+        m2_song::Severity::Error => "error",
+        m2_song::Severity::Warning => "warning",
+        m2_song::Severity::Notice => "notice",
+    }
+}
+
+/// Print what needs attention only with `what` (a change, game values) that is heard and never
+/// written (DIAG-9): no commands for its fixes, as they fix the song on the disk.
+fn attention_with(what: &str, brought: &[m2_song::Diagnostic]) {
+    for d in brought {
+        eprintln!("{}: with {what}: {d}", severity(d));
+    }
+}
+
+/// How many of `problems` leave a part of the song out, though the rest plays: every error,
+/// whatever its code (DIAG-8, DIAG-9).
+fn error_count(problems: &[m2_song::Diagnostic]) -> usize {
+    problems.iter().filter(|d| d.severity == m2_song::Severity::Error).count()
+}
+
+/// "1 problem", "2 problems".
+fn problem_count(n: usize) -> String {
+    format!("{n} problem{}", if n == 1 { "" } else { "s" })
 }
 
 /// Print what needs attention in a project if it compiles, for commands that don't need it to.
@@ -502,13 +534,25 @@ fn run(args: Vec<String>) -> Result<()> {
             attention_if_it_compiles(&made);
         }
         Some("check" | "build") => {
-            let mut pk = packages()?;
-            let (project, c) = compile(Path::new(&arg(1)?), &mut pk)?;
-            if on(&args, "--json") {
-                println!("{}", serde_json::to_string_pretty(&c.ir)?);
-                return Ok(());
+            let (dir, json, strict) = (PathBuf::from(arg(1)?), on(&args, "--json"), on(&args, "--strict"));
+            let (built, problems) = built(&dir, &mut packages()?);
+            attention(&dir, &problems);
+            let errors = error_count(&problems);
+            let ok = built.is_ok() && errors == 0;
+            if json && strict {
+                let stopped = built.as_ref().err().into_iter().flatten().map(serde_json::to_value);
+                let all = problems.iter().map(serde_json::to_value).chain(stopped).collect::<Result<Vec<_>, _>>()?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "ok": ok, "problems": all }))?);
             }
-            summary(&project, &c.ir, &c.flat);
+            let (project, c) = built.map_err(report)?;
+            match (json, strict) {
+                (true, true) => {}
+                (true, false) => println!("{}", serde_json::to_string_pretty(&c.ir)?),
+                (false, _) => summary(&project, &c.ir, &c.flat),
+            }
+            if strict && !ok {
+                bail!("{} to fix first", problem_count(errors));
+            }
         }
         Some("export") => {
             // WEB-1 to WEB-6: the accepted revision, read as `m2 controls` reads it; refused in
@@ -538,19 +582,34 @@ fn run(args: Vec<String>) -> Result<()> {
                 );
             }
             let mut held: Option<Session> = None;
-            let (project, c) = match values.is_empty() {
-                true => compile(&dir, &mut pk)?,
+            let (project, c, problems) = match values.is_empty() {
+                true => {
+                    let (built, problems) = built(&dir, &mut pk);
+                    attention(&dir, &problems);
+                    let (project, c) = built.map_err(report)?;
+                    (project, c, problems)
+                }
                 false => {
                     let mut s = reader(&dir)?;
                     let tx = m2_editor::value::game_values_tx(&s, &values).map_err(|e| anyhow!("{e}"))?;
                     let rev = match tx {
-                        Some(tx) => s.check(&tx).map_err(|r| anyhow!("--value: nothing was rendered: {r}"))?.candidate().duplicate(),
+                        Some(tx) => {
+                            let c = s.check(&tx).map_err(|r| anyhow!("--value: nothing was rendered: {r}"))?;
+                            attention_with("--value", &c.diagnostics);
+                            c.candidate().duplicate()
+                        }
                         None => s.accepted().duplicate(),
                     };
+                    let problems = s.problems_of(&rev);
                     held = Some(s);
-                    (rev.project, rev.compiled)
+                    (rev.project, rev.compiled, problems)
                 }
             };
+            // DIAG-9: before anything is rendered or written.
+            let errors = error_count(&problems);
+            if on(&args, "--strict") && errors > 0 {
+                bail!("{} to fix first: nothing was rendered", problem_count(errors));
+            }
             let pk = held.as_ref().map_or(&pk, |s| &s.packages);
             let c = std::sync::Arc::new(c);
             let sr = render_rate(&args, &project)?;
@@ -1080,18 +1139,25 @@ fn run(args: Vec<String>) -> Result<()> {
             if let Some(holder) = app::holder(&dir) {
                 return import_in_app(&dir, &holder, &files, &args);
             }
+            let words = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
+            let bring = || {
+                let from = files.iter().cloned().map(m2_editor::import::Source::Path).collect();
+                let imported = m2_editor::import::bring(&dir, from, &mut |_| {}).map_err(words)?;
+                for i in imported.iter().filter(|i| i.dropped_channels > 0) {
+                    eprintln!("{} has {} channels: music2 plays the first two.", i.name, i.dropped_channels + 2);
+                }
+                anyhow::Ok(imported)
+            };
+            if words::form_with(&args, "--files-only") {
+                // AGENT-53: the song's lock, whether its code builds or not.
+                let _held = locked(&dir, "")?;
+                said_files(&bring()?.iter().map(|i| i.json()).collect(), on(&args, "--json"));
+                return Ok(());
+            }
             let mut s = session(&dir)?;
             let target = import_target(&s, &args)?;
             let beat = target.beat();
-            let words = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
-            let mut imported = vec![];
-            for f in files {
-                let i = m2_editor::import::audio(&dir, m2_editor::import::Source::Path(f), &mut |_| {}).map_err(words)?;
-                if i.dropped_channels > 0 {
-                    eprintln!("{} has {} channels: music2 plays the first two.", i.name, i.dropped_channels + 2);
-                }
-                imported.push(i);
-            }
+            let imported = bring()?;
             let placed = m2_editor::import::place(&mut s, &imported, &target).map_err(words)?;
             for i in &imported {
                 println!("imported {} as assets/{}{}", i.name, i.asset, if i.reused { " (the same bytes were there)" } else { "" });
@@ -1531,6 +1597,7 @@ fn run(args: Vec<String>) -> Result<()> {
             println!("undid {} (revision {})", name.unwrap_or_default(), e.revision);
         }
         Some("listen") => listen::listen(&args)?,
+        Some("compare") => compare::compare(&args)?,
         Some("markers") => markers::run(&args)?,
         Some("focus") => see::focus(&args)?,
         Some("watch") => see::watch(&args)?,
@@ -1885,14 +1952,23 @@ fn import_target(s: &Session, args: &[String]) -> Result<m2_editor::import::Targ
 /// import prints.
 fn import_in_app(dir: &Path, holder: &m2_session::lock::Holder, files: &[PathBuf], args: &[String]) -> Result<()> {
     let mut app = app::reach(dir, holder, "")?;
-    let target = import_target(&reader(dir)?, args)?;
-    let beat = target.beat();
     // The app reads each file where it is: by its whole path.
     let paths: Vec<PathBuf> = files.iter().map(std::path::absolute).collect::<std::io::Result<_>>()?;
-    let v = app.import(serde_json::json!({"paths": paths, "to": target}))?;
-    for note in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
-        eprintln!("{note}");
+    let mut import = |to: serde_json::Value| -> Result<serde_json::Value> {
+        let v = app.import(serde_json::json!({"paths": paths, "to": to}))?;
+        for note in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+            eprintln!("{note}");
+        }
+        Ok(v)
+    };
+    if words::form_with(args, "--files-only") {
+        let v = import(serde_json::json!({"kind": "files"}))?;
+        said_files(&v["files"], on(args, "--json"));
+        return Ok(());
     }
+    let target = import_target(&reader(dir)?, args)?;
+    let beat = target.beat();
+    let v = import(serde_json::to_value(&target)?)?;
     let assets = v["assets"].as_array().cloned().unwrap_or_default();
     for (i, f) in files.iter().enumerate() {
         let name = f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -1910,6 +1986,22 @@ fn import_in_app(dir: &Path, holder: &m2_session::lock::Holder, files: &[PathBuf
     };
     println!("onto {} from beat {} (revision {})", onto.join(", "), m2_song::lane::number(beat), v["revision"].as_u64().unwrap_or(0));
     Ok(())
+}
+
+/// What `m2 import --files-only` did (AGENT-53), as it prints it: `files` (each as
+/// `Imported::json` says it) as one JSON object, or in words.
+fn said_files(files: &serde_json::Value, json: bool) {
+    if json {
+        println!("{}", serde_json::json!({"files": files}));
+        return;
+    }
+    for f in files.as_array().into_iter().flatten() {
+        let word = |k: &str| f[k].as_str().unwrap_or("?");
+        let again = if f["reused"] == serde_json::json!(true) { " (the same bytes were there)" } else { "" };
+        println!("imported {} as {}{again}", word("name"), word("path"));
+        println!("  {} s at {} Hz, SHA-256 {}", m2_song::lane::number(f["seconds"].as_f64().unwrap_or(0.0)), f["rate"], word("sha256"));
+    }
+    println!("nothing else in the song changed");
 }
 
 /// What `m2 add-sample` did, as it prints it: the file, its note, where its clip went, and the

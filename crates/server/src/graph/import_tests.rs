@@ -75,7 +75,7 @@ fn an_imported_clip_plays_its_file() {
     let dir = project("plays");
     let (graph, session) = opened(&dir);
     let (wav, ks) = float_wav(12_000);
-    let done = graph.import_audio(session, vec![bytes("tone.wav", &wav)], onto_vox(4.0)).unwrap();
+    let done = graph.import_audio(session, vec![bytes("tone.wav", &wav)], Some(onto_vox(4.0))).unwrap();
     assert_eq!(done["name"], "importing tone.wav", "{done:#}");
     assert_eq!(done["made"].as_array().unwrap().len(), 1, "{done:#}");
     let (_, _, render, _) = graph.render(Length::Seconds(2.5)).unwrap();
@@ -99,8 +99,8 @@ fn a_path_and_an_upload_import_alike() {
     std::fs::write(&file, &wav).unwrap();
     let (ga, sa) = opened(&a);
     let (gb, sb) = opened(&b);
-    ga.import_audio(sa, vec![Source::Path(file.clone())], onto_vox(2.0)).unwrap();
-    gb.import_audio(sb, vec![bytes("outside vox.wav", &wav)], onto_vox(2.0)).unwrap();
+    ga.import_audio(sa, vec![Source::Path(file.clone())], Some(onto_vox(2.0))).unwrap();
+    gb.import_audio(sb, vec![bytes("outside vox.wav", &wav)], Some(onto_vox(2.0))).unwrap();
     assert_eq!(clips(&a), clips(&b));
     assert_eq!(clips(&a)[0]["asset"], "outside vox.wav");
     assert_eq!(std::fs::read(a.join("assets/outside vox.wav")).unwrap(), std::fs::read(b.join("assets/outside vox.wav")).unwrap());
@@ -116,7 +116,7 @@ fn a_read_only_window_refuses_an_import() {
     let held = m2_session::lock::acquire(&dir, "m2", m2_session::lock::RETRY).unwrap();
     let (graph, session) = opened(&dir);
     let (wav, _) = float_wav(480);
-    let why = graph.import_audio(session, vec![bytes("vox.wav", &wav)], onto_vox(0.0)).unwrap_err().to_string();
+    let why = graph.import_audio(session, vec![bytes("vox.wav", &wav)], Some(onto_vox(0.0))).unwrap_err().to_string();
     assert!(why.contains("nothing was changed"), "{why}");
     assert!(!dir.join("assets").exists(), "nothing copied");
     drop(held);
@@ -130,7 +130,8 @@ fn one_import_of_a_flac_and_a_wav_of_one_name_lands_both() {
     let dir = project("one-name");
     let (graph, session) = opened(&dir);
     let flac = include_bytes!("../../../../core/runtime/tests/fixtures/flac/16bit-mono.flac");
-    let done = graph.import_audio(session, vec![bytes("kick.flac", flac), bytes("kick.wav", &float_wav(480).0)], onto_vox(0.0)).unwrap();
+    let done =
+        graph.import_audio(session, vec![bytes("kick.flac", flac), bytes("kick.wav", &float_wav(480).0)], Some(onto_vox(0.0))).unwrap();
     assert_eq!(done["assets"], json!(["kick.wav", "kick 2.wav"]), "{done:#}");
     assert!(dir.join("assets/kick.wav").exists() && dir.join("assets/kick 2.wav").exists());
 }
@@ -143,11 +144,11 @@ fn a_refused_import_adds_nothing() {
     let why = graph.import_audio(
         session,
         vec![bytes("x.wav", &float_wav(480).0)],
-        Target::Lane { module: "vox".into(), lane: "nope".into(), beat: 0.0 },
+        Some(Target::Lane { module: "vox".into(), lane: "nope".into(), beat: 0.0 }),
     );
     assert!(why.unwrap_err().to_string().contains("no lane `nope`"));
-    let why = graph.import_audio(session, vec![bytes("song.mp3", b"ID3 not a wav")], onto_vox(0.0)).unwrap_err().to_string();
-    assert!(why.starts_with("song.mp3 isn't a WAV or FLAC file. music2 reads WAV and FLAC files."), "{why}");
+    let why = graph.import_audio(session, vec![bytes("song.mp3", b"ID3 not a wav")], Some(onto_vox(0.0))).unwrap_err().to_string();
+    assert!(why.starts_with("song.mp3 isn't a WAV, FLAC or AIFF file. music2 reads WAV, FLAC and AIFF files."), "{why}");
     assert!(std::fs::read_dir(dir.join("assets")).map_or(true, |d| d.count() == 0));
     assert_eq!(clips(&dir), Vec::<Value>::new());
     let _ = std::fs::remove_dir_all(&dir);
@@ -161,7 +162,7 @@ fn the_peaks_are_ready_when_it_answers() {
     let (wav, _) = float_wav(2_560);
     let sha = m2_song::Sha::of(&wav);
     assert!(!Store::global().holds(sha));
-    graph.import_audio(session, vec![bytes("p.wav", &wav)], onto_vox(0.0)).unwrap();
+    graph.import_audio(session, vec![bytes("p.wav", &wav)], Some(onto_vox(0.0))).unwrap();
     assert!(Store::global().holds(sha), "kept by the import, from its own decode");
     assert_eq!(Store::global().of(&dir.join("assets/p.wav")).unwrap().frames, 2_560);
     let _ = std::fs::remove_dir_all(&dir);
@@ -175,7 +176,7 @@ fn one_undo_takes_an_import_back() {
     let (a, _) = float_wav(480);
     let mut b = a.clone();
     *b.last_mut().unwrap() ^= 1;
-    let done = graph.import_audio(session, vec![bytes("a.wav", &a), bytes("b.wav", &b)], onto_vox(0.0)).unwrap();
+    let done = graph.import_audio(session, vec![bytes("a.wav", &a), bytes("b.wav", &b)], Some(onto_vox(0.0))).unwrap();
     assert_eq!(done["name"], "importing 2 files");
     assert_eq!(done["undo_name"]["name"], "importing 2 files", "{done:#}");
     assert_eq!(clips(&dir).len(), 2);
@@ -198,7 +199,7 @@ fn a_track_an_import_makes_starts_heard() {
     let graph = fixture.open();
     let token = graph.state().unwrap()["session"].as_u64().unwrap();
     let (wav, _) = float_wav(480);
-    let done = graph.import_audio(token, vec![bytes("vox.wav", &wav)], Target::Below { beat: 0.0 }).unwrap();
+    let done = graph.import_audio(token, vec![bytes("vox.wav", &wav)], Some(Target::Below { beat: 0.0 })).unwrap();
     assert_eq!(done["tracks"][0]["module"], "vox", "{done:#}");
     let o = &graph.state().unwrap()["overlays"];
     assert_eq!((&o["mute"], &o["heard"]["vox"]), (&serde_json::json!([]), &serde_json::json!("heard")));
@@ -217,7 +218,7 @@ fn an_agents_step_is_named_by_its_words_in_the_same_job() {
     let mut steps = steps_of(&graph);
     let (wav, _) = float_wav(4_800);
     let named = |words: Option<&str>| Caller::agent(Some("Claude"), words);
-    let done = as_caller(named(Some("a vox")), || graph.import_audio(session, vec![bytes("vox.wav", &wav)], onto_vox(0.0))).unwrap();
+    let done = as_caller(named(Some("a vox")), || graph.import_audio(session, vec![bytes("vox.wav", &wav)], Some(onto_vox(0.0)))).unwrap();
     assert_eq!((&done["name"], &done["undo_name"]["name"]), (&json!("a vox"), &json!("a vox")), "{done:#}");
     assert_eq!(graph.state().unwrap()["undo_name"]["name"], json!("a vox"));
     // The step's event, once worked out off the session's thread.
@@ -233,10 +234,60 @@ fn an_agents_step_is_named_by_its_words_in_the_same_job() {
     };
     assert_eq!(told(&mut steps), [json!("a vox")], "its event says them too");
     let done =
-        as_caller(named(None), || graph.import_audio(session, vec![bytes("drums.wav", &float_wav(2_400).0)], onto_vox(8.0))).unwrap();
+        as_caller(named(None), || graph.import_audio(session, vec![bytes("drums.wav", &float_wav(2_400).0)], Some(onto_vox(8.0)))).unwrap();
     assert_eq!(done["undo_name"]["name"], json!("importing drums.wav"), "{done:#}");
     assert_eq!(told(&mut steps), [json!("importing drums.wav")]);
-    let done = graph.import_audio(session, vec![bytes("bells.wav", &float_wav(1_200).0)], onto_vox(12.0)).unwrap();
+    let done = graph.import_audio(session, vec![bytes("bells.wav", &float_wav(1_200).0)], Some(onto_vox(12.0))).unwrap();
     assert_eq!(done["undo_name"]["name"], json!("importing bells.wav"), "the page's: {done:#}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AGENT-53: files brought in with no place come into `assets/` and make no undo step; an edit
+// after them undoes as it would have, and leaves them. While a clip is placed the same way, two
+// files of the same bytes are one asset.
+#[test]
+fn files_with_no_place_make_no_step() {
+    let dir = project("files-only");
+    let (graph, session) = opened(&dir);
+    let ((a, _), (b, _)) = (float_wav(480), float_wav(960));
+    graph.import_audio(session, vec![bytes("a.wav", &a)], Some(onto_vox(0.0))).unwrap();
+    let (state, placed) = (graph.state().unwrap(), clips(&dir));
+    let done = graph.import_audio(session, vec![bytes("a.wav", &b), bytes("again.wav", &b), bytes("mine.wav", &a)], None).unwrap();
+    assert_eq!((&done["assets"], &done["reused"]), (&json!(["a 2.wav", "a 2.wav", "a.wav"]), &json!([false, true, true])), "{done:#}");
+    assert_eq!((done.get("step"), done.get("name"), done.get("made")), (None, None, None), "{done:#}");
+    assert_eq!(done["files"][1]["sha256"], json!(m2_song::Sha::of(&b).hex()), "{done:#}");
+    assert_eq!(done["files"][1]["path"], json!("assets/a 2.wav"), "{done:#}");
+    let now = graph.state().unwrap();
+    assert_eq!((&now["undo_name"], clips(&dir)), (&state["undo_name"], placed), "the step on top is the import before");
+    // The song knows the new file: a clip of it plays with no word from the folder's watcher.
+    let clip = graph.import_audio(session, vec![bytes("a.wav", &b)], Some(onto_vox(8.0))).unwrap();
+    assert_eq!((&clip["assets"], &clip["reused"]), (&json!(["a 2.wav"]), &json!([true])), "{clip:#}");
+    graph.undo(session).unwrap();
+    graph.undo(session).unwrap();
+    assert_eq!(clips(&dir), Vec::<Value>::new());
+    assert!(dir.join("assets/a 2.wav").exists());
+    let (c, _) = float_wav(1_440);
+    let twice = graph.import_audio(session, vec![bytes("c.wav", &c), bytes("d.wav", &c)], Some(onto_vox(0.0))).unwrap();
+    assert_eq!((&twice["assets"], &twice["reused"]), (&json!(["c.wav", "c.wav"]), &json!([false, true])), "{twice:#}");
+    assert!(!dir.join("assets/d.wav").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AGENT-53: while the code doesn't compile a clip can't be placed, but sounds still come in.
+#[test]
+fn files_with_no_place_come_in_while_the_code_doesnt_compile() {
+    let dir = project("files-broken");
+    std::fs::write(dir.join("song.ts"), "export default nonsense(;\n").unwrap();
+    let (graph, session) = opened(&dir);
+    let (a, _) = float_wav(480);
+    graph.import_audio(session, vec![bytes("a.wav", &a)], Some(Target::Below { beat: 0.0 })).unwrap_err();
+    assert!(!dir.join("assets").exists());
+    let done = graph.import_audio(session, vec![bytes("a.wav", &a)], None).unwrap();
+    assert_eq!(done["assets"], json!(["a.wav"]), "{done:#}");
+    // A file midway that isn't sound leaves nothing of the others.
+    graph.import_audio(session, vec![bytes("b.wav", &float_wav(960).0), bytes("c.wav", b"words")], None).unwrap_err();
+    let mut there: Vec<_> = std::fs::read_dir(dir.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+    there.sort();
+    assert_eq!(there, ["a.wav"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

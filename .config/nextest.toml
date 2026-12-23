@@ -7,7 +7,8 @@
 # a time" for exactly those tests. Keep them in step with the locks: WORKERS (core/play/src/tests.rs),
 # ALONE (core/play/tests/stream.rs, churn.rs), ONE (core/pool, core/play/tests/engine_threads.rs),
 # POOLS (core/play/tests/bit_identity.rs, core/runtime/src/tests.rs) and `one_listen`
-# (apps/m2/tests/listen.rs: one `m2 listen` at a time, as on a machine, AGENT-7).
+# (apps/m2/tests/listen.rs: one `m2 listen` at a time, as on a machine, AGENT-7) and `one_compare`
+# (apps/m2/tests/compare.rs: `m2 compare` takes the same turn, AGENT-48).
 
 [test-groups]
 pools = { max-threads = 1 }
@@ -61,7 +62,7 @@ filter = 'binary_id(m2-play::churn)'
 test-group = 'play-churn'
 
 [[profile.default.overrides]]
-filter = 'binary_id(m2::listen)'
+filter = 'binary_id(m2::listen) | binary_id(m2::compare)'
 test-group = 'listens'
 # The speed tests (CARD-75): each says this machine's speed against the Linux server's, which
 # scales its bound (m2_script::speed); kept in the log when they pass too.

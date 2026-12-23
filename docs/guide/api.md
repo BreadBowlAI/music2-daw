@@ -111,7 +111,7 @@ A knob's change, as `m2 set` makes it: the hats' level in `first-song`'s `song.t
  "expect": {"values": [[{"written": {"file": "song.ts", "range": [412, 414]}}, -9]]}}
 ```
 
-`m2 listen . --tracks hats --with /tmp/hats-down.json` measures the song as it is and as it would be with a Tx, and writes nothing: the hats 3 dB quieter, here ([Listening](listening.md)).
+`m2 listen . --tracks hats --with /tmp/hats-down.json` measures the song as it is and as it would be with a Tx, and writes nothing: the hats 3 dB quieter, here ([Listening](listening.md)). `m2 compare . --with /tmp/hats-down.json --wav /tmp/hats.wav` turns the louder one down to the other, and writes both, for something that can hear ([Compare a change](listening.md#compare-a-change)).
 
 ## Clip gestures as JSON
 
@@ -126,7 +126,7 @@ echo '{"op": "delete", "clips": [{"module": "hats", "lane": "hits", "id": "92gr2
 - **A lane** is named by `module`, its track's key, and `lane`, the lane's key: the lane file is `data/<module>/<lane>.json`.
 - **A clip** is `{"module", "lane", "id"}`, its `id` read from that file. A clip with no id is `{"module", "lane", "at": [<its start>, 0]}`. A gesture that makes clips prints each new one: `made keys/chords:c93zjdz7`.
 - **Times** are beats from the song's start (a beat is a quarter note; bar 9 of a 4/4 song starts at beat 32). Inside a clip, a note's `start` and a point's beat count from the clip's start.
-- **A note** is `{"pitch", "start", "length", "velocity"}`: `pitch` a name (`"C4"`) or a number (60 is middle C), `velocity` from 0 to 1 (0.8 when left out), as in a lane file ([Notes](code.md#notes)).
+- **A note** is `{"pitch", "start", "length", "velocity", "bend"}`: `pitch` a name (`"C4"`) or a number (60 is middle C), `velocity` from 0 to 1 (0.8 when left out), as in a lane file ([Notes](code.md#notes)). `bend`, left out for most notes, is how its pitch moves while it sounds: `[[0.76, 0], [1, -0.7]]` falls 0.7 of a semitone in the last quarter of a beat ([Bend a note](code.md#bend-a-note)).
 - A gesture that doesn't read is refused, naming the field that is missing or wrong.
 
 `create`: a new empty clip on a notes or automation lane, from `start`, `length` beats long (a bar when left out). An automation clip holds the lane's value there.
@@ -139,6 +139,19 @@ echo '{"op": "delete", "clips": [{"module": "hats", "lane": "hits", "id": "92gr2
 
 ```json
 {"op": "move", "clips": [{"module": "keys", "lane": "chords", "id": "6ryexzev"}], "by": 4}
+```
+
+`move_phrase`: what the lanes named play from beat `start` up to `end`, notes and automation together, moved by `by` beats (less than 0 is earlier), as one undo step. `"copy": true` leaves it where it is and puts a copy there.
+
+- A clip that crosses an edge is cut there; one inside moves whole and keeps its id. A copy cuts nothing.
+- A note goes with the beats it starts in, and is never cut short.
+- An automation curve holds its value where the phrase was. What the phrase lands on stays: notes play together, and of two curves the one that starts later plays.
+- Name every lane that belongs to the phrase: one you leave out stays where it is.
+
+Here, two bars of the bass and their cutoff, half a beat later:
+
+```json
+{"op": "move_phrase", "lanes": [{"module": "bass", "lane": "notes"}, {"module": "bass", "lane": "cutoff"}], "start": 8, "end": 16, "by": 0.5}
 ```
 
 `resize`: a clip's new `start` and `length`. A new start moves its left edge, and what is inside stays where it plays.
@@ -296,7 +309,7 @@ Every route is in one table, declared once with its method, its path, the larges
 | `graph` | the song changed and should be fetched again: with its `session`, `revision`, `problems`, `diagnostics` and the drags in progress (`leases`) |
 | `step` | a change that is one undo step landed, whoever made it: its id (`step`), the revision it made (`made`), `source` (`page`, `agent` with its name in `by`, or `outside` for a file saved in another program), its `name`, its `files`, whether undo can take it back now (`undoable`), and the `tracks`, `lanes` (`[track, lane]`) and `knobs` (by the view's ids) it changed |
 | `undo`, `redo` | a step went or came back: its id (`step`), `source`, `by` and `name` |
-| `compare` | the Compare pill opened, flipped or closed: the `step` it compares, `open`, `after` (true: After plays, the song as it is; false: Before), its `name`, `n` (counting up: the newest wins), and when it closed, `why`: `closed` (Esc, which on Before undid the step and says `after: false`, or another action), `changed` (another change to undo's history), `outside` (a file saved in another program), `page` (the window that opened it went away), `song` (the song closed or another opened) or `failed` (Before couldn't be got ready to play) |
+| `compare` | the Compare pill opened, flipped or closed: the `step` it compares, `open`, `after` (true: After plays, the song as it is; false: Before), its `name`, `n` (counting up: the newest wins), `match` (how its two sides are matched in loudness, below; it is told again each time that changes), and when it closed, `why`: `closed` (Esc, which on Before undid the step and says `after: false`, or another action), `changed` (another change to undo's history), `outside` (a file saved in another program), `page` (the window that opened it went away), `song` (the song closed or another opened) or `failed` (Before couldn't be got ready to play) |
 | `focus` | what the musician looks at changed: `focus`, as `GET /api/focus` says it |
 | `point` | a pointer shown, or taken away (`point` is null) |
 | `lagged` | this socket fell behind and missed `missed` events: read the song again (the window reads its pointer and the Compare pill again too). `m2 watch` says its own, with `"by": "m2"`, when whoever reads it falls behind |
@@ -307,6 +320,25 @@ Every route is in one table, declared once with its method, its path, the larges
 | `looks` | with the meters, to the window that asked for looks with `POST /api/graph/look` alone: each look's `module`, `node`, `kind` and `at`, and what it saw ([Looks](#looks)), or `why` it can't show now. An agent gets the same in each answer to its ask |
 | `audition` | why a note this window asked to hear plays nothing |
 | `feed` | a feed's state ([Playing live](live.md#events)): with `why` `low` when its buffer drops under the low mark, `empty` when it runs out, `jump` at Stop, a seek or the loop going round, `open` and `closed`; with none, at most every quarter second while playing |
+
+## The match in V
+
+While the Compare pill is open, music2 measures Before and After and turns the louder one down for the musician's ears only ([Saving and undo](saving.md)). The `compare` event and the open song's `comparing` (`GET /api/graph`) say how it went in `match`. An agent reads it and can't switch it (403).
+
+| In `match` | What it is |
+|---|---|
+| `state` | `matching` (still measuring), `matched` or `not matched` |
+| `on` | whether the musician has the match on. Off, both play as they are, and the numbers are still told |
+| `bars` | the first and last bar measured, counted from 1: the loop, or 8 bars from where V was pressed |
+| `a`, `b` | Before and After: each one's own `lufs` and `true_peak`, its `gain` in dB (never above 0), and in `matched` the same two after that gain |
+| `match` | `gains` (Before's and After's, in dB) and `target`, the loudness both end at, in LUFS. null when they aren't matched |
+| `why` | why they aren't matched, in words. Only then |
+| `says` | what else to know: "Same loudness", "Only louder: 2.0 dB", "Short: a rough match", a side that clips. Left out when there is nothing |
+| `left_over` | what still differs once both are equally loud, wave for wave, in dB under the song: −40 or lower when it was only a change of volume; it doesn't tell how big the change sounds |
+| `approximate`, `moved` | words when the measuring began a few bars before these, and when the change moved these bars to other seconds; else null |
+| `words` | what the pill says while Before plays, and while After does |
+
+While it is measuring, and when V has its own reason (plugins, a loop over 3 minutes), only `state`, `on`, `bars`, `why` and `words` say something: the rest is null or left out.
 
 ## Looks
 

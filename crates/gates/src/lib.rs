@@ -16,6 +16,7 @@
 
 pub mod arena;
 pub mod baseline;
+pub mod compare;
 pub mod gates;
 pub mod paired;
 pub mod plugins;

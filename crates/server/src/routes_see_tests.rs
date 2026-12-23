@@ -99,6 +99,57 @@ fn the_tools_key_reads_focus_but_cant_post_it_or_compare() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// AGENT-50, AGENT-11: the pill's switch is `match` on the same route: the page's to turn, alone or with
+// a flip, and it moves neither side. It is this computer's, for every song: kept in the settings while
+// it is off, and read as the server starts. An agent gets 403, and reads what the pill says.
+#[test]
+fn the_page_switches_the_match_and_it_is_remembered() {
+    let (dir, running, session) = serving();
+    let url = &running.url;
+    let file = dir.join("settings.json");
+    running.state.keep_settings(file.clone());
+    let kept = || std::fs::read(&file).map_or(Value::Null, |b| serde_json::from_slice::<Value>(&b).unwrap()["compare"].clone());
+    let step = agent_step(&dir, url, session, "a1");
+    let post = |key: &str, body: Value| ask(url, "POST", "/api/graph/compare", key, &body);
+    let (status, body) = post("t0k", json!({"session": session, "step": step, "before": true}));
+    let of = |c: &Value| (c["after"].clone(), c["match"]["on"].clone());
+    assert_eq!((status, of(&body["comparing"])), (200, (json!(false), json!(true))), "on by default: {body}");
+    let (status, _) = post("t00ls", json!({"session": session, "match": false}));
+    assert_eq!(
+        (status, of(&running.state.graph.comparing()), kept()),
+        (403, (json!(false), json!(true)), Value::Null),
+        "an agent can't switch it"
+    );
+    let (status, body) = post("t0k", json!({"session": session, "match": false}));
+    assert_eq!((status, of(&body["comparing"]), kept()), (200, (json!(false), json!(false)), json!({"match": false})), "{body}");
+    let (status, body) = post("t0k", json!({"session": session, "step": step, "before": false, "match": true}));
+    assert_eq!((status, of(&body["comparing"])), (200, (json!(true), json!(true))), "with a flip: {body}");
+    assert_eq!(kept(), Value::Null, "on isn't written");
+    let (status, body) = post("t0k", json!({"session": session}));
+    assert_eq!(status, 400, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("`match`"), "{body}");
+    // What an agent reads of it: the state's and the focus record's, the same.
+    post("t0k", json!({"session": session, "match": false}));
+    let (_, state) = ask(url, "GET", "/api/graph", "t00ls", &Value::Null);
+    let (_, focus) = ask(url, "GET", "/api/focus", "t00ls", &Value::Null);
+    assert_eq!(state["comparing"]["match"]["on"], json!(false));
+    assert_eq!(of(&focus["comparing"]), of(&state["comparing"]));
+    // Off still, for another song in another run of the server.
+    let (other, again, session) = serving_example("arp");
+    again.state.keep_settings(file.clone());
+    let notes = std::fs::read_to_string(other.join("song.ts")).unwrap();
+    std::fs::write(other.join("song.ts"), format!("{notes}\n// a change\n")).unwrap();
+    let t = Instant::now();
+    while again.state.graph.state().unwrap()["undo_name"].is_null() && t.elapsed() < Duration::from_secs(5) {
+        again.state.graph.watch();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let step = again.state.graph.state().unwrap()["undo_name"]["step"].clone();
+    let (status, body) = ask(&again.url, "POST", "/api/graph/compare", "t0k", &json!({"session": session, "step": step, "before": true}));
+    assert_eq!((status, &body["comparing"]["match"]["on"]), (200, &json!(false)), "{body}");
+    let _ = (std::fs::remove_dir_all(dir), std::fs::remove_dir_all(other));
+}
+
 /// An agent's step on the bass notes, by the tools key: its id.
 fn agent_step(dir: &std::path::Path, url: &str, session: u64, id: &str) -> u64 {
     let notes = std::fs::read_to_string(dir.join("data/bass/notes.json")).unwrap();

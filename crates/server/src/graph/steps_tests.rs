@@ -191,7 +191,7 @@ fn an_import_in_the_app_makes_one_step_and_no_outside_step() {
     until(&graph, 400, |_| false);
     let target = m2_editor::import::Target::Below { beat: 0.0 };
     let source = m2_editor::import::Source::Bytes { name: "tone.wav".into(), bytes: wav(4_800) };
-    graph.import_audio(token(&graph), vec![source], target).unwrap();
+    graph.import_audio(token(&graph), vec![source], Some(target)).unwrap();
     assert!(fixture.0.join("assets/tone.wav").exists());
     until(&graph, 1500, |_| false);
     let told = heard(&mut steps);

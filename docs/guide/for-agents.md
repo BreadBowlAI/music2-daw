@@ -40,15 +40,15 @@
 
 ## Make a song
 
-Every line below was run on music2 0.5.0. `m2` here is the one from the table above.
+Every line below was run with the `m2` this page came with. `m2` here is the one from the table above.
 
 ```bash
 m2 new ~/Music/music2/rainy-day             # a new song: the starter beat, with its AGENTS.md
 cd ~/Music/music2/rainy-day
 m2 tempo . 80 --as agent --why "slower and calmer"
-m2 check .                                  # builds the song, and says what's wrong
-m2 listen .                                 # measure loudness, peaks and bands
-m2 render . ../rainy-day.wav                # the whole song as a WAV, outside its folder
+m2 check . --strict                         # builds the song, says what's wrong, exits 1 on an error
+m2 listen . --strict                        # measure loudness, peaks and bands; stops if a part is left out
+m2 render . ../rainy-day.wav --strict       # the whole song as a WAV, outside its folder
 ```
 
 - `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
@@ -86,16 +86,37 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 | You can | With |
 |---|---|
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
-| preview and measure the mix | `m2 listen` with `--wav` for audio, `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
+| preview and measure the mix | `m2 listen` with `--wav` for audio (`--every 4` for short files that [join up](listening.md#a-long-stretch-in-short-files)), `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
+| compare a change with the song before you make it, and hand both to something that can hear | `m2 compare` ([below](#compare-before-you-change)) |
+| slide a note's pitch: a fall, a slide into it, a quarter tone | the note's `bend`, `[[0.76, 0], [1, -0.7]]`, as `[beat, semitones]` points, in `m2 clips . json -`. Organs, drums, plugins and note effects can't play one, and `m2 check` says so ([Bend a note](code.md#bend-a-note)) |
+| move a phrase with its automation, or copy it, as one undo step | `m2 clips <song> move-phrase` ([Clips](commands.md#m2-clips)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |
 
 - Playing, recording, mute and solo, and what the window shows are the musician's. Ask them.
 - With audio input, open a short WAV as audio. With image input, view the bands. Otherwise report
-  the measurements alone. Ask the musician to listen. [How to compare previews](listening.md#preview-a-change).
+  the measurements alone. None of them is a pitch: `m2 listen` can't say if a bend is in tune. Ask the musician to listen. [How to open a preview](listening.md#preview-a-change).
 - Change a song only with `m2`, never by editing its files yourself, and never touch its `.music2/`
   folder or `music2.lock`.
+
+## Compare before you change
+
+The louder of two sounds seems better, whatever changed. `m2 compare` measures the song as it is and
+with your change, and turns the louder one down to the other. The app needn't be open, and the song
+stays as it was.
+
+1. **Change**: write it as a Tx (one edit, as JSON: [how](api.md#edits)) in `../edit.json`, outside the song.
+2. **Compare**: `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav --json`.
+3. **Read the numbers**: each side's loudness and true peak, each file's gain, and `says`: is it only louder?
+4. **Send the two files**, `../try.before.wav` and `../try.after.wav`, to something that can hear: your
+   own audio input, another agent, or the musician. Say they are matched, and each one's gain.
+5. **Land it**, if it's better: `m2 tx . ../edit.json --as <your name> --why "<a few words>"`.
+
+- `--levels raw` writes both as loud as they come out; `--levels both` writes the two kinds.
+- `--wav ../blind/pair.wav --blind --key ../key.json` names the files 1 and 2, at random, so whoever
+  listens doesn't know which one is the change. The key says, and has to be in another folder than
+  the files. [All of it](listening.md#compare-a-change).
 
 ## Where everything is
 

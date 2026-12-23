@@ -16,6 +16,10 @@
 // in any voice, in 4 ms (PKG-16, rule 8): a closed hat cutting an open one, as SFZ's `group` and
 // `off_by` do. A voice hears the others' starts through marks made outside the voices.
 //
+// A note picks its file by its pitch as written: a key struck while the pitch wheel is up plays its own
+// recording, bent, never its neighbour's (PKG-16, rule 1). Each voice tells its kernel what is added to
+// its note's pitch, `bend`.
+//
 // A region's turn (`round_robin`) counts the notes the lane has started (`turns: "lane"`, the
 // default), or each key's own (`turns: "key"`, as SFZ does): a kick and a snare that alternate on
 // one lane then each take their own turns.
@@ -102,7 +106,7 @@ export const sampler = component(
     const regions: readonly Region[] = p.regions;
     if (regions.length === 0) {
       const settings = files(p.sample, p.root, p.zones);
-      return poly(notes, (n) => kernel("std:sampler", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch }, settings), { voices: p.voices });
+      return poly(notes, (n) => kernel("std:sampler", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch, bend: n.bend }, settings), { voices: p.voices });
     }
     const also = [p.sample !== undefined ? "sample" : "", Object.keys(p.zones).length > 0 ? "zones" : ""].filter((x) => x !== "");
     if (also.length > 0) throw new Error(`sampler(): give one of sample, zones and regions, not ${[...also, "regions"].join(" and ")}`);
@@ -118,14 +122,14 @@ export const sampler = component(
     const lane = p.turns === "key" ? undefined : kernel("std:hitcount", { hits: poly(notes, (n) => kernel("std:drumhit", { pitch: n.pitch, model: 4 }), { voices: 1 }) });
     const counted = (n: { keyCount: Audio }) => lane ?? n.keyCount;
     if (slots.length === 0) {
-      return poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch, count: counted(n) }, settings), {
+      return poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch, count: counted(n), bend: n.bend }, settings), {
         voices: p.voices,
       });
     }
     // A voice hears the others as a Drum's do: outside the voices, one voice of regionmark a note
     // marks the groups its regions start, and every voice reads the marks. 7 voices: 3 bits a group.
-    const marks = poly(notes, (n) => kernel("std:regionmark", { pitch: n.pitch, velocity: n.velocity, count: counted(n) }, settings), { voices: 7 });
-    return poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch, count: counted(n), marks }, settings), {
+    const marks = poly(notes, (n) => kernel("std:regionmark", { pitch: n.pitch, velocity: n.velocity, count: counted(n), bend: n.bend }, settings), { voices: 7 });
+    return poly(notes, (n) => kernel("std:regions", { pitch: n.pitch, gate: n.gate, velocity: n.velocity, ...patch, count: counted(n), marks, bend: n.bend }, settings), {
       voices: p.voices,
     });
   },

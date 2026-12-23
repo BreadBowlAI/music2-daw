@@ -6,6 +6,10 @@
 //! note starts, it picks the first file whose range holds the note, and plays that file from its
 //! start. A note no range holds, and a file that is missing, play silence.
 //!
+//! The note is the written one, in both kernels: `pitch` less `bend`, how much of it is bent
+//! (architecture.md, RENDER-43). So a note struck with the pitch wheel up plays its own file, bent.
+//! Left out, `bend` is silence (ABI-12), and `pitch` is the note.
+//!
 //! `regions` plays regions (architecture.md, PKG-15 and PKG-16). Its assets are the files, each
 //! once; its values are how many values a region takes (15), then each region's, in this order:
 //! file (which asset, from 0), root, the lowest and highest key, the lowest and highest velocity
@@ -17,12 +21,12 @@
 //! plays, and a number out of its range is clamped.
 //!
 //! When a note starts, its velocity becomes a MIDI velocity, once: round(velocity × 127), 1 to 127
-//! (halves round up). Every attack region whose keys hold the note's pitch (rounded), whose velocity
-//! range holds that velocity, and whose round robin position is the note's turn plays, summed: up to
-//! as many as one note can match (32 at most), the first in the list first. The turn comes from
-//! `count`, how many times notes have started on the lane, counted outside the voices, or on the
-//! note's key (its `keyCount`, which the voices' pool counts), so that it is the same in an export
-//! and live: ((count - 1) mod of) + 1. When the note ends, the release regions
+//! (halves round up). Every attack region whose keys hold the note's pitch (as written, rounded),
+//! whose velocity range holds that velocity, and whose round robin position is the note's turn
+//! plays, summed: up to as many as one note can match (32 at most), the first in the list first.
+//! The turn comes from `count`, how many times notes have started on the lane, counted outside the
+//! voices, or on the note's key (its `keyCount`, which the voices' pool counts), so that it is the
+//! same in an export and live: ((count - 1) mod of) + 1. When the note ends, the release regions
 //! that match it (its key, and the velocity and turn it started with) start, and play to their end.
 //!
 //! A file plays sped up by 2^((pitch + tune - root) / 12) × its rate / the song's rate (a region's
@@ -71,9 +75,9 @@ use std::f32::consts::FRAC_PI_2;
 
 use m2_kernel::{Asset, Cfg, Io, Kernel, db_to_gain, export};
 
-use m2_dsp::voice::{Memo, clampf, pitch_of, sin2pi};
+use m2_dsp::voice::{Memo, clampf, pitch_of, sin2pi, written};
 
-// Inputs, in manifest order: `sampler` has the first 9, `regions` all 11.
+// Inputs, in manifest order: `regions` has all 12, `sampler` the first 9, then `bend` ([`ZONE_BEND`]).
 const PITCH: usize = 0;
 const GATE: usize = 1;
 const VELOCITY: usize = 2;
@@ -85,6 +89,9 @@ const MODE: usize = 7;
 const VELTRACK: usize = 8;
 const COUNT: usize = 9;
 const MARKS: usize = 10;
+const BEND: usize = 11;
+/// Where `sampler`, which has no count nor marks, has its `bend`.
+const ZONE_BEND: usize = 9;
 
 /// Values a region takes in `regions`' layout.
 pub(crate) const FIELDS: usize = 17;
@@ -235,9 +242,9 @@ fn region(assets: &[Asset], r: &[f64]) -> Option<Region> {
     })
 }
 
-/// A note's key, its pitch rounded: what a region's keys hold (PKG-16, rule 1).
-fn key_of(pitch: f32) -> f32 {
-    pitch_of(pitch).round()
+/// A note's key, its written pitch rounded: what a region's keys hold (PKG-16, rule 1).
+fn key_of(pitch: f32, bend: f32) -> f32 {
+    pitch_of(written(pitch, bend)).round()
 }
 
 /// A velocity (0 to 1) as MIDI's, once, by one rule: round(velocity × 127), 1 to 127 (rule 1).
@@ -393,9 +400,8 @@ impl Layer {
     }
 }
 
-/// Inputs: pitch, gate, velocity, tune, level, attack, release, mode, veltrack, and for `regions`
-/// count and marks. Output: stereo. `REGIONS`: whether its values are regions, else
-/// zones.
+/// Inputs: pitch, gate, velocity, tune, level, attack, release, mode, veltrack, for `regions` count
+/// and marks, and bend. Output: stereo. `REGIONS`: whether its values are regions, else zones.
 pub struct Sampler<const REGIONS: bool> {
     sr: f32,
     regions: Box<[Region]>,
@@ -415,7 +421,7 @@ pub struct Sampler<const REGIONS: bool> {
 impl<const REGIONS: bool> Sampler<REGIONS> {
     /// Start a note: the attack regions it plays, from their offsets.
     fn start(&mut self, at: &dyn Fn(usize) -> f32) {
-        let key = key_of(at(PITCH));
+        let key = key_of(at(PITCH), at(BEND));
         let attack = clampf(at(ATTACK), 0.0, 60.0) * self.sr;
         let (env, slope) = if attack >= 1.0 { (0.0, 1.0 / attack) } else { (1.0, 0.0) };
         let velocity = clampf(at(VELOCITY), 0.0, 1.0);
@@ -468,7 +474,7 @@ impl<const REGIONS: bool> Sampler<REGIONS> {
 }
 
 impl<const REGIONS: bool> Kernel for Sampler<REGIONS> {
-    const INPUTS: usize = if REGIONS { 11 } else { 9 };
+    const INPUTS: usize = if REGIONS { 12 } else { 10 };
     const OUTPUTS: usize = 1;
 
     fn new(cfg: &Cfg) -> Self {
@@ -520,8 +526,12 @@ impl<const REGIONS: bool> Sampler<REGIONS> {
     /// Play a block. `regions` reads its marks at [`MARKS`] (silence when left out, ABI-12).
     fn run(&mut self, io: &mut Io) {
         // `sampler` has no count nor marks: their places read the gate again, and nothing reads it.
-        let remap = |p: usize| if !REGIONS && (p == COUNT || p == MARKS) { GATE } else { p };
-        let (ins, [l, r]) = io.ports(std::array::from_fn::<_, 11, _>(|p| (remap(p), 0)), [(0, 0), (0, 1)]);
+        let remap = |p: usize| match p {
+            COUNT | MARKS if !REGIONS => GATE,
+            BEND if !REGIONS => ZONE_BEND,
+            _ => p,
+        };
+        let (ins, [l, r]) = io.ports(std::array::from_fn::<_, 12, _>(|p| (remap(p), 0)), [(0, 0), (0, 1)]);
         let n = l.len();
         let fade = 1.0 / (CUT_FADE * self.sr).max(1.0);
         for i in 0..n {
@@ -624,14 +634,14 @@ export!(sampler, Sampler<false>);
 export!(regions, Sampler<true>);
 
 /// The marks of a note's choke groups (rule 8), on its first sample, else 0: 8^slot for each group
-/// its attack regions start, once a group. Inputs: pitch, velocity, count. Output: out.
+/// its attack regions start, once a group. Inputs: pitch, velocity, count, bend. Output: out.
 pub struct RegionMark {
     regions: Box<[Region]>,
     first: bool,
 }
 
 impl Kernel for RegionMark {
-    const INPUTS: usize = 3;
+    const INPUTS: usize = 4;
     const OUTPUTS: usize = 1;
 
     fn new(cfg: &Cfg) -> Self {
@@ -644,11 +654,11 @@ impl Kernel for RegionMark {
     }
 
     fn process(&mut self, io: &mut Io) {
-        let ([pitch, velocity, count], [out]) = io.ports([(0, 0), (1, 0), (2, 0)], [(0, 0)]);
+        let ([pitch, velocity, count, bend], [out]) = io.ports([(0, 0), (1, 0), (2, 0), (3, 0)], [(0, 0)]);
         for i in 0..out.len() {
             out[i] = 0.0;
             if std::mem::take(&mut self.first) {
-                let (key, velocity, count) = (key_of(pitch[i]), midi_velocity(velocity[i]), turn_count(count[i]));
+                let (key, velocity, count) = (key_of(pitch[i], bend[i]), midi_velocity(velocity[i]), turn_count(count[i]));
                 let mut groups = 0u32;
                 for r in self.regions.iter().filter(|r| !r.release && !r.asset.missing() && r.holds(key, velocity, count)) {
                     if let Some(s) = r.mark {

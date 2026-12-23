@@ -10,7 +10,8 @@
 //! WEB-58), another as floats. A FLAC is read by the `claxon` crate, block by block ([`Flac`]); its
 //! integers are scaled as a WAV's are ([`scale`]), so a FLAC gives the very bits of the WAV of its
 //! samples. A song's own clips stay WAV, which seeks exactly ([`crate::stream`], read in pieces
-//! there): a FLAC coming into a song is written as that WAV ([`write_wav`]).
+//! there): a FLAC coming into a song is written as that WAV ([`write_wav`]), and so is an AIFF
+//! ([`crate::aiff`]), which nothing here plays.
 
 use std::io::{Chain, Cursor, Read, Seek, Write};
 use std::path::Path;
@@ -96,7 +97,7 @@ pub fn sniff<R: Read>(mut r: R) -> std::io::Result<(Option<Kind>, Sniffed<R>)> {
     Ok((kind(&head), Cursor::new(head).chain(r)))
 }
 
-fn read_up_to(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+pub(crate) fn read_up_to(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         match r.read(&mut buf[n..]) {
@@ -813,20 +814,51 @@ fn flac_samples<T: Sample, R: Read>(f: &mut Flac<R>, path: &Path) -> Result<Vec<
     Ok(channels)
 }
 
-/// Write `flac` to `out` as the WAV of its samples (FMT-24): its channels, its rate and its bits
-/// (8 → 8, 16 → 16, 24 → 24), so the WAV decodes to the FLAC's very bits. `out` is finished, not
-/// pushed to the disk. The FLAC is given back, read to its last frame.
-pub fn write_wav<R: Read, W: Write + Seek>(mut flac: Flac<R>, out: W) -> Result<Flac<R>> {
-    let spec = hound::WavSpec {
-        channels: flac.channels,
-        sample_rate: flac.rate,
-        bits_per_sample: flac.bits,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut w = hound::WavWriter::new(out, spec)?;
+/// An audio file read from its start to its end, a block at a time, that comes into a song as the
+/// WAV of its samples ([`write_wav`]): a [`Flac`] or an [`crate::aiff::Aiff`].
+pub trait Blocks {
+    /// The stream it is read from.
+    type From;
+    /// The WAV its samples make: its channels, its rate, its bits.
+    fn spec(&self) -> hound::WavSpec;
+    /// Frames, as its header says: what it must hold.
+    fn frames(&self) -> u64;
+    /// The next block's samples into `out`, one list for each channel (each cleared first): how
+    /// many frames, 0 at the end.
+    fn next(&mut self, out: &mut Vec<Vec<i32>>) -> Result<usize>;
+    /// The stream it was read from, past what it read.
+    fn into_inner(self) -> Self::From;
+}
+
+impl<R: Read> Blocks for Flac<R> {
+    type From = R;
+
+    fn spec(&self) -> hound::WavSpec {
+        let Flac { channels, rate: sample_rate, bits: bits_per_sample, .. } = *self;
+        hound::WavSpec { channels, sample_rate, bits_per_sample, sample_format: hound::SampleFormat::Int }
+    }
+
+    fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    fn next(&mut self, out: &mut Vec<Vec<i32>>) -> Result<usize> {
+        Flac::next(self, out)
+    }
+
+    fn into_inner(self) -> R {
+        Flac::into_inner(self)
+    }
+}
+
+/// Write `from` to `out` as the WAV of its samples (FMT-24): its channels, its rate and its bits
+/// (8 → 8, 16 → 16, 24 → 24, an AIFF's 32 → 32), so the WAV decodes to a FLAC's very bits. `out` is
+/// finished, not pushed to the disk. `from` is given back, read to its last frame.
+pub fn write_wav<B: Blocks, W: Write + Seek>(mut from: B, out: W) -> Result<B> {
+    let mut w = hound::WavWriter::new(out, from.spec())?;
     let mut block = vec![];
     loop {
-        let n = flac.next(&mut block)?;
+        let n = from.next(&mut block)?;
         if n == 0 {
             break;
         }
@@ -837,5 +869,5 @@ pub fn write_wav<R: Read, W: Write + Seek>(mut flac: Flac<R>, out: W) -> Result<
         }
     }
     w.finalize()?;
-    Ok(flac)
+    Ok(from)
 }

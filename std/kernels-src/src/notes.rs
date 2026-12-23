@@ -4,21 +4,23 @@
 //! `poly` op's `"legato"` mode since std 0.3.0: `std:notecv` and `std:mono` are gone.)
 
 use m2_dsp::kit::{Kind, kind_of};
+use m2_dsp::voice::written;
 use m2_kernel::{Cfg, Io, Kernel, export};
 
 pub(crate) use m2_dsp::kit::HIT_FIELD;
 
 /// Marks a drum hit, on the note's first sample, else 0: 16^group for its drum's choke group
-/// (by General MIDI pitch, or `model`), which the drum voices read, plus [`HIT_FIELD`] for
-/// every hit, which `hitcount` counts. Each field has 4 bits, so up to 15 hits on one sample
-/// can't carry into the next (std's polys of it have 8 voices at most), and every sum is an
-/// integer below 2^24: exact in f32. Inputs: pitch, model. Output: out.
+/// (by General MIDI pitch, as written, without its bend: RENDER-43; or `model`), which the drum
+/// voices read, plus [`HIT_FIELD`] for every hit, which `hitcount` counts. Each field has 4 bits,
+/// so up to 15 hits on one sample can't carry into the next (std's polys of it have 8 voices at
+/// most), and every sum is an integer below 2^24: exact in f32. Inputs: pitch, model, bend.
+/// Output: out.
 pub struct DrumHit {
     first: bool,
 }
 
 impl Kernel for DrumHit {
-    const INPUTS: usize = 2;
+    const INPUTS: usize = 3;
     const OUTPUTS: usize = 1;
 
     fn new(_: &Cfg) -> Self {
@@ -26,11 +28,11 @@ impl Kernel for DrumHit {
     }
 
     fn process(&mut self, io: &mut Io) {
-        let ([pitch, model], [out]) = io.ports([(0, 0), (1, 0)], [(0, 0)]);
+        let ([pitch, model, bend], [out]) = io.ports([(0, 0), (1, 0), (2, 0)], [(0, 0)]);
         for i in 0..out.len() {
             out[i] = 0.0;
             if std::mem::take(&mut self.first) {
-                let kind: Kind = kind_of(model[i], pitch[i]).0;
+                let kind: Kind = kind_of(model[i], written(pitch[i], bend[i])).0;
                 out[i] = (HIT_FIELD + kind.group().map_or(0, |g| 16u32.pow(g))) as f32;
             }
         }

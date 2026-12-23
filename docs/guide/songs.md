@@ -19,7 +19,7 @@
 - **Export** (the button in the top bar, or File → Export…, ⇧⌘E) asks what to make:
   - **Song**: the whole song as one WAV file (below).
   - **Stems**: each track as its own WAV file, before its volume and pan, in a new folder. Not yet for a song that plays plugins.
-  - **MIDI**: the notes, as a MIDI file other music apps open, with a fitting General MIDI sound for each part and drums on channel 10. A notes clip's menu has **Export as MIDI…** too. It saves anywhere but in the song's own folder, which keeps the song's files only.
+  - **MIDI**: the notes, as a MIDI file other music apps open, with a fitting General MIDI sound for each part and drums on channel 10. Notes' bends are left out, and the message says how many. A notes clip's menu has **Export as MIDI…** too. It saves anywhere but in the song's own folder, which keeps the song's files only.
 - **Song** writes a WAV file: 24-bit, stereo, at the song's sample rate (48 kHz unless its `music2.toml` says otherwise). It starts at bar 1 and goes to the end of the last clip, then on until the sound has died away (silent for half a second, at most 10 seconds more). A sound that never dies away (a drone: one sound held on and on) fades out over the last 50 ms of those 10 seconds, so the file doesn't end with a click. A song longer than 3 hours (most likely a clip far past the rest) isn't exported: the message says in which bar the last clip ends.
   - The app asks where to save it, starting at `~/Music/music2/Exports/<song>.wav`. Opened in a browser, it saves there straight away, adding " 2", " 3"… rather than replacing a file, even one that appeared while it was exporting.
   - The button shows how far along it is, and you can keep playing and editing meanwhile. It exports the song as it was when you clicked. If you close the song or open another, the export carries on, and a message in the corner shows how far along it is.
@@ -59,7 +59,7 @@ It refuses, and writes nothing, when the song:
 | Has | What to do |
 |---|---|
 | a CLAP plugin | A web page can't load plugins. In a copy of the song (**Save As**), bounce the track to audio (the track's menu, **Bounce to audio**), delete the track with the plugin, then export the copy. Bounce to audio alone keeps the track (muted), so its plugin is still there. |
-| a problem `m2 check` calls an error (a lane file that doesn't read, a sample that is missing) | Fix it first: the page would play something else than the app. |
+| a problem `m2 check` calls an error, which `m2 check --strict` exits 1 for (a lane file that doesn't read, a sample that is missing) | Fix it first: the page would play something else than the app. |
 
 **Recorded instruments.** Of each recording a pack's instrument plays (a piano's, a drum kit's), the bundle keeps only what the song's notes reach: the first part of the file, and none of one no note plays. `m2 export` prints what it kept for each track, its size and the memory a page needs. A page then can't feed that track new notes, or raise its sampler's tune or release: `--whole <track>` keeps that track's recordings whole, and `--whole` all of them ([A song in your web page](web-page.md#recorded-instruments-only-what-the-song-plays)).
 
@@ -111,3 +111,13 @@ It refuses, and writes nothing, when the song:
 - It says, and changes nothing, where it can't carry the sound exactly: a knob your code works out, a knob's lane that moves two of the new drums, one lane two knobs read, a level on a lane, hats whose lengths one `decay` can't keep. Change those by hand first.
 - The track can be in its own file or in `song.ts`. The new tracks' imports and mixer channels go right after the bus's.
 - The card of a drum machine has the same button. The drum machine stays in `@m2/drums` until music2 1.0, so a song that plays it keeps working.
+
+## Opening a song made with another music2
+
+**In short**
+- A part that says `unknown field` may come from a music2 with something this one lacks. Nothing in it is lost.
+- Open the song in the music2 that made it. Don't delete the field.
+
+- A field is one named value in a song's file, like `velocity`. A music2's number doesn't say what it can do: a test build called 0.6.1 can know a field that 0.6.2 doesn't. So the message gives this music2's number and the field's name, and says to keep it.
+- Until then, a part with such a field plays nothing here, and music2 leaves its file as it is.
+- If you typed the field yourself and it is a slip, fix it: the message lists the fields music2 knows.

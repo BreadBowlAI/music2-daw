@@ -33,7 +33,7 @@ fn project(name: &str, song: &str, lanes: &[(&str, Vec<NoteClip>)]) -> Files {
 }
 
 pub fn note(pitch: f64, start: f64, length: f64) -> Note {
-    Note { pitch, start, length, velocity: 0.8 }
+    Note { pitch, start, length, velocity: 0.8, bend: vec![] }
 }
 
 pub fn clip(id: Option<&str>, start: f64, length: f64, notes: Vec<Note>) -> NoteClip {

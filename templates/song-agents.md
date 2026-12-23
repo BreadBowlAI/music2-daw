@@ -25,14 +25,13 @@
 
 m2 for this song: `music2.app/Contents/MacOS/m2` in the Mac app, `/usr/bin/m2` from the Linux `.deb`, `bin/m2` in the `.tar.gz` of m2 beside the AppImage, or `target/release/m2` in music2's source folder
 
-If `m2` alone isn't found, use that whole path. If it doesn't run, ask the musician where music2 is.
-Below, `.` is this song's folder.
+If `m2` alone isn't found, use that whole path. If it isn't there, music2 or the song moved: look for `/Applications/music2.app/Contents/MacOS/m2` (Mac) or `/usr/bin/m2` (Linux), else ask the musician. Below, `.` is this song's folder.
 
 ## The commands you'll use most
 
 | Command | What it does |
 |---|---|
-| `m2 check .` | build the song, and say what is wrong |
+| `m2 check . --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
 | `m2 controls .` | every knob, with its id and whose it is (`song › mixer › hats.db`, the hats channel's level). A choice shows its number: `m2 graph` names it. A write that changes code can renumber the ids in its file: `add-track`, `add-effect`, an `edit` of code…, and `m2 set` of a level the code doesn't write yet, which writes `db(…)`. A value set where it is written moves none. `m2` says when ids moved: list them again |
 | `m2 set . <id> <value>` | turn one knob |
 | `m2 tempo . 80`, `m2 key . A minor` | set the tempo, or the song's key (`m2 key . none` takes it out) |
@@ -40,14 +39,15 @@ Below, `.` is this song's folder.
 | `m2 add-track . <instrument>` | add a track (`synth.pluck`, `drums.drum`…), or a sound with its values, by the id `m2 search` prints (`sound:std/@m2/keys:epiano/Soft`). Every knob and sound of music2's own, with its unit and range: `m2 docs sound-reference` |
 | `m2 add-kit . "808 kit"` | add a drum kit: a Drums bus and a Drum track for each drum (`808 kit`, `909 kit`, `Basic kit`) |
 | `m2 add-effect . <call> <effect>` | add an effect (`@m2/effects:delay`) after a sound, or a note effect (`@m2/notes:arp`) before an instrument. A note effect (the Arpeggiator, Chord, Note echo, Lock to key) changes the notes as they play, `synth.pluck(arp(lane.notes("chords")))`, never shown in the roll: a part the musician should see and edit is notes written into a clip (`m2 clips`). `<call>` is where the sound is made, as `m2 controls` names it without its knob: `tracks/keys.ts#1` |
-| `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips. A clip is `track/lane@9.1.1`, the clip that starts at bar 9 (or `track/lane:id`) |
-| `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON" |
+| `m2 clips . <gesture> <clip>…` | make, move, split, join or delete clips. A clip is `track/lane@9.1.1`, the clip that starts at bar 9 (or `track/lane:id`). `move-phrase bass/notes bass/cutoff --from 9 --until 11 --by 0.5` moves bars 9 and 10 of a part half a beat later, its automation with it |
+| `m2 clips . json -` | any clip gesture, as JSON: a clip's notes (`notes`), a chord on the song's key (`stamp`), a feel (`groove`), a drum's steps (`hits`)… Each, with an example: `m2 docs api`, "Clip gestures as JSON". A note's pitch can slide while it sounds, its `bend`: `m2 docs code`, "Bend a note" |
 | `m2 versions . add <clip> <name> -` | propose an idea for a clip's notes as a version that waits in the clip (rule 8) |
 | `m2 sections . duplicate 9-16 --to 25` | copy, move, empty, insert or delete whole bars on every track |
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `m2 write . <file> -` | write a whole file, from standard input |
 | `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. How loud to aim, and when a track is heard: `m2 docs listening` |
-| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--tracks kick,bass` to hear those alone. With `--with ../edit.json`, compare `../mix.before.wav` and `../mix.after.wav` before applying the edit |
+| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json` | preview the mix in new files outside the song; exit 1 and no files while a part is left out. Add `--tracks kick,bass` to hear those alone, `--every 4` to cut a long stretch into files that join up |
+| `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav` | before you make a change: measure it against the song as it is, matched in loudness, as louder always seems better. Write the change in `../edit.json` (`m2 docs api`), compare, read the numbers, send `../try.before.wav` and `../try.after.wav` to something that can hear, then make it: `m2 tx . ../edit.json`. More: `m2 docs listening` |
 | `m2 render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `m2 undo .` | take back your own newest change, with the app open or closed |
 | `m2 focus .` ¹, `m2 point . bars:9-16 "<words>"` ¹ | what the musician looks at now; show them where to listen |
@@ -66,7 +66,7 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 1. Every command that writes ends with `--as <your name> --why "<a few words>"`.
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
-3. Run `m2 check .` after every edit, and fix what it says.
+3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask the musician.
 4. Open the WAV with audio input or view the PNG with image input. Otherwise report measurements alone. Ask the musician to listen.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.

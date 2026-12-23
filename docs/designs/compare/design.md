@@ -95,14 +95,21 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 | Case | What happens | Why |
 |---|---|---|
 | One side is silent, under 0.4 s, or all under −70 LUFS | No gain. "Not matched: Before is silent here" | The meter gives no number (`Measures.lufs` is `None`). A gain made from nothing could be huge |
+| A side with quiet parts is turned far down | Its gain is found by asking the meter what it reads at that gain, not by a subtraction | The meter leaves out what is under −70 LUFS. Quiet parts turned under that no longer count, so the side reads louder than its loudness plus the gain: 2.2 LU louder in one test |
+| A side is all under −70 LUFS once turned down (the other side is that quiet, or a very low `target` or `ceiling` was asked) | No gain. "Not matched: After is too quiet to measure once it is turned down" | The meter gives no number to match by |
 | A range under 3 s | Matched, and says "short: a rough match" | One loud hit decides it. In the test song the difference was 1.2 dB over bar 25 alone and 0.6 dB over bar 29 |
 | Any other range | Matched over exactly those bars, and says which | The answer depends on the bars: 0.5 dB over bars 17–32, 1.5 dB over bars 25–28. **No one number is right for the whole song** |
 | Loud parts and quiet parts | Matched by the loud parts | The meter leaves out what is 10 dB quieter than the rest. If the change is *only* in a quiet bar, loop that bar |
-| Under 0.2 dB apart | No gain. "Same loudness" | Too small to change a choice |
+| Under 0.2 dB apart | No gain. "Same loudness". With a `target` or a `ceiling` that one of them is over, both are matched as any two are | Too small to change a choice. What is asked for is a limit |
 | The change is itself only volume | Matched, and says **"Only louder: 2.0 dB"** | Matching removes the whole change, so V would seem broken. Found by taking one matched side from the other: almost nothing is left (under −40 dB) |
 | One track turned up | Matched as a whole mix | You then hear the new *balance*, which is the real question |
 | The tempo or meter changed (`moved`) | V matches as usual. The blind compare plays one after the other, never "the same place" | The same bars are at other seconds |
 | Clipped sound, or a broken number in it | Says so. A broken number: not matched | A gain can't repair it |
+
+**Quiet parts and the meter's gate.** `T − L` is exact while everything that counts stays over −70 LUFS, as in any finished song. Below that, taking a side down takes parts out of what the meter counts. So the match keeps the meter's own blocks (one number for each tenth of a second) and asks them what the side reads at a gain, in the code `m2 listen` measures with. It takes off what is still over `T` and asks again, until nothing is. No second render, no sound kept. On our Linux server that took 0.1 ms for two sides of 3 minutes, and 6 ms at most for two of an hour. What it can't do:
+
+- Two gains can read the same loudness, when a part goes under the gate between them. The one that turns the side down less is taken. So a very quiet song and a louder copy of it may be matched a few dB off the copy's own change, though both read the same.
+- A steady part within about a thousandth of a dB of the gate can count in one reading and not in the next, as the render has heard a second before the range and a file hasn't.
 
 A meter is not an ear. Two sides at the same LUFS can still *feel* different in loudness, most of all when one has much more bass. The UI says "Matched", never "equal".
 
@@ -150,6 +157,15 @@ If music2 measured as soon as a change lands, the first flip could already be ma
 | Late blocks while the song plays, with and without it | It may never make the sound crackle |
 | Processor time and memory for each change that lands | Agents can land many changes a minute, and most are never compared |
 | How often the bars it guessed are the bars V asks for | A wrong guess is wasted work |
+
+Two commands time it (gate G14, [`crates/gates/README.md`](../../../crates/gates/README.md)):
+
+```sh
+cargo run -p m2-gates --release -- compare
+cargo run -p m2-gates --release -- realtime --reference 50 --minutes 1 --beside compare
+```
+
+The last row needs no clock. V measures the loop when one is on, so there a guess is right until the loop moves. With no loop it measures 8 bars from where you press V, so while the song plays a guess is nearly always wrong. Without a loop, only the idea below can help.
 
 - **One idea to test with it:** keep each side's loudness in small steps (the meter already works in 0.4 s steps), so one measurement of a longer stretch answers for any bars inside it. Then moving the loop needs no new wait.
 - **Where:** GitHub's Mac for numbers that can be repeated, on three songs. It has no real speakers and no other apps, so **the owner's Mac has the last word**.

@@ -193,6 +193,49 @@ fn wav_previews_compare_without_applying() {
     assert_eq!(tree(&song), before);
 }
 
+// AGENT-52, AGENT-46: each side of a pair, written as it is, is byte for byte the WAV `m2 listen
+// --with --wav` writes of the same bars, and its own numbers are the listen's: with bars before
+// the range that ring into it, and at another tempo. The gain is beside them, in neither.
+#[test]
+fn a_pairs_raw_side_is_the_listens_wav() {
+    use m2_editor::compare::{Options, Pair, Sides, pair};
+    use m2_editor::listen::{Named, Range};
+    let (temp, song, home) = first_song("listen-compare");
+    let mut s = m2_session::Session::open_read_only(&song, app::packages()).unwrap();
+    let louder = tx_text(&song, &temp.0, "louder", "song.ts", "db(-5)", "db(4)");
+    let slower = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let mut turned = false;
+    for tx in [louder, slower] {
+        let base = temp.0.join("x.wav");
+        let args = [song.to_str().unwrap(), "--bars", "5-6", "--with", tx.to_str().unwrap(), "--wav", base.to_str().unwrap(), "--json"];
+        let said = json_of(&listen(&home, &args));
+        let change = m2_song::Tx::from_json(&serde_json::from_slice(&std::fs::read(&tx).unwrap()).unwrap()).unwrap();
+        let after = std::sync::Arc::new(s.check(&change).unwrap_or_else(|r| panic!("{r}")).candidate().duplicate());
+        let sides = Sides::Song {
+            revs: [s.accepted_arc(), after],
+            packages: &s.packages,
+            range: Range { bars: (5, 6), beats: (16.0, 24.0), named: Named::Bars },
+            overlays: None,
+            threads: m2_editor::render::Threads::Beside,
+        };
+        let going = std::sync::atomic::AtomicBool::new(false);
+        let Pair { compared, sounds } = pair(sides, ["Before", "After"], &Options::default(), &going).unwrap();
+        turned |= compared.gains().iter().any(|&g| g < 0.0);
+        let report = serde_json::to_value(&compared).unwrap();
+        for ((side, letter), sound) in [("before", "a"), ("after", "b")].into_iter().zip(&sounds) {
+            let mut raw = std::io::Cursor::new(vec![]);
+            sound.write(&mut raw, 0.0).unwrap();
+            let wav = temp.0.join(format!("x.{side}.wav"));
+            assert!(raw.into_inner() == std::fs::read(&wav).unwrap(), "{side} of {} isn't the listen's WAV", tx.display());
+            for level in ["lufs", "true_peak"] {
+                assert_eq!(report[letter][level], said[side]["mix"][level], "{side}'s {level}");
+            }
+            std::fs::remove_file(&wav).unwrap();
+        }
+    }
+    assert!(turned, "no side was turned down, so nothing here shows a gain is in neither");
+}
+
 // AGENT-46, AGENT-33: refuse unsafe paths before rendering. Leave no half of a failed pair.
 #[test]
 fn wav_preview_protects_the_song_and_existing_files() {
@@ -223,6 +266,273 @@ fn wav_preview_protects_the_song_and_existing_files() {
     let o = listen(&home, &[input.to_str().unwrap(), "--wav", path]);
     assert!(!o.status.success() && said(&o).contains("--wav is for a song") && !wav.exists(), "{}", said(&o));
 }
+
+/// The samples of the WAV at `path`: 24-bit, 48 kHz, both channels in turn.
+fn samples(path: &Path) -> Vec<i32> {
+    let mut reader = hound::WavReader::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let spec = reader.spec();
+    assert_eq!((spec.channels, spec.bits_per_sample, spec.sample_rate), (2, 24, 48000), "{}", path.display());
+    reader.samples::<i32>().map(Result::unwrap).collect()
+}
+
+/// The files `parts` lists, joined: each holds the frames it says, and starts where the one before
+/// it ended. The bars of each, and all their samples.
+fn joined(parts: &Value) -> (Vec<Value>, Vec<i32>) {
+    let (mut bars, mut all, mut next) = (vec![], vec![], None);
+    for f in parts["files"].as_array().unwrap_or_else(|| panic!("no files: {parts:#}")) {
+        let (start, end) = (f["start"].as_u64().unwrap(), f["end"].as_u64().unwrap());
+        assert!(next.is_none_or(|n| n == start) && end > start, "{f:#} after frame {next:?}");
+        let held = samples(Path::new(f["path"].as_str().unwrap()));
+        assert_eq!((json!(end - start), held.len() as u64), (f["frames"].clone(), 2 * (end - start)), "{f:#}");
+        next = Some(end);
+        bars.push(f["bars"].clone());
+        all.extend(held);
+    }
+    (bars, all)
+}
+
+/// A song whose hats ring on in a long reverb: 32 beats, slower from the middle of bar 4, three
+/// beats to a bar from bar 5, so ten bars, the last a beat long.
+fn ringing(name: &str) -> (Temp, PathBuf, PathBuf) {
+    let song_ts = "import { song } from \"@m2/core\";\nimport { reverb } from \"@m2/effects\";\nimport { master, mixer } from \"std/mix\";\n\
+                   import hats from \"./tracks/hats\";\n\nexport default song(() => master(mixer({ hats: reverb(hats.out, { size: 1, damping: \
+                   0, mix: 0.9 }) })));\n";
+    let arrangement = r#"{"tempo": [{"beat": 0, "bpm": 124}, {"beat": 13.5, "bpm": 97.3}],
+        "meter": [{"beat": 0, "beats": 4, "unit": 4}, {"beat": 16, "beats": 3, "unit": 4}]}"#;
+    let (temp, song, home) = song_of(name, &[("song.ts", song_ts), ("data/arrangement.json", arrangement)]);
+    app::listing(&song, "@m2/effects");
+    (temp, song, home)
+}
+
+// AGENT-54: the files of `--every` are one render cut at bar lines. Joined, they are the one file
+// `--wav` writes and the frames `m2 render` writes, over a tail that rings across every cut, a
+// change of tempo inside a file, a change of meter and a last file cut short. A listen of its own
+// from bar 5 on isn't the file from bar 5 on: nothing from before its preroll rings into it.
+#[test]
+fn parts_join_up_into_the_one_file_they_are_cut_from() {
+    let (temp, song, home) = ringing("listen-parts");
+    let dir = song.to_str().unwrap();
+    let was = tree(&song);
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let whole = json_of(&listen(&home, &[dir, "--wav", &path("one.wav"), "--json"]));
+    assert!(whole["bars"] == json!([1, 10]) && whole.get("parts").is_none(), "{whole:#}");
+    let v = json_of(&listen(&home, &[dir, "--wav", &path("mix.wav"), "--every", "4", "--json"]));
+    assert!(v.get("wav").is_none() && !temp.0.join("mix.wav").exists(), "{v:#}");
+    assert_eq!(v["mix"], whole["mix"], "the cuts change no measure");
+    let parts = &v["parts"];
+    for (k, want) in [("every", json!(4)), ("rate", json!(48000)), ("channels", json!(2)), ("bits", json!(24))] {
+        assert_eq!(parts[k], want, "{k}: {parts:#}");
+    }
+    assert_eq!(parts["music2"], env!("CARGO_PKG_VERSION"));
+    let paths: Vec<&str> = parts["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, [path("mix.01-04.wav"), path("mix.05-08.wav"), path("mix.09-10.wav")]);
+    let (bars, all) = joined(parts);
+    assert_eq!((json!(bars), &parts["files"][0]["start"]), (json!([[1, 4], [5, 8], [9, 10]]), &json!(0)));
+    // Bar 5 starts at beat 16: 13.5 beats at 124 bpm, then 2.5 at 97.3.
+    let fifth = ((13.5 * 60.0 / 124.0 + 2.5 * 60.0 / 97.3) * 48000.0_f64).round() as u64;
+    assert_eq!(parts["files"][1]["start"], json!(fifth));
+    assert!(all == samples(&temp.0.join("one.wav")), "joined, they are the one file");
+    let seconds = (all.len() as f64 / 2.0 / 48000.0).to_string();
+    let o = app::m2_in(&home, &["render", dir, &path("export.wav"), "--seconds", &seconds], &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(all == samples(&temp.0.join("export.wav")), "joined, they are the export");
+    let alone = json_of(&listen(&home, &[dir, "--bars", "5-8", "--wav", &path("alone.wav"), "--json"]));
+    let (alone, part) = (samples(Path::new(alone["wav"]["path"].as_str().unwrap())), samples(&temp.0.join("mix.05-08.wav")));
+    assert!(alone.len() == part.len() && alone != part, "this song wouldn't tell a cut from a new start");
+    assert_eq!(tree(&song), was, "nothing is written into the song");
+}
+
+// AGENT-54: a range that starts late is one render too, one bar in each file; the words name each
+// file by its bars.
+#[test]
+fn parts_of_a_late_range_join_up() {
+    let (temp, song, home) = ringing("listen-parts-late");
+    let dir = song.to_str().unwrap();
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let whole = json_of(&listen(&home, &[dir, "--bars", "6-9", "--wav", &path("one.wav"), "--json"]));
+    let v = json_of(&listen(&home, &[dir, "--bars", "6-9", "--every", "1", "--wav", &path("mix.wav"), "--json"]));
+    assert_eq!((&whole["exact"], &v["exact"], &v["approximate"]), (&json!(false), &json!(false), &whole["approximate"]));
+    let (bars, all) = joined(&v["parts"]);
+    assert_eq!(json!(bars), json!([[6, 6], [7, 7], [8, 8], [9, 9]]));
+    assert!(all == samples(&temp.0.join("one.wav")));
+    let first = (number(&v["seconds"][0], "the start") * 48000.0).round();
+    assert!((number(&v["parts"]["files"][0]["start"], "its first frame") - first).abs() <= 48.0, "counted from the song's start: {v:#}");
+    let o = listen(&home, &[dir, "--bars", "6-9", "--every", "3", "--wav", &path("said.wav")]);
+    let text = said(&o);
+    assert!(o.status.success(), "{text}");
+    for (bars, name) in [("bars 6-8", "said.06-08.wav"), ("bar 9", "said.09.wav")] {
+        assert!(text.lines().any(|l| l.contains(bars) && l.contains(name)), "{bars}: {text}");
+    }
+}
+
+// AGENT-54: a loop that starts and stops inside a bar starts the first file and stops the last
+// there; the cuts between them are the song's bar lines, not so many bars from the loop's start.
+#[test]
+fn parts_of_a_loop_are_cut_at_the_songs_bar_lines() {
+    let (temp, song, home) = ringing("listen-parts-loop");
+    let dir = song.to_str().unwrap();
+    std::fs::create_dir_all(song.join(".music2")).unwrap();
+    std::fs::write(song.join(".music2/view.json"), r#"{"loop": {"start": 6, "end": 13, "on": true}}"#).unwrap();
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let whole = json_of(&listen(&home, &[dir, "--wav", &path("one.wav"), "--json"]));
+    assert_eq!((&whole["range"], &whole["bars"]), (&json!("loop"), &json!([2, 4])), "{whole:#}");
+    let v = json_of(&listen(&home, &[dir, "--every", "1", "--wav", &path("mix.wav"), "--json"]));
+    let (bars, all) = joined(&v["parts"]);
+    assert_eq!(json!(bars), json!([[2, 2], [3, 3], [4, 4]]));
+    assert!(all == samples(&temp.0.join("one.wav")));
+    let starts: Vec<u64> = v["parts"]["files"].as_array().unwrap().iter().map(|f| f["start"].as_u64().unwrap()).collect();
+    let at = |beat: f64| (beat * 60.0 / 124.0 * 48000.0).round() as u64;
+    assert_eq!(starts, [at(6.0), at(8.0), at(12.0)], "the loop's start, then the lines of bars 3 and 4");
+    assert_eq!(v["parts"]["files"][2]["end"], at(13.0));
+}
+
+// AGENT-54: a comparison cuts both sides at the same bars, each at its own tempo, and each side
+// says which song it is: the one before is the song as it is, whichever bars are heard.
+#[test]
+fn parts_of_a_comparison_cut_both_sides_at_the_same_bars() {
+    let (temp, song, home) = ringing("listen-parts-pair");
+    let dir = song.to_str().unwrap();
+    let was = tree(&song);
+    let path = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let tx = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let with = |more: &[&str]| {
+        json_of(&listen(&home, &[&[dir, "--bars", "1-5", "--with", tx.to_str().unwrap(), "--json", "--wav"], more].concat()))
+    };
+    with(&[&path("one.wav")]);
+    let v = with(&[&path("mix.wav"), "--every", "2"]);
+    assert!(v.get("parts").is_none() && v["difference"].is_object(), "{v:#}");
+    for side in ["before", "after"] {
+        assert!(v[side].get("wav").is_none(), "{side}: {v:#}");
+        let (bars, all) = joined(&v[side]["parts"]);
+        assert_eq!(json!(bars), json!([[1, 2], [3, 4], [5, 5]]), "{side}");
+        assert_eq!(v[side]["parts"]["files"][2]["path"], json!(path(&format!("mix.{side}.05.wav"))));
+        assert!(all == samples(&temp.0.join(format!("one.{side}.wav"))), "{side}: joined, they are its one file");
+    }
+    assert_ne!(v["before"]["parts"]["files"][1]["start"], v["after"]["parts"]["files"][1]["start"], "each at its own tempo");
+    let plain = json_of(&listen(&home, &[dir, "--bars", "2", "--every", "1", "--wav", &path("plain.wav"), "--json"]));
+    assert_eq!(v["before"]["parts"]["song"], plain["parts"]["song"], "the same song");
+    assert_ne!(v["before"]["parts"]["song"], v["after"]["parts"]["song"], "another song");
+    assert_eq!(tree(&song), was, "nothing is written into the song");
+}
+
+// AGENT-54: the hash of the song changes with what it plays, a recording only its code names
+// included, and with nothing else.
+#[test]
+fn parts_say_which_song_they_are_of() {
+    let temp = Temp::new("listen-parts-song");
+    let (song, home) = (temp.0.join("song"), temp.0.join("home"));
+    copy(&example("sampler"), &song);
+    std::fs::create_dir_all(&home).unwrap();
+    let hash = |name: &str| {
+        let wav = temp.0.join(name);
+        let v = json_of(&listen(&home, &[song.to_str().unwrap(), "--bars", "1", "--every", "1", "--wav", wav.to_str().unwrap(), "--json"]));
+        let said = v["parts"]["song"].as_str().unwrap_or_else(|| panic!("no hash: {v:#}")).to_owned();
+        assert!(said.strip_prefix("sha256:").is_some_and(|h| h.len() == 64), "{said}");
+        said
+    };
+    let first = hash("first.wav");
+    // What the song doesn't play, or isn't part of it, changes nothing.
+    std::fs::write(song.join("assets/unused.wav"), sine_wav(1)).unwrap();
+    std::fs::write(song.join("notes.txt"), "mine").unwrap();
+    assert_eq!(hash("again.wav"), first);
+    let kick = song.join("assets/kick.wav");
+    let bytes = std::fs::read(&kick).unwrap();
+    std::fs::write(&kick, sine_wav(1)).unwrap();
+    let other = hash("sample.wav");
+    assert_ne!(other, first, "another recording under the same name");
+    std::fs::write(&kick, bytes).unwrap();
+    assert_eq!(hash("back.wav"), first, "and back");
+    let notes = song.join("data/keys/notes.json");
+    std::fs::write(&notes, std::fs::read_to_string(&notes).unwrap().replacen("\"velocity\": 0.", "\"velocity\": 0.1", 1)).unwrap();
+    let louder = hash("note.wav");
+    assert!(louder != first && louder != other, "another note");
+}
+
+// AGENT-54, AGENT-47: no file is replaced, no picture takes a file's name, and a listen that fails
+// leaves none of its files: not when a name is taken, not when the change is refused. (A file that
+// changed before its turn: the unit test in `src/listen_parts.rs`.)
+#[test]
+fn parts_leave_nothing_behind_when_refused() {
+    let (temp, song, home) = ringing("listen-parts-refused");
+    let dir = song.to_str().unwrap();
+    let out = temp.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let at = |name: &str| out.join(name).to_str().unwrap().to_owned();
+    let (was, wav) = (tree(&song), at("mix.wav"));
+    let refused = |args: &[&str], says: &str| {
+        let seen = names(&out);
+        let o = listen(&home, &[&[dir, "--wav", &wav, "--every", "2"], args].concat());
+        assert!(!o.status.success() && said(&o).contains(says), "{args:?}: {}", said(&o));
+        assert_eq!((names(&out), tree(&song)), (seen, was.clone()), "{args:?}");
+    };
+    std::fs::write(at("mix.05-06.wav"), b"keep").unwrap();
+    refused(&[], "mix.05-06.wav is already there");
+    assert_eq!(std::fs::read(at("mix.05-06.wav")).unwrap(), b"keep");
+    std::fs::remove_file(at("mix.05-06.wav")).unwrap();
+    refused(&["--png", &at("mix.03-04.wav")], "is also a --wav name");
+    refused(&["--png", &wav], "is also a --wav name");
+    refused(&["--tracks", "snare"], "snare");
+    let tx = temp.0.join("bad.json");
+    std::fs::write(&tx, "{}").unwrap();
+    refused(&["--with", tx.to_str().unwrap()], "--with");
+    let inside = song.join("mix.wav");
+    let o = listen(&home, &[dir, "--every", "2", "--wav", inside.to_str().unwrap()]);
+    assert!(!o.status.success() && said(&o).contains("in the song"), "{}", said(&o));
+    assert_eq!(tree(&song), was);
+}
+
+// AGENT-54: words it can't take are refused before anything renders, with the fix.
+#[test]
+fn every_takes_whole_bars_and_needs_a_wav() {
+    let (temp, song, home) = first_song("listen-every-words");
+    let dir = song.to_str().unwrap();
+    let wav = temp.0.join("mix.wav");
+    let path = wav.to_str().unwrap();
+    let seen = names(&temp.0);
+    for word in ["0", "1.5", "-2", "four", ""] {
+        let o = listen(&home, &[dir, "--wav", path, "--every", word]);
+        assert!(o.status.code() == Some(2) && said(&o).contains("--every takes"), "{word:?}: {:?} {}", o.status, said(&o));
+    }
+    let input = temp.0.join("input.wav");
+    std::fs::write(&input, sine_wav(1)).unwrap();
+    for (args, says) in [
+        (vec![dir, "--every", "2"], "--wav"),
+        (vec![dir, "--every", "2", "--wav", path, "--to", "boss@bar"], "--to"),
+        (vec![input.to_str().unwrap(), "--every", "2"], "--every is for a song"),
+    ] {
+        let o = listen(&home, &args);
+        assert!(!o.status.success() && said(&o).contains(says), "{args:?}: {}", said(&o));
+    }
+    std::fs::remove_file(&input).unwrap();
+    assert_eq!(names(&temp.0), seen);
+}
+
+// AGENT-54: more files than a program may hold open, as a long song has in short files.
+#[test]
+fn parts_can_outnumber_the_files_a_program_may_open() {
+    let (temp, song, home) = song_of("listen-parts-many", &[("tracks/hats.ts", &sine_track("hats", 220.0, -12.0)), ("song.ts", MANY)]);
+    let arrangement = r#"{"tempo": [{"beat": 0, "bpm": 960}], "meter": []}"#;
+    std::fs::write(song.join("data/arrangement.json"), arrangement).unwrap();
+    let hits = song.join("data/hats/hits.json");
+    std::fs::write(&hits, std::fs::read_to_string(&hits).unwrap().replacen("\"length\": 32", "\"length\": 1200", 1)).unwrap();
+    let _one = one_listen();
+    let wav = temp.0.join("mix.wav");
+    let o = Command::new("/bin/sh")
+        .args(["-c", "ulimit -n 256 && exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_m2"), "listen", song.to_str().unwrap()])
+        .args(["--every", "1", "--json", "--wav", wav.to_str().unwrap()])
+        .envs([("HOME", home.to_str().unwrap()), ("M2_AUDIO", "none"), ("M2_MIDI", "none"), ("M2_REGISTRY", "none")])
+        .output()
+        .unwrap();
+    let v = json_of(&o);
+    let (bars, all) = joined(&v["parts"]);
+    assert_eq!((bars.len(), all.len()), (300, 2 * 300 * 12_000));
+    assert_eq!(v["parts"]["files"][299]["path"], json!(temp.0.join("mix.300.wav")));
+    assert_eq!(v["parts"]["files"][0]["path"], json!(temp.0.join("mix.001.wav")));
+}
+
+/// A song that is its hats alone.
+const MANY: &str = "import { song } from \"@m2/core\";\nimport { master, mixer } from \"std/mix\";\nimport hats from \"./tracks/hats\";\n\n\
+                    export default song(() => master(mixer({ hats: hats.out })));\n";
 
 /// The names in `dir`, sorted: what a refused listen leaves as it found it, hidden files too.
 fn names(dir: &Path) -> Vec<String> {
@@ -1292,6 +1602,8 @@ fn m2_listen_measures_a_wav_or_flac_file() {
     // A song's flags, and a file that is neither, are refused in words.
     let o = listen(&home, &[file, "--bars", "1-2"]);
     assert!(!o.status.success() && said(&o).contains("--bars is for a song: a file is measured whole."), "{}", said(&o));
+    let o = listen(&home, &["--strict", file]);
+    assert!(!o.status.success() && said(&o).contains("--strict is for a song"), "{}", said(&o));
     let mp3 = temp.0.join("roar.mp3");
     std::fs::write(&mp3, b"ID3\x04\x00\x00\x00\x00\x00\x00\xff\xfb\x54\xc4").unwrap();
     let o = listen(&home, &[mp3.to_str().unwrap()]);
@@ -1303,6 +1615,77 @@ fn m2_listen_measures_a_wav_or_flac_file() {
         "{}",
         said(&o)
     );
+}
+
+/// What `m2 listen` said of a fixed small song and a file, and the SHA-256 of each WAV it wrote.
+const KEPT: &str = include_str!("listen-kept.txt");
+
+/// A song of two sounds of its own, a held bass and a short high tone on each of the hats' notes, so
+/// a change to std's or a pack's instruments doesn't change what is kept of it.
+fn kept_song(name: &str) -> (Temp, PathBuf, PathBuf) {
+    let song_ts = "import { song, db } from \"@m2/core\";\nimport { mixer } from \"std/mix\";\nimport bass from \"./tracks/bass\";\n\
+                   import hats from \"./tracks/hats\";\n\nexport default song(() => mixer({ bass: bass.out, hats: { in: hats.out, db: \
+                   db(-6) } }));\n";
+    let hats = "import { track } from \"@m2/core\";\nimport { adsr, mono, osc, vca } from \"std/dsp\";\n\n\
+                export default track(\"hats\", { name: \"Hats\" }, ({ lane }) =>\n  \
+                mono(lane.notes(\"hits\"), (n) => vca(osc.sine(6000), adsr(n.gate, { attack: 0.002, release: 0.02 }))),\n);\n";
+    song_of(name, &[("song.ts", song_ts), ("tracks/bass.ts", &sine_track("bass", 110.0, -14.0)), ("tracks/hats.ts", hats)])
+}
+
+// AGENT-7, AGENT-33, AGENT-46: every word and number `m2 listen` prints, with and without `--json`,
+// and every byte it writes, for a fixed small song and a file, in each form: bars, the whole song, a
+// change of level, a change of tempo, `--wav`, a file. Moving its code changes none of them. Where a
+// change means to, the test says where it wrote what it got, to put in `listen-kept.txt`'s place.
+#[test]
+fn what_m2_listen_prints_and_writes_is_kept() {
+    let (temp, song, home) = kept_song("listen-kept");
+    let at = |name: &str| temp.0.join(name).to_str().unwrap().to_owned();
+    let dir = song.to_str().unwrap();
+    let louder = tx_text(&song, &temp.0, "louder", "song.ts", "db(-6)", "db(0)");
+    let slower = tx_text(&song, &temp.0, "slower", "data/arrangement.json", "\"bpm\": 124", "\"bpm\": 62");
+    let (louder, slower, tone) = (louder.to_str().unwrap(), slower.to_str().unwrap(), at("tone.wav"));
+    std::fs::write(&tone, sine_wav(4)).unwrap();
+    let (one, two, pair, slow) = (at("one.wav"), at("two.wav"), at("pair.wav"), at("slow.wav"));
+    let runs: &[&[&str]] = &[
+        &[dir],
+        &[dir, "--bars", "3-4"],
+        &[dir, "--bars", "3-4", "--json"],
+        &[dir, "--bars", "5", "--wav", &one],
+        &[dir, "--bars", "5", "--wav", &two, "--json"],
+        &[dir, "--bars", "3-4", "--with", louder, "--wav", &pair],
+        &[dir, "--bars", "3-4", "--with", louder, "--json"],
+        &[dir, "--bars", "4", "--with", slower, "--wav", &slow],
+        &[dir, "--bars", "4", "--with", slower, "--json"],
+        &[&tone],
+        &[&tone, "--json"],
+    ];
+    let mut got = String::new();
+    for args in runs {
+        let there = names(&temp.0);
+        let o = listen(&home, args);
+        assert!(o.status.success(), "{args:?}: {}", said(&o));
+        got.push_str(&format!("$ m2 listen {}\n{}", args.join(" "), said(&o)));
+        for new in names(&temp.0).into_iter().filter(|n| !there.contains(n)) {
+            got.push_str(&format!("wrote {new}: sha256 {}\n", m2_song::Sha::of(&std::fs::read(at(&new)).unwrap()).hex()));
+        }
+        got.push('\n');
+    }
+    // The test's folder, as it was named and as the disk has it.
+    for folder in [temp.0.canonicalize().unwrap(), temp.0.clone()] {
+        got = got.replace(folder.to_str().unwrap(), "<temp>");
+    }
+    if got != KEPT {
+        let to = std::env::temp_dir().join("m2-listen-kept.txt");
+        std::fs::write(&to, &got).unwrap();
+        let line = got.lines().zip(KEPT.lines()).position(|(a, b)| a != b).unwrap_or(got.lines().count().min(KEPT.lines().count()));
+        panic!(
+            "from line {} on, m2 listen says\n{}\nwhere apps/m2/tests/listen-kept.txt has\n{}\nAll it said is in {}",
+            line + 1,
+            got.lines().nth(line).unwrap_or("nothing more"),
+            KEPT.lines().nth(line).unwrap_or("nothing more"),
+            to.display()
+        );
+    }
 }
 
 // AGENT-44: the starter's render peaks at -1 dBTP or under, as `m2 listen` measures the WAV

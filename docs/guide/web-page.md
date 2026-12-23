@@ -316,7 +316,7 @@ A song listens for clicks, keys and taps on the whole page to bring its sound ba
 
 ## Let an agent play
 
-An agent can play a track of the song live: it writes notes a few bars ahead of the playhead, and the page plays them, as in the app ([Playing live](live.md)). The messages are the app's, the [feed protocol](feed-protocol.md) (`feed/1`). The agent, its model and the connection to it are yours: `@music2/web` calls no model and opens no connection.
+An agent can play a track of the song live: it writes notes a few bars ahead of the playhead, and the page plays them, as in the app ([Playing live](live.md)). The messages are the app's, the [feed protocol](feed-protocol.md) (`feed/1`), but for one thing: a page plays a live note without its `bend`. The agent, its model and the connection to it are yours: `@music2/web` calls no model and opens no connection.
 
 | Word | Meaning |
 |---|---|

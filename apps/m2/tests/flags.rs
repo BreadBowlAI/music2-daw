@@ -178,7 +178,7 @@ fn a_word_that_starts_with_a_dash_is_refused_where_it_isnt_taken() {
     for (args, says) in [
         (&["new", "-x"][..], "`-x` isn't a flag of m2 new"),
         (&["render", &song, "-"], "`-` can't be <out.wav>"),
-        (&["import", &song, "-"], "`-` can't be <file.wav or file.flac>"),
+        (&["import", &song, "-"], "`-` can't be <file.wav, file.flac or file.aiff>"),
         (&["search", "-"], "`-` can't be <words>"),
         (&["render", &song, "a.wav", "--seconds", "1", "--seconds", "2"], "`--seconds` is given twice"),
         (&["render", &song, "a.wav", "--from", "1", "--from-bar", "2"], "`--from` and `--from-bar` are one or the other"),
@@ -210,12 +210,12 @@ fn too_many_or_too_few_words_are_refused() {
             &["pack", "frob", "x"],
             "m2 pack takes new, import-sfz, check, build, install, get, list, remove, lock or update next, not `frob`",
         ),
-        (&["clips"], "m2 clips needs <project> then create, move, resize, split, join, duplicate, quantize, delete or json"),
+        (&["clips"], "m2 clips needs <project> then create, move, resize, split, join, duplicate, quantize, delete, move-phrase or json"),
         (&["pack", "list", "x"], "`x` is one word too many for m2 pack list"),
         (&["pack", "new", "x"], "m2 pack new needs `--name`"),
         (
             &["clips", &song, "fold", "kick/hits:x"],
-            "create, move, resize, split, join, duplicate, quantize, delete or json next, not `fold`",
+            "create, move, resize, split, join, duplicate, quantize, delete, move-phrase or json next, not `fold`",
         ),
         (&["clips", &song, "delete", "kick/hits@9.3.2", "--copy"], "`--copy` isn't a flag of m2 clips <project> delete"),
         (&["docs", "window", "shortcuts"], "`shortcuts` is one word too many for m2 docs"),
