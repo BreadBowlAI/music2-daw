@@ -196,8 +196,8 @@ pub const COMMANDS: &[Command] = &[
         name: "compare",
         also: &[],
         short: "measure a change against the song, or two files, matched in loudness",
-        usage: "m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]\n\
-                m2 compare <project> --with <tx.json | -> --wav out.wav --blind --key <file> [--bars 25-32] [--as-heard] [--levels <matched|raw>] [--json]\n\
+        usage: "m2 compare <project> --with <tx.json | -> [--bars 25-32] [--as-heard] [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--strict] [--json]\n\
+                m2 compare <project> --with <tx.json | -> --wav out.wav --blind --key <file> [--bars 25-32] [--as-heard] [--levels <matched|raw>] [--strict] [--json]\n\
                 m2 compare <a.wav> <b.wav> [--wav out.wav] [--levels <matched|raw|both>] [--target -15] [--ceiling -1] [--json]\n\
                 m2 compare <a.wav> <b.wav> --wav out.wav --blind --key <file> [--levels <matched|raw>] [--json]",
         words: "render the song as it is and with a change (`--with`: a Tx from a file, or standard input, checked and never \
@@ -211,9 +211,10 @@ pub const COMMANDS: &[Command] = &[
                 when one is quieter than that; `--ceiling -1` turns both down until no peak is over -1 dBTP. \
                 `--blind` writes `out.1.wav` and `out.2.wav` in an order drawn at random, and says which is which, with \
                 every number, only in the `--key` file: a new file in another folder. Silence, or a side too short to \
-                measure, can't be matched: it says why, and `--levels raw` still writes. It plays nothing and writes \
+                measure, can't be matched: it says why, and `--levels raw` still writes. `--strict` refuses a song with a \
+                part left out, as it is or with the change, as `m2 listen --strict` does. It plays nothing and writes \
                 nothing into the song. At background priority, one `m2 listen` or `m2 compare` at a time. Exit code 1 \
-                when it failed or matched files were asked and there is no match, 2 for a word it doesn't take",
+                when it failed, `--strict` refused, or matched files were asked and there is no match, 2 for a word it doesn't take",
         more: "It works with the app open or closed. A meter matches loudness, not taste: \
                [Compare a change](listening.md#compare-a-change) shows the way to use it.",
     },

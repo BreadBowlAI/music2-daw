@@ -42,6 +42,8 @@ struct Args {
     with: Option<String>,
     bars: Option<String>,
     as_heard: bool,
+    /// DIAG-9: refuse a song with a part left out, as it is or with the change.
+    strict: bool,
     options: Options,
     out: Option<Output>,
     json: bool,
@@ -93,6 +95,7 @@ impl Args {
             with: of_song("--with"),
             bars: of_song("--bars"),
             as_heard: song && words::on(args, "--as-heard"),
+            strict: words::on(args, "--strict"),
             options,
             out: wav.map(|wav| Output { wav: PathBuf::from(wav), raws, key }),
             json: words::on(args, "--json"),
@@ -138,6 +141,10 @@ fn compare_song(a: &Args, dir: &Path) -> Result<()> {
     let range = listen::range(&before, a.bars.as_deref(), app.state(), dir, M2_COMPARE)?;
     let heard_as = a.as_heard.then(|| listen::listening(app.state(), dir));
     let after = listen::checked(&mut s, with)?;
+    // DIAG-9: before anything is rendered or written.
+    if a.strict {
+        listen::whole(&s, &before, Some(&*after), a.json)?;
+    }
     if a.out.is_some() {
         for rev in [&before, &after] {
             let span = range.span(rev);
@@ -155,6 +162,9 @@ fn compare_song(a: &Args, dir: &Path) -> Result<()> {
         "app": app.said(a.bars.is_none(), a.as_heard),
     });
     let mut report = Report::of(SONG_SIDES.0, &pair, about)?;
+    if a.strict {
+        report.out["ok"] = json!(true);
+    }
     if let Some(h) = &heard_as {
         listen::merge(&mut report.out, json!({"muted": h.set.mute, "soloed": h.set.solo}));
     }
@@ -528,7 +538,7 @@ impl Report {
         let mut said =
             json!({"blind": true, "compared": self.blind, "matched": !raw, "may_tell": may_tell, "key": key.path, "files": shown});
         // Only what is of both sides alike. No number, gain or name of one, nor a word about one.
-        for name in ["song", "bars", "beats", "range", "approximate", "as_heard", "muted", "soloed", "app", "unsaved_plugins", "priority"] {
+        for name in ["ok", "song", "bars", "beats", "range", "approximate", "as_heard", "muted", "soloed", "app", "unsaved_plugins", "priority"] {
             if let Some(v) = self.out.get(name) {
                 said[name] = v.clone();
             }

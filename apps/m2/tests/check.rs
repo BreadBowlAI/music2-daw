@@ -1,7 +1,7 @@
 //! DIAG-8: `m2 check --strict` fails while a part of the song is left out, and says which as JSON;
 //! a part that rests, and a warning alone, pass. Plain `m2 check` answers as it did. DIAG-9:
-//! `m2 listen --strict` and `m2 render --strict` refuse such a song, and a preview of a change says
-//! whose part it is. They read the codes, never the words.
+//! `m2 listen --strict`, `m2 compare --strict` and `m2 render --strict` refuse such a song, and a
+//! preview of a change says whose part it is. They read the codes, never the words.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -345,6 +345,58 @@ fn a_preview_says_whose_part_is_left_out() {
     let right = out.tx(&s, lead, ", \"futureField\": 1", "");
     let (status, said, _) = listen(&s, &["--with", &right, "--strict"]);
     assert_eq!((status, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![]));
+}
+
+// DIAG-9, #289: `m2 compare`, which an agent runs before it lands a change, judges both sides as a
+// listen does: refused, it says whose part is left out, renders nothing, and leaves no file and no key.
+#[test]
+fn a_strict_compare_refuses_a_change_that_isnt_read() {
+    let (s, out) = (Song::new("compare"), Outputs::new("compare"));
+    let compare = |tx: &str, more: &[&str]| -> (i32, Value, String) {
+        let before = s.files();
+        let o = m2(&[&["compare", s.dir(), "--with", tx, "--bars", "1", "--json"], more].concat());
+        assert!(s.files() == before, "it wrote in the song");
+        let said = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+        (o.status.code().unwrap(), said, String::from_utf8(o.stderr).unwrap())
+    };
+    let lead = "data/lead/notes.json";
+    let refused = out.tx(&s, lead, "72, ", "60, \"futureField\": 1, ");
+    // Without the flag, as it was: no difference, and only the words beside it say why.
+    let (status, plain, printed) = compare(&refused, &[]);
+    assert!(status == 0 && plain.get("ok").is_none() && plain["left_over"] == json!(-70.0), "{plain:#}");
+    assert!(printed.contains("error: with the change: ") && printed.contains("lane.invalid"), "{printed}");
+
+    let keys = Outputs::new("compare-key");
+    let (wav, key) = (out.at("try.wav"), keys.at("key.json"));
+    let was = out.files();
+    for more in [&["--wav", &wav][..], &["--wav", &wav, "--levels", "raw"], &["--wav", &wav, "--blind", "--key", &key], &[]] {
+        let (status, said, _) = compare(&refused, &[&["--strict"], more].concat());
+        assert_eq!((status, &said["ok"], said.as_object().unwrap().len()), (1, &json!(false), 3), "{more:?}: {said:#}");
+        assert_eq!((codes(&said["before"]), codes(&said["after"])), (vec![], vec![LANE]), "{more:?}");
+        assert!(out.files() == was && keys.files().is_empty(), "{more:?} left {:?}, {:?}", out.files().keys(), keys.files().keys());
+    }
+    // In words, its status is what tells.
+    let o = m2(&["compare", s.dir(), "--with", &refused, "--bars", "1", "--strict"]);
+    assert!(o.status.code() == Some(1) && o.stdout.is_empty(), "{o:?}");
+
+    // A change that is read is compared as without the flag, and `ok` says so; blind, and in its key.
+    let lower = out.tx(&s, lead, "72, ", "60, ");
+    let ((_, plain, _), (status, mut strict, printed)) = (compare(&lower, &[]), compare(&lower, &["--strict"]));
+    assert_eq!((status, strict.as_object_mut().unwrap().remove("ok"), printed.as_str()), (0, Some(json!(true)), ""));
+    assert_eq!(strict, plain);
+    let (status, said, _) = compare(&lower, &["--strict", "--wav", &wav, "--blind", "--key", &key]);
+    let whole: Value = serde_json::from_slice(&keys.files()["key.json"]).unwrap();
+    assert_eq!((status, &said["ok"], &whole["ok"]), (0, &json!(true), &json!(true)), "{said:#}");
+
+    // The song's own part, left out of both sides, is refused too.
+    s.put(lead, &clip(REFUSED));
+    let beside = out.tx(&s, "data/backing/notes.json", "72, ", "60, ");
+    let (status, said, _) = compare(&beside, &["--strict"]);
+    assert_eq!((status, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![LANE]));
+
+    // Two files have no parts to leave out.
+    let o = m2(&["compare", &out.at("try.1.wav"), &out.at("try.2.wav"), "--strict"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
 }
 
 // DIAG-9: a render of a song with a part left out is refused before the file that was there is
