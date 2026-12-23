@@ -174,7 +174,7 @@ export const SUITES = [
   ["s8-clips", "fix", { expect: 94, s: 11, tier: "nightly", why: "flake: the left edge dragged a bar right read 8+28 (HANDOFF.md)" }],
   ["s8-automation", "fix", { expect: 46, s: 4 }],
   ["s8-leases", "fix", { expect: 55, s: 14, tier: "nightly", why: "speed: a lease closes within 1 s, and 3 or more tempos are seen mid-drag" }],
-  ["st-audio", "fix", { expect: 94, s: 8, tier: "nightly", why: "flake: the revision moved after an MP3 was refused (HANDOFF.md)" }],
+  ["st-audio", "fix", { expect: 100, s: 8, tier: "nightly", why: "flake: the revision moved after an MP3 was refused (HANDOFF.md)" }],
   ["pl-zoom", "fix", { expect: 62, s: 20 }],
   ["pl-arrange", "fix", { expect: 60, s: 8 }],
   ["sections", "fix", { expect: 32, s: 7 }],

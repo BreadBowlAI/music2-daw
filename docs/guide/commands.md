@@ -28,7 +28,7 @@ From source, `cargo build --locked --release -p m2` builds `m2` as `target/relea
 | [`m2 add-track`](#m2-add-track) | add a track playing an instrument or a sound |
 | [`m2 add-kit`](#m2-add-kit) | add a drum kit: a Drums bus and a track per drum |
 | [`m2 make-kit`](#m2-make-kit) | turn a drum machine's track into a drum kit |
-| [`m2 import`](#m2-import) | bring WAV or FLAC files into the song |
+| [`m2 import`](#m2-import) | bring WAV, FLAC or AIFF files into the song |
 | [`m2 add-sample`](#m2-add-sample) | add a sample from the library |
 | [`m2 duplicate-track`](#m2-duplicate-track) | copy a track with its clips and its channel |
 | [`m2 delete-track`](#m2-delete-track) | take a track out, or several |
@@ -213,10 +213,10 @@ Make a track that plays the drum machine a drum kit: the track becomes the kit's
 ## m2 import
 
 ```
-m2 import <project> <file.wav|file.flac>… [--track ID] [--at BAR]
+m2 import <project> <file.wav|file.flac|file.aiff>… [--track ID] [--at BAR]
 ```
 
-Bring WAV or FLAC files into `assets/` (a copy, or the same bytes already there; a taken name numbered; a FLAC as the WAV of its samples, with a note of what it was made from) and place their clips from bar BAR (1 if not given): on a track's audio lane one after another, or without `--track` each on a new audio track named after it, at the end; one edit that undo takes back. With the song open in the app, the app brings them in, as one undo step, and nothing is copied while the musician holds the song (a take, V's Compare): it waits, as every write does.
+Bring WAV, FLAC or AIFF files into `assets/` (a copy, or the same bytes already there; a taken name numbered; a FLAC or an AIFF as the WAV of its samples, with a note of what it was made from) and place their clips from bar BAR (1 if not given): on a track's audio lane one after another, or without `--track` each on a new audio track named after it, at the end; one edit that undo takes back. With the song open in the app, the app brings them in, as one undo step, and nothing is copied while the musician holds the song (a take, V's Compare): it waits, as every write does.
 
 ## m2 add-sample
 

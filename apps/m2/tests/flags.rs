@@ -178,7 +178,7 @@ fn a_word_that_starts_with_a_dash_is_refused_where_it_isnt_taken() {
     for (args, says) in [
         (&["new", "-x"][..], "`-x` isn't a flag of m2 new"),
         (&["render", &song, "-"], "`-` can't be <out.wav>"),
-        (&["import", &song, "-"], "`-` can't be <file.wav or file.flac>"),
+        (&["import", &song, "-"], "`-` can't be <file.wav, file.flac or file.aiff>"),
         (&["search", "-"], "`-` can't be <words>"),
         (&["render", &song, "a.wav", "--seconds", "1", "--seconds", "2"], "`--seconds` is given twice"),
         (&["render", &song, "a.wav", "--from", "1", "--from-bar", "2"], "`--from` and `--from-bar` are one or the other"),

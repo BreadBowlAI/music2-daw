@@ -44,11 +44,11 @@ There's no AI inside the app. Scripts and AI agents (such as a Claude Code sessi
 | Make a voice deeper or higher, or a chipmunk | **+** on the wire out of the vocal track's lane in its **Graph**, then **Voice changer** ([how](audio.md#change-a-voice)) |
 | Make a synth talk with a voice (a vocoder) | **+** on the wire out of the synth in its **Graph**, then **Vocoder**, then pick the vocal track in its node's **Talks with** ([how](audio.md#make-a-synth-talk)) |
 | Add the jet's whoosh (a flanger), or break a sound into tiny pieces to smear or stretch it (granular) | **+** on the wire out of the sound in its **Graph**, then **Flanger** (Modulation) or **Grains** (Delay & Reverb) ([what each knob does](sounds.md)) |
-| Bring in WAV or FLAC files, long ones too | File ▸ Import Audio… (⇧⌘I), or drag them onto the window |
+| Bring in WAV, FLAC or AIFF files, long ones too | File ▸ Import Audio… (⇧⌘I), or drag them onto the window |
 | Keep an audio clip in time when the tempo changes | right-click the clip ▸ **Follow tempo** |
 | Turn a track into audio, to chop it, reverse it or pitch it; the song sounds the same | the track's menu ▸ **Bounce to audio** ([how](audio.md#bounce-a-track-to-audio)) |
 | Bring in a MIDI file as new tracks | File ▸ Import MIDI…, or drop the `.mid` file |
-| Play a WAV file as an instrument | + Track ▸ Sampler, then drop a WAV (or a FLAC) on its card |
+| Play a WAV file as an instrument | + Track ▸ Sampler, then drop a WAV (or a FLAC or an AIFF) on its card |
 | Add a CLAP plugin, and open its own window | drag it from the browser's **Plugins** onto a track, or + Track ▸ **Plugins**; **Open window** on its box |
 | Export the song, each track (stems), or the notes as MIDI | **Export** (⇧⌘E) |
 | Edit the song's code, with type checks | **Code** (⌥4) |
