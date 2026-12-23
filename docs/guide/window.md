@@ -94,7 +94,7 @@ It shows the selected track (or the Song) in one of four views, picked with the 
     | a word with ▾ | a choice | click it and pick another |
     | a small switch | on or off | click it |
     | a box with a number | a number | click it, type, then Return (Escape leaves it). **Voices** and other counts take whole numbers only: `2.5` is refused, in red under the box |
-    | a waveform and a file name | a recording | drop a WAV or FLAC file on it (or on the node) to play that instead |
+    | a waveform and a file name | a recording | drop a WAV, FLAC or AIFF file on it (or on the node) to play that instead |
     | a track's name with ▾ | a track | pick another track. A mixer channel's **to** lists **Master** and the song's buses |
 
     Each change is written into the sound's code (`lfo(time.beats, { shape: "saw" })`) as one Undo step. A setting decides what is built, so changing one rebuilds that sound: a note playing just then may stop. A grey value is the default, not written in the code yet. A setting the code works out, or a list of regions, says **edit in code**.
@@ -121,7 +121,7 @@ It shows the selected track (or the Song) in one of four views, picked with the 
   - On a kick, whose drum also feeds its Follow, the **+** on its wire out writes the effect around the track's `out`: the kick sounds through it, and the ducking still follows the dry drum.
   - Swipe to move the graph any way, freely, as on a drawing canvas. Zoom with ⌘ and scroll, or pinch: around the pointer. The buttons at the bottom right zoom (around the middle), fit the graph to the panel, and collapse every node. The dotted background zooms and moves with the graph.
   - An instrument's node says how it plays under its name, such as "Plays one note at a time." (the rest is in its tooltip).
-  - A **Sampler**'s node takes a WAV or FLAC file: drop one on it, or on its recording's row (see [Sounds and effects](sounds.md)).
+  - A **Sampler**'s node takes a WAV, FLAC or AIFF file: drop one on it, or on its recording's row (see [Sounds and effects](sounds.md)).
   - A CLAP plugin's node has **Open window**, for the plugin's own window (see [CLAP plugins](plugins.md)).
 - **Mix** (⌥3, or X): a strip for each track, in the timeline's order, and Master on the right.
   - Each strip has the track's colour and name, a pan knob, **M** and **S** (as on the track's header; a strip shared by two tracks acts on both), and a fader with its level under it. Beside the fader, two bars (left and right) show how loud the strip is, after its fader and pan: drag the fader down and they go down with it. A strip of two tracks shows them together. A small red dot over them means the strip went over the top: click it to clear it. Master's meter is the whole song.

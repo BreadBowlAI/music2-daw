@@ -1,7 +1,7 @@
 //! The audio routes through a running server: a waveform's peaks (Q9).
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::graph::Graph;
@@ -259,9 +259,40 @@ fn a_wav_dropped_on_a_sampler_sets_its_file_through_the_route() {
     // Not a WAV: refused in words; nothing is copied or written.
     let path = format!("/api/graph/sample?session={session}&at={at}&call={}&name=notes.txt", enc(&call));
     let (status, why) = post(&running.url, &path, "application/octet-stream", b"hello, not a sound");
-    assert!(status == 400 && why["error"].as_str().unwrap().contains("notes.txt isn't a WAV or FLAC file"), "{status} {why:#}");
+    assert!(status == 400 && why["error"].as_str().unwrap().contains("notes.txt isn't a WAV, FLAC or AIFF file"), "{status} {why:#}");
     assert!(!dir.join("assets/notes.txt").exists());
     assert!(std::fs::read_to_string(dir.join("song.ts")).unwrap().contains("{ sample: \"kick.wav\" }"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// FMT-24, CARD-5 over HTTP: an AIFF dropped on the Sampler's card (a browser's upload) comes in as
+// the WAV of its samples, and the call plays that WAV: one undo step, named after the WAV, as a FLAC's is.
+#[test]
+fn an_aiff_dropped_on_a_card_plays_as_its_wav() {
+    let dir = project("aiff");
+    let song = "import { song, track } from '@m2/core';\nimport { sampler } from 'std/sampler';\n\
+                const s = track('s', ({ lane }) => sampler(lane.notes('notes')));\nexport default song(() => s.out);\n";
+    std::fs::write(dir.join("song.ts"), song).unwrap();
+    let running = start_with(
+        ServeOptions { port: 0, web_dir: dir.join("no-web"), token: "t00ls".into(), page_token: "t0k".into() },
+        Graph::silent().stored(),
+    )
+    .unwrap();
+    let session = running.state.graph.open(&dir).unwrap()["session"].as_u64().unwrap();
+    let (at, call, _) = sampler_node(&running.state.graph);
+    let enc = |s: &str| s.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures");
+    let sax = std::fs::read(fixtures.join("aiff/24bit-stereo.aiff")).unwrap();
+    let path = format!("/api/graph/sample?session={session}&at={at}&call={}&name=sax%20B4.aiff", enc(&call));
+    let (status, done) = post(&running.url, &path, "application/octet-stream", &sax);
+    assert_eq!(status, 200, "{done:#}");
+    assert_eq!((done["asset"].as_str(), done["name"].as_str()), (Some("sax B4.wav"), Some("setting Sampler to sax B4.wav")), "{done:#}");
+    assert!(std::fs::read_to_string(dir.join("song.ts")).unwrap().contains("{ sample: \"sax B4.wav\" }"));
+    let bits = |p: &Path| hound::WavReader::open(p).unwrap().into_samples::<i32>().map(Result::unwrap).collect::<Vec<_>>();
+    assert!(bits(&dir.join("assets/sax B4.wav")) == bits(&fixtures.join("flac/24bit-stereo.wav")), "the numbers of libsndfile's WAV");
+    let note: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("assets/sax B4.wav.json")).unwrap()).unwrap();
+    assert_eq!((note["made_from"]["file"].as_str(), note["made_from"]["format"].as_str()), (Some("sax B4.aiff"), Some("AIFF")), "{note}");
+    assert!(!dir.join("assets/sax B4.aiff").exists(), "no AIFF in assets/");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
