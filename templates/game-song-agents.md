@@ -47,7 +47,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `npx @music2/web write . <file> -` | write a whole file, from standard input |
 | `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. When a track is heard in the mix: `node_modules/@music2/web/docs/listening.md` |
-| `npx @music2/web listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song |
+| `npx @music2/web listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json` | preview the mix in new files outside the song; exit 1 and no files while a part is left out |
 | `npx @music2/web compare . --with ../edit.json --bars 1-2 --wav ../try.wav` | before you make a change (a Tx: `npx @music2/web docs api`): measure it against the song as it is, matched in loudness, and write `../try.before.wav` and `../try.after.wav` for something that can hear |
 | `npx @music2/web listen . --bars 1-8 --value danger=1` | measure it with a game value set as the game sets it; nothing is written |
 | `npx @music2/web listen . --bars 3-4 --stinger win` | measure a stinger's take played over those bars, as the game plays it |

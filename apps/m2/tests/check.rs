@@ -1,12 +1,13 @@
 //! DIAG-8: `m2 check --strict` fails while a part of the song is left out, and says which as JSON;
-//! a part that rests, and a warning alone, pass. Plain `m2 check` answers as it did. They read the
-//! codes, never the words.
+//! a part that rests, and a warning alone, pass. Plain `m2 check` answers as it did. DIAG-9:
+//! `m2 listen --strict` and `m2 render --strict` refuse such a song, and a preview of a change says
+//! whose part it is. They read the codes, never the words.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// A song of two tones, `lead` and `backing`, each playing its lane `notes`; removed after.
 struct Song(PathBuf);
@@ -205,4 +206,186 @@ fn a_song_that_fails_can_still_be_edited() {
     assert_eq!(s.strict().0, 1);
     s.put("data/lead/notes.json", &clip(NOTE));
     assert_eq!(s.strict(), (0, vec![]));
+}
+
+/// A folder beside the songs for what a command writes; removed after.
+struct Outputs(PathBuf);
+
+impl Outputs {
+    fn new(tag: &str) -> Outputs {
+        let o = Outputs(std::env::temp_dir().join(format!("m2-check-{tag}-out-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&o.0);
+        std::fs::create_dir_all(&o.0).unwrap();
+        o
+    }
+
+    fn at(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_string()
+    }
+
+    /// Every file in it, hidden ones too, with its bytes.
+    fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        let files = std::fs::read_dir(&self.0).unwrap().flatten();
+        files.map(|e| (e.file_name().into_string().unwrap(), std::fs::read(e.path()).unwrap())).collect()
+    }
+
+    /// A Tx that changes `was` to `now` in the lane file `file`, as an agent writes one.
+    fn tx(&self, s: &Song, file: &str, was: &str, now: &str) -> String {
+        let text = std::fs::read_to_string(s.0.join(file)).unwrap();
+        let start = text.find(was).unwrap();
+        let lane: Vec<&str> = file.split('/').collect();
+        let tx = json!({
+            "id": "tx-change", "base": {file: m2_song::Sha::of(text.as_bytes()).prefixed()}, "label": [was, now],
+            "ops": [{"op": "text_edit", "file": file, "edits": [{"start": start, "end": start + was.len(), "expected": was, "text": now}]}],
+            "expect": {"confined": {"ranges": {file: "whole"}, "lanes": [[lane[1], lane[2].trim_end_matches(".json")]]}},
+        });
+        let path = self.at("change.json");
+        std::fs::write(&path, tx.to_string()).unwrap();
+        path
+    }
+}
+
+impl Drop for Outputs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `m2 listen <song> --bars 1 --json` and `more`: its exit status, its JSON, and the problems it
+/// printed beside it. It wrote nothing in the song.
+fn listen(s: &Song, more: &[&str]) -> (i32, Value, String) {
+    let before = s.files();
+    let o = m2(&[&["listen", s.dir(), "--bars", "1", "--json"], more].concat());
+    assert!(s.files() == before, "it wrote in the song");
+    let said = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    let printed = String::from_utf8(o.stderr).unwrap();
+    let problem = |l: &&str| ["error: ", "warning: ", "notice: "].iter().any(|s| l.starts_with(s));
+    (o.status.code().unwrap(), said, printed.lines().filter(problem).collect::<Vec<_>>().join("\n"))
+}
+
+/// The code and the module of each of `said`'s problems.
+fn codes(said: &Value) -> Vec<(&str, &str)> {
+    let all = said["problems"].as_array().unwrap_or_else(|| panic!("no problems: {said:#}"));
+    all.iter().map(|p| (p["code"].as_str().unwrap(), p["module"].as_str().unwrap_or_default())).collect()
+}
+
+const LANE: (&str, &str) = ("lane.invalid", "lead");
+
+// DIAG-9: a song with nothing left out is measured as without the flag, a part that rests and a
+// warning alone included, and `ok` says so.
+#[test]
+fn a_strict_listen_measures_a_whole_song_as_it_did() {
+    let s = Song::new("listen-whole");
+    let same = || {
+        let (status, plain, _) = listen(&s, &[]);
+        assert!(status == 0 && plain.get("ok").is_none(), "{plain:#}");
+        let (status, mut strict, _) = listen(&s, &["--strict"]);
+        assert_eq!((status, strict.as_object_mut().unwrap().remove("ok")), (0, Some(json!(true))), "{strict:#}");
+        assert_eq!(strict, plain);
+        plain["silent"].clone()
+    };
+    assert_eq!(same(), json!([]));
+    s.put("data/lead/notes.json", &clip(""));
+    s.put("data/lead/old.json", &clip(NOTE));
+    assert_eq!(same(), json!(["lead"]), "the lead rests, and data no lane reads is a warning");
+}
+
+// DIAG-9: a refused part measures as a rest does. Strictly, nothing is rendered and nothing written:
+// no WAV, and the picture that was there stays. Whichever tracks are asked for.
+#[test]
+fn a_strict_listen_refuses_a_part_left_out() {
+    let (s, out) = (Song::new("listen-refused"), Outputs::new("listen-refused"));
+    s.put("data/lead/notes.json", &clip(REFUSED));
+    let (status, plain, _) = listen(&s, &[]);
+    assert!(status == 0 && plain.get("ok").is_none() && plain["silent"] == json!(["lead"]), "{plain:#}");
+    std::fs::write(out.at("bands.png"), b"\x89PNG\r\n\x1a\nthe old picture").unwrap();
+    let was = out.files();
+    let (wav, png) = (out.at("mix.wav"), out.at("bands.png"));
+    for more in [&["--strict", "--wav", &wav, "--png", &png][..], &["--strict", "--tracks", "backing"]] {
+        let (status, said, _) = listen(&s, more);
+        assert_eq!((status, &said["ok"], codes(&said)), (1, &json!(false), vec![LANE]), "{more:?}: {said:#}");
+        assert_eq!(said.as_object().unwrap().len(), 2, "{said:#}");
+        assert!(out.files() == was, "{more:?} left {:?}", out.files().keys());
+    }
+    // In words too, its status is what tells.
+    assert_eq!(m2(&["listen", s.dir(), "--bars", "1", "--strict"]).status.code(), Some(1));
+}
+
+// DIAG-9, #275: a change that makes a lane unreadable leaves it playing what it had, so it measures
+// as no difference. The preview says so, and strictly it is refused, naming the side.
+#[test]
+fn a_preview_says_whose_part_is_left_out() {
+    let (s, out) = (Song::new("preview"), Outputs::new("preview"));
+    let lead = "data/lead/notes.json";
+    let refused = out.tx(&s, lead, "72, ", "60, \"futureField\": 1, ");
+    let (status, said, printed) = listen(&s, &["--with", &refused]);
+    assert!(status == 0 && said.get("ok").is_none(), "{said:#}");
+    assert_eq!((&said["after"]["silent"], &said["difference"]["mix"]), (&json!([]), &Value::Null), "{said:#}");
+    assert!(printed.contains("lane.invalid"), "it says the change isn't heard: {printed:?}");
+    let wav = out.at("try.wav");
+    let was = out.files();
+    let (status, said, _) = listen(&s, &["--with", &refused, "--strict", "--wav", &wav]);
+    assert_eq!((status, &said["ok"], said.as_object().unwrap().len()), (1, &json!(false), 3), "{said:#}");
+    assert_eq!((codes(&said["before"]), codes(&said["after"])), (vec![], vec![LANE]));
+    assert!(out.files() == was, "it left {:?}", out.files().keys());
+
+    // A change that is read passes.
+    let lower = out.tx(&s, lead, "72, ", "60, ");
+    let (status, said, printed) = listen(&s, &["--with", &lower, "--strict"]);
+    assert!(status == 0 && said["ok"] == json!(true) && said["difference"]["mix"].is_object(), "{said:#}");
+    assert_eq!(printed, "");
+
+    // The song's own part: a change beside it leaves it out of both, said once; one that puts it
+    // right leaves it out of the song as it is alone.
+    s.put(lead, &clip(REFUSED));
+    let beside = out.tx(&s, "data/backing/notes.json", "72, ", "60, ");
+    let (status, said, printed) = listen(&s, &["--with", &beside, "--strict"]);
+    assert_eq!((status, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![LANE]));
+    assert_eq!(printed.matches("lane.invalid").count(), 1, "{printed}");
+    let right = out.tx(&s, lead, ", \"futureField\": 1", "");
+    let (status, said, _) = listen(&s, &["--with", &right, "--strict"]);
+    assert_eq!((status, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![]));
+}
+
+// DIAG-9: a render of a song with a part left out is refused before the file that was there is
+// touched; of a whole song it writes the same file as without the flag.
+#[test]
+fn a_strict_render_keeps_the_file_that_was_there() {
+    let (s, out) = (Song::new("render"), Outputs::new("render"));
+    let (wav, plain) = (out.at("mix.wav"), out.at("plain.wav"));
+    let render = |to: &str, more: &[&str]| m2(&[&["render", s.dir(), to, "--seconds", "1"], more].concat());
+    assert_eq!(render(&plain, &[]).status.code(), Some(0));
+    assert_eq!(render(&wav, &["--strict"]).status.code(), Some(0));
+    let whole = out.files();
+    assert!(whole["mix.wav"] == whole["plain.wav"]);
+    s.put("data/lead/notes.json", &clip(REFUSED));
+    let o = render(&wav, &["--strict"]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("lane.invalid"), "{o:?}");
+    assert!(out.files() == whole, "it touched {:?}", out.files().keys());
+    assert_eq!(render(&wav, &[]).status.code(), Some(0), "without the flag it renders, as it did");
+    assert!(out.files()["mix.wav"] != whole["mix.wav"]);
+}
+
+// DIAG-9, GAME-43: with a game value set, the song with that value is what is judged.
+#[test]
+fn a_song_with_a_game_value_is_judged_too() {
+    let (s, out) = (Song::new("game"), Outputs::new("game"));
+    s.put(
+        "song.ts",
+        &CODE
+            .replace("{ poly, song, track }", "{ poly, song, track, value }")
+            .replace(
+                "export default",
+                "const siren = track('siren', () => vca(osc.sine(220), value('danger', 0.5, { range: [0, 1] })));\nexport default",
+            )
+            .replace("backing: backing.out }", "backing: backing.out, siren: siren.out }"),
+    );
+    let wav = out.at("mix.wav");
+    let render = || m2(&["render", s.dir(), &wav, "--seconds", "1", "--strict", "--value", "danger=1"]).status.code();
+    let (status, said, _) = listen(&s, &["--value", "danger=1", "--strict"]);
+    assert_eq!((status, &said["ok"], render()), (0, &json!(true), Some(0)), "{said:#}");
+    s.put("data/lead/notes.json", &clip(REFUSED));
+    let (status, said, _) = listen(&s, &["--value", "danger=1", "--strict"]);
+    assert_eq!((status, codes(&said), render()), (1, vec![LANE], Some(1)), "{said:#}");
 }

@@ -19,6 +19,7 @@
 - **Masking**: which tracks cover each other, among what the master adds up (a group bus, not the tracks inside it), moment by moment, every 50 ms: two tracks mask each other in a band only in a moment where both sound, each has sound of its own in that band (louder than −60 dBFS, and not just what the band beside lets through), and each is within 6 dB of the loudest there. Each pair says its band, how much of the range they mask each other for (`share`, 0 to 1), and their levels then; two tracks that take turns never mask each other, and a bass ducked under the kick masks it only where the duck lets go. The words show the 12 pairs that mask the most; `--json` has them all (`jq '.masking[] | select(.share > 0.2)'`). Silent tracks are listed.
 - `--as-heard` hears what you hear: your listening mute and solo (the open app's, else the ones the song keeps in `.music2/`), by each track's key, in a change too. It says so (`"as_heard": true`, with what is muted and soloed). Without it, every track is heard, whatever you muted.
 - `--with tx.json` checks a Tx (as `m2 tx --check` does) and leaves the song alone. Then it measures the same bars of the song as it is and as it would be after the change, each at its own tempo (a change of tempo moves them, and it says so, `moved`), and says both and the difference: only what changed, tracks by key, what was measured and isn't now (a track gone silent: `"silent": {"was": false, "now": true}`), tracks added or taken out, and masking that began, ended or changed how long. Is the change better, or only louder? [`m2 compare`](#compare-a-change) says.
+- **A part left out.** A song with an `error:` in it (a lane file that is refused, a sample that is missing) still plays, with that part silent, and the numbers can't tell that from a rest. `m2 listen` prints the error beside them. With `--strict` it stops instead: exit status 1, nothing rendered, no new file, and the picture that was there stays. It judges the whole song, as [`m2 check --strict`](code.md#when-somethings-wrong) does, whichever tracks and bars you name. `m2 render --strict` does the same.
 - `--png out.png` draws the bands over time. With `--with`, it shows the proposed mix. Its blocks, top to bottom: the mix, then with `--tracks` one for each track, in that order, as heard. In each block, 31 rows, a third of an octave each, 20 Hz at the bottom to 20 kHz at the top; a column for each 50 ms, left to right (longer songs merge columns: `column_ms`). A cell's colour is its level: black at −80 dBFS or quieter, through violet, magenta and orange, to pale yellow at −10 dBFS or louder. The words and the JSON (`png`) say so too.
 - `--to boss@bar` plays the song with a move to a part, as a game's `to("boss", { at: "bar" })` makes it, asked just after the first of the bars starts: with `@bar` it lands on the next bar line (`@beat`, `@end`, `@now` as `to()` takes them). It measures the bars' time: before the move, the move, and the part after it, looping as a game's does, and says where it landed (`to`). The song needs markers ([games](games.md#music-parts-and-to)).
 - `--json` prints it all as one JSON object; without it, in words. The numbers describe the render. Only an agent that opened the audio can say what it heard. With the app open, it can point at the bars (`m2 point <song> bars:9-16 "…"`) for you to play, and after its change you press V to hear before and after; its last line says so only then.
@@ -36,7 +37,7 @@ and saves both versions without applying it.
 
 ```bash
 m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json
-m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
+m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --strict --json
 ```
 
 - **One preview.** `../mix.wav` holds the mix after the master. Add `--tracks bass` to hear
@@ -48,6 +49,11 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json
   If the command fails, it removes the new previews. It never replaces an existing WAV.
   These two are as loud as they come out. To judge which is better, use
   [`m2 compare`](#compare-a-change), which writes them matched in loudness.
+- **A change music2 can't read.** If the edit puts something wrong in a lane's file, that lane plays
+  what it had before, so both files sound the same and the difference is empty. It isn't a change
+  that does nothing: look for an `error: with the change:` line. With `--strict` the command stops
+  there: exit status 1, no files. With `--json` it prints `"ok": false` and each side's `problems`
+  (`before` and `after`): an error in `after` alone is the edit's.
 - **Safe outputs.** Nothing `m2 listen` writes can change what it reads. It refuses, before it
   renders, an output that is a link or a hard link, that is the file it measures or the change it
   checks, or that shares a name with another output (in a comparison, the `--wav` name too). Names

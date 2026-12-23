@@ -66,7 +66,7 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 - Start with the bars in question (`m2 focus .` shows the selection in the open app).
   Use fresh paths outside the song. From the song run
-  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json`. Omit files you won't use.
+  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json`. Omit files you won't use.
 - With audio input, open the WAV as audio in your own tools. A path or printed bytes won't do.
   If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
   file inside that tool. Don't print it. Check the result contains audio before judging sound.

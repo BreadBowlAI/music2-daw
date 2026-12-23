@@ -420,12 +420,7 @@ fn reader(dir: &Path) -> Result<Session> {
 fn attention(dir: &Path, problems: &[m2_song::Diagnostic]) {
     let dir = quote(&dir.display().to_string());
     for d in problems {
-        let severity = match d.severity {
-            m2_song::Severity::Error => "error",
-            m2_song::Severity::Warning => "warning",
-            m2_song::Severity::Notice => "notice",
-        };
-        eprintln!("{severity}: {d}");
+        eprintln!("{}: {d}", severity(d));
         let src = quote(d.src.as_deref().unwrap_or_default());
         for fix in &d.fixes {
             // Each fix is a Tx (DIAG-1); its first op says which command applies it.
@@ -438,6 +433,33 @@ fn attention(dir: &Path, problems: &[m2_song::Diagnostic]) {
             }
         }
     }
+}
+
+fn severity(d: &m2_song::Diagnostic) -> &'static str {
+    match d.severity {
+        m2_song::Severity::Error => "error",
+        m2_song::Severity::Warning => "warning",
+        m2_song::Severity::Notice => "notice",
+    }
+}
+
+/// Print what needs attention only with `what` (a change, game values) that is heard and never
+/// written (DIAG-9): no commands for its fixes, as they fix the song on the disk.
+fn attention_with(what: &str, brought: &[m2_song::Diagnostic]) {
+    for d in brought {
+        eprintln!("{}: with {what}: {d}", severity(d));
+    }
+}
+
+/// How many of `problems` leave a part of the song out, though the rest plays: every error,
+/// whatever its code (DIAG-8, DIAG-9).
+fn error_count(problems: &[m2_song::Diagnostic]) -> usize {
+    problems.iter().filter(|d| d.severity == m2_song::Severity::Error).count()
+}
+
+/// "1 problem", "2 problems".
+fn problem_count(n: usize) -> String {
+    format!("{n} problem{}", if n == 1 { "" } else { "s" })
 }
 
 /// Print what needs attention in a project if it compiles, for commands that don't need it to.
@@ -515,8 +537,7 @@ fn run(args: Vec<String>) -> Result<()> {
             let (dir, json, strict) = (PathBuf::from(arg(1)?), on(&args, "--json"), on(&args, "--strict"));
             let (built, problems) = built(&dir, &mut packages()?);
             attention(&dir, &problems);
-            // DIAG-8: an error leaves a part of the song out, though the rest plays.
-            let errors = problems.iter().filter(|d| d.severity == m2_song::Severity::Error).count();
+            let errors = error_count(&problems);
             let ok = built.is_ok() && errors == 0;
             if json && strict {
                 let stopped = built.as_ref().err().into_iter().flatten().map(serde_json::to_value);
@@ -530,7 +551,7 @@ fn run(args: Vec<String>) -> Result<()> {
                 (false, _) => summary(&project, &c.ir, &c.flat),
             }
             if strict && !ok {
-                bail!("{errors} problem{} to fix first", if errors == 1 { "" } else { "s" });
+                bail!("{} to fix first", problem_count(errors));
             }
         }
         Some("export") => {
@@ -561,19 +582,34 @@ fn run(args: Vec<String>) -> Result<()> {
                 );
             }
             let mut held: Option<Session> = None;
-            let (project, c) = match values.is_empty() {
-                true => compile(&dir, &mut pk)?,
+            let (project, c, problems) = match values.is_empty() {
+                true => {
+                    let (built, problems) = built(&dir, &mut pk);
+                    attention(&dir, &problems);
+                    let (project, c) = built.map_err(report)?;
+                    (project, c, problems)
+                }
                 false => {
                     let mut s = reader(&dir)?;
                     let tx = m2_editor::value::game_values_tx(&s, &values).map_err(|e| anyhow!("{e}"))?;
                     let rev = match tx {
-                        Some(tx) => s.check(&tx).map_err(|r| anyhow!("--value: nothing was rendered: {r}"))?.candidate().duplicate(),
+                        Some(tx) => {
+                            let c = s.check(&tx).map_err(|r| anyhow!("--value: nothing was rendered: {r}"))?;
+                            attention_with("--value", &c.diagnostics);
+                            c.candidate().duplicate()
+                        }
                         None => s.accepted().duplicate(),
                     };
+                    let problems = s.problems_of(&rev);
                     held = Some(s);
-                    (rev.project, rev.compiled)
+                    (rev.project, rev.compiled, problems)
                 }
             };
+            // DIAG-9: before anything is rendered or written.
+            let errors = error_count(&problems);
+            if on(&args, "--strict") && errors > 0 {
+                bail!("{} to fix first: nothing was rendered", problem_count(errors));
+            }
             let pk = held.as_ref().map_or(&pk, |s| &s.packages);
             let c = std::sync::Arc::new(c);
             let sr = render_rate(&args, &project)?;
