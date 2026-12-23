@@ -58,7 +58,7 @@ m2 tempo . 80 --as agent --why "slower and calmer"
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
 2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
 3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
-   bars as before the change. Say what you heard separately from what the meters measured.
+   bars as before the change. Say which bars you heard, which you only measured, and which neither.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
 
 ## Hear a short preview
@@ -70,9 +70,9 @@ m2 tempo . 80 --as agent --why "slower and calmer"
   If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
   file inside that tool. Don't print it. Check the result contains audio before judging sound.
   With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
-- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying
-  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json` and compare
-  `../try.before.wav` and `../try.after.wav`. Check `exact` and `seconds` for each.
+- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts, or `--every 4` to cut a
+  long stretch into files that join up. Before an edit, `m2 listen . --bars 1-2 --with ../edit.json
+  --wav ../try.wav --json` saves `../try.before.wav` and `../try.after.wav`: check each's `exact` and `seconds`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use
   `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.
 

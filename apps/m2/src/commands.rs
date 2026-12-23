@@ -154,7 +154,7 @@ pub const COMMANDS: &[Command] = &[
         name: "listen",
         also: &[],
         short: "measure the song and optionally save a WAV preview",
-        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--json]",
+        usage: "m2 listen <project> [--bars 9-16] [--tracks kick,bass] [--as-heard] [--with <tx.json | ->] [--value <name=number>…] [--stinger <track>] [--take N] [--to <part@at>] [--png out.png] [--wav out.wav] [--every 4] [--json]",
         words: "measure loudness (LUFS), true peak, crest, ten octave bands, \
                 stereo and masking, for the mix (the song's output, after the master), the mix before the master, \
                 and each track, its own sound and as heard: after its channel's pan and fader, before the master. \
@@ -169,6 +169,8 @@ pub const COMMANDS: &[Command] = &[
                 20 Hz at the bottom; a column each 50 ms; black at -80 dBFS to pale yellow at -10 dBFS. \
                 `--wav out.wav` saves the bars of the mix it measures as 24-bit stereo at the song's rate. \
                 With `--with` it saves `out.before.wav` and `out.after.wav` instead, and the picture shows the change applied. \
+                `--every 4` cuts those bars into files of 4 bars each, `out.01-04.wav` and on, of one render: they join \
+                up again with nothing missing, for a listener who takes a few seconds at a time. \
                 Give new WAV names outside the song. No output may be a link, a hard link or a file it reads, \
                 and `--png` draws over only a PNG, beside it first. Its own \
                 process, at background priority, one at a time; it writes nothing into the song. A WAV or FLAC file in \

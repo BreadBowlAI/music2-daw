@@ -31,6 +31,10 @@ use m2_song::Sha;
 use serde_json::{Value, json};
 
 use crate::app;
+use parts::Parts;
+
+#[path = "listen_parts.rs"]
+mod parts;
 
 /// How `m2 listen` is called: its usage in the one table (AGENT-12).
 fn usage() -> &'static str {
@@ -57,6 +61,8 @@ struct Args {
     to: Option<String>,
     png: Option<PathBuf>,
     wav: Option<PathBuf>,
+    /// AGENT-54: the `--wav` preview as files of so many bars.
+    every: Option<u64>,
     json: bool,
 }
 
@@ -84,6 +90,7 @@ fn args(all: &[String]) -> Result<Args> {
         to: None,
         png: None,
         wav: None,
+        every: None,
         json: false,
     };
     let mut dir: Option<PathBuf> = None;
@@ -128,6 +135,15 @@ fn args(all: &[String]) -> Result<Args> {
             "--to" => a.to = Some(value()?),
             "--png" => a.png = Some(PathBuf::from(value()?)),
             "--wav" => a.wav = Some(PathBuf::from(value()?)),
+            "--every" => {
+                let word = value()?;
+                let Some(n) = word.parse().ok().filter(|n| *n >= 1) else {
+                    return Err(crate::words::untaken(format!(
+                        "--every takes how many bars each file holds, such as --every 4: not {word}."
+                    )));
+                };
+                a.every = Some(n);
+            }
             "--as-heard" => a.as_heard = true,
             "--json" => a.json = true,
             other => bail!("m2 listen doesn't know {other}: {}", usage()),
@@ -139,6 +155,12 @@ fn args(all: &[String]) -> Result<Args> {
     }
     if a.take.is_some() && a.stinger.is_none() {
         bail!("--take is a stinger's take: give --stinger too.");
+    }
+    if a.every.is_some() && a.wav.is_none() {
+        bail!("--every cuts the --wav preview into files of so many bars: give --wav too.");
+    }
+    if a.every.is_some() && a.to.is_some() {
+        bail!("Give --every or --to, not both: after a move, the files wouldn't hold the bars they are named by.");
     }
     Ok(a)
 }
@@ -229,7 +251,7 @@ fn either(words: &[String]) -> String {
 }
 
 /// The flags of a song's listen, which a file's refuses (AGENT-33).
-const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav"];
+const SONG_FLAGS: &[&str] = &["--bars", "--tracks", "--as-heard", "--with", "--value", "--stinger", "--take", "--to", "--wav", "--every"];
 
 /// AGENT-33: `m2 listen <file.wav|file.flac> [--json] [--png out.png]`: the file measured whole,
 /// with a song's mix's meters, decoded as a clip's file is. `file` is a file, not a folder.
@@ -364,16 +386,19 @@ pub fn listen(all: &[String]) -> Result<()> {
     let inputs = Inputs::of(Some(&a.dir), &tx)?;
     let claim = |p: &Path| NewWav::new(p, &inputs);
     let (mut before_wav, mut wav) = match a.wav.as_deref() {
+        // Named by the song's bars, so made once it is read (AGENT-54).
+        Some(_) if a.every.is_some() => (None, None),
         Some(p) if a.with.is_some() => (Some(claim(&p.with_extension("before.wav"))?), Some(claim(&p.with_extension("after.wav"))?)),
         Some(p) => (None, Some(claim(p)?)),
         None => (None, None),
     };
+    let wav_place = a.wav.as_deref().map(|w| place(w, "--wav", &inputs)).transpose()?;
     let mut png = match a.png.as_deref() {
         None => None,
         Some(p) => {
             let wavs: Vec<&NewWav> = before_wav.iter().chain(&wav).collect();
             let mut names: Vec<Place> = wavs.iter().map(|w| w.place.clone()).collect();
-            names.extend(a.wav.as_deref().map(|w| place(w, "--wav", &inputs)).transpose()?);
+            names.extend(wav_place.clone());
             Some(Picture::new(p, &inputs, &wavs, &names)?)
         }
     };
@@ -432,21 +457,31 @@ pub fn listen(all: &[String]) -> Result<()> {
         Ok((span, ask))
     };
     let (span, first) = ask(&rev)?;
+    let parts = |rev: &Revision, span: &Span, side: &str| {
+        let (Some(every), Some(wav)) = (a.every, a.wav.as_deref()) else { return Ok(None) };
+        Parts::new(rev, (&range, span), every, (wav, side), &inputs, png.as_ref()).map(Some)
+    };
     // Where a move lands is said in the song as it is (GAME-51).
     let arrangement = rev.project.arrangement.clone();
     let mut out = json!({"song": a.dir.canonicalize().unwrap_or(a.dir.clone()), "bars": [range.bars.0, range.bars.1], "beats": [range.beats.0, range.beats.1], "range": range.from});
+    // AGENT-54: the preview's files, when it is cut into several: one side's, or a comparison's two.
+    let mut cuts: Vec<Parts> = vec![];
     let (heard, preroll) = match &a.with {
         None => {
-            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref())?;
+            let mut cut = parts(&rev, &span, "")?;
+            let (heard, report) = measure(rev, &s.packages, &first, wav.as_ref(), cut.as_mut())?;
             merge(&mut out, report);
+            cuts.extend(cut);
             (heard, (span.preroll_bar, span.first_bar))
         }
         Some(file) => {
             // Checked on the session that read the song as it is: both share one base.
             let candidate = checked(&mut s, file)?;
             let (after_span, second) = ask(&candidate)?;
-            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref())?;
-            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref())?;
+            let (mut before_cut, mut after_cut) = (parts(&rev, &span, "before.")?, parts(&candidate, &after_span, "after.")?);
+            let (before, was) = measure(rev, &s.packages, &first, before_wav.as_ref(), before_cut.as_mut())?;
+            let (after, now) = measure(candidate, &s.packages, &second, wav.as_ref(), after_cut.as_mut())?;
+            cuts.extend(before_cut.into_iter().chain(after_cut));
             out["before"] = was;
             out["after"] = now;
             out["difference"] = listen::difference(&before, &after);
@@ -520,6 +555,7 @@ pub fn listen(all: &[String]) -> Result<()> {
     for file in before_wav.iter_mut().chain(&mut wav) {
         file.done = true;
     }
+    cuts.iter_mut().for_each(Parts::keep);
     out["priority"] = priority();
     if a.json {
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -530,32 +566,58 @@ pub fn listen(all: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// AGENT-46: stream the mix as it reaches the meter, using the same conversion as export.
-fn measure(rev: Arc<Revision>, packages: &m2_runtime::PackageSet, ask: &Ask, wav: Option<&NewWav>) -> Result<(Heard, Value)> {
+/// AGENT-46: hear `rev`, its mix written into `wav` as it reaches the meter, or into `cut`'s files
+/// (AGENT-54).
+fn measure(
+    rev: Arc<Revision>,
+    packages: &m2_runtime::PackageSet,
+    ask: &Ask,
+    wav: Option<&NewWav>,
+    cut: Option<&mut Parts>,
+) -> Result<(Heard, Value)> {
+    if let Some(cut) = cut {
+        return cut.measure(rev, packages, ask);
+    }
     let Some(wav) = wav else {
         let heard = listen::hear(rev, packages, ask)?;
         let report = heard.json();
         return Ok((heard, report));
     };
     let rate = rev.project.sample_rate();
-    // RIFF counts bytes in a u32. A frame is two 24-bit samples, the header at most 68 bytes.
     let frame = |s: f64| (s * rate as f64).round() as u64;
-    if frame(ask.to).saturating_sub(frame(ask.from)) > (u32::MAX as u64 - 68) / 6 {
-        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars.");
+    if !fits_a_wav(frame(ask.to).saturating_sub(frame(ask.from))) {
+        bail!("--wav: these bars won't fit in one WAV at {rate} Hz. Choose fewer bars with --bars, or cut them into files with --every.");
     }
     let writing = || format!("writing --wav {}", wav.path.display());
     let mut writer = m2_runtime::export::Out::new(BufWriter::new(&wav.file), rate, false, None).with_context(writing)?;
-    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
-    let heard = listen::hear_with_mix(rev, packages, ask, |left, right| {
-        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
-            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
-        }
-        writer.push(&block[..left.len()]).with_context(writing)
-    })?;
+    let heard = streamed(rev, packages, ask, |frames| writer.push(frames).with_context(writing))?;
     let written = writer.finish().with_context(writing)?;
     let mut report = heard.json();
     report["wav"] = json!({"path":wav.path, "rate":rate, "channels":2, "bits":24, "frames":written.frames});
     Ok((heard, report))
+}
+
+/// Whether one WAV holds `frames` of a preview: RIFF counts bytes in a u32, a frame is two 24-bit
+/// samples, and the header at most 68 bytes.
+fn fits_a_wav(frames: u64) -> bool {
+    frames <= (u32::MAX as u64 - 68) / 6
+}
+
+/// Hear `rev`, each block of its mix given to `write` as an export writes it (AGENT-46): in frames,
+/// what isn't a number as 0.
+fn streamed(
+    rev: Arc<Revision>,
+    packages: &m2_runtime::PackageSet,
+    ask: &Ask,
+    mut write: impl FnMut(&[[f32; 2]]) -> Result<()>,
+) -> Result<Heard> {
+    let mut block = [[0.0; 2]; m2_runtime::BLOCK];
+    listen::hear_with_mix(rev, packages, ask, |left, right| {
+        for (f, (&l, &r)) in block.iter_mut().zip(left.iter().zip(right)) {
+            *f = [l, r].map(|x| if x.is_finite() { x } else { 0.0 });
+        }
+        write(&block[..left.len()])
+    })
 }
 
 /// What a listen reads, which none of its outputs may be (AGENT-47): the song's folder, and the
@@ -1151,6 +1213,9 @@ fn words(out: &Value, heard: &Heard, as_heard: Option<&Listening>, with: bool, a
     for (label, result) in [("preview", out), ("before", &out["before"]), ("after", &out["after"])] {
         if let Some(path) = result["wav"]["path"].as_str() {
             println!("{label:<10}{path}");
+        }
+        if result["parts"].is_object() {
+            parts::words(label, &result["parts"]);
         }
     }
     if let Some(p) = out["png"]["path"].as_str() {

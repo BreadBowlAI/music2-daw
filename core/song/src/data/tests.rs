@@ -793,6 +793,48 @@ fn with_arrangement_keeps_every_lane() {
     assert!(both.iter().all(|((a, x), (b, y))| a == b && Arc::ptr_eq(x, y)), "every lane shared");
 }
 
+// AGENT-54: one hash for the song a revision played: its text files, a saved plugin's state, the
+// recording a lane names and the ones its code does change it; a recording nothing plays, notes
+// beside the song and where the song is don't.
+#[test]
+fn a_songs_hash_is_of_what_it_plays() {
+    let clip = br#"{"clips": [{"id": "c_00000001", "at": 0, "length": 4, "asset": "take.wav"}]}"#;
+    let files: [(&str, &[u8]); 7] = [
+        ("tracks/drums.ts", b"export default 0;\n"),
+        ("data/vox/takes.json", clip),
+        ("data/pad/synth.state", b"state"),
+        ("assets/take.wav", b"take"),
+        ("assets/kick.wav", b"kick"),
+        ("assets/unused.wav", b"unused"),
+        ("notes.txt", b"mine"),
+    ];
+    let hash = |changed: &str| {
+        let d = Dir::new(&files);
+        if !changed.is_empty() {
+            let was = std::fs::read(d.0.join(changed)).unwrap();
+            d.write(changed, &[&was[..], b"\n"].concat());
+        }
+        let mut snap = Snapshot::read(&d.0).unwrap();
+        snap.hash_assets();
+        let decls = Decls { assets: vec![AssetDecl { module: key("drums"), name: "kick.wav".into() }], ..Decls::default() };
+        let (data, _) = d.project().data(&decls, None);
+        snap.hash(data.kernel_assets())
+    };
+    let first = hash("");
+    for same in ["", "assets/unused.wav", "notes.txt"] {
+        assert_eq!(hash(same), first, "{same}");
+    }
+    for other in
+        ["music2.toml", "song.ts", "tracks/drums.ts", "data/vox/takes.json", "data/pad/synth.state", "assets/take.wav", "assets/kick.wav"]
+    {
+        assert_ne!(hash(other), first, "{other}");
+    }
+    // A recording only the code names isn't mistaken for a file of the same name.
+    let d = Dir::new(&[]);
+    let snap = Snapshot::read(&d.0).unwrap();
+    assert_ne!(snap.hash(&BTreeMap::from([("a".into(), Sha::of(b"x"))])), snap.hash(&BTreeMap::from([("b".into(), Sha::of(b"x"))])));
+}
+
 // PACK-5: a package's file resolves inside that package's folder only, byte for byte, and only for a
 // package the code was built with; the revision records its hash beside the song's assets.
 #[test]
