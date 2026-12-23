@@ -142,11 +142,11 @@ fn a_file_that_isnt_wav_is_refused_in_words() {
     let words = refusal(audio(&song.0, bytes("song.mp3", mp3)));
     assert_eq!(
         words,
-        "song.mp3 isn't a WAV or FLAC file. music2 reads WAV and FLAC files. Save it as a WAV first: most audio apps can (Export, then WAV)."
+        "song.mp3 isn't a WAV, FLAC or AIFF file. music2 reads WAV, FLAC and AIFF files. Save it as a WAV first: most audio apps can (Export, then WAV)."
     );
     // Taken as WAV by its header, not its name (FMT-24).
     let named = refusal(audio(&song.0, bytes("fake.wav", b"just some words, not sound".to_vec())));
-    assert!(named.starts_with("fake.wav isn't a WAV or FLAC file."), "{named}");
+    assert!(named.starts_with("fake.wav isn't a WAV, FLAC or AIFF file."), "{named}");
     let (i, _) = audio(&song.0, bytes("real.mp3", tone(0.25, 5.0))).unwrap();
     assert_eq!(i.asset.as_str(), "real.mp3", "a WAV with another name is a WAV");
     let silent = refusal(audio(&song.0, bytes("empty.wav", wav_bytes(1, 48_000, 0.0, |_, _| 0.0))));
@@ -454,6 +454,100 @@ fn a_flac_music2_cant_read_is_refused_and_leaves_nothing() {
     assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "no part, no file, no note");
 }
 
+/// The bytes of the AIFF fixture `name` (`core/runtime/tests/fixtures/aiff/`, libsndfile's).
+fn aiff(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures/aiff").join(name)).unwrap()
+}
+
+// FMT-24: an AIFF comes into a song as a FLAC does: the WAV of its samples, with its bits (8, 16, 24
+// or 32), named with `.wav`; what its check decoded is that WAV, and its note says what it was made
+// from. It is told by its first bytes, not its name.
+#[test]
+fn an_aiff_comes_in_as_a_wav_of_its_samples_with_a_note() {
+    let song = fixture("examples/first-song");
+    for (fixture_name, name, wav, bits_per_sample, same) in [
+        ("16bit-stereo.aiff", "Alto Sax B4.aiff", "Alto Sax B4.wav", 16, "flac/16bit-stereo.wav"),
+        ("16bit-stereo-little.aifc", "Loop.AIFC", "Loop.wav", 16, "flac/16bit-stereo.wav"),
+        ("24bit-stereo.aiff", "pad.aif", "pad.wav", 24, "flac/24bit-stereo.wav"),
+        ("32bit-mono.aiff", "deep.wav", "deep.wav", 32, "aiff/32bit-mono.wav"),
+        ("8bit-mono.aiff", "lofi", "lofi.wav", 8, "flac/8bit-mono.wav"),
+    ] {
+        // Its own song each time: two of them hold the same numbers.
+        std::fs::remove_dir_all(song.0.join("assets")).ok();
+        let source = aiff(fixture_name);
+        let (_out, path) = outside(name, &source);
+        let (i, decoded) = audio(&song.0, Source::Path(path)).unwrap();
+        assert_eq!((i.asset.as_str(), i.name.as_str(), i.reused), (wav, name, false), "{name}");
+        let asset = song.0.join("assets").join(wav);
+        let spec = hound::WavReader::open(&asset).unwrap().spec();
+        assert_eq!((spec.bits_per_sample, spec.sample_format), (bits_per_sample, hound::SampleFormat::Int), "{name}: its bits");
+        assert_eq!(i.hash, m2_song::Sha::of(&std::fs::read(&asset).unwrap()), "{name}: the clip pins the WAV");
+        let theirs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/runtime/tests/fixtures").join(same);
+        let want = bits(&m2_runtime::decode::load(&theirs).unwrap());
+        assert!(bits(&m2_runtime::decode::load(&asset).unwrap()) == want, "{name}: the numbers of libsndfile's WAV");
+        assert!(bits(&decoded.unwrap()) == want, "{name}: what its check decoded is what plays");
+        assert!((i.seconds - 0.1).abs() < 1e-9 && i.rate == 48_000, "{name}");
+        let note: serde_json::Value = serde_json::from_slice(&std::fs::read(song.0.join(format!("assets/{wav}.json"))).unwrap()).unwrap();
+        let sha = m2_song::Sha::of(&source).hex();
+        assert_eq!(note, serde_json::json!({"made_from": {"file": name, "format": "AIFF", "sha256": sha}}), "{name}");
+        assert_eq!(assets(&song), [wav.to_string(), format!("{wav}.json")], "no AIFF and no part file in assets/");
+    }
+}
+
+// FMT-24, FMT-14: the same AIFF twice is one asset, and so is a FLAC of the same samples: the WAV
+// made of either is the bytes already there. Its note stays the first one's.
+#[test]
+fn the_same_aiff_twice_is_one_asset() {
+    let song = fixture("examples/first-song");
+    let (a, _) = audio(&song.0, bytes("kick.aiff", aiff("16bit-stereo.aiff"))).unwrap();
+    let (b, decoded) = audio(&song.0, bytes("again.aif", aiff("16bit-stereo.aiff"))).unwrap();
+    assert_eq!((a.asset.as_str(), a.reused), ("kick.wav", false));
+    assert_eq!((b.asset.as_str(), b.reused, b.hash), ("kick.wav", true, a.hash));
+    assert!(decoded.is_none(), "nothing decoded the second time");
+    let (c, _) = audio(&song.0, bytes("kick.flac", flac("16bit-stereo.flac"))).unwrap();
+    assert_eq!((c.asset.as_str(), c.reused), ("kick.wav", true));
+    assert_eq!(assets(&song), ["kick.wav", "kick.wav.json"]);
+    let note = std::fs::read_to_string(song.0.join("assets/kick.wav.json")).unwrap();
+    assert!(note.contains("kick.aiff") && note.contains("AIFF"), "{note}");
+}
+
+// FMT-24: an AIFF music2 doesn't read (float, packed), a damaged one, an empty one and one over 3
+// hours are refused in words, and leave nothing in assets/.
+#[test]
+fn an_aiff_music2_cant_read_is_refused_and_leaves_nothing() {
+    let song = fixture("examples/resample");
+    let said = |name: &str, b: Vec<u8>| refusal(audio(&song.0, bytes(name, b)));
+    assert_eq!(
+        said("float.aifc", aiff("float.aifc")),
+        "float.aifc doesn't read as an AIFF file (its samples are 32-bit float: music2 reads AIFF files of whole numbers (8, 16, 24 or 32 bits))"
+    );
+    assert!(said("tape.aifc", aiff("ima4.aifc")).starts_with("tape.aifc doesn't read as an AIFF file (its samples are in a form"));
+    let whole = aiff("16bit-stereo.aiff");
+    let cut = said("cut.aiff", whole[..whole.len() - 200].to_vec());
+    assert_eq!(cut, "cut.aiff doesn't read as an AIFF file (it is cut short: it holds 4750 of the 4800 frames its header says)");
+    // The header's frames: bytes 22 to 26.
+    let of = |frames: u32| [&whole[..22], &frames.to_be_bytes(), &whole[26..]].concat();
+    assert_eq!(said("empty.aiff", of(0)), "empty.aiff has no sound in it.");
+    assert_eq!(said("long.aiff", of(181 * 60 * 48_000)), "long.aiff is longer than 3 hours: music2 takes files up to 3 hours.");
+    assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "no part, no file, no note");
+}
+
+// FMT-24 (as review F6 for a FLAC): an AIFF is read once: its hash, its header and the WAV come
+// from the same bytes, whatever the file became after it was first looked at.
+#[test]
+fn an_aiff_is_read_once_for_its_wav_its_header_and_its_note() {
+    let song = fixture("examples/first-song");
+    let (_out, path) = outside("take.aiff", &aiff("8bit-mono.aiff"));
+    let then = [aiff("16bit-stereo.aiff"), b"ANNO\0\0\0\x04last".to_vec()].concat();
+    let (changed, swapped) = (path.clone(), then.clone());
+    DURING.with(|d| *d.borrow_mut() = Some(Box::new(move |_: &Path| std::fs::write(&changed, &swapped).unwrap())));
+    let done = audio(&song.0, Source::Path(path));
+    DURING.with(|d| *d.borrow_mut() = None);
+    let (i, decoded) = done.unwrap();
+    assert_eq!(decoded.unwrap().channels(), 2, "the header read with the audio");
+    assert_eq!(i.made_from.unwrap().hash, m2_song::Sha::of(&then), "the bytes the WAV was made from, the last chunk's too");
+}
+
 // FMT-14, FMT-24 (review F2): one import of two files that ask for one name (`kick.flac` comes in
 // as `kick.wav`, beside a `kick.wav`; two WAVs of one name from two folders) brings both in: each
 // staged file has a part of its own, and a failure removes only its own.
@@ -527,7 +621,7 @@ fn a_bad_file_midway_leaves_nothing_of_an_import() {
         )
     };
     let why = sources(&song).unwrap_err().to_string();
-    assert!(why.contains("b.wav isn't a WAV or FLAC file."), "{why}");
+    assert!(why.contains("b.wav isn't a WAV, FLAC or AIFF file."), "{why}");
     assert!(!song.0.join("assets").exists(), "no folder left");
     // One that was there stays, with what it holds.
     let song = fixture("examples/resample");

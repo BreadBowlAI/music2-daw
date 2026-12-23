@@ -77,7 +77,7 @@ fn import_places_a_clip_and_takes_the_lock() {
     std::fs::write(&text, "words").unwrap();
     let bad = m2(&["import", dir, text.to_str().unwrap(), "--track", "chops"]);
     assert!(
-        String::from_utf8_lossy(&bad.stderr).contains("notes.wav isn't a WAV or FLAC file. music2 reads WAV and FLAC files."),
+        String::from_utf8_lossy(&bad.stderr).contains("notes.wav isn't a WAV, FLAC or AIFF file. music2 reads WAV, FLAC and AIFF files."),
         "{}",
         String::from_utf8_lossy(&bad.stderr)
     );
@@ -196,7 +196,7 @@ fn a_bad_file_midway_leaves_nothing_of_the_others() {
     for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
         let out = m2(&[&["import", dir, a.to_str().unwrap(), bad.to_str().unwrap(), c.to_str().unwrap()][..], more].concat());
         assert_eq!(out.status.code(), Some(1), "{more:?}: {}", text(&out.stderr));
-        assert!(text(&out.stderr).contains("bad.wav isn't a WAV or FLAC file."), "{more:?}: {}", text(&out.stderr));
+        assert!(text(&out.stderr).contains("bad.wav isn't a WAV, FLAC or AIFF file."), "{more:?}: {}", text(&out.stderr));
         assert_eq!(text(&out.stdout), "", "{more:?}: nothing came in, so nothing is said to have");
         assert!(!song.join("assets").exists(), "{more:?}: {:?}", assets(&song));
         assert_eq!(song_files(&song), files, "{more:?}");
@@ -253,4 +253,27 @@ fn files_only_takes_the_lock_and_keeps_to_assets() {
     let out = m2(&["import", dir, a.to_str().unwrap(), "--files-only"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(assets(&song), ["a-b.wav"]);
+}
+
+// FMT-24: `m2 import` takes an AIFF, as many free recordings of single notes are: its WAV in
+// assets/, the clip on the track, the note beside it.
+#[test]
+fn import_brings_in_an_aiff_as_a_wav() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-aiff-{}", std::process::id())));
+    let song = temp.0.join("resample");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    copy(&root.join("examples/resample"), &song);
+    let aiff = temp.0.join("AltoSax.NoVib.mf.B4.aiff");
+    std::fs::copy(root.join("core/runtime/tests/fixtures/aiff/24bit-stereo.aiff"), &aiff).unwrap();
+    let out = m2(&["import", song.to_str().unwrap(), aiff.to_str().unwrap(), "--track", "chops", "--at", "9"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("imported AltoSax.NoVib.mf.B4.aiff as assets/AltoSax.NoVib.mf.B4.wav"), "{said}");
+    let lane = std::fs::read_to_string(song.join("data/chops/clips.json")).unwrap();
+    assert!(lane.contains(r#""asset": "AltoSax.NoVib.mf.B4.wav""#), "{lane}");
+    let numbers = |p: &Path| hound::WavReader::open(p).unwrap().into_samples::<i32>().map(Result::unwrap).collect::<Vec<_>>();
+    let made = numbers(&song.join("assets/AltoSax.NoVib.mf.B4.wav"));
+    assert!(made == numbers(&root.join("core/runtime/tests/fixtures/flac/24bit-stereo.wav")), "the numbers of libsndfile's WAV");
+    let note = std::fs::read_to_string(song.join("assets/AltoSax.NoVib.mf.B4.wav.json")).unwrap();
+    assert!(note.contains(r#""format": "AIFF""#) && note.contains("AltoSax.NoVib.mf.B4.aiff"), "{note}");
 }

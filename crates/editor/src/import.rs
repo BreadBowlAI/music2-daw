@@ -1,9 +1,9 @@
 //! Bringing audio files into a song (lane A's A2, FMT-14, WRITE-1).
 //!
-//! [`audio`] copies one file into the song's `assets/`: a WAV or a FLAC (told by its first bytes,
-//! not its name: FMT-24), up to 3 hours, through a hidden part file that is locked at once, pushed,
+//! [`audio`] copies one file into the song's `assets/`: a WAV, a FLAC or an AIFF (told by its first
+//! bytes, not its name: FMT-24), up to 3 hours, through a hidden part file that is locked at once, pushed,
 //! decoded once (so what imports is what plays), then named create-only and its folder synced
-//! (Q3, D2). A FLAC is written there as the WAV of its samples, with its bits, as `<name>.wav`, and
+//! (Q3, D2). A FLAC or an AIFF is written there as the WAV of its samples, with its bits, as `<name>.wav`, and
 //! a note beside it says what it was made from: a song's clips stream WAV, which seeks exactly. Its
 //! name is the file's own, made safe ([`AssetName::for_import`]), with a number when taken in any
 //! capitals. The same bytes already in `assets/` are used again, with no copy (Q2). A failure
@@ -25,7 +25,8 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-use m2_runtime::decode::{self, Flac, Kind};
+use m2_runtime::aiff::{self, Aiff};
+use m2_runtime::decode::{self, Blocks, Flac};
 use m2_session::Session;
 use m2_song::path::ASSETS;
 use m2_song::{AssetName, HashCache, Key, LaneAddr, LaneKind, Sha, Snapshot, TempoMap};
@@ -76,7 +77,7 @@ pub struct Imported {
     pub dropped_channels: u16,
     /// Whether the same bytes were in `assets/` already, so nothing was copied.
     pub reused: bool,
-    /// The FLAC its WAV was made from (FMT-24); none for a WAV, copied as it was.
+    /// The FLAC or the AIFF its WAV was made from (FMT-24); none for a WAV, copied as it was.
     pub made_from: Option<MadeFrom>,
 }
 
@@ -96,50 +97,76 @@ impl Imported {
     }
 }
 
-/// The FLAC a WAV in `assets/` was made from (FMT-24): its name where it came from, and the hash
-/// of its bytes. Its note says so.
+/// The FLAC or the AIFF a WAV in `assets/` was made from (FMT-24): its name where it came from,
+/// which of the two it is, and the hash of its bytes. Its note says so.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MadeFrom {
     pub file: String,
+    pub format: Format,
     pub hash: Sha,
 }
 
 impl MadeFrom {
     /// As the note says it: `{"file": "kick.flac", "format": "FLAC", "sha256": "…"}`.
     pub fn note(&self) -> Value {
-        json!({ "file": self.file, "format": "FLAC", "sha256": self.hash.hex() })
+        json!({ "file": self.file, "format": self.format.name(), "sha256": self.hash.hex() })
+    }
+}
+
+/// The kinds of file an import takes (FMT-24). music2 plays the first two ([`decode::Kind`]); an
+/// AIFF only comes in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Wav,
+    Flac,
+    Aiff,
+}
+
+impl Format {
+    /// As a note and the words say it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::Wav => "WAV",
+            Format::Flac => "FLAC",
+            Format::Aiff => "AIFF",
+        }
     }
 }
 
 /// What a file's header says: its kind, and what plays.
 struct Header {
-    kind: Kind,
+    kind: Format,
     channels: u16,
     rate: u32,
     frames: u64,
+}
+
+impl Header {
+    /// What `from`, a file of `kind` at its first frame, says of itself.
+    fn of(kind: Format, from: &impl Blocks) -> Header {
+        let spec = from.spec();
+        Header { kind, channels: spec.channels, rate: spec.sample_rate, frames: from.frames() }
+    }
 }
 
 fn refused(why: String) -> EditError {
     EditError::Rejected(why)
 }
 
-/// The words for a file that is neither a WAV nor a FLAC (Q1, FMT-24).
+/// The words for a file that is no WAV, FLAC or AIFF (Q1, FMT-24).
 pub fn not_wav(name: &str) -> String {
     format!(
-        "{name} isn't a WAV or FLAC file. music2 reads WAV and FLAC files. Save it as a WAV first: most audio apps can (Export, then WAV)."
+        "{name} isn't a WAV, FLAC or AIFF file. music2 reads WAV, FLAC and AIFF files. Save it as a WAV first: most audio apps can (Export, then WAV)."
     )
 }
 
 /// The words for a file of `kind` that doesn't read, `why` after.
-fn doesnt_read(name: &str, kind: Kind, why: &str) -> String {
-    let kind = match kind {
-        Kind::Wav => "WAV",
-        Kind::Flac => "FLAC",
-    };
-    format!("{name} doesn't read as a {kind} file ({why})")
+fn doesnt_read(name: &str, kind: Format, why: &str) -> String {
+    let a = if kind == Format::Aiff { "an" } else { "a" };
+    format!("{name} doesn't read as {a} {} file ({why})", kind.name())
 }
 
-/// The name a FLAC called `name` comes in as (FMT-24): its WAV's, `<name>.wav`.
+/// The name a FLAC or an AIFF called `name` comes in as (FMT-24): its WAV's, `<name>.wav`.
 fn as_wav(name: &str) -> String {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && !ext.contains(['/', '\\']) => format!("{stem}.wav"),
@@ -147,19 +174,21 @@ fn as_wav(name: &str) -> String {
     }
 }
 
-/// Everything an import can know from the file before copying it: a WAV or a FLAC (FMT-24), that
-/// reads, has sound, plays at a rate music2 takes and is at most 3 hours long (D31).
+/// Everything an import can know from the file before copying it: a WAV, a FLAC or an AIFF
+/// (FMT-24), that reads, has sound, plays at a rate music2 takes and is at most 3 hours long (D31).
 fn header(name: &str, r: Box<dyn Read + '_>) -> Result<Header, EditError> {
     let (kind, r) = decode::sniff(r).map_err(|e| refused(format!("{name} can't be read ({e})")))?;
     let h = match kind {
-        Some(Kind::Wav) => {
-            let reader = hound::WavReader::new(r).map_err(|e| refused(doesnt_read(name, Kind::Wav, &e.to_string())))?;
+        Some(decode::Kind::Wav) => {
+            let reader = hound::WavReader::new(r).map_err(|e| refused(doesnt_read(name, Format::Wav, &e.to_string())))?;
             let spec = reader.spec();
-            Header { kind: Kind::Wav, channels: spec.channels, rate: spec.sample_rate, frames: reader.duration() as u64 }
+            Header { kind: Format::Wav, channels: spec.channels, rate: spec.sample_rate, frames: reader.duration() as u64 }
         }
-        Some(Kind::Flac) => {
-            let f = Flac::new(r).map_err(|e| refused(doesnt_read(name, Kind::Flac, &format!("{e:#}"))))?;
-            Header { kind: Kind::Flac, channels: f.channels, rate: f.rate, frames: f.frames }
+        Some(decode::Kind::Flac) => {
+            Header::of(Format::Flac, &Flac::new(r).map_err(|e| refused(doesnt_read(name, Format::Flac, &format!("{e:#}"))))?)
+        }
+        None if aiff::is(r.get_ref().0.get_ref()) => {
+            Header::of(Format::Aiff, &Aiff::new(r).map_err(|e| refused(doesnt_read(name, Format::Aiff, &format!("{e:#}"))))?)
         }
         None => return Err(refused(not_wav(name))),
     };
@@ -273,13 +302,13 @@ impl Staged {
     /// Make it an asset: its part given the first free name, create-only, and its folder synced (a
     /// file whose bytes were there already is that asset). A name whose note's name
     /// (`kick.wav.json`, LIB-7) is taken is taken too, so no file inherits another's note. The lock
-    /// goes after. A FLAC's WAV gets its note, saying what it was made from (FMT-24).
+    /// goes after. A FLAC's or an AIFF's WAV gets its note, saying what it was made from (FMT-24).
     pub fn name(self) -> Result<Imported, EditError> {
         self.name_noted(None).map(|(file, _)| file)
     }
 
     /// [`Self::name`], then its note written beside it, before anything names the file (LIB-7,
-    /// WRITE-1): `from`, a sample's credit, and what a FLAC's WAV was made from (FMT-24). Whether
+    /// WRITE-1): `from`, a sample's credit, and what a FLAC's or an AIFF's WAV was made from (FMT-24). Whether
     /// a note was written now (one there already is kept, but for a note of yours).
     pub fn name_noted(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
         let song = self.folder.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -364,20 +393,20 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         Copy::Decode(why) => refused(doesnt_read(&name, h.kind, &why)),
         Copy::Refused(e) => e,
     };
-    if h.kind == Kind::Flac {
-        // FMT-24: the WAV of its samples, made first, from one read of the FLAC: its hash, its
+    if h.kind != Format::Wav {
+        // FMT-24: the WAV of its samples, made first, from one read of the file: its hash, its
         // header and its audio are the same bytes (review F6). Then the same bytes there are that
         // asset.
         let wanted = AssetName::for_import(&as_wav(&name));
         let part = part_path(&folder.join(wanted.as_str())).map_err(|e| EditError::Io(e.to_string()))?;
         sweep(&folder);
         let written = match &from {
-            Source::Path(p) => File::open(p).map_err(Copy::Io).and_then(|f| flac_in(&name, f, &part)),
-            Source::Bytes { bytes, .. } => flac_in(&name, &bytes[..], &part),
+            Source::Path(p) => File::open(p).map_err(Copy::Io).and_then(|f| as_wav_in(&name, h.kind, f, &part)),
+            Source::Bytes { bytes, .. } => as_wav_in(&name, h.kind, &bytes[..], &part),
         };
         let (lock, hash, h, source) = written.map_err(copy_err)?;
         let (seconds, dropped_channels) = (h.frames as f64 / h.rate as f64, h.channels.saturating_sub(2));
-        let made_from = Some(MadeFrom { file: name.clone(), hash: source });
+        let made_from = Some(MadeFrom { file: name.clone(), format: h.kind, hash: source });
         let wav_size = lock.metadata().map_err(io)?.len();
         let file = Imported { asset: wanted, name: name.clone(), hash, seconds, rate: h.rate, dropped_channels, reused: false, made_from };
         if let Some(asset) = same_bytes(&folder, wav_size, hash) {
@@ -422,31 +451,24 @@ fn same_bytes(folder: &Path, size: u64, hash: Sha) -> Option<AssetName> {
     })
 }
 
-/// The FLAC `name`, read from `from` once, written into the part file `part` as the WAV of its
+/// The FLAC or the AIFF `name` (`kind`), read from `from` once, written into the part file `part` as the WAV of its
 /// samples (FMT-24), made create-only and locked at once (so no sweep takes it), then pushed: its
-/// lock, held until it is named, the hash of the WAV's bytes, the FLAC's header as it was read and
-/// checked (as an import checks one, D31), and the hash of every byte read (a tag after its frames
-/// too). A failure removes the part this made, and only it.
-fn flac_in(name: &str, from: impl Read, part: &Path) -> Result<(File, Sha, Header, Sha), Copy> {
+/// lock, held until it is named, the hash of the WAV's bytes, the file's header as it was read and
+/// checked (as an import checks one, D31), and the hash of every byte read (what follows its
+/// frames too). A failure removes the part this made, and only it.
+fn as_wav_in(name: &str, kind: Format, from: impl Read, part: &Path) -> Result<(File, Sha, Header, Sha), Copy> {
     let f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(part)?;
     let made = (|| {
         let _ = m2_os::fs::try_lock(&f);
         #[cfg(test)]
         tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(part)));
-        let flac = Flac::new(Sha::reading(from)).map_err(|e| Copy::Decode(format!("{e:#}")))?;
-        let h = Header { kind: Kind::Flac, channels: flac.channels, rate: flac.rate, frames: flac.frames };
-        takes(name, &h).map_err(Copy::Refused)?;
-        // A write that fails (a full disk) is the disk's; anything else is the FLAC's.
-        let flac = decode::write_wav(flac, std::io::BufWriter::new(&f)).map_err(|e| match e.downcast::<hound::Error>() {
-            Ok(hound::Error::IoError(e)) => Copy::Io(e),
-            Ok(e) => Copy::Decode(e.to_string()),
-            Err(e) => match e.downcast::<std::io::Error>() {
-                Ok(e) => Copy::Io(e),
-                Err(e) => Copy::Decode(format!("{e:#}")),
-            },
-        })?;
+        let from = Sha::reading(from);
+        let doesnt = |e: anyhow::Error| Copy::Decode(format!("{e:#}"));
+        let (h, mut rest) = match kind {
+            Format::Aiff => write_checked(name, kind, Aiff::new(from).map_err(doesnt)?, &f)?,
+            _ => write_checked(name, kind, Flac::new(from).map_err(doesnt)?, &f)?,
+        };
         // The rest of the file (a tag after its frames), so the hash is of every byte read.
-        let mut rest = flac.into_inner();
         std::io::copy(&mut rest, &mut std::io::sink())?;
         m2_os::fs::push(&f)?;
         Ok((Sha::of_file(part)?, h, rest.sha()))
@@ -459,6 +481,23 @@ fn flac_in(name: &str, from: impl Read, part: &Path) -> Result<(File, Sha, Heade
             Err(e)
         }
     }
+}
+
+/// `from`, a file of `kind` called `name` at its first frame, checked as an import checks one and
+/// written into `part` as the WAV of its samples: its header, and its stream after its last frame.
+fn write_checked<B: Blocks>(name: &str, kind: Format, from: B, part: &File) -> Result<(Header, B::From), Copy> {
+    let h = Header::of(kind, &from);
+    takes(name, &h).map_err(Copy::Refused)?;
+    // A write that fails (a full disk) is the disk's; anything else is the file's.
+    let from = decode::write_wav(from, std::io::BufWriter::new(part)).map_err(|e| match e.downcast::<hound::Error>() {
+        Ok(hound::Error::IoError(e)) => Copy::Io(e),
+        Ok(e) => Copy::Decode(e.to_string()),
+        Err(e) => match e.downcast::<std::io::Error>() {
+            Ok(e) => Copy::Io(e),
+            Err(e) => Copy::Decode(format!("{e:#}")),
+        },
+    })?;
+    Ok((h, from.into_inner()))
 }
 
 enum Copy {

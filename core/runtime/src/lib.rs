@@ -40,6 +40,7 @@
 #![cfg_attr(not(feature = "wasmtime"), allow(dead_code, unreachable_code, unused_variables))]
 
 mod abi;
+pub mod aiff;
 pub mod audio;
 mod bend;
 pub mod cells;

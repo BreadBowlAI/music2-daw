@@ -39,7 +39,7 @@ A gap's number stays the same everywhere, in the full list and here.
 | You may look for | What music2 has today | Gap |
 |---|---|---|
 | A reference track: a finished song beside yours, to compare | Not yet | #60 |
-| An MP3 or AIFF brought in | WAV and FLAC only | #18 |
+| An MP3 brought in | WAV, FLAC and AIFF only | #18 |
 | An export as MP3 or AAC, of a range, at another bit depth | A 24-bit WAV of the whole song, stems as WAVs, the notes as MIDI ([Export](songs.md)) | #36 |
 | Stems of a song that plays plugins | Stems of a song with no plugin | #36 |
 
