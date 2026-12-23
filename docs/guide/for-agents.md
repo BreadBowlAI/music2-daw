@@ -87,6 +87,7 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 |---|---|
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
 | preview and measure the mix | `m2 listen` with `--wav` for audio, `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
+| move a phrase with its automation, or copy it, as one undo step | `m2 clips <song> move-phrase` ([Clips](commands.md#m2-clips)) |
 | offer ideas for a part, without replacing it | `m2 versions` ([Versions](versions.md)) |
 | see what the musician selected, and show them where to listen | `m2 focus`, `m2 point` (while the app has the song open) |
 | play a track live, a few bars ahead of the playhead | `m2 feed` ([Playing live](live.md)) |

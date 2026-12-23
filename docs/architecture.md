@@ -860,6 +860,18 @@ Each is one Tx and one undo step ([WRITE-21](#undo)): a `Clips` op for each lane
 - *Why:* agents and the musician reach the same gestures, as for clips (WRITE-9); a loop set to listen must never become what ⌘D or ⌫ act on.
 - *Today:* matches since `sections` (`crates/server/src/routes_8b.rs`, `apps/m2/tests/sections.rs`, `e2e/sections.mjs`).
 
+**ARR-10.** A **phrase** is a span of beats, `[start, end)`, on the lanes a gesture names, on the bar lines or off them. The clip gesture `move_phrase {lanes, start, end, by, copy?}` moves it by `by` beats (less than 0 is earlier), or puts a copy of it there: its notes, its automation, its names and its audio together. It is one `Confined { the lanes it changes }` Tx and one undo step, which puts every byte back. For each clip of those lanes that the span reaches:
+- **A clip inside the span whole** moves whole, and keeps its id.
+- **A clip that crosses an edge** is cut there, and only what is inside moves. Its first part keeps the id, and each other part gets a fresh one ([FMT-12](#lane-files-and-clip-ids)).
+- **A note** belongs to the span it starts in: one on `start` is the phrase's, one on `end` isn't. It is never cut short at an edge, as Split and a section cut it ([ARR-3](#sections)): the part it is in lasts until it ends. A note starts, sounds and stays hidden as it did, moved or not. A notes clip that crosses an edge and has no note starting in the span is left as it is.
+- **Automation** takes its value at the edge on both sides, as Split does: where points share an edge, the last value before it ends the first part and the value on it starts the second. The beats a move leaves between two parts of one automation clip hold the value played just before them, never the knob's own; a clip that starts or ends with the phrase starts or ends as much later or earlier. A lane of names does the same with its name.
+- **Audio** is cut as Split cuts it, and refused where Split refuses it.
+- **A copy** leaves every clip as it was, uncut, and each clip it makes has a fresh id. Of a part of a clip whose versions wait it takes what plays.
+
+What the phrase lands on stays: notes play together, and of two automation clips the one that starts later plays, as for every clip ([FMT-8a](#lane-files-and-clip-ids)). Of two that start together the phrase's plays: its clip gets a fresh id where the one it had, or was given, would lose. It is refused in words, and nothing is written, when it would start before the song, when a move would cut a clip whose versions wait ([VER-4](#a-clips-versions)), when nothing on any of its lanes is in the span, and when another changed one of its lanes since the gesture was drawn ([AGENT-2](#agents)), as it is named by its beats.
+- *Why:* to play a phrase half a beat later, its notes and its breath have to move by the same half beat. By hand that is a split at each edge and a move, on each lane: six edits and six undo steps, with each held note cut at the edge and the knob jumping to its default in the gap ([#282](https://github.com/BreadBowlAI/music2-daw/issues/282)). Bars moved whole ([ARR-2](#sections)) can't do it: a phrase starts on an upbeat as often as on a bar line, and it isn't on every track.
+- *Today:* since track `phrase-move`: the cut in `crates/editor/src/phrase.rs`, the gesture in `clips.rs`, `m2 clips <project> move-phrase`, and `POST /api/graph/clips`; the app's window has no gesture for it yet. Its tests (`phrase_tests.rs`) say each line above on a song with notes held over both edges, and `it_sounds_as_the_rule_says_on_made_up_lanes` says it again on made-up lanes, from what is heard.
+
 ### Assets and hashes
 
 **FMT-14.** An asset MUST never be overwritten: a new version gets a new name, and assets are created with create-only semantics (`O_EXCL`). An asset name is a relative path under `assets/`, with `/` between folders. It is NFC, and has no empty, `.` or `..` segment, no segment that starts with `.`, and no `\`, `:` or control character. A name with a `:` is a package's file instead ([PACK-5](#packs)), so the two never collide. An import whose name is taken gets a numeric suffix (`kick 2.wav`). An asset is always inside the project: importing copies the file. `m2 bounce --force` is removed.
@@ -1080,6 +1092,7 @@ Anchor = Written { file, range }                    // a value written in the co
 | add or take out a send, set it before or after the fader, send a channel to a bus or the master | `Confined { the mixer call }`; the planner asserts every channel's tracks and the routing it wrote |
 | change a track's ID | `Confined { the track's file, each read of it in another file, lanes: its lanes }` when every reading file is edited; else checked first and committed `Seen` ([WRITE-11](#expectations-and-the-delta)). Either way the planner asserts the modules are exactly `[Rekeyed]`, no value changes, and every lane plays the same clips under the new key |
 | repeat a clip | `Confined { the lane }`, as duplicate |
+| move a phrase on several lanes ([ARR-10](#sections)) | a clip gesture: `Confined { lanes }`, one `Clips` Tx |
 | note tools (transpose, quantize, legato, humanize, swing) | `Confined { lanes }`, as writing a notes lane |
 | code editor save | `save()` |
 | bring audio in onto a lane, a take (notes or audio), Follow tempo | a clip gesture: `Confined { lanes }`, one `Clips` Tx |

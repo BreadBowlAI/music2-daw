@@ -141,6 +141,19 @@ echo '{"op": "delete", "clips": [{"module": "hats", "lane": "hits", "id": "92gr2
 {"op": "move", "clips": [{"module": "keys", "lane": "chords", "id": "6ryexzev"}], "by": 4}
 ```
 
+`move_phrase`: what the lanes named play from beat `start` up to `end`, notes and automation together, moved by `by` beats (less than 0 is earlier), as one undo step. `"copy": true` leaves it where it is and puts a copy there.
+
+- A clip that crosses an edge is cut there; one inside moves whole and keeps its id. A copy cuts nothing.
+- A note goes with the beats it starts in, and is never cut short.
+- An automation curve holds its value where the phrase was. What the phrase lands on stays: notes play together, and of two curves the one that starts later plays.
+- Name every lane that belongs to the phrase: one you leave out stays where it is.
+
+Here, two bars of the bass and their cutoff, half a beat later:
+
+```json
+{"op": "move_phrase", "lanes": [{"module": "bass", "lane": "notes"}, {"module": "bass", "lane": "cutoff"}], "start": 8, "end": 16, "by": 0.5}
+```
+
 `resize`: a clip's new `start` and `length`. A new start moves its left edge, and what is inside stays where it plays.
 
 ```json
