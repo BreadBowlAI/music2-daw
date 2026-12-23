@@ -1956,7 +1956,7 @@ impl Session {
     }
 
     /// The expectation an undo step is judged by: a data-only inverse by the lanes its files
-    /// feed in the accepted revision, worked out now (R22).
+    /// feed in the accepted revision, worked out now (R22), and anywhere in the text it edits.
     pub(crate) fn step_tx(&self, step: &TxStep) -> Tx {
         let mut tx = step.inverse.clone();
         if step.data_only && !step.raw {
@@ -1973,7 +1973,9 @@ impl Session {
                 })
                 .map(|(a, _)| a.clone())
                 .collect();
-            tx.expect = Expect::Confined(Confined { ranges: BTreeMap::new(), lanes, modules: vec![] });
+            let edited = tx.ops.iter().filter_map(|op| if let Op::TextEdit { file, .. } = op { Some(file.clone()) } else { None });
+            let ranges = edited.map(|file| (file, Declared::Whole)).collect();
+            tx.expect = Expect::Confined(Confined { ranges, lanes, modules: vec![] });
         }
         tx
     }

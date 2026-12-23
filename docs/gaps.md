@@ -340,7 +340,6 @@ Each line is one small gap, without a number.
 - **A stinger track's clips are drawn as every clip is** (GAME-13, GAME-60): in the arrangement they look as if they play where they sit, though they play only as stingers; its mark is in its header, its Mix strip and the game preview, but not in the menus that list tracks (a node's track setting) nor on the dock's selection chip.
 - **A move from the game preview isn't told to feeds or to a take being recorded** (GAME-61, FEED-1, lane B): a seek and a stop tell them of their jump; a move lands on its line in the engine, and the server doesn't follow it there.
 - **`m2 check` doesn't list samples nothing reads**: only `delete-track` names them as it leaves them (AGENT-21).
-- **`m2` panics on a closed pipe**: `m2 controls … | head` ends with "failed printing to stdout: Broken pipe" instead of quietly.
 - **`m2 listen` stops at the song's last bar** (AGENT-25): a tail ringing past it can't be measured whole; `render --seconds` writes it.
 - **`m2 export --web` prints each track's memory but no total**: tracks that play one instrument (two piano tracks, three guitar tracks) each print the shared figure, so a page's whole (Porch Light: about 155 MB) is summed by hand from `m2web.json` (WEB-55, WEB-58).
 - **Nothing measures a sound's 3D placement offline** (GAME-42).
@@ -476,6 +475,13 @@ Each line is one small gap, without a number.
 ### Scripts, agents and the command line
 
 - **A song's `AGENTS.md` names the `m2` it was made with, by its path then** (FMT-23): moving `music2.app`, or a first launch macOS ran from a copy it moved aside (App Translocation: an app downloaded and not yet moved to Applications), leaves it naming an old path. `m2 docs agents > AGENTS.md` writes it again, as does a song made before 2026-10-25, which has none.
+- **What a new agent looked for and didn't find** (the docs test of 2026-12-23, [#290](https://github.com/BreadBowlAI/music2-daw/issues/290); each was worked around):
+  - `m2`'s own writing commands can't say their change without making it. `m2 compare --with` takes a change written by hand as a Tx, so to try a `move-phrase` or an added effect before it lands, an agent writes out every file by hand, or works in a copy of the song. A `--tx` that prints the change instead of making it would join the two: `m2 clips … --tx | m2 compare <song> --with -`.
+  - No command changes one note. `m2 clips json` with `notes` sends the clip's whole list of notes again, and `m2 edit` changes the text of the lane's file.
+  - `m2 check --strict` passes a Sampler with no `sample`, `zones` or `regions`: it plays silence, and nothing says so but `m2 listen`'s level.
+  - Nothing lists or measures the layers inside one instrument (a track whose sound is three oscillators and a noise): `m2 listen` measures tracks and buses.
+  - No command lists the undo steps: `m2 undo` names the newest as it takes it back.
+  - `m2 controls` has no `--json`: `m2 graph --json` has the same knobs as JSON, with everything else.
 - **`m2 listen` reads its words twice** (AGENT-13; the review of `flags`, W8): `words.rs` takes them by its usage, then `listen::args` parses them again, for its own tests' sake. Every other command reads its flags through `words::value` and `words::on`; handing each command a typed result of the one reading would make that one place.
 - **While a song's code doesn't build, only `m2 edit` and `m2 write` of a code file that is there work** (the agents design's review, m8; the review of `ag-fwd`, F12): they save it as the code editor does, and only if the song then builds, as one undo step. Every other `m2` write waits for the code to build: `m2` can't plan without built code, though the app plays the last version that built and would take a data edit (WRITE-14). A fix that needs two files changed at once can't be made from `m2`, since each save must build on its own, and neither can a new code file (the app's save route saves only files that are there): fix those in the app's code editor, or write the files directly (an outside change, one undo step).
 - **A knob drag holds its whole file for agents** (AGENT-3): while you drag a fader in `song.ts`, every agent write to `song.ts` waits, `add-track` included. Matching by the call the drag holds would be finer; a drag lasts seconds, and `m2` waits up to 30 s.

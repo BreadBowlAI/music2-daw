@@ -193,6 +193,48 @@ fn a_word_that_starts_with_a_dash_is_refused_where_it_isnt_taken() {
     }
 }
 
+// AGENT-13 (#290): two flags the command has, in forms of their own, are named as what doesn't go
+// together. "`--blind` isn't a flag of m2 compare", over a usage with `--blind` in it, sent an agent
+// looking for another way to write it.
+#[test]
+fn two_flags_no_form_takes_together_are_named_together() {
+    let s = Scratch::new("together");
+    let song = s.song();
+    for (args, one, other) in [
+        (&["compare", &song, "--with", "-", "--wav", "o.wav", "--blind", "--key", "k.json", "--ceiling", "-1"][..], "--ceiling", "--blind"),
+        (&["compare", "a.wav", "b.wav", "--wav", "o.wav", "--key", "k.json", "--blind", "--target", "-20"], "--target", "--key"),
+        (&["import", &song, "loop.wav", "--files-only", "--at", "3"], "--at", "--files-only"),
+        (&["import", &song, "loop.wav", "--track", "kick", "--json"], "--track", "--json"),
+    ] {
+        let err = s.refused(args);
+        let says = [format!("`{one}` doesn't go with `{other}`"), format!("`{other}` doesn't go with `{one}`")];
+        assert!(says.iter().any(|w| err.contains(w)), "m2 {args:?}: {err}");
+        assert!(!err.contains("isn't a flag"), "m2 {args:?}: {err}");
+        assert!(err.contains(&format!("usage: m2 {}", args[0])), "m2 {args:?}: {err}");
+    }
+}
+
+// AGENT-13 (#290): what nobody reads any more is dropped, and the work goes on: `m2 listen … | head`
+// ended in a panic half way. `export --watch` says what it watches before its first export, so with no
+// reader it exports once, then ends, as nobody would hear of the next.
+#[test]
+fn a_reader_that_went_away_ends_nothing_but_a_watch() {
+    let s = Scratch::new("pipe");
+    let song = s.song();
+    let gone = || std::io::pipe().unwrap().1;
+    let run = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_m2"));
+        c.args(args).env("HOME", s.0.join("home")).env("M2_AUDIO", "none").env("M2_MIDI", "none").env("M2_REGISTRY", "none");
+        c.env_remove("M2_AS").stdout(gone()).stderr(gone());
+        c.status().unwrap()
+    };
+    assert_eq!(run(&["check", &song]).code(), Some(0));
+    assert_eq!(run(&["render", &song]).code(), Some(2), "it fails as it would have");
+    let bundle = s.0.join("bundle");
+    assert_eq!(run(&["export", &song, "--web", bundle.to_str().unwrap(), "--watch"]).code(), Some(0));
+    assert!(bundle.join("m2web.json").is_file(), "exported, though what it said first went nowhere");
+}
+
 // AGENT-13: too many words, or too few, are refused, naming the word or what is missing; so is a
 // word a command takes from a few (a pack's `new`, `check`, …) that isn't one of them.
 #[test]

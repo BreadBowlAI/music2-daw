@@ -95,7 +95,7 @@ The note keeps who made it and its licence, which some licences ask you to credi
 |---|---|
 | `m2 search kick --kind sample` | lists samples, with their ids |
 | `m2 add-sample <song> sample:std:samples/kit/kick.wav --at 5` | adds that sample at bar 5, on a new audio track (`--track ID` puts it on that track's audio lane) |
-| `m2 import <song> kick.wav snare.flac --at 5` | brings WAV and FLAC files on your computer in, and places each as a clip at bar 5 |
+| `m2 import <song> kick.wav snare.flac --at 5` | brings WAV, AIFF and FLAC files on your computer in, and places each as a clip at bar 5 |
 | `m2 import <song> C4.wav E4.wav --files-only` | brings them into the song's `assets` folder and nowhere else, for a Sampler's `regions` ([Sounds](sounds.md)) to play: no track, no clip, nothing to undo. It says what each is called there, as a taken name gets a number |
 
 See [m2 commands](commands.md). With the app open, `m2 add-sample` asks the app, as one undo step there. With it closed, it finds the sample as your song's own build lists it: a pack your song takes from a folder, and a pack at the version your song's lock holds. `m2 search` with the app open waits while the app is still looking through samples (just started, or a folder just added), up to 30 seconds, so a script gets what it finds.

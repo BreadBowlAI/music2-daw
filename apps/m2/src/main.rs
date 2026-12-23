@@ -14,20 +14,20 @@ use m2_song::{AudioClip, DataPath, Key, LaneAddr, LaneData, LaneKind, Project, T
 // AGENT-26: every line `m2` prints passes through `npx::said`, so in a game each `m2 <command>` it
 // names is `npx @music2/web <command>`. Defined before the modules, so it is theirs too.
 macro_rules! print {
-    ($($t:tt)*) => { ::std::print!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+    ($($t:tt)*) => { $crate::pipe::out(&$crate::npx::said(&::std::format!($($t)*)), "") };
 }
 macro_rules! println {
-    () => { ::std::println!() };
-    ($($t:tt)*) => { ::std::println!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+    () => { $crate::pipe::out("", "\n") };
+    ($($t:tt)*) => { $crate::pipe::out(&$crate::npx::said(&::std::format!($($t)*)), "\n") };
 }
 // None prints a part of a line to standard error yet: when one does, it is said the same.
 #[allow(unused_macros)]
 macro_rules! eprint {
-    ($($t:tt)*) => { ::std::eprint!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+    ($($t:tt)*) => { $crate::pipe::err(&$crate::npx::said(&::std::format!($($t)*)), "") };
 }
 macro_rules! eprintln {
-    () => { ::std::eprintln!() };
-    ($($t:tt)*) => { ::std::eprintln!("{}", $crate::npx::said(&::std::format!($($t)*))) };
+    () => { $crate::pipe::err("", "\n") };
+    ($($t:tt)*) => { $crate::pipe::err(&$crate::npx::said(&::std::format!($($t)*)), "\n") };
 }
 
 mod address;
@@ -45,6 +45,7 @@ mod listen;
 mod markers;
 mod npx;
 mod outputs;
+mod pipe;
 mod search;
 mod see;
 mod text;
@@ -433,6 +434,12 @@ fn attention(dir: &Path, problems: &[m2_song::Diagnostic]) {
             }
         }
     }
+}
+
+/// What `m2 undo` says after the change's name: the files it put back (AGENT-4).
+fn put_back<'a>(files: impl Iterator<Item = &'a str>) -> String {
+    let files = files.collect::<Vec<_>>().join(", ");
+    if files.is_empty() { files } else { format!("; as before it: {files}") }
 }
 
 fn severity(d: &m2_song::Diagnostic) -> &'static str {
@@ -1577,7 +1584,8 @@ fn run(args: Vec<String>) -> Result<()> {
             let dir = PathBuf::from(arg(1)?);
             if let Some(holder) = app::holder(&dir) {
                 let v = app::reach(&dir, &holder, "")?.undo()?;
-                println!("undid {} in the open app", v["name"].as_str().unwrap_or("the newest change"));
+                let files = v["files"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str);
+                println!("undid {} in the open app{}", v["name"].as_str().unwrap_or("the newest change"), put_back(files));
                 return Ok(());
             }
             let mut s = locked(&dir, "")?;
@@ -1585,6 +1593,7 @@ fn run(args: Vec<String>) -> Result<()> {
             let me = m2_server::caller::Caller::agent(who.by.as_deref(), None).source();
             let top = s.step_names().0;
             let name = top.as_ref().map(|t| t.name.clone().unwrap_or_else(|| t.file.clone()));
+            let files = top.as_ref().map(|t| t.files.clone()).unwrap_or_default();
             if top.as_ref().map(|t| &t.source) != Some(&me) {
                 let newest = top.map_or(
                     serde_json::Value::Null,
@@ -1594,7 +1603,7 @@ fn run(args: Vec<String>) -> Result<()> {
                 return Err(m2_server::graph::steps::NotTheirs { newest, agent }.into());
             }
             let e = m2_editor::undo(&mut s).map_err(|e| anyhow!("{e}"))?;
-            println!("undid {} (revision {})", name.unwrap_or_default(), e.revision);
+            println!("undid {} (revision {}){}", name.unwrap_or_default(), e.revision, put_back(files.iter().map(String::as_str)));
         }
         Some("listen") => listen::listen(&args)?,
         Some("compare") => compare::compare(&args)?,
