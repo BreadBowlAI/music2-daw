@@ -120,4 +120,5 @@ It refuses, and writes nothing, when the song:
 
 - A field is one named value in a song's file, like `velocity`. A music2's number doesn't say what it can do: a test build called 0.6.1 can know a field that 0.6.2 doesn't. So the message gives this music2's number and the field's name, and says to keep it.
 - Until then, a part with such a field plays nothing here, and music2 leaves its file as it is.
+- To hear the part here all the same, take the field out in a copy of the song's folder, and keep the song itself as it is. The copy plays without what the field did.
 - If you typed the field yourself and it is a slip, fix it: the message lists the fields music2 knows.

@@ -294,7 +294,7 @@ Every route is in one table, declared once with its method, its path, the larges
 | `GET /api/graph` | The open song: name, folder, `session`, the graph view (with `revision` and every knob's id), the timeline, the Mix view, the effects and instruments it can add, problems with their fixes, undo's names, where playback is, and the drags in progress |
 | `GET /api/graph/status` | Where playback is: playing or not, the beat, the tempo there and the loop, with the open song's `session` |
 | `POST /api/tx/check`, `/api/tx/commit` `{session?, tx}` | Check a Tx, or commit it as one undo step (`m2` sends its writes here) |
-| `POST /api/graph/undo` `{session}` | With the tools key, take back the newest change only while it is this agent's (`m2 undo`) |
+| `POST /api/graph/undo` `{session}` | With the tools key, take back the newest change only while it is this agent's (`m2 undo`). It answers `files`, every file it put back |
 | `GET /api/focus`, `POST /api/point` | What the musician looks at; a pointer (`m2 focus`, `m2 point`) |
 | `POST /api/graph/effect/add` | Add an effect after a call's sound (`call`), or on one wire, as its **+** does: `reader` and `input` in place of `call` (`{"reader": "song.ts#2", "input": "0.keys.in", "component": "@m2/effects:delay"}`) |
 | `POST /api/graph/picture` | A node's picture as numbers: its shapes in its axes' units, each dot's values with the knobs that move it, and its words. Ask again within 10 s to keep it |

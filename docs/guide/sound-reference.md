@@ -503,11 +503,11 @@ Plays a WAV file on every note, pitched by the note: drop a WAV on its card.
 
 | Knob | Label | Unit | Default | Range or choices | What it does |
 |---|---|---|---|---|---|
-| `tune` | tune | semitones | 0 | -24 … 24 |  |
-| `level` | level | db | 0 | -24 … 12 |  |
-| `attack` | attack | seconds | 0 | 0 … 2 |  |
-| `release` | release | seconds | 0.05 | 0 … 5 |  |
-| `velocity` | velocity | unit01 | 1 | 0 … 1 |  |
+| `tune` | tune | semitones | 0 | -24 … 24 | How far every file is moved from its own pitch, by playing it faster or slower. |
+| `level` | level | db | 0 | -24 … 12 | How loud it plays. |
+| `attack` | attack | seconds | 0 | 0 … 2 | How long each note takes to fade in. |
+| `release` | release | seconds | 0.05 | 0 … 5 | How long a note takes to fade out once it ends, in `gate` mode. |
+| `velocity` | velocity | unit01 | 1 | 0 … 1 | How much a softly struck note plays quieter: 1 follows it all the way, 0 not at all. |
 
 | Setting | Kind | Default | Choices |
 |---|---|---|---|

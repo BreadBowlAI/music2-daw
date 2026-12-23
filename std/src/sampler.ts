@@ -82,10 +82,15 @@ export const sampler = component(
     signature: signature<(notes: Events) => Audio>(),
     inputs: { notes: port.notes() },
     controls: {
+      /** How far every file is moved from its own pitch, by playing it faster or slower. */
       tune: control.semis(0).range(-24, 24),
+      /** How loud it plays. */
       level: control.db(0).range(-24, 12),
+      /** How long each note takes to fade in. */
       attack: control.secs(0).range(0, 2),
+      /** How long a note takes to fade out once it ends, in `gate` mode. */
       release: control.secs(0.05).range(0, 5),
+      /** How much a softly struck note plays quieter: 1 follows it all the way, 0 not at all. */
       velocity: control.frac(1).range(0, 1),
     },
     settings: {
