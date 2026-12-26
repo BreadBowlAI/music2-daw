@@ -899,6 +899,26 @@ fn a_blind_run_says_the_same_whichever_side_is_first() {
     }
 }
 
+// AGENT-49 (#296): no file's time tells. Measuring a file takes far longer than writing it, and of two
+// raw ones only the side with a gain was measured, right after it was written: the time between the
+// two told which came first. Both say they were written at one moment.
+#[test]
+fn two_blind_files_have_one_time() {
+    let t = Tones::new("times", "two-tones");
+    sine(&t.temp.0.join("a.wav"), 48_000, 2, 1000.0, -20.0, 30.0);
+    sine(&t.temp.0.join("b.wav"), 48_000, 2, 1500.0, -14.0, 30.0);
+    for levels in ["raw", "matched"] {
+        let args = ["a.wav", "b.wav", "--wav", "out/x.wav", "--blind", "--key", "k.json", "--levels", levels];
+        let o = t.compare(&args);
+        assert!(o.status.success(), "{}", said(&o));
+        let at = ["x.1.wav", "x.2.wav"].map(|n| std::fs::metadata(t.out.join(n)).unwrap().modified().unwrap());
+        assert_eq!(at[0], at[1], "{levels}");
+        for file in ["out/x.1.wav", "out/x.2.wav", "k.json"] {
+            std::fs::remove_file(t.temp.0.join(file)).unwrap();
+        }
+    }
+}
+
 // AGENT-49: a blind pair that can't be matched: no file and no key, exit 1 and the reason; raw, it
 // is written, and says that the loudness may tell, but not why, which would say of which side.
 #[test]
