@@ -433,10 +433,7 @@ impl Graph {
                 let start = super::record::bar_before(arrangement, first);
                 let last = notes.iter().map(|n| n.start + n.length).fold(first, f64::max);
                 let end = super::record::bar_after(arrangement, last).max(start + arrangement.meter_at(start).bar());
-                let placed: Vec<Value> = notes
-                    .iter()
-                    .map(|n| json!({"pitch": n.pitch, "start": n.start - start, "length": n.length, "velocity": n.velocity}))
-                    .collect();
+                let placed: Vec<Note> = notes.iter().map(|n| Note { start: n.start - start, ..n.clone() }).collect();
                 let clip = json!({"start": start, "length": end - start, "notes": placed});
                 let v = match self.place_takes(token, vec![], vec![Taken { lane: addr.clone(), clip, how: How::New }]) {
                     (Ok(v), _) => v,

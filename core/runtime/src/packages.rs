@@ -44,6 +44,9 @@ struct KernelDecl {
     /// A note effect's: how many notes it may give for each it takes, 1 to 8 (ABI-15).
     #[serde(default)]
     fan: Option<u32>,
+    /// Whether a note's bend changes what it gives (ABI-16). Left out: whether it takes no notes.
+    #[serde(default)]
+    bends: Option<bool>,
 }
 
 /// An offline kernel as its manifest declares it (VOX-41): a measure's hop (0 for a kernel that
@@ -399,6 +402,14 @@ impl PackageSet {
             if sig.gives_notes() && k.latency_s != 0.0 {
                 bail!("kernel `{id}`: a kernel that gives notes adds no latency");
             }
+            // ABI-16: whether it follows a note's bend, which only what makes a sound from notes can.
+            match k.bends {
+                Some(_) if sig.gives_notes() => {
+                    bail!("kernel `{id}` says `bends`, but a kernel that gives notes isn't given their bends")
+                }
+                Some(bends) => sig.bends = bends,
+                None => {}
+            }
             sigs.insert(id, sig);
         }
         Ok(Package {
@@ -728,6 +739,7 @@ fn missing_sig(id: &str, written: &BTreeSet<String>) -> KernelSig {
         latency: 0,
         latency_s: 0.0,
         fan: 1,
+        bends: false,
     }
 }
 
@@ -839,6 +851,7 @@ fn plugin_sig(id: &str, info: &m2_plugins::Info) -> Result<KernelSig> {
         latency: info.latency,
         latency_s: 0.0,
         fan: 1,
+        bends: false,
     };
     Ok(sig)
 }
@@ -851,6 +864,9 @@ fn check_offline(id: &str, k: &KernelDecl) -> Result<OfflineDecl> {
     let outputs = outputs.collect::<Result<Vec<_>>>()?;
     if !k.inputs.is_empty() || k.latency > 0 || k.latency_s != 0.0 || !k.meters.is_empty() {
         bail!("kernel `{id}` is offline: it takes no inputs (its source is its asset 0), gives no meters and has no latency");
+    }
+    if k.bends.is_some() {
+        bail!("kernel `{id}` says `bends`, but an offline kernel plays no notes");
     }
     // A measure writes controls at its hop (VOX-41); any other offline kernel one audio output.
     let shaped = match k.hop {

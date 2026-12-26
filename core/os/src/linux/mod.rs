@@ -20,7 +20,7 @@ use crate::process::Memory;
 pub(crate) use crate::unix::sync_refused;
 pub(crate) use crate::unix::{
     alive, c_numbers, change_and_inode, cpu_time, entry, exit_now, file_id, file_id_of, foreign, home, host_name, load_average, local_time,
-    make_writable, pid, push, read_at, sync_dir, take_stdout, token,
+    make_writable, pid, process_cpu_time, push, read_at, sync_dir, take_stdout, token,
 };
 use crate::unix::{check, cpath};
 pub(crate) use cores::cores;

@@ -174,6 +174,22 @@ fn conflicts(r: Refusal) -> Vec<(String, Option<String>, Option<String>)> {
     }
 }
 
+// Two candidates of one song have the same numbers, and are told apart by what they hold, as a
+// compare's ticket tells them; the same change made again, or written, holds the same.
+#[test]
+fn a_builds_content_tells_candidates_apart() {
+    let d = Dir::first_song();
+    let mut s = d.open();
+    let [left, right] = [0.45, 0.6].map(|to| s.check(&pan(&d, to)).unwrap().candidate().duplicate());
+    let numbers = |r: &crate::Revision| (r.number, r.code_rev, r.data_rev);
+    assert_eq!(numbers(&left), numbers(&right));
+    assert_ne!(left.content(), right.content());
+    assert_ne!(left.content(), s.accepted().content());
+    assert_eq!(s.check(&pan(&d, 0.45)).unwrap().candidate().content(), left.content());
+    s.commit(pan(&d, 0.45)).unwrap();
+    assert_eq!(s.accepted().content(), left.content(), "the same files, whatever the numbers");
+}
+
 // WRITE-3, WRITE-6, WRITE-13, WRITE-21: a Values Tx changes its literal's bytes alone; the delta
 // is that one value; it moves code_rev; check then commit agree; undo puts every byte back and
 // redo writes it again.
@@ -894,6 +910,31 @@ fn an_edit_of_the_arrangement_is_the_txs_own() {
     assert_eq!(s.check(&based(&d, vec![write], Expect::Confined(whole))).unwrap().hash, checked.hash, "the same change written whole");
     let r = s.check(&based(&d, vec![op], Expect::Confined(Confined::default()))).unwrap_err();
     assert!(r.to_string().contains("outside the ranges it declares"), "{r}");
+}
+
+// WRITE-21, R22 (#290): a text edit of a data file is undone and redone as any change of data is. Its
+// inverse edits text too, so the expectation worked out for it lets it change its own files' text:
+// without that it was refused for its bytes (rule 4), and a data file's edit could never be taken back.
+#[test]
+fn a_text_edit_of_data_is_undone_and_redone() {
+    let d = Dir::first_song();
+    let mut s = d.open();
+    let lane = LaneAddr::new("keys", "chords").unwrap();
+    for (file, old, new, lanes) in [
+        ("data/keys/chords.json", "\"velocity\": 0.75", "\"velocity\": 0.5", vec![lane]),
+        ("data/arrangement.json", "\"bpm\": 124", "\"bpm\": 100", vec![]),
+    ] {
+        let before = d.read(file);
+        let (op, _) = replace(file, &before, old, old, new);
+        let c = Confined { ranges: [(p(file), Declared::Whole)].into(), lanes, ..Confined::default() };
+        s.commit(based(&d, vec![op], Expect::Confined(c))).unwrap();
+        let after = d.read(file);
+        assert_ne!(after, before, "{file}");
+        s.undo().unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        assert_eq!(d.read(file), before, "{file}: undone, byte for byte");
+        s.redo().unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        assert_eq!(d.read(file), after, "{file}: redone");
+    }
 }
 
 // WRITE-21, the step 6 design's 10.3: the number an inverse writes back is read as the code spells

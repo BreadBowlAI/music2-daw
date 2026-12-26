@@ -126,6 +126,7 @@ export const SUITES = [
   ["nx-undo", "fix", { expect: 18, s: 2 }],
   ["ag-notice", "fix", { expect: 54, s: 22 }],
   ["ag-focus", "export", { expect: 91, s: 8 }],
+  ["ag-match", "fix", { expect: 72, s: 9 }],
   ["effects", "proj", { expect: 12, s: 7 }],
   ["nx-effects", "fix", { expect: 47, s: 18, tier: "nightly", why: "flake: a tooltip read before it changed (HANDOFF.md)" }],
   ["sidechain", "fix", { expect: 15, s: 13 }],
@@ -146,8 +147,10 @@ export const SUITES = [
   ["playground", "fix", { expect: 72, s: 6 }],
   ["live", "fix", { expect: 23, s: 8 }],
   ["sung", "fix", { expect: 30, s: 8 }],
-  ["pl-notes", "fix", { expect: 104, s: 16 }],
+  ["pl-notes", "fix", { expect: 121, s: 16 }],
   ["nt-notes", "fix", { expect: 63, s: 10 }],
+  // Track bend-reach: a note's bend as a line on it, dashed where it isn't heard (NOTE-11).
+  ["bends", "fix", { expect: 25, s: 7 }],
   ["pl-lanes", "fix", { expect: 28, s: 4 }],
   ["ports", "proj", { expect: 50, s: 14 }],
   ["s8-meters", "fix", { expect: 24, s: 17, tier: "nightly", why: "speed: 20 to 40 meter messages a second", sleeps: "the meters' 33 ms tick is a sleep" }],
@@ -174,7 +177,7 @@ export const SUITES = [
   ["s8-clips", "fix", { expect: 94, s: 11, tier: "nightly", why: "flake: the left edge dragged a bar right read 8+28 (HANDOFF.md)" }],
   ["s8-automation", "fix", { expect: 46, s: 4 }],
   ["s8-leases", "fix", { expect: 55, s: 14, tier: "nightly", why: "speed: a lease closes within 1 s, and 3 or more tempos are seen mid-drag" }],
-  ["st-audio", "fix", { expect: 94, s: 8, tier: "nightly", why: "flake: the revision moved after an MP3 was refused (HANDOFF.md)" }],
+  ["st-audio", "fix", { expect: 100, s: 8, tier: "nightly", why: "flake: the revision moved after an MP3 was refused (HANDOFF.md)" }],
   ["pl-zoom", "fix", { expect: 62, s: 20 }],
   ["pl-arrange", "fix", { expect: 60, s: 8 }],
   ["sections", "fix", { expect: 32, s: 7 }],
@@ -204,7 +207,7 @@ export const SUITES = [
   ["pl-mix", "fix", { expect: 47, s: 14, tier: "nightly", why: "speed: the meters floor within a second after a stop; flake: a first run failed (2026-10-18)" }],
   ["bus-mix", "fix", { expect: 38, s: 8 }],
   ["kits", "fix", { expect: 18, s: 6 }],
-  ["beat-grid", "fix", { expect: 62, s: 9 }],
+  ["beat-grid", "fix", { expect: 64, s: 9 }],
   ["make-kit", "fix", { expect: 24, s: 8 }],
   ["choke", "export", { expect: 20, s: 4 }],
   ["bounce", "fix", { expect: 26, s: 6 }],
@@ -263,7 +266,7 @@ export const SUITES = [
   // Track web-feeds: feeds in a page: the feed/1 fixture through song.feeds, the relay; low, empty and jump once each; a put while playing lands on its beats, bit for bit (FEED-8, WEB-14).
   ["web-feeds", "web", { expect: 47, s: 40 }],
   // Track web-trim: a bundle cut to what the notes reach: a feed's open and a raised release or tune refused in WEB-57's words; a miss made on purpose told once as asset.cut, the song playing on, and render() failing in those words (WEB-56). Track web-credits: its song.credits, the test pack's line asking for a credit and std's not (WEB-59).
-  ["web-cut", "web", { expect: 15, s: 20 }],
+  ["web-cut", "web", { expect: 21, s: 30 }],
   // Track web-bits: the 15 songs' bundles through @music2/web: render() is the record's 30; play() from beat 0 is the render's f32 bits for 10 s, shifted by the song's latency, isolated and through a MessagePort (RENDER-33).
   ["web-bits", "web", { expect: 79, s: 110 }],
   // Track web-watchdog: a stranger's kernel that never returns: the Worker stopped at its limit, a new one plays on without that sound, its state and feeds sent again, fault in ABI-7's words; render() refused; a page without COOP and COEP refuses the pack (WEB-4, WEB-15).
@@ -299,7 +302,7 @@ export const SUITES = [
   ["web-rate", "firefox", { expect: 14, s: 30 }],
   ["web-life", "firefox", { expect: 21, s: 15 }],
   ["web-load", "firefox", { expect: 48, s: 15 }],
-  ["web-cut", "firefox", { expect: 15, s: 20 }],
+  ["web-cut", "firefox", { expect: 21, s: 30 }],
   ["web-renders", "webkit", { expect: 50, s: 30, os: "linux" }],
   ["web-bits", "webkit", { expect: 79, s: 320, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 a song's shared ring once stopped for good mid-play (the 9th of 13 songs, each in a page of its own; one of three runs), its cause in JavaScriptCore not found (e2e/README.md, \"WebKit and Firefox\"); and it takes 5 min" }],
   ["web-rate", "webkit", { expect: 14, s: 30, os: "linux", tier: "nightly", why: "flake: in WebKitGTK 2.52 the time states stop coming (\"undefined s told\") while the set's lead still measures, as when web-bits-webkit's shared ring stopped: passed only on a retry in three full checks of 2026-12-07/08 (tracks vite-plugin, e2e-three, dogfood-docs) and failed twice in track dogfood-4's, untouched by any of them; its cause in JavaScriptCore not found (see \"WebKit and Firefox\")" }],

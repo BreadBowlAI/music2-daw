@@ -1897,7 +1897,8 @@ fn a_take_begun_while_an_agents_import_copies_leaves_nothing() {
     std::thread::scope(|s| {
         let (graph, token) = (&r.graph, r.token);
         let onto = Target::Lane { module: "vox".into(), lane: "clips".into(), beat: 0.0 };
-        let import = s.spawn(move || as_caller(Caller::agent(Some("Claude"), None), || graph.import_audio(token, vec![source], onto)));
+        let import =
+            s.spawn(move || as_caller(Caller::agent(Some("Claude"), None), || graph.import_audio(token, vec![source], Some(onto))));
         at.recv().unwrap();
         r.start(false, None);
         go.send(()).unwrap();

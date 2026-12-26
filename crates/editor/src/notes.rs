@@ -236,31 +236,53 @@ pub fn place(arrangement: &Arrangement, beat: f64) -> String {
     format!("bar {} beat {}", bar + 1, number(at + 1.0))
 }
 
+/// Where a clip or a marker is: `bar 9`, or as [`place`] says it, `bar 9 beat 2.5`, off a bar line.
+pub fn clip_place(arrangement: &Arrangement, beat: f64) -> String {
+    match arrangement.bar_at(beat) {
+        (bar, into) if into.abs() < 1e-6 => format!("bar {}", bar + 1),
+        _ => place(arrangement, beat),
+    }
+}
+
 /// A lane's clips before and after an edit that changed which clips it has (AGENT-27), from how
 /// many it had and has, and the spans (`start`, `length`, in beats) only one side has: clips added
 /// to a lane that had some say how many it had and has, and which were added; taken from a lane
-/// that keeps some, the same; otherwise the clips only each side has.
+/// that keeps some, the same; otherwise the clips only each side has, by their beat where their
+/// bars read the same.
 pub(crate) fn clips_said(had: usize, has: usize, gone: &[(f64, f64)], new: &[(f64, f64)], arrangement: &Arrangement) -> (String, String) {
     let count = |n: usize| match n {
         0 => "no clip".to_string(),
         1 => "1 clip".to_string(),
         n => format!("{n} clips"),
     };
+    let clip = |at: String, (start, length): (f64, f64)| {
+        let bars = length / arrangement.meter_at(start).bar();
+        format!("clip at {at} ({} {})", number(bars), if bars == 1.0 { "bar" } else { "bars" })
+    };
     let listed = |spans: &[(f64, f64)]| match spans {
         [] => "no clip".to_string(),
-        [(start, length)] => {
-            let bars = length / arrangement.meter_at(*start).bar();
-            format!("clip at bar {} ({} {})", arrangement.bar_at(*start).0 + 1, number(bars), if bars == 1.0 { "bar" } else { "bars" })
-        }
+        [one] => clip(format!("bar {}", arrangement.bar_at(one.0).0 + 1), *one),
         cs => format!("{} clips", cs.len()),
+    };
+    // The same, by the beat the first of them starts on.
+    let placed = |spans: &[(f64, f64)]| match spans {
+        [one] => clip(clip_place(arrangement, one.0), *one),
+        cs => format!("{} from {}", listed(cs), clip_place(arrangement, cs.iter().map(|c| c.0).fold(f64::INFINITY, f64::min))),
     };
     // A clip by its place, else how many: "clip at bar 9 (1 bar) added", "2 added".
     let which = |spans: &[(f64, f64)]| if spans.len() == 1 { listed(spans) } else { spans.len().to_string() };
-    match (gone.is_empty(), new.is_empty()) {
+    let (was, mut is) = match (gone.is_empty(), new.is_empty()) {
         (true, false) if had > 0 => (count(had), format!("{}, {} added", count(has), which(new))),
         (false, true) if has > 0 => (count(had), format!("{}, {} taken out", count(has), which(gone))),
-        _ => (listed(gone), listed(new)),
+        // One more, or one less, right where another is.
+        (true, true) => (count(had), count(has)),
+        _ if listed(gone) != listed(new) => (listed(gone), listed(new)),
+        _ => (placed(gone), placed(new)),
+    };
+    if was == is {
+        is += ", changed";
     }
+    (was, is)
 }
 
 /// What an edit of a lane changed, to show it and its undo: the clips or notes only one
@@ -312,12 +334,20 @@ pub fn describe(before: &[NoteClip], after: &[NoteClip], arrangement: &Arrangeme
             was += &format!(", velocity {}%", number((a.velocity * 100.0).round()));
             is += &format!(", velocity {}%", number((b.velocity * 100.0).round()));
         }
+        if a.bend != b.bend {
+            let (x, y) = (bent(&a.bend), bent(&b.bend));
+            is += &format!(", {y}{}", if x == y { ", changed" } else { "" });
+            was += &format!(", {x}");
+        }
     } else if gone.len() > 1 && was == is {
         // As many notes either side ("4 notes"): what tells them apart, so the two sides never read
         // the same when something changed (the page names an undo step only then).
         let (x, y) = apart(&gone, &new, arrangement);
         was += &x;
         is += &y;
+    }
+    if was == is && before != after {
+        is += ", changed";
     }
     (was, is)
 }
@@ -327,8 +357,18 @@ type Placed = (f64, Note);
 /// Something about some notes, in words.
 type Summary<'a> = dyn Fn(&[Placed]) -> String + 'a;
 
+/// A note's bend in words: how far it goes, by its point furthest from the note's pitch (FMT-26).
+fn bent(bend: &[(f64, f64)]) -> String {
+    let far = bend.iter().map(|&(_, s)| s).fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
+    match far {
+        0.0 => "no bend".into(),
+        f => format!("bent by {} semitone{}", number(f), if f.abs() == 1.0 { "" } else { "s" }),
+    }
+}
+
 /// What tells two sets of notes apart, beside their count: their pitches, where the first plays,
-/// their lengths, their velocities; the first of these that differs, or `", changed"` after.
+/// their lengths, their velocities, how far they bend; the first of these that differs, or
+/// `", changed"` after.
 fn apart(a: &[Placed], b: &[Placed], arrangement: &Arrangement) -> (String, String) {
     let span = |ns: &[Placed], f: &dyn Fn(&Placed) -> f64| {
         let lo = ns.iter().map(f).fold(f64::INFINITY, f64::min);
@@ -341,7 +381,9 @@ fn apart(a: &[Placed], b: &[Placed], arrangement: &Arrangement) -> (String, Stri
     let first = |ns: &[Placed]| format!(" from {}", place(arrangement, span(ns, &|(s, n)| s + n.start).0));
     let lengths = |ns: &[Placed]| format!(", {} beats long", range(span(ns, &|(_, n)| n.length), &number));
     let velocities = |ns: &[Placed]| format!(", velocity {}%", range(span(ns, &|(_, n)| n.velocity), &|v| number((v * 100.0).round())));
-    let sides: [&Summary<'_>; 4] = [&pitches, &first, &lengths, &velocities];
+    // Of all their bends, the one that goes furthest.
+    let bends = |ns: &[Placed]| format!(", {}", bent(&ns.iter().flat_map(|(_, n)| n.bend.iter().copied()).collect::<Vec<_>>()));
+    let sides: [&Summary<'_>; 5] = [&pitches, &first, &lengths, &velocities, &bends];
     sides.iter().map(|f| (f(a), f(b))).find(|(x, y)| x != y).unwrap_or_else(|| (String::new(), ", changed".into()))
 }
 
@@ -405,7 +447,7 @@ mod tests {
     }
 
     fn note(pitch: f64, start: f64, length: f64, velocity: f64) -> Note {
-        Note { pitch, start, length, velocity }
+        Note { pitch, start, length, velocity, bend: vec![] }
     }
 
     // AGENT-27: clips added beside a lane's own say how many it had and has; taken from a lane that
@@ -426,6 +468,29 @@ mod tests {
         assert_eq!(said(&[], &two), "no clip → 2 clips", "a lane that had none");
         assert_eq!(said(&two, &[]), "2 clips → no clip", "a lane that keeps none");
         assert_eq!(said(&two[..1], &[at(8.0)]), "clip at bar 1 (1 bar) → clip at bar 3 (1 bar)", "each side its own");
+    }
+
+    // AGENT-27: clips whose bars read the same on both sides say the beat they start on, so an edit
+    // never reads as if it had changed nothing.
+    #[test]
+    fn clips_moved_inside_a_bar_say_their_beat() {
+        let arr = Arrangement::default();
+        let at = |start: f64, length: f64| NoteClip { id: None, other_id: None, versions: vec![], start, length, notes: vec![] };
+        let said = |a: &[NoteClip], b: &[NoteClip]| {
+            let (x, y) = describe(a, b, &arr);
+            format!("{x} → {y}")
+        };
+        assert_eq!(said(&[at(4.0, 6.0)], &[at(4.5, 6.0)]), "clip at bar 2 (1.5 bars) → clip at bar 2 beat 1.5 (1.5 bars)");
+        assert_eq!(said(&[at(4.5, 4.0)], &[at(5.0, 4.0)]), "clip at bar 2 beat 1.5 (1 bar) → clip at bar 2 beat 2 (1 bar)");
+        let two = |by: f64| [at(4.0 + by, 1.0), at(6.0 + by, 1.0)];
+        assert_eq!(said(&two(0.0), &two(0.5)), "2 clips from bar 2 → 2 clips from bar 2 beat 1.5");
+        assert_eq!(said(&two(0.0), &two(4.0)), "2 clips from bar 2 → 2 clips from bar 3", "and moved by bars, as many");
+        assert_eq!(
+            said(&two(0.0), &[at(4.0, 2.0), at(6.0, 2.0)]),
+            "2 clips from bar 2 → 2 clips from bar 2, changed",
+            "longer, where they were"
+        );
+        assert_eq!(said(&[at(4.0, 4.0)], &[at(4.0, 4.0), at(4.0, 4.0)]), "1 clip → 2 clips", "a copy right on the clip");
     }
 
     fn clips(s: &Session, module: &str, lane: &str) -> Vec<NoteClip> {
@@ -826,6 +891,31 @@ mod tests {
         assert_eq!(d(&one, &[clip(4.0, 4.0, vec![c4])]), "clip at bar 2 (2 bars) → clip at bar 2 (1 bar)");
     }
 
+    // NOTE-10, AGENT-27: a bend that is all that changed is said: how far it goes, and of two that go
+    // as far, that it changed.
+    #[test]
+    fn a_change_of_bend_is_described() {
+        let bent = |k: usize, bend: &[(f64, f64)]| Note { bend: bend.to_vec(), ..note(60.0 + k as f64, k as f64, 0.25, 0.8) };
+        let clip = |notes: Vec<Note>| [NoteClip { id: None, other_id: None, versions: vec![], start: 4.0, length: 8.0, notes }];
+        let d = |a: Vec<Note>, b: Vec<Note>| {
+            let (x, y) = describe(&clip(a), &clip(b), &Arrangement::default());
+            format!("{x} → {y}")
+        };
+        let (fall, late) = ([(0.0, 0.0), (0.2, -0.7)], [(0.1, 0.0), (0.2, -0.7)]);
+        assert_eq!(d(vec![bent(0, &[])], vec![bent(0, &fall)]), "C4 at bar 2 beat 1, no bend → C4 at bar 2 beat 1, bent by -0.7 semitones");
+        assert_eq!(
+            d(vec![bent(0, &fall)], vec![bent(0, &[(0.0, 0.5), (0.1, -1.0)])]),
+            "C4 at bar 2 beat 1, bent by -0.7 semitones → C4 at bar 2 beat 1, bent by -1 semitone"
+        );
+        assert_eq!(
+            d(vec![bent(0, &fall)], vec![bent(0, &late)]),
+            "C4 at bar 2 beat 1, bent by -0.7 semitones → C4 at bar 2 beat 1, bent by -0.7 semitones, changed"
+        );
+        let two = |b: &[(f64, f64)]| vec![bent(0, b), bent(1, b)];
+        assert_eq!(d(two(&[]), two(&fall)), "2 notes, no bend → 2 notes, bent by -0.7 semitones");
+        assert_eq!(d(two(&fall), two(&late)), "2 notes → 2 notes, changed");
+    }
+
     // The dogfood test's jingle (its request 6): an A major arpeggio and chord, 9 notes, made C
     // major. One note, the chord's E5, is in both, so 8 changed: said as 8 of the clip's 9, never
     // as if the clip held 8.
@@ -873,7 +963,7 @@ mod tests {
                     notes: (0..below(3))
                         .map(|_| {
                             let n = |below: &mut dyn FnMut(u64) -> u64| numbers[below(numbers.len() as u64) as usize];
-                            Note { pitch: n(below), start: n(below), length: n(below), velocity: n(below) }
+                            Note { pitch: n(below), start: n(below), length: n(below), velocity: n(below), bend: vec![] }
                         })
                         .collect(),
                 })

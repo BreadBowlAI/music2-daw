@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::arrangement::{Arrangement, TempoMap};
-use crate::diag::{Diagnostic, Fix};
+use crate::diag::{Diagnostic, Fix, other_music2};
 use crate::hash::{HashCache, Sha};
 use crate::key::{ClipId, Key, LaneAddr};
 use crate::lane::{self, AbsNote, AudioClip, ControlLane, Holds, LaneData, LaneError, LaneKind, canonical, number};
@@ -869,7 +869,12 @@ fn lane_error(addr: &LaneAddr, kind: &LaneKind, file: &str, text: &str, e: LaneE
     match e {
         LaneError::Invalid(why) => Diagnostic::error(
             "lane.invalid",
-            format!("{file}: {why}. Fix the file so lane `{}` of {} can read it. {then}", addr.lane, addr.module),
+            format!(
+                "{file}: {} so lane `{}` of {} can read it. {then}",
+                other_music2(&why).unwrap_or_else(|| format!("{why}. Fix the file")),
+                addr.lane,
+                addr.module
+            ),
         )
         .file(file)
         .module(&addr.module),

@@ -62,7 +62,7 @@ fn pad_song(clips: &str, more: &[(&str, &str)]) -> Fixture {
 fn the_song_has_a_tempo_track_and_a_track_per_lane() {
     let f = fixture("examples/first-song");
     let s = f.open();
-    let (smf, parts) = written(&export_song(&s).unwrap());
+    let (smf, parts) = written(&export_song(&s).unwrap().bytes);
     // The song's name, its tempo (124 bpm) and 4/4.
     assert_eq!(parts[0].name.as_deref(), Some("first-song"));
     assert_eq!(smf.tracks[0].events, [(0, Event::Tempo(483_871)), (0, Event::Meter { beats: 4, unit_pow: 2 })]);
@@ -92,7 +92,7 @@ fn a_second_lane_is_named_by_its_track_and_lane() {
          export default song(() => p.out);\n",
     );
     f.write("data/pad/lead.json", r#"{"clips": [{"start": 0, "length": 4, "notes": [{"pitch": 72, "start": 1, "length": 1}]}]}"#);
-    let (_, parts) = written(&export_song(&f.open()).unwrap());
+    let (_, parts) = written(&export_song(&f.open()).unwrap().bytes);
     let names: Vec<_> = parts.iter().map(|p| p.name.clone().unwrap()).collect();
     assert_eq!(names, ["t", "Pad", "Pad · Top"]);
     assert_eq!(parts[2].notes, [note(1, 72, 102, 960, 1920)], "channel 2");
@@ -112,7 +112,7 @@ fn a_drum_machine_lane_is_channel_10() {
     );
     let s = f.open();
     assert_eq!(player_of(s.accepted(), &made.module, "hits").as_deref(), Some(DRUM_MACHINE));
-    let (_, parts) = written(&export_song(&s).unwrap());
+    let (_, parts) = written(&export_song(&s).unwrap().bytes);
     let kit = parts.iter().find(|p| p.name.as_deref() == Some("Kit")).unwrap();
     assert_eq!(kit.notes, [note(9, 38, 102, 960, 1200)]);
     assert!(kit.programs.is_empty(), "a drum part has no program");
@@ -140,7 +140,7 @@ fn a_kits_tracks_go_out_as_general_midi_drums() {
     f.write("data/hats/hits.json", hits(&[42, 44, 46, 36]));
     f.write("data/toms/hits.json", hits(&[45, 44, 60]));
     let s = f.open();
-    let (_, parts) = written(&export_song(&s).unwrap());
+    let (_, parts) = written(&export_song(&s).unwrap().bytes);
     let keys = |name: &str| -> Vec<(u8, u8)> {
         parts.iter().find(|p| p.name.as_deref() == Some(name)).unwrap().notes.iter().map(|n| (n.channel, n.key)).collect()
     };
@@ -150,7 +150,7 @@ fn a_kits_tracks_go_out_as_general_midi_drums() {
     assert_eq!(keys("Toms"), [(9, 45), (9, 45), (9, 60)]);
     let (clip, _) = export_clip(&s, "kick", "hits", "clip0000").unwrap();
     assert_eq!(
-        written(&clip).1[1].notes.iter().map(|n| (n.channel, n.key)).collect::<Vec<_>>(),
+        written(&clip.bytes).1[1].notes.iter().map(|n| (n.channel, n.key)).collect::<Vec<_>>(),
         [(9, 36), (9, 36), (9, 60)],
         "a clip alone too"
     );
@@ -158,7 +158,7 @@ fn a_kits_tracks_go_out_as_general_midi_drums() {
     f.write("tracks/kick.ts", f.read("tracks/kick.ts").replace("{ drum: \"kick\",", "{ drum: lane.control(\"sound\", \"choice\"),"));
     let s = f.open();
     assert!(s.draft_errors.is_empty(), "{:?}", s.draft_errors);
-    let (_, parts) = written(&export_song(&s).unwrap());
+    let (_, parts) = written(&export_song(&s).unwrap().bytes);
     let kick = parts.iter().find(|p| p.name.as_deref() == Some("Kick")).unwrap();
     assert_eq!(kick.notes.iter().map(|n| (n.channel, n.key)).collect::<Vec<_>>(), [(9, 38), (9, 35), (9, 60)]);
 }
@@ -174,7 +174,7 @@ fn notes_are_cut_at_their_clips_edges() {
         ]}]}"#,
         &[],
     );
-    let (_, parts) = written(&export_song(&f.open()).unwrap());
+    let (_, parts) = written(&export_song(&f.open()).unwrap().bytes);
     assert_eq!(parts[1].notes, [note(0, 60, 102, 3840, 4800), note(0, 64, 102, 5280, 5760)]);
     // Two clips laid over each other both play; where one pitch overlaps, the first ends where
     // the second starts.
@@ -185,7 +185,7 @@ fn notes_are_cut_at_their_clips_edges() {
         ]}"#,
         &[],
     );
-    let (_, parts) = written(&export_song(&f.open()).unwrap());
+    let (_, parts) = written(&export_song(&f.open()).unwrap().bytes);
     assert_eq!(parts[1].notes, [note(0, 60, 102, 0, 960), note(0, 60, 102, 960, 2880)]);
 }
 
@@ -194,7 +194,7 @@ fn muted_in_song_tracks_are_left_out() {
     let f = fixture("examples/first-song");
     let mut s = f.open();
     crate::mute::mute_in_song(&mut s, &["bass".into(), "kick".into()], true).unwrap();
-    let (_, parts) = written(&export_song(&s).unwrap());
+    let (_, parts) = written(&export_song(&s).unwrap().bytes);
     let names: Vec<_> = parts[1..].iter().map(|p| p.name.clone().unwrap()).collect();
     assert_eq!(names, ["Hats", "Keys"]);
     // Keys gets the first free channel now.
@@ -216,7 +216,7 @@ fn velocity_and_pitch_are_rounded_into_midi() {
         ]}]}"#,
         &[],
     );
-    let (_, parts) = written(&export_song(&f.open()).unwrap());
+    let (_, parts) = written(&export_song(&f.open()).unwrap().bytes);
     // 0.5 × 127 = 63.5, rounded; a whisper is 1, never a Note Off; a note too short for a tick has one.
     assert_eq!(
         parts[1].notes,
@@ -232,9 +232,9 @@ fn a_clip_round_trips() {
     let lane = rev.compiled.data.lane("bass", "notes").unwrap();
     let m2_song::LaneData::Notes(clips) = &**lane else { panic!("notes") };
     let clip = &clips[0];
-    let (bytes, label) = export_clip(&s, "bass", "notes", clip.id.as_deref().unwrap()).unwrap();
+    let (file, label) = export_clip(&s, "bass", "notes", clip.id.as_deref().unwrap()).unwrap();
     assert_eq!(label, "Bass");
-    let (smf, parts) = written(&bytes);
+    let (smf, parts) = written(&file.bytes);
     assert_eq!(smf.tracks[0].events[0], (0, Event::Tempo(483_871)));
     assert_eq!(parts[1].name.as_deref(), Some("Bass"));
     assert_eq!(parts[1].programs, [(0, 38)]);
@@ -260,13 +260,51 @@ fn a_clip_later_in_the_song_takes_the_tempo_where_it_starts() {
             r#"{"tempo": [{"beat": 0, "bpm": 120}, {"beat": 4, "bpm": 100}, {"beat": 12, "bpm": 150}, {"beat": 40, "bpm": 90}], "meter": [{"beat": 0, "beats": 4, "unit": 4}, {"beat": 8, "beats": 3, "unit": 4}]}"#,
         )],
     );
-    let (bytes, _) = export_clip(&f.open(), "pad", "chords", "late0000").unwrap();
-    let smf = smf::read(&bytes).unwrap();
+    let (file, _) = export_clip(&f.open(), "pad", "chords", "late0000").unwrap();
+    let smf = smf::read(&file.bytes).unwrap();
     assert_eq!(
         smf.tracks[0].events,
         [(0, Event::Tempo(600_000)), (0, Event::Meter { beats: 3, unit_pow: 2 }), (3840, Event::Tempo(400_000))]
     );
     assert_eq!(smf.tracks[1].notes(), [note(0, 60, 102, 0, 960)]);
+}
+
+// FMT-26, DIAG-7: a MIDI file holds no bends, so the export says how many notes it left one out of:
+// those that play one, each clip's own when one is exported alone, and a muted track's never, for it
+// isn't in the file. The notes are written all the same, at their written pitch.
+#[test]
+fn an_export_counts_the_bends_it_leaves_out() {
+    let bent = r#"{"clips": [
+        {"id": "a", "start": 0, "length": 4, "notes": [
+            {"pitch": 69, "start": 0, "length": 1, "bend": [[0.76, 0], [1, -0.7]]},
+            {"pitch": 60, "start": 1, "length": 1, "bend": [[0, 0.5]]},
+            {"pitch": 62, "start": 2, "length": 1, "bend": [[0, 0], [1, 0], [2, 3]]},
+            {"pitch": 64, "start": 3, "length": 1}
+        ]},
+        {"id": "b", "start": 4, "length": 4, "notes": [{"pitch": 72, "start": 0, "length": 1, "bend": [[0, -12], [0.5, 0]]}]}
+    ]}"#;
+    let f = pad_song(bent, &[]);
+    let s = f.open();
+    let song = export_song(&s).unwrap();
+    assert_eq!(song.bends, 3);
+    assert_eq!(written(&song.bytes).1[1].notes.iter().map(|n| n.key).collect::<Vec<_>>(), [69, 60, 62, 64, 72]);
+    assert_eq!(["a", "b"].map(|id| export_clip(&s, "pad", "chords", id).unwrap().0.bends), [2, 1]);
+
+    f.write("data/quiet/chords.json", bent);
+    f.write(
+        "data/pad/chords.json",
+        r#"{"clips": [{"id": "a", "start": 0, "length": 4, "notes": [{"pitch": 60, "start": 0, "length": 1}]}]}"#,
+    );
+    for (muted, left) in [(false, 3), (true, 0)] {
+        let song = format!(
+            "import {{ song, track }} from '@m2/core';\nimport {{ mixer }} from 'std/mix';\nimport {{ pad }} from '@m2/synths';\n\
+             const p = track('pad', ({{ lane }}) => pad(lane.notes('chords')));\n\
+             const q = track('quiet', {{ muted: {muted} }}, ({{ lane }}) => pad(lane.notes('chords')));\n\
+             export default song(() => mixer({{ pad: p.out, quiet: q.out }}));\n"
+        );
+        f.write("song.ts", &song);
+        assert_eq!(export_song(&f.open()).unwrap().bends, left, "muted: {muted}");
+    }
 }
 
 #[test]
@@ -479,7 +517,7 @@ fn more_than_32_parts_is_refused() {
 fn an_exported_song_imports_as_the_same_notes() {
     let f = fixture("examples/first-song");
     let s = f.open();
-    let smf = smf::read(&export_song(&s).unwrap()).unwrap();
+    let smf = smf::read(&export_song(&s).unwrap().bytes).unwrap();
     let b = bring(&smf, "first-song.mid", &label).unwrap();
     assert_eq!(b.parts.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Kick", "Hats", "Bass", "Keys"]);
     // The sounds: drums on 10, then what the programs pick again.
@@ -728,7 +766,7 @@ fn one_undo_step_takes_the_import_back() {
 fn an_exported_song_imports_back_as_tracks() {
     let from = fixture("examples/first-song");
     let song = from.open();
-    let smf = smf::read(&export_song(&song).unwrap()).unwrap();
+    let smf = smf::read(&export_song(&song).unwrap().bytes).unwrap();
     let f = fixture("templates/empty");
     let mut s = f.open();
     let t = made(import_tracks(&mut s, &smf, "first-song.mid", &at(None, 0.0), None).unwrap());
@@ -814,13 +852,13 @@ fn a_percussion_track_round_trips() {
     let perc = file(1, vec![(Some("Perc"), [played(9, 36, 0, 24), played(9, 62, 48, 24), played(9, 81, 96, 24)].concat())]);
     let t = made(import_tracks(&mut s, &perc, "perc.mid", &at(None, 0.0), None).unwrap());
     assert_eq!(t.tracks.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["Drums", "Kick", "Percussion"]);
-    let (_, parts) = written(&export_song(&s).unwrap());
+    let (_, parts) = written(&export_song(&s).unwrap().bytes);
     let keys: Vec<(u8, u8)> =
         parts.iter().find(|p| p.name.as_deref() == Some("Percussion")).unwrap().notes.iter().map(|n| (n.channel, n.key)).collect();
     assert_eq!(keys, [(9, 62), (9, 81)], "as they came in");
     let g = fixture("templates/empty");
     let mut back = g.open();
-    let again = smf::read(&export_song(&s).unwrap()).unwrap();
+    let again = smf::read(&export_song(&s).unwrap().bytes).unwrap();
     let t = made(import_tracks(&mut back, &again, "again.mid", &at(None, 0.0), None).unwrap());
     assert_eq!(t.tracks.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["Drums", "Kick", "Percussion"], "the same kit");
 }
@@ -894,7 +932,7 @@ fn an_open_hat_part_round_trips_with_its_cut() {
     );
     let g = fixture("templates/empty");
     let mut back = g.open();
-    let again = smf::read(&export_song(&s).unwrap()).unwrap();
+    let again = smf::read(&export_song(&s).unwrap().bytes).unwrap();
     let t = made(import_tracks(&mut back, &again, "again.mid", &at(None, 0.0), None).unwrap());
     assert_eq!(t.tracks.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["Drums", "Hats", "Open hat"], "the same kit");
     // A Hats part's own open hats stay on the Hats track (review D5): only the Open hat part's move.

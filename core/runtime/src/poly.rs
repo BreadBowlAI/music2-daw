@@ -1,11 +1,13 @@
 //! The `poly` op's allocator (RENDER-16): which voice a note gets, as `steal` says, and in
 //! `"mono"` and `"legato"` the one voice's pitch, gate and velocity at every frame, as std's
-//! `std:mono` kernel played them, kept by note id; and the lane's wheels, as its voices hear them.
+//! `std:mono` kernel played them, and its bend (RENDER-44), kept by note id; and the lane's wheels, as
+//! its voices hear them.
 //! Fixed sizes: nothing here allocates once built.
 
 use m2_ir::{Alloc, Mode, Steal};
 
-use crate::event::Event;
+use crate::bend::Own;
+use crate::event::{Event, Expression};
 use crate::{BLOCK, VoiceSlot};
 
 /// Notes remembered under the one sounding: more than any line holds down at once (std's depth).
@@ -93,6 +95,9 @@ pub(crate) trait Pedalled {
     fn end(&mut self, at: u64);
     fn ended(&self) -> bool;
     fn held(&mut self) -> &mut bool;
+    /// Its key is let go, whether or not the pedal holds the note: its bend stays where it is
+    /// (RENDER-44).
+    fn let_go(&mut self, at: u64);
 }
 
 /// A walk over notes: it calls what it is given on each one.
@@ -119,6 +124,7 @@ pub(crate) fn hold<N: Pedalled>(events: &[Event], mut down: bool, start: u64, ea
         match *e {
             Event::Off { id, .. } => each(&mut |n: &mut N| {
                 if n.id() == id && !n.ended() && !*n.held() {
+                    n.let_go(at);
                     match down {
                         true => *n.held() = true,
                         false => n.end(at),
@@ -174,15 +180,21 @@ struct Held {
     kept: bool,
     /// Let go while the pedal is down: it stays until the pedal lifts (RENDER-38).
     pedalled: bool,
+    /// Its own bend (RENDER-44): it goes on while a newer note sounds.
+    bend: Own,
 }
 
-/// One block's pitch, gate and velocity, by frame: what a one-note voice's note fields read.
+/// One block's pitch, gate, velocity and bend, by frame: what a one-note voice's note fields read.
 pub(crate) struct Cv {
     pub(crate) pitch: [f32; BLOCK],
     pub(crate) gate: [f32; BLOCK],
     pub(crate) velocity: [f32; BLOCK],
     /// The key count of the note it plays (RENDER-39).
     pub(crate) count: [f32; BLOCK],
+    /// The note's own bend, on top of `pitch` (RENDER-44), and whether a note it plays in this block
+    /// is bent: nothing is added when none is.
+    pub(crate) bend: [f32; BLOCK],
+    pub(crate) bent: bool,
 }
 
 /// A `"mono"` or `"legato"` poly's one note at a time: the notes held, the slide, and this
@@ -201,6 +213,8 @@ pub(crate) struct Mono {
     pub(crate) first: u16,
     held: [Held; HELD],
     count: usize,
+    /// The bend of the last note to end, while none is held: its release stays there.
+    tail: Own,
     gate: bool,
     pitch: f32,
     velocity: f32,
@@ -214,15 +228,17 @@ pub(crate) struct Mono {
 
 impl Mono {
     pub(crate) fn new(sample_rate: f64) -> Mono {
-        let none = Held { id: 0, pitch: 0.0, velocity: 0.0, count: 0.0, kept: false, pedalled: false };
+        let none = Held { id: 0, pitch: 0.0, velocity: 0.0, count: 0.0, kept: false, pedalled: false, bend: Own::NONE };
+        let zero = [0.0; BLOCK];
         Mono {
-            cv: Cv { pitch: [60.0; BLOCK], gate: [0.0; BLOCK], velocity: [0.0; BLOCK], count: [0.0; BLOCK] },
+            cv: Cv { pitch: [60.0; BLOCK], gate: zero, velocity: zero, count: zero, bend: zero, bent: false },
             starts: [0; BLOCK],
             n_starts: 0,
             started: false,
             first: 0,
             held: [none; HELD],
             count: 0,
+            tail: Own::NONE,
             gate: false,
             pitch: 60.0,
             velocity: 0.0,
@@ -239,10 +255,17 @@ impl Mono {
         *self = Mono::new(self.sr as f64);
     }
 
-    /// Let go of every note held (RENDER-26a): the gate falls at the next frame, and no older note
-    /// comes back.
-    pub(crate) fn release(&mut self) {
+    /// Let go of every note held at engine sample `clock` (RENDER-26a): the gate falls at the next frame,
+    /// and no older note comes back.
+    pub(crate) fn release(&mut self, clock: u64) {
+        self.tail = self.bend();
+        self.tail.let_go(clock);
         self.count = 0;
+    }
+
+    /// The bend its voice plays: the sounding note's, or the last one's.
+    fn bend(&self) -> Own {
+        self.top().map_or(self.tail, |t| t.bend)
     }
 
     /// The note sounding at the end of the block, while the gate is open: its id, and the pitch
@@ -271,6 +294,15 @@ impl Mono {
         }
         self.held[self.count] = h;
         self.count += 1;
+    }
+
+    /// Before a slide at engine sample `t`: it starts from the pitch heard there, bends and all, so what
+    /// the bend `was` there and the new note's isn't goes into the slide (RENDER-44).
+    fn carry(&mut self, was: Own, t: u64) {
+        let d = was.at(t) - self.bend().at(t);
+        if d != 0.0 {
+            self.pitch += d;
+        }
     }
 
     /// Head for `pitch`: over `glide` seconds, or at once.
@@ -306,9 +338,11 @@ impl Mono {
         alloc: Alloc,
     ) {
         self.n_starts = 0;
+        self.cv.bent = false;
         let mut e = 0;
         for i in 0..BLOCK {
-            let sounding = self.top();
+            let t = start_at + i as u64;
+            let (sounding, was) = (self.top(), self.bend());
             // This frame's events: the controllers, then Offs, then Ons (RENDER-14). An On whose Off
             // came on the same frame is no note, unless the pedal holds it.
             let mut start = None;
@@ -326,6 +360,7 @@ impl Mono {
                     Event::Off { id, .. } if *pedal => {
                         if let Some(h) = self.held[..self.count].iter_mut().find(|h| h.id == id) {
                             h.pedalled = true;
+                            h.bend.let_go(t);
                         }
                     }
                     Event::Off { id, .. } => self.remove(id),
@@ -339,8 +374,13 @@ impl Mono {
                         // Let go on its own frame: no note, unless the pedal holds it.
                         let ended = events[..e].iter().any(|x| matches!(*x, Event::Off { id: o, frame: f, .. } if o == id && f == frame));
                         if !ended || *pedal {
-                            self.push(Held { id, pitch, velocity, count, kept: false, pedalled: ended });
+                            self.push(Held { id, pitch, velocity, count, kept: false, pedalled: ended, bend: Own::NONE });
                             start = Some(self.count - 1);
+                        }
+                    }
+                    Event::NoteExpression { id, kind: Expression::Pitch, value, length, .. } => {
+                        if let Some(h) = self.held[..self.count].iter_mut().find(|h| h.id == id) {
+                            h.bend.to(t, value, length);
                         }
                     }
                     _ => {}
@@ -352,15 +392,21 @@ impl Mono {
                 self.held[k].kept = true;
                 self.held[k]
             });
+            if sounding.is_some() && self.top().is_none() {
+                self.tail = was;
+                self.tail.let_go(t);
+            }
             let glide = glide.map_or(0.0, |g| g[i]);
             let mut gate = self.held[..self.count].iter().any(|h| h.kept);
             let mut again = false;
             if let Some(s) = start {
                 // Legato: another note is held, and the gate was open.
                 if alloc.mode == Mode::Legato && self.gate && self.count >= 2 {
+                    self.carry(was, t);
                     self.slide(s.pitch, glide);
                 } else {
                     if alloc.mode == Mode::Mono && self.started {
+                        self.carry(was, t);
                         self.slide(s.pitch, glide)
                     } else {
                         self.jump(s.pitch)
@@ -371,12 +417,13 @@ impl Mono {
                 if !self.started {
                     (self.started, self.first) = (true, i as u16);
                 }
-            } else if let Some(t) = self.top()
-                && sounding.is_none_or(|s| s.id != t.id && (s.pitch, s.velocity) != (t.pitch, t.velocity))
+            } else if let Some(h) = self.top()
+                && sounding.is_none_or(|s| s.id != h.id && (s.pitch, s.velocity, s.bend.at(t)) != (h.pitch, h.velocity, h.bend.at(t)))
             {
                 // The note sounding ended and an older one is held: back to it.
-                self.slide(t.pitch, glide);
-                (self.velocity, self.key_count) = (t.velocity, t.count);
+                self.carry(was, t);
+                self.slide(h.pitch, glide);
+                (self.velocity, self.key_count) = (h.velocity, h.count);
                 again = alloc.mode == Mode::Mono;
             } else if self.left > 0 {
                 self.left -= 1;
@@ -396,6 +443,9 @@ impl Mono {
             self.cv.pitch[i] = self.pitch;
             self.cv.velocity[i] = self.velocity;
             self.cv.count[i] = self.key_count;
+            let own = self.bend();
+            self.cv.bend[i] = own.at(t);
+            self.cv.bent |= own.bent();
         }
     }
 }

@@ -250,6 +250,9 @@ struct Planned {
     targets: Vec<Target>,
     inverse: Vec<Op>,
     inverse_base: BTreeMap<TxPath, Base>,
+    /// The text of each lane a `Clips` op changes that isn't what its canonical form gives: what
+    /// the undo puts back (WRITE-21).
+    inverse_exact: BTreeMap<TxPath, Arc<str>>,
     patches: Vec<Patch>,
     /// The hash of each of `bases` that is known already: the file's on disk.
     base_shas: BTreeMap<String, Sha>,
@@ -432,7 +435,8 @@ fn retained(inverse: &Tx) -> usize {
             _ => 0,
         })
         .sum();
-    bases + ops
+    let exact: usize = inverse.exact.values().map(|t| t.len()).sum();
+    bases + ops + exact
 }
 
 /// `p`'s state in `snap`: its hash, or for a folder its directory hash; `Some(None)` when it
@@ -1129,6 +1133,7 @@ impl Session {
             targets: vec![],
             inverse: vec![],
             inverse_base: BTreeMap::new(),
+            inverse_exact: BTreeMap::new(),
             patches: vec![],
             base_shas: BTreeMap::new(),
             seeds: vec![],
@@ -1401,7 +1406,17 @@ impl Session {
                     let mut next = (*now).clone();
                     next.put_clips(put, delete)
                         .map_err(|why| rejected(vec![Diagnostic::error("lane.invalid", format!("{file}: {why}")).file(&file)]))?;
-                    let new: Arc<str> = m2_song::canonical(&next).into();
+                    let mut new: Arc<str> = m2_song::canonical(&next).into();
+                    // An undo over the very file its step left puts back the text the step found,
+                    // in whatever form it was (WRITE-21). Over any other, its clips alone.
+                    if let Some(text) = tx.exact.get(&file).filter(|_| base.sha() == cur.sha)
+                        && let Ok(was) = read(Some(text))
+                    {
+                        // As each reads back: a start of -0 sorts before 0 until it is written 0.
+                        let form = |text: &str| read(Some(text)).map(|d| m2_song::canonical(&d));
+                        debug_assert_eq!(form(&m2_song::canonical(&was)), form(&new), "the text holds the clips the undo makes");
+                        (next, new) = ((*was).clone(), text.clone());
+                    }
                     let after = Sha::of(new.as_bytes());
                     if let Some(text) = &cur.text {
                         planned.bases.insert(file.to_string(), text.clone());
@@ -1421,6 +1436,11 @@ impl Session {
                                 }
                             }
                             planned.inverse.push(Op::Clips { lane: lane.clone(), put: back, delete: gone });
+                            if let Some(text) = &cur.text
+                                && **text != m2_song::canonical(&now)
+                            {
+                                planned.inverse_exact.insert(file.clone(), text.as_str().into());
+                            }
                             planned.inverse_base.insert(file.clone(), Base::WithText { sha: after, text: new.clone() });
                         }
                         None => {
@@ -1753,6 +1773,7 @@ impl Session {
         };
         let mut inverse = Tx::new(&inverse_id(&tx.id, number), (tx.label.1.clone(), tx.label.0.clone()), planned.inverse.clone(), expect);
         inverse.base = planned.inverse_base.clone();
+        inverse.exact = planned.inverse_exact.clone();
         // Shown where the change is now: a renamed file or folder by its new name.
         let file = inverse.touched().first().or(tx.touched().first()).map(|p| p.to_string()).unwrap_or_default();
         let mut step = TxStep::of_targets(inverse, raw, data_only, file, &planned.targets);
@@ -1956,7 +1977,7 @@ impl Session {
     }
 
     /// The expectation an undo step is judged by: a data-only inverse by the lanes its files
-    /// feed in the accepted revision, worked out now (R22).
+    /// feed in the accepted revision, worked out now (R22), and anywhere in the text it edits.
     pub(crate) fn step_tx(&self, step: &TxStep) -> Tx {
         let mut tx = step.inverse.clone();
         if step.data_only && !step.raw {
@@ -1973,7 +1994,9 @@ impl Session {
                 })
                 .map(|(a, _)| a.clone())
                 .collect();
-            tx.expect = Expect::Confined(Confined { ranges: BTreeMap::new(), lanes, modules: vec![] });
+            let edited = tx.ops.iter().filter_map(|op| if let Op::TextEdit { file, .. } = op { Some(file.clone()) } else { None });
+            let ranges = edited.map(|file| (file, Declared::Whole)).collect();
+            tx.expect = Expect::Confined(Confined { ranges, lanes, modules: vec![] });
         }
         tx
     }

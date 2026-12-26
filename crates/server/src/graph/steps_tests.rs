@@ -79,6 +79,16 @@ fn undo_names_follow_undo_and_redo() {
     assert!(graph.name_step(token(&graph) + 1, made, "x".into(), false).is_err(), "another session's");
 }
 
+// AGENT-4 (#290): an undo's and a redo's answer lists every file it put back, not only the one a step
+// nobody named is called by.
+#[test]
+fn an_undo_and_a_redo_say_which_files_they_put_back() {
+    let (_f, graph) = first_song();
+    set(&graph, 0.3, 0.4);
+    assert_eq!(graph.undo(token(&graph)).unwrap()["files"], json!(["song.ts"]));
+    assert_eq!(graph.redo(token(&graph)).unwrap()["files"], json!(["song.ts"]));
+}
+
 // X7: names go by the step, not the Tx id an undo makes anew each time, so a name lasts through
 // undo, redo and undo; a structural one says so when it is undone.
 #[test]
@@ -191,7 +201,7 @@ fn an_import_in_the_app_makes_one_step_and_no_outside_step() {
     until(&graph, 400, |_| false);
     let target = m2_editor::import::Target::Below { beat: 0.0 };
     let source = m2_editor::import::Source::Bytes { name: "tone.wav".into(), bytes: wav(4_800) };
-    graph.import_audio(token(&graph), vec![source], target).unwrap();
+    graph.import_audio(token(&graph), vec![source], Some(target)).unwrap();
     assert!(fixture.0.join("assets/tone.wav").exists());
     until(&graph, 1500, |_| false);
     let told = heard(&mut steps);

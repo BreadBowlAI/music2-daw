@@ -7,7 +7,10 @@
 # a time" for exactly those tests. Keep them in step with the locks: WORKERS (core/play/src/tests.rs),
 # ALONE (core/play/tests/stream.rs, churn.rs), ONE (core/pool, core/play/tests/engine_threads.rs),
 # POOLS (core/play/tests/bit_identity.rs, core/runtime/src/tests.rs) and `one_listen`
-# (apps/m2/tests/listen.rs: one `m2 listen` at a time, as on a machine, AGENT-7).
+# (apps/m2/tests/listen.rs, game_tools.rs: one `m2 listen` at a time, as on a machine, AGENT-7) and
+# `one_compare` (apps/m2/tests/compare.rs: `m2 compare` takes the same turn, AGENT-48). Every other
+# test that runs one of the two is in `listens` too: every_file_that_listens_takes_turns_under_nextest
+# (listen.rs) finds a file that isn't.
 
 [test-groups]
 pools = { max-threads = 1 }
@@ -61,7 +64,11 @@ filter = 'binary_id(m2-play::churn)'
 test-group = 'play-churn'
 
 [[profile.default.overrides]]
-filter = 'binary_id(m2::listen)'
+filter = 'binary_id(m2::listen) | binary_id(m2::compare) | binary_id(m2::check) | binary_id(m2::game_tools) | (binary_id(m2::feed) & test(=m2_listen_never_hears_a_feed)) | (binary_id(m2::flags) & (test(=listen_with_reads_standard_input) | test(=a_word_m2_reads_itself_and_cant_take_exits_2))) | (binary_id(m2::pack) & test(=listen_with_renders_each_side_with_its_own_packs))'
+test-group = 'listens'
+# The two of the guide's tests (docs.rs) that listen take turns with them.
+[[profile.default.overrides]]
+filter = 'binary_id(m2::docs) & (test(=the_pages_own_test_makes_files_that_match_its_key) | test(=the_pages_test_of_length_says_if_a_file_came_whole))'
 test-group = 'listens'
 # The speed tests (CARD-75): each says this machine's speed against the Linux server's, which
 # scales its bound (m2_script::speed); kept in the log when they pass too.

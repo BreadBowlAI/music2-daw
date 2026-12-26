@@ -18,6 +18,8 @@ m2-os.workspace = true
 # server's export in the render test.
 m2-server.workspace = true
 anyhow.workspace = true
+# `m2 compare --blind`'s order: the operating system's random numbers (AGENT-49).
+getrandom = "0.4"
 serde_json.workspace = true
 
 [dev-dependencies]

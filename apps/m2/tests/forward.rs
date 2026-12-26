@@ -8,6 +8,7 @@
 mod app;
 
 use std::path::Path;
+use std::process::Output;
 use std::time::{Duration, Instant};
 
 use app::{App, Temp, copy, example, fake, m2_in, m2_started, packages, publish, said, until_said};
@@ -548,4 +549,161 @@ fn m2_import_while_comparing_copies_nothing() {
     let top = a.top();
     assert_eq!((&top["by"], &top["name"]), (&json!("Claude"), &json!("importing tone.wav")), "{top}");
     assert_eq!(assets(&a), ["tone.wav"]);
+}
+
+// AGENT-53, AGENT-3: `m2 import --files-only` with the song open in the app: the app brings the
+// files in, with no undo step and nothing of the song changed; while the musician compares it is
+// busy, and nothing is copied.
+#[test]
+fn m2_import_files_only_in_the_app_makes_no_step() {
+    let a = App::open("first-song", |_| {});
+    let files = a.temp.0.join("files");
+    std::fs::create_dir_all(&files).unwrap();
+    let (tone, same) = (files.join("tone.wav"), files.join("same.wav"));
+    wav(&tone, 0.5);
+    std::fs::copy(&tone, &same).unwrap();
+    let (tone, same) = (tone.to_str().unwrap(), same.to_str().unwrap());
+    ok(&a, &["title", a.dir(), "Night Drive", "--as", "Claude"]);
+    let (top, song, step) = (a.top(), a.read("song.ts"), step(&a));
+    let graph = &a.running.state.graph;
+    graph.compare(a.session, step, true, Some("w1".into())).unwrap();
+    let import = ["import", a.dir(), tone, same, "--files-only", "--as", "Claude"];
+    let o = a.m2_with(&import, &[("M2_BUSY_WAIT", "1")]);
+    assert_eq!(o.status.code(), Some(3), "{}", said(&o));
+    assert_eq!(assets(&a), Vec::<String>::new(), "nothing was copied into the song");
+    assert_eq!(graph.comparing()["step"], json!(step), "the pill stays open");
+    graph.close_compare(a.session, false).unwrap();
+    let out = ok(&a, &import);
+    assert!(
+        out.contains("imported tone.wav as assets/tone.wav")
+            && out.contains("imported same.wav as assets/tone.wav (the same bytes were there)"),
+        "{out}"
+    );
+    assert!(out.contains("nothing else in the song changed") && !out.contains("undo step"), "{out}");
+    assert_eq!((a.top(), a.read("song.ts")), (top, song), "the step on top is still the title's");
+    assert_eq!(assets(&a), ["tone.wav"]);
+    // As a program reads it, the same as with the app closed.
+    let out = a.m2(&["import", a.dir(), same, "--files-only", "--json"]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(&out)));
+    let sha = m2_song::Sha::of(&std::fs::read(same).unwrap()).hex();
+    assert_eq!(
+        v,
+        json!({"files": [{"name": "same.wav", "asset": "tone.wav", "path": "assets/tone.wav", "sha256": sha, "seconds": 0.5, "rate": 48_000, "reused": true}]})
+    );
+}
+
+// AGENT-1, AGENT-53: the same files say the same with the app open as with it closed: a good file
+// the song has already is used, and a damaged one is refused, with the exit code, the words and
+// the JSON of the other way, and the same files in `assets/` after.
+#[test]
+fn m2_import_takes_a_file_there_already_alike_open_and_closed() {
+    let files = Temp::new("import-alike");
+    let (good, same, cut) = (files.0.join("good.wav"), files.0.join("same.wav"), files.0.join("cut.wav"));
+    wav(&good, 0.25);
+    wav(&same, 0.5);
+    wav(&cut, 8.0);
+    let damaged = std::fs::read(&cut).unwrap()[..400].to_vec();
+    std::fs::write(&cut, &damaged).unwrap();
+    let there = |song: &Path| {
+        std::fs::create_dir_all(song.join("assets")).unwrap();
+        std::fs::copy(&same, song.join("assets/there.wav")).unwrap();
+        std::fs::write(song.join("assets/there.wav.json"), r#"{"from": {"folder": true}}"#).unwrap();
+        std::fs::write(song.join("assets/old.wav"), &damaged).unwrap();
+    };
+    let open = App::open("first-song", there);
+    let shut = files.0.join("song");
+    copy(&example("first-song"), &shut);
+    there(&shut);
+    let home = files.0.join("home");
+    let (good, same, cut) = (good.to_str().unwrap(), same.to_str().unwrap(), cut.to_str().unwrap());
+    let before = open.top();
+    let held = |song: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        names.sort();
+        names
+    };
+    let run = |more: &[&str]| {
+        let args = |song| [&["import", song][..], more, &["--as", "Claude"]].concat();
+        let said = |o: Output, song: &Path| {
+            // The app may name the song's folder by its real path (macOS's temporary folder is a link).
+            let real = song.canonicalize().unwrap();
+            let text =
+                |b: &[u8]| String::from_utf8_lossy(b).replace(&*real.to_string_lossy(), "SONG").replace(&*song.to_string_lossy(), "SONG");
+            (o.status.code(), text(&o.stdout), text(&o.stderr))
+        };
+        let a = said(open.m2(&args(open.dir())), &open.song);
+        let b = said(m2_in(&home, &args(shut.to_str().unwrap()), &[]), &shut);
+        assert_eq!(a, b, "{more:?}: the app open, then closed");
+        assert_eq!(held(&open.song), held(&shut), "{more:?}");
+        a
+    };
+    for refused in [&[good, same, cut, "--files-only"][..], &[good, same, cut, "--files-only", "--json"], &[cut, good]] {
+        let (code, out, err) = run(refused);
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{refused:?}: {err}");
+        assert!(err.starts_with("error: cut.wav doesn't read as a WAV file ("), "{refused:?}: {err}");
+        assert_eq!(held(&shut), ["old.wav", "there.wav", "there.wav.json"], "{refused:?}");
+    }
+    let (code, out, err) = run(&[same, good, "--files-only", "--json"]);
+    assert_eq!(code, Some(0), "{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let said: Vec<_> = v["files"].as_array().unwrap().iter().map(|f| (&f["asset"], &f["seconds"], &f["reused"])).collect();
+    assert_eq!(said, [(&json!("there.wav"), &json!(0.5), &json!(true)), (&json!("good.wav"), &json!(0.25), &json!(false))]);
+    assert_eq!(open.top(), before, "no undo step");
+}
+
+// AGENT-1, AGENT-53: a file the song has already that is cut short while a later one is still coming
+// in refuses the import, with the app open as with it closed: nothing of it comes in, and the file
+// there is left as it is. The later one is a pipe, whose reader waits: when `m2` opens it, the file
+// before it has been read and found in the song, and none is named yet.
+#[cfg(unix)]
+#[test]
+fn m2_import_refuses_a_file_there_that_changes_meanwhile_alike_open_and_closed() {
+    let files = Temp::new("import-changed");
+    let (take, late, pipe) = (files.0.join("take.wav"), files.0.join("late.wav"), files.0.join("pipe.wav"));
+    wav(&take, 8.0);
+    wav(&late, 0.25);
+    let whole = std::fs::read(&take).unwrap();
+    let open = App::open("first-song", |song| std::fs::create_dir_all(song.join("assets")).unwrap());
+    let shut = files.0.join("song");
+    copy(&example("first-song"), &shut);
+    std::fs::create_dir_all(shut.join("assets")).unwrap();
+    let home = files.0.join("home");
+    let before = open.top();
+    let run = |song: &Path, more: &[&str]| {
+        std::fs::write(song.join("assets/old.wav"), &whole).unwrap();
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let args = [&["import", song.to_str().unwrap(), take.to_str().unwrap(), pipe.to_str().unwrap()][..], more].concat();
+        let o = std::thread::scope(|t| {
+            let import = t.spawn(|| if song == open.song { open.m2_with(&args, &[("M2_AS", "Claude")]) } else { m2_in(&home, &args, &[]) });
+            // Opened for writing: no sooner than `m2`, or the app, opens it to read.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let at = pipe.clone();
+            std::thread::spawn(move || tx.send(std::fs::OpenOptions::new().write(true).open(at)));
+            let mut to = rx.recv_timeout(Duration::from_secs(60)).expect("the import never came to its second file").unwrap();
+            std::fs::OpenOptions::new().write(true).open(song.join("assets/old.wav")).unwrap().set_len(400).unwrap();
+            // Its header through the pipe; a plain file of that name from the next read on.
+            std::fs::copy(&late, files.0.join("next.wav")).unwrap();
+            std::fs::rename(files.0.join("next.wav"), &pipe).unwrap();
+            // Its reader may have all it wants, and close, before the end.
+            let _ = std::io::Write::write_all(&mut to, &std::fs::read(&late).unwrap());
+            drop(to);
+            import.join().unwrap()
+        });
+        let mut held: Vec<_> = std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        held.sort();
+        assert_eq!(held, ["old.wav"], "{more:?}: nothing of the import: {}", said(&o));
+        assert_eq!(std::fs::read(song.join("assets/old.wav")).unwrap(), whole[..400], "{more:?}: never touched");
+        // The app says of any edit it refuses that it was one.
+        let err = String::from_utf8(o.stderr).unwrap().replacen("error: edit rejected: ", "error: ", 1);
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), err)
+    };
+    for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
+        let (a, b) = (run(&open.song, more), run(&shut, more));
+        assert_eq!(a, b, "{more:?}: the app open, then closed");
+        let (code, out, err) = a;
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{more:?}: {err}");
+        assert!(err.starts_with("error: ") && err.contains("take.wav") && err.contains("assets/old.wav"), "{more:?}: {err}");
+    }
+    assert_eq!(open.top(), before, "no undo step");
 }

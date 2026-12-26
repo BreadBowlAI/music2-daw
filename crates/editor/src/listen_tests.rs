@@ -82,6 +82,24 @@ fn the_other_ebu_tech_3341_cases_read_as_it_says() {
     assert_eq!((both(&tones(&[(None, 5.0)])).lufs, both(&tones(&[(Some(-80.0), 5.0)])).lufs), (None, None));
 }
 
+// AGENT-52: what the blocks say a sound reads once it is turned down is what a meter reads of it
+// turned: with parts of it going under −70 LUFS on the way, and at last all of it.
+#[test]
+fn the_blocks_read_a_turned_sound_as_a_meter_does() {
+    let x = tones(&[(Some(-28.3), 4.0), (Some(-20.1), 4.0), (None, 1.0), (Some(-45.6), 3.0)]);
+    let blocks = both(&x).blocks;
+    for gain in [0.0, -1.1, -12.34, -24.0, -25.0, -41.5, -41.9, -45.63, -49.8, -50.5] {
+        let by = 10f64.powf(gain / 20.0) as f32;
+        let turned = both(&x.iter().map(|s| s * by).collect::<Vec<_>>()).lufs;
+        match (blocks.loudness(gain), turned) {
+            (Some(said), Some(read)) => near(Some(said), read, 1e-4, &format!("{gain} dB")),
+            both => assert_eq!(both, (None, None), "{gain} dB"),
+        }
+    }
+    let over = |gain: f64| blocks.loudness(gain).unwrap() - gain;
+    assert!(over(-45.63) > over(0.0) + 1.0, "no part of it went under the gate");
+}
+
 /// `x` faded in over its first 20 ms, as a sound starts: a step from silence has peaks of its own
 /// between samples.
 fn faded(mut x: Vec<f32>) -> Vec<f32> {
@@ -112,6 +130,100 @@ fn true_peak_finds_the_peak_between_samples() {
     }
     let over = sine(1000.0, 3.0, 1.0, 0.0);
     assert_eq!(both(&over).clipped, 2 * over.iter().filter(|s| s.abs() > 1.0).count() as u64, "samples over 0 dBFS, each side");
+}
+
+/// `left` and `right` as a file decoded whole, measured (AGENT-33).
+fn file(left: &[f32], right: &[f32], rate: u32) -> Measures {
+    super::measure(&m2_runtime::audio::Asset::new(vec![left.to_vec(), right.to_vec()], rate as f64), false).0
+}
+
+// AGENT-33 (#296): a file cut off in the middle of a sound has a peak just after its last sample, as
+// one that starts in the middle has one just before its first: each reads the same true peak as the
+// same sound backwards. A song's range has none: the song goes on there.
+#[test]
+fn a_files_true_peak_reads_its_end_as_its_start() {
+    for hz in [100.0, 997.0, 1000.0, 6000.0, 12_000.0] {
+        // To its loudest sample, near its top.
+        let mut x = sine(hz, -6.0, 1.0, 0.4);
+        let top = (x.len() - 2000..x.len()).max_by(|&a, &b| x[a].abs().total_cmp(&x[b].abs())).unwrap();
+        x.truncate(top + 1);
+        // It rises from nothing, so that the end alone is a step.
+        for (i, s) in x.iter_mut().enumerate().take(4800) {
+            *s *= i as f32 / 4800.0;
+        }
+        let back: Vec<f32> = x.iter().rev().copied().collect();
+        let silent = vec![0.0; x.len()];
+        let start = both(&back).true_peak.unwrap();
+        for (what, m) in [("both sides", file(&x, &x, SR)), ("one side", file(&silent, &x, SR)), ("backwards", file(&back, &back, SR))] {
+            near(m.true_peak, start, 1e-9, &format!("{hz} Hz, {what}"));
+        }
+        let (range, whole) = (both(&x), file(&x, &x, SR));
+        assert!(range.true_peak.unwrap() < start, "{hz} Hz: a range ends where the song goes on");
+        assert_eq!(
+            (range.lufs, range.peak, range.rms, range.clipped),
+            (whole.lufs, whole.peak, whole.rms, whole.clipped),
+            "all else is the same"
+        );
+    }
+}
+
+// AGENT-33 (#296): a float file's samples that aren't numbers are counted, though its decoder has
+// made them 0: each side's, a mono file read as both.
+#[test]
+fn a_files_samples_that_arent_numbers_are_counted() {
+    let dir = std::env::temp_dir().join(format!("m2-listen-counted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bad.wav");
+    let clean = sine(1000.0, -6.0, 1.0, 0.0);
+    let mut bad = clean.clone();
+    (bad[1000], bad[2000]) = (f32::NAN, f32::INFINITY);
+    for (channels, want) in [(vec![&bad], 4), (vec![&clean, &bad], 2), (vec![&clean, &clean], 0)] {
+        let spec = hound::WavSpec {
+            channels: channels.len() as u16,
+            sample_rate: SR,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        (0..clean.len()).for_each(|i| channels.iter().for_each(|c| w.write_sample(c[i]).unwrap()));
+        w.finalize().unwrap();
+        let (m, _) = super::measure(&m2_runtime::decode::load(&path).unwrap(), false);
+        assert_eq!(m.non_finite, want, "on {} channels", channels.len());
+        near(m.lufs, both(&clean).lufs.unwrap(), 0.02, "the rest of it is measured");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+// AGENT-7 (#296): at a rate that 100 doesn't divide, a 10 ms step isn't a whole number of samples.
+// The steps still keep to the sound's time: one of 0.4 s has a loudness, and a loud hit at the end is
+// in the last block, as at 44.1 kHz.
+#[test]
+fn a_rate_100_doesnt_divide_is_read_in_the_same_time() {
+    let tone = |rate: u32, parts: &[Part]| -> Vec<f32> {
+        let at = |i: usize| (std::f64::consts::TAU * 1000.0 * i as f64 / rate as f64).sin();
+        let mut x = vec![];
+        for &(db, seconds) in parts {
+            let a = db.map_or(0.0, |db| 10f64.powf(db / 20.0));
+            x.extend((x.len()..).take((seconds * rate as f64).round() as usize).map(|i| (a * at(i)) as f32).collect::<Vec<_>>());
+        }
+        x
+    };
+    for (what, parts) in [
+        ("one block", &[(Some(-20.0), 0.4)][..]),
+        ("a hit at the end", &[(Some(-40.0), 5.9), (Some(-3.0), 0.1)]),
+        ("a minute, loud at the end", &[(Some(-45.0), 59.5), (Some(-10.0), 0.5)]),
+        ("silence, then a hit", &[(None, 59.8), (Some(-10.0), 0.2)]),
+    ] {
+        let want = tone(44_100, parts);
+        let want = file(&want, &want, 44_100);
+        for rate in [22_050, 11_025, 12_345] {
+            let x = tone(rate, parts);
+            let m = file(&x, &x, rate);
+            near(m.lufs, want.lufs.unwrap(), 0.1, &format!("{what}, at {rate} Hz"));
+            assert_eq!(m.blocks.0.len(), want.blocks.0.len(), "{what}, at {rate} Hz: its blocks");
+            assert_eq!(m.lufs_short_max.is_some(), want.lufs_short_max.is_some(), "{what}, at {rate} Hz: 3 s");
+        }
+    }
 }
 
 /// White noise from a fixed seed, made pink by Paul Kellet's refined filter: equal power in every

@@ -31,6 +31,7 @@ import { CULL_MARGIN, FINE, cull, laidOf, spanBox, useCameraOf, type CameraState
 import { countDraw, useRenderCount } from "../lib/frames";
 import type { ControlClip, NoteClip } from "../lib/graph";
 import type { LaneScale } from "../lib/laneScale";
+import { sameNotes } from "../lib/noteTools";
 import type { TrackColor } from "../lib/palette";
 import { line } from "../lib/points";
 import { ARRANGEMENT } from "../lib/zoom";
@@ -499,7 +500,7 @@ export type StillClip = { start: number; length: number; notes: NoteClip["notes"
 function sameStill(a: StillClip, b: StillClip) {
   if (a.start !== b.start || a.length !== b.length) return false;
   if ("notes" in a && "notes" in b)
-    return a.notes === b.notes || (a.notes.length === b.notes.length && a.notes.every((n, i) => { const m = b.notes[i]; return n.pitch === m.pitch && n.start === m.start && n.length === m.length && n.velocity === m.velocity; }));
+    return a.notes === b.notes || sameNotes(a.notes, b.notes);
   if ("points" in a && "points" in b) return a.points === b.points || (a.points.length === b.points.length && a.points.every((p, i) => p[0] === b.points[i][0] && p[1] === b.points[i][1]));
   return false;
 }

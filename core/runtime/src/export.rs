@@ -140,6 +140,16 @@ pub struct Written {
     pub sounding: u64,
 }
 
+/// A sample as a 24-bit file holds it: clipped at 0 dBFS, and rounded.
+fn whole(s: f32) -> i32 {
+    (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32
+}
+
+/// What a sample reads as once it is in a 24-bit file: the very one a decode of it gives.
+pub fn read_back(s: f32) -> f32 {
+    whole(s) as f32 * crate::decode::scale(24)
+}
+
 impl<'a, W: Write + Seek> Out<'a, W> {
     /// A stereo WAV at `sample_rate` into `to`: 24-bit, clipped at 0 dBFS; or, `float`, 32-bit
     /// float, every sample as rendered. `listen` is told what it writes.
@@ -162,7 +172,7 @@ impl<'a, W: Write + Seek> Out<'a, W> {
                 self.peak = self.peak.max(s.abs());
                 match self.float {
                     true => self.wav.write_sample(s)?,
-                    false => self.wav.write_sample((s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32)?,
+                    false => self.wav.write_sample(whole(s))?,
                 }
             }
             // What the file holds: clipped at 0 dBFS unless it is float.

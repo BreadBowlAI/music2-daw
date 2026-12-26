@@ -26,7 +26,7 @@ crate::api::routes! {
         "What a measure finds in an audio file, every hop, as bytes: a u32 header length, a JSON header (hop, rate, hops, outputs), then each output's numbers as f32. @m2/vocals:notes gives the voice's pitch (hz), how sure (clarity), its level, each note's number and its sung pitch (centre); outputs (a comma list) picks some",
         r#"{"session": 7, "asset": "vox.wav", "measure": "@m2/vocals:notes", "outputs": "hz,clarity,level"}"#;
     POST "/api/graph/audio/import" => audio_import up to UPLOAD; writes, agents,
-        "Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below",
+        "Bring audio files on this computer in, and place their clips: on a lane, on a new track after one, or on new tracks below; or, with `to` {\"kind\": \"files\"}, into assets/ and nowhere else, with no undo step. Each of `files` says its asset, path, sha256, seconds and rate",
         r#"{"session": 7, "paths": ["/Users/you/Samples/vox.wav"], "to": {"kind": "below", "beat": 0}}"#;
     POST "/api/graph/audio/track" => audio_track; writes, agents,
         "Add an audio track",
@@ -92,7 +92,17 @@ async fn clip_measure(State(s): S, Query(r): Query<MeasureReq>) -> Result<Respon
 struct ImportJson {
     session: u64,
     paths: Vec<String>,
-    to: Target,
+    to: Value,
+}
+
+/// Where an import's clips go, as its `to` says it: none for `{"kind": "files"}`, which places
+/// none (AGENT-53).
+fn placed(to: anyhow::Result<Value, serde_json::Error>) -> anyhow::Result<Option<Target>> {
+    let read = to.and_then(|to| match to["kind"] == "files" {
+        true => Ok(None),
+        false => serde_json::from_value(to).map(Some),
+    });
+    read.map_err(|e| anyhow::anyhow!("where the files go doesn't read: {e} ({{\"kind\": \"files\"}} places no clip)"))
 }
 
 #[derive(Deserialize)]
@@ -114,22 +124,23 @@ struct Uploaded {
 /// files on this computer, copied by the server), or the files' bytes back to back as the body with
 /// `?session=&files=&to=` (a browser's upload; `files` as JSON, `[{name, size}]` in the body's
 /// order; `to` as JSON). `to` is `{kind: "lane", module, lane, beat}`, `{kind: "track", module,
-/// beat}` or `{kind: "below", beat}`. A write. Answers the edit with `made`, `tracks`, `name` (the
-/// undo step's), `notes`, `assets` and `reused`. An agent's copies nothing while the musician holds
-/// the song (AGENT-3): its files come into `assets/` only inside the change that lands.
+/// beat}` or `{kind: "below", beat}`; or `{kind: "files"}`: into `assets/` and nowhere else, with no
+/// undo step (AGENT-53). A write. Answers the edit with `made`, `tracks`, `name` (the undo step's),
+/// `notes`, `assets`, `reused` and `files` (each as `Imported::json` says it); with no clip placed,
+/// the last four. An agent's copies nothing while the musician holds the song (AGENT-3): its files
+/// come into `assets/` only inside the change that lands.
 async fn audio_import(State(s): S, Query(q): Query<ImportQuery>, headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiError> {
     let json = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("application/json"));
     let (session, sources, to) = match json {
         true => {
             let r: ImportJson = serde_json::from_slice(&body).map_err(anyhow::Error::from)?;
-            (r.session, r.paths.into_iter().map(|p| Source::Path(p.into())).collect(), r.to)
+            (r.session, r.paths.into_iter().map(|p| Source::Path(p.into())).collect(), placed(Ok(r.to))?)
         }
         false => {
             let session = q.session.ok_or_else(|| anyhow::anyhow!("an upload names its session"))?;
             let files: Vec<Uploaded> =
                 serde_json::from_str(q.files.as_deref().unwrap_or("")).map_err(|e| anyhow::anyhow!("an upload names its files: {e}"))?;
-            let to: Target =
-                serde_json::from_str(q.to.as_deref().unwrap_or("")).map_err(|e| anyhow::anyhow!("where the files go doesn't read: {e}"))?;
+            let to = placed(serde_json::from_str(q.to.as_deref().unwrap_or("")))?;
             let total = files.iter().try_fold(0usize, |sum, f| sum.checked_add(f.size));
             if total != Some(body.len()) {
                 return Err(anyhow::anyhow!("the upload was cut short: try again").into());

@@ -323,6 +323,33 @@ fn steps_are_refused_in_words() {
     assert_eq!(at, [2.0, 2.5], "a millionth from a line is on it: the hit goes on the line");
 }
 
+// KIT-11 (#316): a millionth is as far as a place goes: a hit further before a line is in the step
+// before it, and a start further from a line isn't on it. (The web's grid pins the same,
+// `e2e/beat-grid.mjs`.)
+#[test]
+fn a_hit_more_than_a_millionth_before_a_line_is_in_the_step_before() {
+    let f = fixture(BUSES);
+    let mut s = f.open();
+    for (hit, on) in
+        [("0.999999", 1.0), ("0.9999991", 1.0), ("1.000001", 1.0), ("0.9999989", 0.75), ("0.9999986", 0.75), ("0.9999984", 0.75)]
+    {
+        f.write(
+            "data/kick/hits.json",
+            format!(r#"{{"clips": [{{"id": "kkkkkkkk", "start": 0, "length": 4, "notes": [{{"pitch": 36, "start": {hit}, "length": 0.25}}]}}]}}"#),
+        );
+        assert!(s.refresh());
+        for step in [0.75, 1.0] {
+            let done = go(&mut s, hits("kick", &[step], 0.25, Hit::Off));
+            assert_eq!(done.edited.after != "no change", step == on, "a hit at {hit}, off at {step}");
+        }
+        assert!(played(&s, "kick").is_empty(), "{hit}");
+    }
+    for (at, line) in [(2.499999, true), (2.500001, true), (2.5000014, false), (2.4999986, false), (3.9999986, false)] {
+        let done = clips::edit(&mut s, &hits("kick", &[at], 0.25, Hit::On));
+        assert_eq!(done.is_ok(), line, "{at}");
+    }
+}
+
 // KIT-11: a hit a millionth before a line starts on it, as the lane format writes beats: it is in
 // the step at that line, so off there takes it and on there adds no second hit beside it. (The
 // web's grid pins the same place, `e2e/beat-grid.mjs`.)

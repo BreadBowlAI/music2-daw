@@ -142,6 +142,50 @@ fn a_bad_lane_keeps_its_last_accepted_data() {
     assert!(data.control("kick", "hits").is_empty());
 }
 
+// FMT-8: a field this music2 doesn't know may be another music2's: the error gives this one's
+// version, and says to keep the field before it says how to fix a mistake.
+#[test]
+fn a_field_of_another_music2_is_kept_not_fixed() {
+    let lane = |text: String| {
+        let d = Dir::new(&[("data/kick/hits.json", text.as_bytes())]);
+        let (_, diags) = d.project().data(&lanes(&[("kick", "hits", LaneKind::Notes)]), None);
+        assert_eq!(codes(&diags), ["lane.invalid"], "{text}");
+        diags[0].message.clone()
+    };
+    let opened = |file: &str, text: String, code: &str| {
+        let d = Dir::new(&[(file, text.as_bytes())]);
+        let diags = Project::open(&d.0).map(drop).unwrap_err();
+        assert_eq!(codes(&diags), [code], "{text}");
+        diags[0].message.clone()
+    };
+    let lock = "[[pack]]\nname = \"@me/a\"\nversion = \"1.0.0\"\nsize = 1\n";
+    for (said, field, fix) in [
+        (
+            lane(HITS.replace("\"velocity\": 1", "\"velocity\": 1, \"glow\": [[0, 0]]")),
+            "glow",
+            "ix the file so lane `hits` of kick can read it",
+        ),
+        (lane(HITS.replace("\"length\": 4", "\"length\": 4, \"slices\": 2")), "slices", "ix the file so lane `hits` of kick can read it"),
+        (lane(HITS.replace("{\"clips\"", "{\"swing\": 1, \"clips\"")), "swing", "ix the file so lane `hits` of kick can read it"),
+        (
+            opened("data/arrangement.json", "{\"tempo\": [{\"beat\": 0, \"bpm\": 120}], \"feel\": 1}".into(), "arrangement.invalid"),
+            "feel",
+            "ix the file",
+        ),
+        (opened("music2.toml", MANIFEST.replace("[project]", "[project]\nmood = 1"), "manifest.invalid"), "mood", "ix the file"),
+        (opened("music2.lock", lock.into(), "manifest.invalid"), "size", "ix the file"),
+    ] {
+        let at = |s: &str| said.find(s).unwrap_or_else(|| panic!("no {s:?} in: {said}"));
+        assert!(at(&format!("unknown field `{field}`")) < at(concat!("music2 ", env!("CARGO_PKG_VERSION"))), "{said}");
+        assert!(at("another music2") < at(&format!("keep `{field}`")) && at(&format!("keep `{field}`")) < at(fix), "{said}");
+    }
+    // A field music2 knows, in the wrong place, and any other mistake are only mistakes.
+    for text in [HITS.replace("{\"clips\"", "{\"unit\": \"hz\", \"clips\""), HITS.replace("\"velocity\": 1", "\"velocity\": \"loud\"")] {
+        let said = lane(text);
+        assert!(!said.contains("another music2") && said.contains("Fix the file so lane `hits` of kick can read it"), "{said}");
+    }
+}
+
 // FMT-10: a control lane in another unit is lane.unit-mismatch, with a Retag fix.
 #[test]
 fn unit_mismatch_offers_retag() {
@@ -791,6 +835,48 @@ fn with_arrangement_keeps_every_lane() {
     let both: Vec<_> = data.lanes().zip(dragged.lanes()).collect();
     assert_eq!(both.len(), 2);
     assert!(both.iter().all(|((a, x), (b, y))| a == b && Arc::ptr_eq(x, y)), "every lane shared");
+}
+
+// AGENT-54: one hash for the song a revision played: its text files, a saved plugin's state, the
+// recording a lane names and the ones its code does change it; a recording nothing plays, notes
+// beside the song and where the song is don't.
+#[test]
+fn a_songs_hash_is_of_what_it_plays() {
+    let clip = br#"{"clips": [{"id": "c_00000001", "at": 0, "length": 4, "asset": "take.wav"}]}"#;
+    let files: [(&str, &[u8]); 7] = [
+        ("tracks/drums.ts", b"export default 0;\n"),
+        ("data/vox/takes.json", clip),
+        ("data/pad/synth.state", b"state"),
+        ("assets/take.wav", b"take"),
+        ("assets/kick.wav", b"kick"),
+        ("assets/unused.wav", b"unused"),
+        ("notes.txt", b"mine"),
+    ];
+    let hash = |changed: &str| {
+        let d = Dir::new(&files);
+        if !changed.is_empty() {
+            let was = std::fs::read(d.0.join(changed)).unwrap();
+            d.write(changed, &[&was[..], b"\n"].concat());
+        }
+        let mut snap = Snapshot::read(&d.0).unwrap();
+        snap.hash_assets();
+        let decls = Decls { assets: vec![AssetDecl { module: key("drums"), name: "kick.wav".into() }], ..Decls::default() };
+        let (data, _) = d.project().data(&decls, None);
+        snap.hash(data.kernel_assets())
+    };
+    let first = hash("");
+    for same in ["", "assets/unused.wav", "notes.txt"] {
+        assert_eq!(hash(same), first, "{same}");
+    }
+    for other in
+        ["music2.toml", "song.ts", "tracks/drums.ts", "data/vox/takes.json", "data/pad/synth.state", "assets/take.wav", "assets/kick.wav"]
+    {
+        assert_ne!(hash(other), first, "{other}");
+    }
+    // A recording only the code names isn't mistaken for a file of the same name.
+    let d = Dir::new(&[]);
+    let snap = Snapshot::read(&d.0).unwrap();
+    assert_ne!(snap.hash(&BTreeMap::from([("a".into(), Sha::of(b"x"))])), snap.hash(&BTreeMap::from([("b".into(), Sha::of(b"x"))])));
 }
 
 // PACK-5: a package's file resolves inside that package's folder only, byte for byte, and only for a

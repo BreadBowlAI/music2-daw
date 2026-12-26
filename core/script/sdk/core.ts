@@ -247,14 +247,16 @@ function unitTable(): string {
 export type Value<K = unknown> = (Signal<K> & { readonly [STEPS]?: never }) | number | Quantity;
 
 /**
- * One sounding note, as seen by a voice inside `poly`. `pitch` has the lane's pitch wheel in it
- * (2 semitones at either end); `modWheel` is the lane's mod wheel, 0 to 1, the same for every
- * voice. Both come from a MIDI keyboard played live; songs never record them yet. `keyCount` is
- * how many notes have started on the note's key in its lane, this one included (1 for the key's
- * first): what a round robin for each key turns on (1.9.0).
+ * One sounding note, as seen by a voice inside `poly`. `pitch` has the note's bend in it (`bend` in
+ * its lane's file) and the lane's pitch wheel (2 semitones at either end); `modWheel` is the lane's
+ * mod wheel, 0 to 1, the same for every voice. Both wheels come from a MIDI keyboard played live;
+ * songs never record them yet. `keyCount` is how many notes have started on the note's key in its
+ * lane, this one included (1 for the key's first): what a round robin for each key turns on (1.9.0).
+ * `bend` is what the note's own bend and the wheel add to `pitch` now, 0 for a note that isn't bent
+ * with the wheel at rest: what a sampler takes off again to find the note's own recording (2.7.0).
  */
 export type Note = {
-  /** Its pitch, in semitones (60 is middle C), the lane's pitch wheel in it: give it to an oscillator, which makes it a frequency. */
+  /** Its pitch, in semitones (60 is middle C), its bend and the lane's pitch wheel in it: give it to an oscillator, which makes it a frequency. */
   pitch: Control<"semitones">;
   /** 1 while the note is held, 0 once it is let go: what an envelope (`adsr`) follows. */
   gate: Control<"unit01">;
@@ -268,6 +270,13 @@ export type Note = {
   modWheel: Control<"unit01">;
   /** How many notes have started on its key in its lane, this one included (1 for the key's first): what a round robin for each key turns on. */
   keyCount: Audio;
+  /**
+   * How many semitones are added to its written pitch now, in `pitch` already: the note's own bend, and
+   * the lane's pitch wheel from a MIDI keyboard played live (0 in an export). Give it to a kernel that
+   * picks a recording or a drum by the note (`std:sampler`, `std:regions`, `std:drumhit`), which then
+   * picks by the pitch as written and plays it bent. A slide of `"mono"` or `"legato"` is not in it.
+   */
+  bend: Audio;
 };
 
 // ---------------------------------------------------------------- building
@@ -718,11 +727,12 @@ export function poly(notes: Events, voice: (note: Note) => Audio, opts: PolyOpti
     body.nodes.push({ id, op: "lane", lane });
     return new Signal<any>(id, body, unit);
   };
-  // The mod wheel's node and the key count's are made only when the voice reads them, so a voice
-  // that doesn't has the IR it had before (1.4.0, 1.9.0).
+  // The mod wheel's node, the key count's and the bend's are made only when the voice reads them, so
+  // a voice that doesn't has the IR it had before (1.4.0, 1.9.0, 2.7.0).
   let open = true;
   let modWheel: Signal<any> | undefined;
   let keyCount: Signal<any> | undefined;
+  let bend: Signal<any> | undefined;
   const note: Note = {
     pitch: field("pitch", "semitones"),
     gate: field("gate", "unit01"),
@@ -736,6 +746,10 @@ export function poly(notes: Events, voice: (note: Note) => Audio, opts: PolyOpti
     get keyCount() {
       if (!open) throw new Error("a note's keyCount is read inside its poly's voice, not after it");
       return (keyCount ??= field("keyCount"));
+    },
+    get bend() {
+      if (!open) throw new Error("a note's bend is read inside its poly's voice, not after it");
+      return (bend ??= field("bend"));
     },
   };
   current = body;
@@ -862,7 +876,8 @@ type IrFrame = {
   key?: string;
   parent?: number;
   options?: number;
-  sidechain?: { input: string; ref: string }[];
+  /** `played`: an input that isn't a sidechain received the same signal (DIAG-7). */
+  sidechain?: { input: string; ref: string; played?: boolean }[];
   /** Turned off with `bypass: true` (Next D1): the call gives its first input on, its audio or its notes. */
   bypass?: boolean;
 };
@@ -2982,20 +2997,25 @@ function instance(c: Component, body: (...args: any[]) => unknown, args: unknown
       if (options !== undefined) record.options = options;
       if (bypass) record.bypass = true;
       // What each sidechain input received: where monitoring mute and solo must not reach (PKG-13).
-      const listens = (input: string, v: unknown) => {
+      // One the call plays too, by another of its inputs, says so (DIAG-7).
+      const played = new Set<string>();
+      const receives = (input: string, sidechain: boolean | undefined, v: unknown) => {
         for (const x of Array.isArray(v) ? v : [v]) {
-          if (x instanceof Signal && x.scope.module === m) (record.sidechain ??= []).push({ input, ref: x.ref });
+          if (!(x instanceof Signal) || x.scope.module !== m) continue;
+          if (sidechain) (record.sidechain ??= []).push({ input, ref: x.ref });
+          else played.add(x.ref);
         }
       };
-      for (const i of c.inputs.filter((i) => i.spec.sidechain)) listens(i.name, inputs.get(i.name));
+      for (const i of c.inputs) receives(i.name, i.spec.sidechain, inputs.get(i.name));
       // A dictionary entry's, named by its path as its controls are: `others.hats.side` (PKG-6).
       const entries = (path: string, ctl: Ctl, given: Record<string, Record<string, unknown>>) => {
         for (const [key, entry] of Object.entries(given)) {
-          for (const i of ctl.each!.inputs.filter((i) => i.spec.sidechain)) listens(`${path}.${key}.${i.name}`, entry[i.name]);
+          for (const i of ctl.each!.inputs) receives(`${path}.${key}.${i.name}`, i.spec.sidechain, entry[i.name]);
           for (const n of ctl.each!.controls.filter((x) => x.each)) entries(`${path}.${key}.${n.name}`, n, entry[n.name] as Record<string, Record<string, unknown>>);
         }
       };
       for (const ctl of c.controls.filter((x) => x.each)) entries(ctl.name, ctl, params[ctl.name] as Record<string, Record<string, unknown>>);
+      for (const s of record.sidechain ?? []) if (played.has(s.ref)) s.played = true;
     }
     const out = produced(site, body(...c.inputs.map((i) => inputs.get(i.name)), params));
     // Turned off (Next D1, Q24): the body ran as always, so its frame and knobs are there to set,

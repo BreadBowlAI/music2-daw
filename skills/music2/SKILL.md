@@ -48,31 +48,32 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 - `~/Music/music2` is the app's songs folder. The musician opens the song from the app's start
   screen: **Open Project Folder…**.
 - The starter is in A minor at 116 BPM, 8 bars, with six tracks: `kick`, `clap`, `hats`, `bass`,
-  `chords` (a pad) and `hook` (a plucked tune). Change what's there, or start empty.
-- `--template empty` starts with no tracks.
+  `chords` (a pad) and `hook` (a plucked tune). Change them, or start with none: `--template empty`.
 - Now read the song's own `AGENTS.md`: the commands for tracks, notes, drums, effects and the mix.
 
 ## The loop
 
 1. **Change** the song with an `m2` command: `m2 set`, `m2 add-track`, `m2 clips`, `m2 edit`… The
    song's `AGENTS.md` lists the ones you'll use most. Each change is one undo step for the musician.
-2. **Check**: `m2 check .` builds the song and says what is wrong. Fix that first.
+2. **Check**: `m2 check . --strict` builds the song. Exit status 1: a part with an `error:` is left
+   out, and silent. Fix that first. (An older `m2` has no `--strict`: look for `error:` lines.)
 3. **Listen** with `m2 listen .` for loudness, peaks, octave bands and masking. Compare the same
-   bars as before the change. Say what you heard separately from what the meters measured.
+   bars as before the change. Say which bars you heard, which you only measured, and which neither.
 4. **Render**, when a file is asked for: `m2 render . ../song.wav`, outside the song's folder.
 
 ## Hear a short preview
 
-- Start with the bars in question (`m2 focus .` shows the selection in the open app).
-  Use fresh paths outside the song. From the song run
-  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json`. Omit files you won't use.
-- With audio input, open the WAV as audio in your own tools. A path or printed bytes won't do.
-  If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
-  file inside that tool. Don't print it. Check the result contains audio before judging sound.
-  With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
-- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts. Before applying
-  an edit, run `m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --json` and compare
-  `../try.before.wav` and `../try.after.wav`. Check `exact` and `seconds` for each.
+- Start with the bars in question (`m2 focus .` shows the app's selection), in fresh files outside the song:
+  `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json`. Omit files you won't use.
+- Once a session, test if sound or pictures reach you, and how many bars of sound at a time: a longer file
+  can go missing without a word. `m2 docs agent-listening` has both tests, and how to work with either or
+  neither (an older `m2`'s may not: try 1 bar, then 2, then 4). Give the WAV to your audio input. A path,
+  printed bytes or a WAV played on this computer isn't hearing. If your tool exposes `audio(dataUrl)`, pass it,
+  inside that tool, `data:audio/wav;base64,` plus the complete encoded file, and don't print it. No sound? Say so.
+- The whole mix first, then `--tracks kick,bass`. `--every <your bars>` cuts a long stretch into files that join up.
+- Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --strict --json`.
+  Read the numbers, hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder
+  always seems better), then land it: `m2 tx . ../edit.json`. No `compare`? `m2 listen --with`.
 - If `m2 listen --help` lacks `--wav`, open an existing WAV or use
   `m2 render . ../short.wav --from-bar 1 --seconds 5` for the saved mix.
 
@@ -83,7 +84,8 @@ For levels, masking and streaming loudness (about −14 LUFS), see `m2 docs list
 1. Change a song only with `m2`, never by editing its files yourself. Never touch its `.music2/`
    folder or `music2.lock`.
 2. Every command that writes ends with `--as <your name> --why "<a few words>"`, last.
-3. Run `m2 check .` after every change, and fix what it says.
+3. Run `m2 check . --strict` after every change, and fix what it says. But keep a field it
+   doesn't know, and ask: it may be another music2's, whatever that one's number.
 4. Only describe sound you received as audio. Label measurements and ask the musician to listen.
 5. Explain each change in plain words: the musician may be new to music.
 6. Asked for ideas for a part, add each as a version of its clip (`m2 versions`), never over the
@@ -110,12 +112,11 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 - Then the game's code: the Vite plugin in `vite.config.ts` (`plugins: [music2()]`, from
   `@music2/web/vite`), each song imported with `?music2`, `gameAudio({ music, sounds })`, `start()`
   on a click, and `audio.play("jump")`.
-
-- Read `node_modules/@music2/web/docs/games.md` (there once it's installed) before you write that code. What you know
-  of Howler, Tone.js or three.js audio is wrong here.
+- Read `node_modules/@music2/web/docs/games.md` (there once it's installed) before you write that
+  code. What you know of Howler, Tone.js or three.js audio is wrong here.
 - A whole small three.js game to copy from: `node_modules/@music2/web/examples/three-game/`.
 - Each song has its own `AGENTS.md`. Change it with `npx @music2/web`, and run
-  `npx @music2/web check audio/music` after each change.
+  `npx @music2/web check audio/music --strict` after each change.
 - `m2` from npm runs on a Mac with Apple silicon and on Linux on x64 (on Windows, in WSL). The game
   itself plays in every browser.
 
@@ -136,6 +137,7 @@ file, [llms-full.txt](https://music2.breadbowl.ai/llms-full.txt).
 | `m2 docs sound-reference` | every instrument, effect and sound: each knob's unit, default and range |
 | `m2 docs sdk-reference` | every function a song's code calls, with its arguments |
 | `m2 docs web-reference` | every call of `@music2/web`, with its options, events and errors |
+| `m2 docs agent-listening` | what reaches you, how to work on a sound with it, and what to report |
 | `m2 docs listening` | what `m2 listen` measures, how loud to aim, when a track is heard |
 | `m2 docs changes` | how a change reaches the song, with the app open or closed |
 | `m2 docs versions` | ideas for a part, offered as versions |
@@ -146,5 +148,4 @@ file, [llms-full.txt](https://music2.breadbowl.ai/llms-full.txt).
 
 - `npx skills add BreadBowlAI/music2-daw`, or
 - copy the folder `skills/music2/` of [music2's repo](https://github.com/BreadBowlAI/music2-daw)
-  into a project's `.claude/skills/` or `.agents/skills/`, or into `~/.claude/skills/` for every
-  project.
+  into a project's `.claude/skills/` or `.agents/skills/`, or `~/.claude/skills/` for every project.

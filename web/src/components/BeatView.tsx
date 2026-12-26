@@ -40,8 +40,8 @@ const VEL_PAD = 8;
  * the `hits` gesture agree on which step a hit starts in.
  */
 const SAME_PLACE = 1e-6;
-/** How far place `x` is after place `y`, in whole `SAME_PLACE`s (before: negative). */
-const apart = (x: number, y: number) => Math.round((x - y) / SAME_PLACE);
+/** How far place `x` is after place `y`, in `SAME_PLACE`s (before: negative), to a thousandth of one, so what a sum misses by isn't counted. */
+const apart = (x: number, y: number) => Math.round(((x - y) / SAME_PLACE) * 1e3) / 1e3;
 /** Whether `x` and `y` are one place. */
 const same = (x: number, y: number) => Math.abs(apart(x, y)) <= 1;
 

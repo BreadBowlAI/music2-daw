@@ -34,7 +34,7 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 
 | Command | What it does |
 |---|---|
-| `npx @music2/web check .` | build the song, and say what is wrong |
+| `npx @music2/web check . --strict` | build the song, say what is wrong, and exit 1 if any of it is an `error:` |
 | `npx @music2/web controls .` | every knob and game value, with its id. A write that changes code can renumber the ids in its file (`add-track`, an `edit` of code, a level the code doesn't write yet); a value set where it is written moves none. `npx @music2/web` says when ids moved: list them again |
 | `npx @music2/web set . <id> <value>` | turn one knob, or set a game value's default: what the music starts with |
 | `npx @music2/web search <words>` | find instruments, sounds, effects and samples, each with the id that adds it |
@@ -47,7 +47,8 @@ Never type `npx m2`: npm's `m2` is an unrelated package. Below, `.` is this song
 | `npx @music2/web edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `npx @music2/web write . <file> -` | write a whole file, from standard input |
 | `npx @music2/web listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. When a track is heard in the mix: `node_modules/@music2/web/docs/listening.md` |
-| `npx @music2/web listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --json` | preview the mix in new files outside the song. Add `--with ../edit.json` for `../mix.before.wav` and `../mix.after.wav` without applying the edit |
+| `npx @music2/web listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json` | preview the mix in new files outside the song; exit 1 and no files while a part is left out |
+| `npx @music2/web compare . --with ../edit.json --bars 1-2 --wav ../try.wav --strict` | before you make a change (a Tx: `npx @music2/web docs api`): measure it against the song as it is, matched in loudness, and write `../try.before.wav` and `../try.after.wav` for something that can hear |
 | `npx @music2/web listen . --bars 1-8 --value danger=1` | measure it with a game value set as the game sets it; nothing is written |
 | `npx @music2/web listen . --bars 3-4 --stinger win` | measure a stinger's take played over those bars, as the game plays it |
 | `npx @music2/web listen . --bars 3-10 --to boss@bar` | measure a move to a part, as the game's `to()` makes it, asked just after bar 3 starts |
@@ -65,11 +66,14 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 
 1. Change the song's files only with `npx @music2/web`, never directly: each change is checked, and
    is one step `npx @music2/web undo .` takes back.
-2. Run `npx @music2/web check .` after every edit, and fix what it says.
+2. Run `npx @music2/web check . --strict` after every edit, and fix what it says. Exit status 1 means
+   the song isn't whole: a part with an `error:` is left out of what plays. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask first.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
-4. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the
-   measurements alone. Ask the person to listen in the game. Measure a game value with `--value`, a stinger with
+4. Before you judge a sound, run the test in `npx @music2/web docs agent-listening`, once a session: do
+   audio input and image input reach you? If sound does, its next test finds how many bars reach you
+   whole: a longer file can go missing without a word. The page says how to work with what does. Say apart
+   what you heard, saw and measured, and what you guess. Ask the person to listen in the game. Measure a game value with `--value`, a stinger with
    `--stinger`, a move with `--to`. None writes anything into the song. Compare a track's "as heard"
    with the line "before the master", not with the mix: the master comes after both.
 5. The game decides when things play, in its own code (`start()`, `play()`, `to()`, `set()`,

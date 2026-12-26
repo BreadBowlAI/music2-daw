@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::grooves::{self, Groove};
+use crate::phrase::{self, Cut};
 use crate::plan;
 use crate::scales::Chord;
 use crate::songkey::SongKey;
@@ -78,6 +79,17 @@ pub enum Gesture {
         by: f64,
         #[serde(default)]
         to: Option<LaneAddr>,
+        #[serde(default)]
+        copy: bool,
+    },
+    /// A phrase (ARR-10): what `lanes` play from beat `start` up to `end`, notes and automation
+    /// together, moved by `by` beats; a copy put there when `copy`. Clips that cross an edge are cut.
+    #[serde(rename = "move_phrase")]
+    MovePhrase {
+        lanes: Vec<LaneAddr>,
+        start: f64,
+        end: f64,
+        by: f64,
         #[serde(default)]
         copy: bool,
     },
@@ -750,6 +762,98 @@ fn apply_then(
                 }
             }
         }
+        Gesture::MovePhrase { lanes, start, end, by, copy } => {
+            finite("the phrase's start", *start)?;
+            finite("the phrase's end", *end)?;
+            finite("how far it moves", *by)?;
+            let no = |why: String| Err(EditError::Rejected(why));
+            if phrase::before(*start, 0.0) {
+                return no("A phrase can't start before the song starts (bar 1).".into());
+            }
+            if lanes.is_empty() {
+                return no("Name at least one lane the phrase is on.".into());
+            }
+            if *end < *start + SHORTEST {
+                return no("A phrase has to end after it starts, by at least 1/64 of a beat.".into());
+            }
+            if *by == 0.0 {
+                return no("Say how far to move the phrase: 0 beats leaves it where it is.".into());
+            }
+            // The span itself, whatever the clips in it, so that a rest it starts with counts.
+            if phrase::before(start + by, 0.0) {
+                let what = if *copy { "A copy of the phrase" } else { "The phrase" };
+                let room = match m2_song::lane::number(clean(*start)).as_str() {
+                    "0" => "where the song does, so it can only go later".into(),
+                    "1" => format!("at {}, so it can go 1 beat earlier at most", crate::notes::clip_place(arr, *start)),
+                    n => format!("at {}, so it can go {n} beats earlier at most", crate::notes::clip_place(arr, *start)),
+                };
+                return no(format!("{what} can't start before the song starts: the phrase starts {room}."));
+            }
+            let lanes: BTreeSet<&LaneAddr> = lanes.iter().collect();
+            let mut any = false;
+            for lane in lanes {
+                let l = w.lane(lane)?;
+                let edge = |x: f64| phrase::edge(x, l.was.iter().map(Clip::start));
+                let (start, end) = (edge(*start), edge(*end));
+                let tempo = rev.compiled.data.tempo();
+                let mut cuts = l.was.iter().map(|c| Cut::of(c, start, end, tempo)).collect::<Result<Vec<_>, _>>()?;
+                // Where the clips that stay start, and the parts that do.
+                let mut stay: Vec<f64> = vec![];
+                for (c, cut) in l.was.iter().zip(&cuts) {
+                    let cut = cut.as_ref().filter(|_| !copy);
+                    if cut.is_some_and(|cut| !cut.whole()) && c.versions_wait() {
+                        return no(format!("A clip with versions that wait can't be cut at a phrase's edge. {KEEP_ONE}."));
+                    }
+                    stay.extend(cut.is_none_or(|cut| cut.before.is_some()).then(|| c.start()));
+                    stay.extend(cut.and_then(|cut| cut.after.as_ref()).map(Clip::start));
+                }
+                let (mut moved, mut after) = (vec![], vec![None; cuts.len()]);
+                // As they play, so that each that starts with another keeps its place over it or under.
+                let mut order: Vec<usize> = (0..l.was.len()).collect();
+                order.sort_by(|a, b| phrase::plays(&l.was[*a], &l.was[*b]));
+                for &i in &order {
+                    let Some(mut cut) = cuts[i].take() else { continue };
+                    let to = phrase::landing(cut.inside.start() + by, &stay);
+                    if *copy {
+                        cut.inside.set_start(to);
+                        cut.inside.set_id(None);
+                        moved.push((cut.inside, true));
+                        continue;
+                    }
+                    let first = cut.before.is_none();
+                    let cut = cut.moved(to);
+                    l.keep[i] = cut.before;
+                    moved.push((cut.inside, !first));
+                    after[i] = cut.after;
+                }
+                any |= !moved.is_empty();
+                let mut parts: Vec<_> = l.keep.iter_mut().zip(&mut after).map(Some).collect();
+                let stays = order.iter().filter_map(|i| parts[*i].take()).flat_map(|(k, a)| k.iter_mut().chain(a)).collect();
+                if let Err(none) = phrase::in_order(stays, &mut moved, &mut || mint(lane)) {
+                    let (id, at) = (&none.id, crate::notes::clip_place(arr, none.at));
+                    let rule = "of automation clips that start together the one with the last id plays";
+                    let file = DataPath::lane(lane);
+                    return no(match none.over {
+                        true => format!(
+                            "The phrase can't go there: a clip of it would start at {at}, where the clip `{id}` does, and {rule}. No id is \
+                             left after that one. Move the phrase to another beat, or give that clip another id in {file}."
+                        ),
+                        false => format!(
+                            "The phrase can't be cut at {at}: the clip `{id}` starts there, and {rule}. No id is left before that one, \
+                             for the clip that goes on under it. Give that clip another id in {file}."
+                        ),
+                    });
+                }
+                l.added.extend(moved.into_iter().chain(after.into_iter().flatten().map(|c| (c, true))));
+            }
+            if !any {
+                return no(format!(
+                    "Nothing on the lanes picked is between {} and {}, so there is no phrase to move.",
+                    crate::notes::place(arr, *start),
+                    crate::notes::place(arr, *end)
+                ));
+            }
+        }
         Gesture::Split { clips, at } => {
             finite("the split", *at)?;
             let mut split = false;
@@ -875,7 +979,7 @@ fn apply_then(
                 )));
             }
             let pitches = key.stamp(*root, *chord, *inversion).map_err(EditError::Rejected)?;
-            c.notes.extend(pitches.into_iter().map(|pitch| Note { pitch, start: at - c.start, length: *length, velocity }));
+            c.notes.extend(pitches.into_iter().map(|pitch| Note { pitch, start: at - c.start, length: *length, velocity, bend: vec![] }));
             l.keep[i] = Some(Clip::Notes(c));
         }
         Gesture::Groove { clips, notes, groove } => {
@@ -931,7 +1035,7 @@ fn apply_then(
                 let (start, end) = bar(*a);
                 let k = ((a - start) / step).round();
                 let line = clean(start + k * step);
-                if apart(*a, line).abs() > 1 || apart(end, line) <= 1 {
+                if apart(*a, line).abs() > 1.0 || apart(end, line) <= 1.0 {
                     let lines = [0.0, 1.0, 2.0].map(|k| number(clean(k * step))).join(", ");
                     return Err(EditError::Rejected(format!(
                         "{} isn't where a step starts: on a grid of {} beats, steps start at {lines} and so on from each bar line.",
@@ -979,7 +1083,7 @@ fn apply_then(
 fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: impl Fn(f64) -> (f64, f64)) {
     // A place starts in the step from `a` to `b` when it is at `a` or after it, and before `b`, a
     // millionth either way being the same place (KIT-11).
-    let within = |t: f64, a: f64, b: f64| apart(t, a) >= -1 && apart(t, b) < -1;
+    let within = |t: f64, a: f64, b: f64| apart(t, a) >= -1.0 && apart(t, b) < -1.0;
     let starts_in = |t: f64| steps.iter().any(|(a, b)| within(t, *a, *b));
     // A note's start in song time, when it plays: cut to its clip (FMT-8a).
     let start = |c: &NoteClip, n: &Note| {
@@ -1014,7 +1118,13 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                     continue;
                 }
                 let holds = |c: &Clip| matches!(c, Clip::Notes(c) if within(*a, c.start, c.start + c.length));
-                let hit = |c: &NoteClip| Note { pitch, start: clean(a - c.start), length: clean(b - a), velocity: m2_song::lane::VELOCITY };
+                let hit = |c: &NoteClip| Note {
+                    pitch,
+                    start: clean(a - c.start),
+                    length: clean(b - a),
+                    velocity: m2_song::lane::VELOCITY,
+                    bend: vec![],
+                };
                 // Of the clips that hold it, the one that starts last.
                 let kept = l.keep.iter_mut().flatten().chain(l.added.iter_mut().map(|(c, _)| c)).filter(|c| holds(c));
                 match kept.max_by(|x, y| x.start().total_cmp(&y.start())) {
@@ -1025,9 +1135,9 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                     _ => {
                         let (mut lo, mut hi) = bar(*a);
                         for c in l.keep.iter().flatten().chain(l.added.iter().map(|(c, _)| c)) {
-                            if apart(c.end(), *a) <= 1 {
+                            if apart(c.end(), *a) <= 1.0 {
                                 lo = lo.max(c.end());
-                            } else if apart(c.start(), *a) > 1 {
+                            } else if apart(c.start(), *a) > 1.0 {
                                 hi = hi.min(c.start());
                             }
                         }
@@ -1046,13 +1156,14 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
 /// (KIT-11). The beat grid's `SAME_PLACE` (`web/src/components/BeatView.tsx`) is the same.
 pub(crate) const SAME_PLACE: f64 = 1e-6;
 
-/// How far place `x` is after place `y`, in whole `SAME_PLACE`s (before: negative).
-fn apart(x: f64, y: f64) -> i64 {
-    ((x - y) / SAME_PLACE).round() as i64
+/// How far place `x` is after place `y`, in `SAME_PLACE`s (before: negative). To a thousandth of one,
+/// so what a sum of beats misses by (4 - 3.999999 is a hair over a millionth) isn't counted.
+pub(crate) fn apart(x: f64, y: f64) -> f64 {
+    ((x - y) / SAME_PLACE * 1e3).round() / 1e3
 }
 
 /// Beats as the lane format writes them: no float noise past a millionth, as the roll writes them.
-fn clean(x: f64) -> f64 {
+pub(crate) fn clean(x: f64) -> f64 {
     (x * 1e6).round() / 1e6 + 0.0
 }
 
@@ -1131,7 +1242,8 @@ fn quantized(n: &mut Note, start: f64, grid: f64, ends: bool) {
 /// Notes clips of one lane as one clip, from the earliest start to the latest end, with the first's
 /// id (it is the earliest). Every note keeps its place in time. A note whose sound would change
 /// (part of it hidden by its clip's edge, now inside) is cut to what played, and dropped when
-/// nothing of it played; a note that played whole, or stays as hidden as it was, is kept whole.
+/// nothing of it played; a note that played whole, or stays as hidden as it was, is kept whole. A
+/// note cut at its start keeps its bend where it was in time.
 fn joined(clips: &[&NoteClip]) -> NoteClip {
     let start = clips.iter().map(|c| c.start).fold(f64::INFINITY, f64::min);
     let end = clips.iter().map(|c| c.start + c.length).fold(f64::NEG_INFINITY, f64::max);
@@ -1145,7 +1257,12 @@ fn joined(clips: &[&NoteClip]) -> NoteClip {
             let heard = |(x, y): (f64, f64)| (y > x).then_some((x, y));
             match (heard(was), heard(now)) {
                 (w, n2) if w == n2 => notes.push(Note { start: a - start, ..n.clone() }),
-                (Some((x, y)), _) => notes.push(Note { start: x - start, length: y - x, ..n.clone() }),
+                (Some((x, y)), _) => {
+                    // A bend's points count from its note's start, which is now where it was heard to
+                    // start: it starts part-way along (NOTE-10).
+                    let bend = n.bend.iter().map(|&(b, s)| (b - (x - a), s)).collect();
+                    notes.push(Note { start: x - start, length: y - x, bend, ..n.clone() });
+                }
                 (None, _) => {}
             }
         }
@@ -1932,6 +2049,7 @@ pub fn pinned(rev: &Revision, g: &Gesture) -> Result<Gesture, EditError> {
         | Gesture::Paste { into: None, .. }
         | Gesture::Hits { .. }
         | Gesture::Set { .. }
+        | Gesture::MovePhrase { .. }
         | Gesture::Record { .. } => {}
     }
     Ok(g)
@@ -1943,8 +2061,8 @@ pub fn edit_as(s: &mut Session, g: &Gesture, tx_id: &str) -> Result<ClipsEdited,
 }
 
 /// [`edit_as`] for a gesture that goes from revision `since` (AGENT-2): a clip it names that changed
-/// after it is refused, saying who changed it; so are the Beat grid's steps (`hits`), named by their
-/// beats, when their lane changed after it.
+/// after it is refused, saying who changed it; so are the Beat grid's steps (`hits`) and a phrase
+/// (`move_phrase`), named by their beats, when a lane of theirs changed after it.
 pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>) -> Result<ClipsEdited, EditError> {
     ready(s)?;
     // Named by beats (all but an audio clip's own settings): another's change that moved beats
@@ -1956,10 +2074,16 @@ pub fn edit_since(s: &mut Session, g: &Gesture, tx_id: &str, since: Option<u64>)
     }
     // A comp acts on every piece of its comp, not only the clip it names (VOX-1), as the Beat
     // grid's steps act on their lane; and `set` writes clips whole, as a voice's roll sends them,
-    // so another's change to the lane since is refused rather than written over (the review's S7).
-    if let (Gesture::Hits { lane, .. } | Gesture::Comp { clip: ClipRef { lane, .. }, .. } | Gesture::Set { lane, .. }, Some(since)) =
-        (g, since)
-    {
+    // so another's change to the lane since is refused rather than written over (the review's S7). A
+    // phrase is all that is between two beats of its lanes, whatever clips that was (ARR-10).
+    let lanes = match g {
+        Gesture::Hits { lane, .. } | Gesture::Comp { clip: ClipRef { lane, .. }, .. } | Gesture::Set { lane, .. } => {
+            std::slice::from_ref(lane)
+        }
+        Gesture::MovePhrase { lanes, .. } => lanes,
+        _ => &[],
+    };
+    for (lane, since) in lanes.iter().zip(since.into_iter().cycle()) {
         let file = DataPath::lane(lane).to_string();
         let folder = format!("data/{}/", lane.module);
         crate::unchanged_since(s, since, &file, |p| p == file || p == folder.trim_end_matches('/'))?;
@@ -2109,7 +2233,7 @@ fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangeme
         format!("clip at bar {} ({n} {})", arr.bar_at(c.start()).0 + 1, if bars == 1.0 { "bar" } else { "bars" })
     };
     let (gone, new) = (only(&a, &b), only(&b, &a));
-    if !gone.is_empty() || !new.is_empty() {
+    if !gone.is_empty() || !new.is_empty() || a.len() != b.len() {
         // AGENT-27: how many the lane had and has, where only one side has clips of its own.
         let spans = |cs: &[Clip]| cs.iter().map(span).collect::<Vec<_>>();
         return crate::notes::clips_said(a.len(), b.len(), &spans(&gone), &spans(&new), arr);
@@ -2125,6 +2249,8 @@ fn spans_described(before: &LaneData, after: &LaneData, arr: &m2_song::Arrangeme
             inside(x),
             match y {
                 Clip::Audio(_) => format!("{}, changed", words(y)),
+                // As many points: one of them moved, or its value did (AGENT-27).
+                y if inside(y) == inside(x) => format!("{}, changed", inside(y)),
                 y => inside(y),
             },
         ),
