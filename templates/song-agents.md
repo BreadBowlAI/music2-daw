@@ -46,7 +46,7 @@ If `m2` alone isn't found, use that whole path. If it isn't there, music2 or the
 | `m2 edit . <file> --old <text> --new <text>` | change text in one file of the song |
 | `m2 write . <file> -` | write a whole file, from standard input |
 | `m2 listen . --bars 9-16` | measure how it sounds: loudness, peaks, bands, masking. How loud to aim, and when a track is heard: `m2 docs listening` |
-| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json` | preview the mix in new files outside the song; exit 1 and no files while a part is left out. Add `--tracks kick,bass` to hear those alone, `--every 4` to cut a long stretch into files that join up |
+| `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json` | preview the mix in new files outside the song; exit 1 and no files while a part is left out. Add `--tracks kick,bass` to hear those alone, `--every 4` to cut a long stretch into files of 4 bars that join up |
 | `m2 compare . --with ../edit.json --bars 9-16 --wav ../try.wav --strict` | before you make a change: measure it against the song as it is, matched in loudness, as louder always seems better. Write the change in `../edit.json` (`m2 docs api`), compare, read the numbers, send `../try.before.wav` and `../try.after.wav` to something that can hear, then make it: `m2 tx . ../edit.json`. More: `m2 docs listening` |
 | `m2 render . ../mix.wav` | the song as a WAV. Write it outside this folder: a WAV in here isn't part of the song |
 | `m2 undo .` | take back your own newest change, with the app open or closed |
@@ -67,7 +67,7 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
 3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask the musician.
-4. Before you judge a sound, run the test in `m2 docs agent-listening`, once a session: do audio input and image input reach you? The page says how to work with what does. Say apart what you heard, saw and measured, and ask the musician to listen.
+4. Before you judge a sound, run the test in `m2 docs agent-listening`, once a session: do audio input and image input reach you? If sound does, its next test finds how many bars reach you whole: a longer file can go missing without a word. The page says how to work with what does. Say apart what you heard, saw and measured, and what you guess, and ask the musician to listen.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.
 6. Exit status 3 means the musician is busy with that part: wait, then try again. Exit status 2 means
