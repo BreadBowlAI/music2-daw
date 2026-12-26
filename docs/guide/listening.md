@@ -165,8 +165,9 @@ m2 compare . --with ../edit.json --bars 5-6 --wav ../blind/pair.wav --blind --ke
 
 ### A long stretch, in short files
 
-Some listeners take only a few seconds of sound at a time. `--every 4` cuts the preview into files
-of 4 bars each:
+Some listeners take only a few seconds of sound at a time, and an agent's audio input may leave a longer
+file out without a word: it [finds its length first](agent-listening.md#how-long-a-file-reaches-you-whole).
+`--every 4` cuts the preview into files of 4 bars each:
 
 ```bash
 m2 listen . --bars 1-10 --wav ../mix.wav --every 4 --json

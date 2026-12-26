@@ -71,8 +71,9 @@ open: here they say "music2 doesn't have this song open". You don't need them.
 3. `--as` and `--why` aren't needed: with no app open, each change goes into the song's own history as
    `agent`'s. Give `--as <your name>` to name yours; `undo` then takes back only steps by that name.
 4. Before you judge a sound, run the test in `npx @music2/web docs agent-listening`, once a session: do
-   audio input and image input reach you? The page says how to work with what does. Say apart what you
-   heard, saw and measured. Ask the person to listen in the game. Measure a game value with `--value`, a stinger with
+   audio input and image input reach you? If sound does, its next test finds how many bars reach you
+   whole: a longer file can go missing without a word. The page says how to work with what does. Say apart
+   what you heard, saw and measured, and what you guess. Ask the person to listen in the game. Measure a game value with `--value`, a stinger with
    `--stinger`, a move with `--to`. None writes anything into the song. Compare a track's "as heard"
    with the line "before the master", not with the mix: the master comes after both.
 5. The game decides when things play, in its own code (`start()`, `play()`, `to()`, `set()`,

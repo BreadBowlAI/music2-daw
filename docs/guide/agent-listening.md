@@ -5,6 +5,8 @@
   work, and each has something it can't tell.
 - Find out which you have with [a small test](#find-out-what-reaches-you), once in a session, before
   you judge a sound. It takes music2 about 15 seconds.
+- If you hear, then find [the longest file that reaches you whole](#how-long-a-file-reaches-you-whole),
+  and give your ear no longer one.
 - Then work in [the loop](#the-loop): one aim, one problem, one small change, the same bars again.
 - Say apart what you heard, what you saw, what you measured and what you guess. Never say you heard
   what you measured.
@@ -17,7 +19,7 @@
 | Do I hear? | a tool of this session gives you a file **as sound**, and with it you pass the test below |
 | Do I see? | the same, with a picture |
 | Can I measure? | `m2 listen . --bars 1 --strict --json` prints numbers you can read |
-| How much at a time? | the tool's own words say how long and how large a file may be, and in which formats. music2 writes 24-bit WAV, about 290 KB a second. A tool may cut a long file off and not say so: check that the last bar reached you too |
+| How much at a time? | the tool's own words may say how long and how large a file may be, and in which formats. music2 writes 24-bit WAV, about 290 KB a second. A tool can leave a long file out, or cut its end off, and not say so: [find out](#how-long-a-file-reaches-you-whole) |
 | Which song is this file from? | you wrote down its bars and the song's version. `m2 listen` with `--every 4 --json` gives both, in `parts.files` and `parts.song` |
 
 - Finding, reading, decoding or playing a WAV isn't hearing it. A WAV played on this computer reaches
@@ -65,17 +67,71 @@ echo "$check"
 | pictures, no sound | [with pictures and numbers](#with-pictures-and-numbers) |
 | text alone | [with numbers alone](#with-numbers-alone) |
 
+### How long a file reaches you whole
+
+Only if you hear. One audio input took every file of one bar, and never got those of two bars or four: no
+error, only no sound. So find your length before you judge the song. These lines make ten files, two of
+each length: 1, 2, 4, 8 and 16 bars. There is a kick on every beat, and claps in the last bar alone, 1 to
+4 of them. It takes music2 about 25 seconds.
+
+```bash
+long="$(mktemp -d)"
+m2 new "$long/song" > /dev/null
+mkdir "$long/files"
+hits() { # a track's notes: its pitch, on each beat from the first to the last
+  notes=""
+  for beat in $(seq $2 $3); do
+    notes="$notes, {\"pitch\": \"$1\", \"start\": $beat, \"length\": 0.25, \"velocity\": 0.9}"
+  done
+  echo "{\"clips\": [{\"id\": \"aaaaaaaa\", \"start\": 0, \"length\": $(($3 + 1)), \"notes\": [${notes#, }]}]}"
+}
+for bars in 1 2 4 8 16; do
+  for file in a b; do
+    claps=$((RANDOM % 4 + 1)); last=$((bars * 4 - 4))
+    hits C2 0 $((last + 3)) > "$long/song/data/kick/hits.json"
+    hits D2 $last $((last + claps - 1)) > "$long/song/data/clap/hits.json"
+    m2 listen "$long/song" --bars 1-$bars --tracks kick,clap --wav "$long/files/$bars$file.wav" > /dev/null
+    echo "$bars$file $claps" >> "$long/key.txt"
+  done
+done
+echo "$long"
+```
+
+1. Give `files/1a.wav` and `files/1b.wav` to your audio input, then `2a` and `2b`, and so on. Write down
+   how many claps each ends with.
+2. **Stop at the first length that doesn't come whole both times**: no sound, or kicks and no claps.
+3. Only then read `key.txt`, and delete the folder. **Your length** is the longest one with both answers
+   right, where every shorter one has them right too. Go by its seconds: a bar is 2 here, and more in a
+   slower song.
+
+| Bars | Seconds | Size |
+|---|---|---|
+| 1 | 2 | 0.6 MB |
+| 2 | 4 | 1.2 MB |
+| 4 | 8 | 2.4 MB |
+| 8 | 17 | 4.8 MB |
+| 16 | 33 | 9.5 MB |
+
+- **Keep to it for the session**: `--bars` no longer than your length, or `--every <your bars>` for a
+  longer stretch. The next session finds its own.
+- A file of that length can still go missing later. If nothing comes back, or it ends too soon, say you
+  didn't hear those bars, and cut them in half.
+- Short files can't tell you how a long part builds. Hear them in order, and say you heard it in pieces.
+
 ## With sound
 
 1. **Render the bars** with music2: `m2 listen . --bars 7-10 --wav ../mix.wav --strict --json`. Where a
    part of the song changes, take a bar or two on each side: you judge a chorus by how it comes in.
-2. **Give the WAV to your audio input**, and check that sound came back: not a path, a text or an error.
+   No more bars than [your length](#how-long-a-file-reaches-you-whole).
+2. **Give the WAV to your audio input**, and check that sound came back, to its last bar: not a path, a
+   text or an error.
 3. **Hear the whole mix first**, all of it. Write what you hear by its bar: "bar 9: the bass covers the
    chords". Then hear tracks by themselves: `--tracks bass,chords`.
 4. **Then read the numbers**, and the picture if you see. They help find what makes the sound you heard.
-5. **A long stretch**: `--every 4` cuts it into [files that join up](listening.md#a-long-stretch-in-short-files).
+5. **A long stretch**: `--every <your bars>` cuts it into [files that join up](listening.md#a-long-stretch-in-short-files).
    Hear them in order.
-6. **Before and after**: `m2 compare` writes both [matched in loudness](listening.md#compare-a-change). Did you make the
+6. **Before and after**: `m2 compare` writes both [matched in loudness](listening.md#compare-a-change). It has no
+   `--every`: cut a longer stretch into `--bars` of your length, and make a pair of each. Did you make the
    change, or hope for one answer? Use `--blind`: one agent makes the pair, and another, who doesn't
    know which is which, hears it.
 
@@ -120,10 +176,10 @@ name. There are no words in the picture: `png` in the JSON says what each block,
 
 | What happens | Do |
 |---|---|
-| your audio input refuses the file, or nothing comes back | work with pictures and numbers, and say so |
+| your audio input refuses the file, or nothing comes back | a shorter file: is it longer than [your length](#how-long-a-file-reaches-you-whole)? If one bar doesn't come either, work with pictures and numbers, and say so |
 | the picture doesn't open | work with numbers, and say so |
 | `--strict` stops: exit 1, `"ok": false`, no file | repair what it names, or tell the musician. A song with a part left out is never evidence of how the song sounds |
-| the file is too long or too large | fewer bars, or `--every 2`. Let music2 make the files |
+| the file is too long or too large | fewer bars, or `--every` with fewer. Let music2 make the files |
 | your tool doesn't take a 24-bit WAV | say so, and use pictures and numbers. Don't change the file with another program and keep quiet about it: you'd judge that program's file, not the song |
 | the only thing that hears is another service on the internet | ask the musician first. It sends their music away from their computer. This session's own input is the one they gave you |
 
@@ -139,6 +195,8 @@ numbers are real.
    ```bash
    m2 listen . --bars 1-4 --wav ../base.wav --every 4 --strict --json > ../base.json
    ```
+
+   If you hear, `--every` takes your length in place of 4.
 
 3. **One problem**, with its bars and its tracks. "Bars 1 to 4: the chords are 10 dB under the mix before
    the master. Around 1,000 Hz the bass and the chords cover each other for 60 % of the time."
@@ -180,7 +238,8 @@ numbers are real.
 
 ## What to report
 
-Leave out a line that has nothing to say. Never fill one in with a guess.
+Leave out a line that has nothing to say. Never fill one in with a guess. If you hear, say your length
+too: "Reaches me: sound (5 of 5), files of 2 bars (4 seconds), pictures (5 of 5)".
 
 ```text
 Aim:         the chords carry bars 1 to 4, warm and easy to hear

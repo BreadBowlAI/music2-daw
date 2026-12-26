@@ -104,6 +104,7 @@ fn every_page_an_agent_starts_from_sends_it_to_how_an_agent_listens() {
         "isn't seeing",
         "the name of a model",
         "never evidence of how the song sounds",
+        "\n### How long a file reaches you whole\n",
         "\n## With sound\n",
         "\n## With pictures and numbers\n",
         "\n## With numbers alone\n",
@@ -114,17 +115,20 @@ fn every_page_an_agent_starts_from_sends_it_to_how_an_agent_listens() {
     }
 }
 
-// AGENT-55: the lines of the page's test, run as they stand with this m2. They make five sounds and
-// five pictures, each what the key says it is, and nothing said on the way gives an answer away.
-#[test]
-fn the_pages_own_test_makes_files_that_match_its_key() {
+/// The lines that follow `heading` on the page for an agent that listens, run with this m2 in a
+/// scratch `home`, as they stand but for `with` (each once in them, and what it is here): what they
+/// said, and the folder of their own that they keep their key in.
+fn the_pages_lines(heading: &str, with: &[(&str, &str)], home: &Home) -> (String, PathBuf) {
     let page = expanded("agent-listening");
-    let from = page.split_once("\n## Find out what reaches you\n").expect("the page's test has its place").1;
+    let from = page.split_once(&format!("\n{heading}\n")).expect("the page's test has its place").1;
     let lines = from.split_once("```bash\n").unwrap().1.split_once("```").unwrap().0;
-    let home = Home::new("agent-listening");
+    let lines = with.iter().fold(lines.to_string(), |lines, (was, now)| {
+        assert_eq!(lines.matches(was).count(), 1, "{was:?} is once in:\n{lines}");
+        lines.replace(was, now)
+    });
     let bin = Path::new(env!("CARGO_BIN_EXE_m2")).parent().unwrap();
     let out = Command::new("bash")
-        .args(["-euc", lines])
+        .args(["-euc", &lines])
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
         .env("HOME", &home.0)
         .env("TMPDIR", &home.0)
@@ -136,12 +140,21 @@ fn the_pages_own_test_makes_files_that_match_its_key() {
         .unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success(), "{said}");
-    assert!(!said.contains("kick") && !said.contains("hats"), "it gives an answer away: {said}");
     let check = std::fs::read_dir(&home.0)
         .unwrap()
         .map(|e| e.unwrap().path())
         .find(|p| p.join("key.txt").is_file())
         .expect("the test keeps its key in a folder of its own");
+    (said, check)
+}
+
+// AGENT-55: the lines of the page's test, run as they stand with this m2. They make five sounds and
+// five pictures, each what the key says it is, and nothing said on the way gives an answer away.
+#[test]
+fn the_pages_own_test_makes_files_that_match_its_key() {
+    let home = Home::new("agent-listening");
+    let (said, check) = the_pages_lines("## Find out what reaches you", &[], &home);
+    assert!(!said.contains("kick") && !said.contains("hats"), "it gives an answer away: {said}");
     let song = check.join("song");
     // What each answer names, made again by itself.
     let made = |track: &str, kind: &str| {
@@ -176,6 +189,46 @@ fn the_pages_own_test_makes_files_that_match_its_key() {
     };
     assert!(band("kick", "63") > band("kick", "8000") + 20.0);
     assert!(band("hats", "8000") > band("hats", "63") + 20.0);
+}
+
+// AGENT-55 (#319): the lines of the page's test of length, run with this m2. Two files of each
+// length, longer and longer, with a kick on every beat and claps in the last bar alone, as many as
+// the key says: a file that is left out, or that comes without its end, has no answer. Its two
+// longest are left out here: the same lines make them, in four times the work of the others together.
+#[test]
+fn the_pages_test_of_length_says_if_a_file_came_whole() {
+    let home = Home::new("agent-length");
+    let lengths = ("for bars in 1 2 4 8 16; do", "for bars in 1 2 4; do");
+    let (said, check) = the_pages_lines("### How long a file reaches you whole", &[lengths], &home);
+    assert_eq!(said.trim(), check.to_str().unwrap(), "it says where the files are, and nothing else");
+    let key = std::fs::read_to_string(check.join("key.txt")).unwrap();
+    let answers: Vec<_> = key.lines().map(|l| l.split_once(' ').unwrap()).collect();
+    let names = ["1a", "1b", "2a", "2b", "4a", "4b"];
+    assert_eq!(answers.iter().map(|(n, _)| *n).collect::<Vec<_>>(), names, "{key}");
+    assert_eq!(std::fs::read_dir(check.join("files")).unwrap().count(), names.len());
+    let mut sizes = std::collections::BTreeMap::new();
+    for (n, claps) in answers {
+        let (bars, claps) = (n.trim_end_matches(['a', 'b']).parse::<usize>().unwrap(), claps.parse::<usize>().unwrap());
+        assert!((1..=4).contains(&claps), "{key}");
+        let at = check.join(format!("files/{n}.wav"));
+        let size = std::fs::metadata(&at).unwrap().len();
+        assert_eq!(*sizes.entry(bars).or_insert(size), size, "{n}: a file's size gives its answer away");
+        let mut wav = hound::WavReader::open(&at).unwrap();
+        let rate = f64::from(wav.spec().sample_rate);
+        let left: Vec<f64> = wav.samples::<i32>().step_by(2).map(|x| f64::from(x.unwrap()) / f64::from(1 << 23)).collect();
+        // The starter song goes at 116 beats a minute, four to a bar.
+        let beat = 60.0 / 116.0 * rate;
+        assert!((left.len() as f64 - bars as f64 * 4.0 * beat).abs() < 2.0, "{n} isn't {bars} bars long");
+        // A clap has far more of the highest sound than a kick: how much each sample differs from the last.
+        let high = |b: usize| {
+            let from = (b as f64 * beat) as usize;
+            left[from..from + (rate * 0.12) as usize].windows(2).map(|x| (x[1] - x[0]).powi(2)).sum::<f64>()
+        };
+        let heard: Vec<usize> = (0..bars * 4).filter(|b| high(*b) > 2.0).collect();
+        let last = bars * 4 - 4;
+        assert_eq!(heard, (last..last + claps).collect::<Vec<_>>(), "{n}: the beats with a clap");
+        assert!((0..bars * 4).all(|b| high(b) > 0.1), "{n} has a kick on every beat, so its end can be told from silence");
+    }
 }
 
 /// The pages `docs/guide/SUMMARY.md` names, in order: their topics.

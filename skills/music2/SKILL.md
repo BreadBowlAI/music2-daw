@@ -65,12 +65,12 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 - Start with the bars in question (`m2 focus .` shows the app's selection), in fresh files outside the song:
   `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json`. Omit files you won't use.
-- Once a session, find out if sound or pictures reach you: `m2 docs agent-listening` has the test, and
-  how to work with either or neither (an older `m2` has no such page). With audio input, open the WAV
-  as audio. A path, printed bytes or a WAV played on this computer isn't hearing. If your tool exposes
-  `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded file inside that tool, and
-  don't print it. No sound came back? Use the PNG or the numbers, and say so.
-- The whole mix first, then `--tracks kick,bass`. `--every 4` cuts a long stretch into files that join up.
+- Once a session, test if sound or pictures reach you, and how many bars of sound at a time: a longer file
+  can go missing without a word. `m2 docs agent-listening` has both tests, and how to work with either or
+  neither (an older `m2`'s may not: try 1 bar, then 2, then 4). Give the WAV to your audio input. A path,
+  printed bytes or a WAV played on this computer isn't hearing. If your tool exposes `audio(dataUrl)`, pass it,
+  inside that tool, `data:audio/wav;base64,` plus the complete encoded file, and don't print it. No sound? Say so.
+- The whole mix first, then `--tracks kick,bass`. `--every <your bars>` cuts a long stretch into files that join up.
 - Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --strict --json`.
   Read the numbers, hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder
   always seems better), then land it: `m2 tx . ../edit.json`. No `compare`? `m2 listen --with`.
