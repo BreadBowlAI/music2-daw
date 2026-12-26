@@ -650,3 +650,60 @@ fn m2_import_takes_a_file_there_already_alike_open_and_closed() {
     assert_eq!(said, [(&json!("there.wav"), &json!(0.5), &json!(true)), (&json!("good.wav"), &json!(0.25), &json!(false))]);
     assert_eq!(open.top(), before, "no undo step");
 }
+
+// AGENT-1, AGENT-53: a file the song has already that is cut short while a later one is still coming
+// in refuses the import, with the app open as with it closed: nothing of it comes in, and the file
+// there is left as it is. The later one is a pipe, whose reader waits: when `m2` opens it, the file
+// before it has been read and found in the song, and none is named yet.
+#[cfg(unix)]
+#[test]
+fn m2_import_refuses_a_file_there_that_changes_meanwhile_alike_open_and_closed() {
+    let files = Temp::new("import-changed");
+    let (take, late, pipe) = (files.0.join("take.wav"), files.0.join("late.wav"), files.0.join("pipe.wav"));
+    wav(&take, 8.0);
+    wav(&late, 0.25);
+    let whole = std::fs::read(&take).unwrap();
+    let open = App::open("first-song", |song| std::fs::create_dir_all(song.join("assets")).unwrap());
+    let shut = files.0.join("song");
+    copy(&example("first-song"), &shut);
+    std::fs::create_dir_all(shut.join("assets")).unwrap();
+    let home = files.0.join("home");
+    let before = open.top();
+    let run = |song: &Path, more: &[&str]| {
+        std::fs::write(song.join("assets/old.wav"), &whole).unwrap();
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let args = [&["import", song.to_str().unwrap(), take.to_str().unwrap(), pipe.to_str().unwrap()][..], more].concat();
+        let o = std::thread::scope(|t| {
+            let import = t.spawn(|| if song == open.song { open.m2_with(&args, &[("M2_AS", "Claude")]) } else { m2_in(&home, &args, &[]) });
+            // Opened for writing: no sooner than `m2`, or the app, opens it to read.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let at = pipe.clone();
+            std::thread::spawn(move || tx.send(std::fs::OpenOptions::new().write(true).open(at)));
+            let mut to = rx.recv_timeout(Duration::from_secs(60)).expect("the import never came to its second file").unwrap();
+            std::fs::OpenOptions::new().write(true).open(song.join("assets/old.wav")).unwrap().set_len(400).unwrap();
+            // Its header through the pipe; a plain file of that name from the next read on.
+            std::fs::copy(&late, files.0.join("next.wav")).unwrap();
+            std::fs::rename(files.0.join("next.wav"), &pipe).unwrap();
+            // Its reader may have all it wants, and close, before the end.
+            let _ = std::io::Write::write_all(&mut to, &std::fs::read(&late).unwrap());
+            drop(to);
+            import.join().unwrap()
+        });
+        let mut held: Vec<_> = std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        held.sort();
+        assert_eq!(held, ["old.wav"], "{more:?}: nothing of the import: {}", said(&o));
+        assert_eq!(std::fs::read(song.join("assets/old.wav")).unwrap(), whole[..400], "{more:?}: never touched");
+        // The app says of any edit it refuses that it was one.
+        let err = String::from_utf8(o.stderr).unwrap().replacen("error: edit rejected: ", "error: ", 1);
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), err)
+    };
+    for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
+        let (a, b) = (run(&open.song, more), run(&shut, more));
+        assert_eq!(a, b, "{more:?}: the app open, then closed");
+        let (code, out, err) = a;
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{more:?}: {err}");
+        assert!(err.starts_with("error: ") && err.contains("take.wav") && err.contains("assets/old.wav"), "{more:?}: {err}");
+    }
+    assert_eq!(open.top(), before, "no undo step");
+}

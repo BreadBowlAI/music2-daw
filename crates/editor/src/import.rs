@@ -13,7 +13,8 @@
 //! session is asked, but becomes an asset only inside the change that places it, after that
 //! change's check (AGENT-3): a part file is no file of the song, and one dropped unnamed goes.
 //! Several files come in so too ([`bring`]): every one staged before [`name_all`] names the first,
-//! so one that is refused leaves nothing of the others (AGENT-53).
+//! so one that is refused leaves nothing of the others (AGENT-53). A file used again is looked at
+//! once more just before that: it is somebody else's, and may have changed since it was staged.
 //!
 //! [`place`] puts the files' clips in the song as one Tx, one undo step, after taking the new
 //! files in (D1): onto an audio lane, one after another; or onto a new audio track each
@@ -256,17 +257,18 @@ pub fn bring(dir: &Path, from: Vec<Source>, each: &mut dyn FnMut(&[Vec<f32>])) -
     done
 }
 
-/// [`Staged::name`] for every file of one import, in order (AGENT-53): one whose bytes an earlier
-/// one of them has is that one's asset. A name the disk refuses ends it, saying what came in
-/// before; what didn't goes.
+/// [`Staged::name`] for every file of one import, in order (AGENT-53), once every one that is used
+/// again is seen to be there still: one whose bytes an earlier one of them has is that one's asset.
+/// A name the disk refuses ends it, saying what came in before; what didn't goes.
 pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
+    staged.iter().try_for_each(Staged::still_there)?;
     let mut named: Vec<Imported> = vec![];
     for mut f in staged {
         if let Some(same) = named.iter().find(|n| n.hash == f.file.hash) {
             f.is_there_as(same.asset.clone());
         }
-        match f.name() {
-            Ok(file) => named.push(file),
+        match f.named(None) {
+            Ok((file, _)) => named.push(file),
             Err(EditError::Io(why)) => {
                 let new: Vec<String> = named.iter().filter(|n| !n.reused).map(|n| format!("{ASSETS}/{}", n.asset)).collect();
                 let before = match &new[..] {
@@ -301,9 +303,10 @@ impl Staged {
     }
 
     /// Make it an asset: its part given the first free name, create-only, and its folder synced (a
-    /// file whose bytes were there already is that asset). A name whose note's name
-    /// (`kick.wav.json`, LIB-7) is taken is taken too, so no file inherits another's note. The lock
-    /// goes after. A FLAC's or an AIFF's WAV gets its note, saying what it was made from (FMT-24).
+    /// file whose bytes were there already is that asset; refused if that one changed since). A name
+    /// whose note's name (`kick.wav.json`, LIB-7) is taken is taken too, so no file inherits
+    /// another's note. The lock goes after. A FLAC's or an AIFF's WAV gets its note, saying what it
+    /// was made from (FMT-24).
     pub fn name(self) -> Result<Imported, EditError> {
         self.name_noted(None).map(|(file, _)| file)
     }
@@ -312,6 +315,25 @@ impl Staged {
     /// WRITE-1): `from`, a sample's credit, and what a FLAC's or an AIFF's WAV was made from (FMT-24). Whether
     /// a note was written now (one there already is kept, but for a note of yours).
     pub fn name_noted(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
+        self.still_there()?;
+        self.named(from)
+    }
+
+    /// Refuses one whose bytes were found in the song when it was staged and aren't there now
+    /// (AGENT-53): that file is no part of this import, so anybody may have changed it since. It is
+    /// read again only if its stamp changed.
+    fn still_there(&self) -> Result<(), EditError> {
+        let Imported { name, asset, hash, .. } = &self.file;
+        if self.part.is_some() || HashCache::global().hash(&self.folder.join(asset.as_str())).is_ok_and(|now| now == *hash) {
+            return Ok(());
+        }
+        Err(refused(format!(
+            "{name} was in the song already, as {ASSETS}/{asset}, but that file changed while the import went on, so nothing came in. \
+             Import again: {name} gets a file of its own"
+        )))
+    }
+
+    fn named(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
         let song = self.folder.parent().map(Path::to_path_buf).unwrap_or_default();
         let file = self.name_only()?;
         let mut note = serde_json::Map::new();
