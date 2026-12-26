@@ -118,6 +118,21 @@ impl ClipId {
         (1..=16).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     }
 
+    /// The next id in text order after `id`, or the first there is after none (`""`): one letter
+    /// longer, and after one of 16, the last letter that isn't a `z` raised. None after sixteen
+    /// `z`s, the last id there is.
+    pub fn after(id: &str) -> Option<String> {
+        if id.len() < 16 {
+            return Some(format!("{id}0"));
+        }
+        let id = id.trim_end_matches('z');
+        let raised = match id.chars().next_back()? {
+            '9' => 'a',
+            c => char::from(c as u8 + 1),
+        };
+        Some(format!("{}{raised}", &id[..id.len() - 1]))
+    }
+
     /// The id a CLI, a sandboxed tool or a fix gives the `n`th clip it creates in `lane`: the
     /// first 8 Crockford characters of SHA-256(`tx_id` ‖ lane address ‖ n), so `tx_id` is the
     /// only random input. The parts are joined by NUL bytes, `n` written in decimal, so no two
@@ -188,6 +203,28 @@ mod tests {
             assert_eq!(Key::from_segment(k), Some(key));
         }
         assert_eq!(Key::from_segment("kick-"), None, "no key ends in `-`");
+    }
+
+    // FMT-11 (F4 of #298): every id but the last has one after it, and nothing fits between a short
+    // one and its next.
+    #[test]
+    fn the_id_after() {
+        for (id, next) in [
+            ("", "0"),
+            ("c0000001", "c00000010"),
+            ("zzzzzzzz", "zzzzzzzz0"),
+            ("zzzzzzzzzzzzzzz", "zzzzzzzzzzzzzzz0"),
+            ("0000000000000000", "0000000000000001"),
+            ("0000000000000009", "000000000000000a"),
+            ("000000000000009z", "00000000000000a"),
+            ("azzzzzzzzzzzzzzz", "b"),
+            ("zzzzzzzzzzzzzzzy", "zzzzzzzzzzzzzzzz"),
+        ] {
+            let after = ClipId::after(id);
+            assert_eq!(after.as_deref(), Some(next), "after {id}");
+            assert!(ClipId::valid(next) && next > id, "{next} after {id}");
+        }
+        assert_eq!(ClipId::after("zzzzzzzzzzzzzzzz"), None, "the last there is");
     }
 
     // FMT-11

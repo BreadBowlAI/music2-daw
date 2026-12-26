@@ -763,10 +763,13 @@ fn apply_then(
             }
         }
         Gesture::MovePhrase { lanes, start, end, by, copy } => {
-            starts(*start)?;
+            finite("the phrase's start", *start)?;
             finite("the phrase's end", *end)?;
             finite("how far it moves", *by)?;
             let no = |why: String| Err(EditError::Rejected(why));
+            if phrase::before(*start, 0.0) {
+                return no("A phrase can't start before the song starts (bar 1).".into());
+            }
             if lanes.is_empty() {
                 return no("Name at least one lane the phrase is on.".into());
             }
@@ -776,35 +779,68 @@ fn apply_then(
             if *by == 0.0 {
                 return no("Say how far to move the phrase: 0 beats leaves it where it is.".into());
             }
+            // The span itself, whatever the clips in it, so that a rest it starts with counts.
+            if phrase::before(start + by, 0.0) {
+                let what = if *copy { "A copy of the phrase" } else { "The phrase" };
+                let room = match m2_song::lane::number(clean(*start)).as_str() {
+                    "0" => "where the song does, so it can only go later".into(),
+                    "1" => format!("at {}, so it can go 1 beat earlier at most", crate::notes::clip_place(arr, *start)),
+                    n => format!("at {}, so it can go {n} beats earlier at most", crate::notes::clip_place(arr, *start)),
+                };
+                return no(format!("{what} can't start before the song starts: the phrase starts {room}."));
+            }
             let lanes: BTreeSet<&LaneAddr> = lanes.iter().collect();
             let mut any = false;
             for lane in lanes {
                 let l = w.lane(lane)?;
-                let (mut moved, mut after) = (vec![], vec![]);
-                for i in 0..l.was.len() {
-                    let c = &l.was[i];
-                    let Some(cut) = Cut::of(c, *start, *end, rev.compiled.data.tempo())? else { continue };
-                    starts(cut.inside.start() + by)?;
-                    if *copy {
-                        let mut inside = cut.inside;
-                        inside.set_start(inside.start() + by);
-                        inside.set_id(None);
-                        moved.push((inside, true));
-                        continue;
-                    }
-                    if !cut.whole() && c.versions_wait() {
+                let edge = |x: f64| phrase::edge(x, l.was.iter().map(Clip::start));
+                let (start, end) = (edge(*start), edge(*end));
+                let tempo = rev.compiled.data.tempo();
+                let cuts = l.was.iter().map(|c| Cut::of(c, start, end, tempo)).collect::<Result<Vec<_>, _>>()?;
+                // Where the clips that stay start, and the parts that do.
+                let mut stay: Vec<f64> = vec![];
+                for (c, cut) in l.was.iter().zip(&cuts) {
+                    let cut = cut.as_ref().filter(|_| !copy);
+                    if cut.is_some_and(|cut| !cut.whole()) && c.versions_wait() {
                         return no(format!("A clip with versions that wait can't be cut at a phrase's edge. {KEEP_ONE}."));
                     }
+                    stay.extend(cut.is_none_or(|cut| cut.before.is_some()).then(|| c.start()));
+                    stay.extend(cut.and_then(|cut| cut.after.as_ref()).map(Clip::start));
+                }
+                let (mut moved, mut after) = (vec![], vec![None; cuts.len()]);
+                for (i, cut) in cuts.into_iter().enumerate() {
+                    let Some(mut cut) = cut else { continue };
+                    let to = phrase::landing(cut.inside.start() + by, &stay);
+                    if *copy {
+                        cut.inside.set_start(to);
+                        cut.inside.set_id(None);
+                        moved.push((cut.inside, true));
+                        continue;
+                    }
                     let first = cut.before.is_none();
-                    let cut = cut.moved(*by);
+                    let cut = cut.moved(to);
                     l.keep[i] = cut.before;
                     moved.push((cut.inside, !first));
-                    after.extend(cut.after);
+                    after[i] = cut.after;
                 }
                 any |= !moved.is_empty();
-                let stays = l.keep.iter_mut().flatten().chain(&mut after).collect();
-                phrase::on_top(&mut moved, stays, &mut || mint(lane));
-                l.added.extend(moved.into_iter().chain(after.into_iter().map(|c| (c, true))));
+                let stays = l.keep.iter_mut().zip(&mut after).flat_map(|(k, a)| k.iter_mut().chain(a)).collect();
+                if let Err(none) = phrase::in_order(stays, &mut moved, &mut || mint(lane)) {
+                    let (id, at) = (&none.id, crate::notes::clip_place(arr, none.at));
+                    let rule = "of automation clips that start together the one with the last id plays";
+                    let file = DataPath::lane(lane);
+                    return no(match none.over {
+                        true => format!(
+                            "The phrase can't go there: a clip of it would start at {at}, where the clip `{id}` does, and {rule}. No id is \
+                             left after that one. Move the phrase to another beat, or give that clip another id in {file}."
+                        ),
+                        false => format!(
+                            "The phrase can't be cut at {at}: the clip `{id}` starts there, and {rule}. No id is left before that one, \
+                             for the clip that goes on under it. Give that clip another id in {file}."
+                        ),
+                    });
+                }
+                l.added.extend(moved.into_iter().chain(after.into_iter().flatten().map(|c| (c, true))));
             }
             if !any {
                 return no(format!(
@@ -1117,12 +1153,12 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
 pub(crate) const SAME_PLACE: f64 = 1e-6;
 
 /// How far place `x` is after place `y`, in whole `SAME_PLACE`s (before: negative).
-fn apart(x: f64, y: f64) -> i64 {
+pub(crate) fn apart(x: f64, y: f64) -> i64 {
     ((x - y) / SAME_PLACE).round() as i64
 }
 
 /// Beats as the lane format writes them: no float noise past a millionth, as the roll writes them.
-fn clean(x: f64) -> f64 {
+pub(crate) fn clean(x: f64) -> f64 {
     (x * 1e6).round() / 1e6 + 0.0
 }
 
