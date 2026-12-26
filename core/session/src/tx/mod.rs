@@ -1412,7 +1412,9 @@ impl Session {
                     if let Some(text) = tx.exact.get(&file).filter(|_| base.sha() == cur.sha)
                         && let Ok(was) = read(Some(text))
                     {
-                        debug_assert_eq!(m2_song::canonical(&was), &*new, "the text holds the clips the undo makes");
+                        // As each reads back: a start of -0 sorts before 0 until it is written 0.
+                        let form = |text: &str| read(Some(text)).map(|d| m2_song::canonical(&d));
+                        debug_assert_eq!(form(&m2_song::canonical(&was)), form(&new), "the text holds the clips the undo makes");
                         (next, new) = ((*was).clone(), text.clone());
                     }
                     let after = Sha::of(new.as_bytes());
