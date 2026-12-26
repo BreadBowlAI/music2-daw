@@ -181,6 +181,14 @@ check((await step("Meta+z")) && (await until(async () => JSON.stringify(await la
 
 // ---------------------------------------------------------------- a note a millionth before a step
 
+await reNote(KICK, "kickbeat", (notes) => notes.map((n) => (n.start === 1 ? { ...n, start: 0.9999986 } : n)));
+check(
+  await until(async () => (await lane(KICK)).some((n) => n[0] === 0.9999986) && (await on(KICK, 0.75)) && !(await on(KICK, 1))),
+  "a Kick note more than a millionth before beat 2 is in the step before it",
+);
+await step("Meta+z");
+check(await until(async () => await on(KICK, 1)), "an undo puts it back on beat 2");
+
 await reNote(KICK, "kickbeat", (notes) => notes.map((n) => (n.start === 1 ? { ...n, start: 0.999999 } : n)));
 check(
   await until(async () => (await lane(KICK)).some((n) => n[0] === 0.999999) && (await on(KICK, 1)) && !(await on(KICK, 0.75)) && (await marks(KICK)).length === 0),

@@ -16,18 +16,26 @@ pub(crate) const EPS: f64 = 1e-9;
 /// Whether `x` and `y` are one place: a millionth of a beat apart or less (KIT-11), so no edge
 /// leaves a sliver of a clip behind.
 fn same_place(x: f64, y: f64) -> bool {
-    (-1..=1).contains(&apart(x, y))
+    (-1.0..=1.0).contains(&apart(x, y))
 }
 
 /// Whether beat `x` is before beat `y`, and not on its place.
 pub(crate) fn before(x: f64, y: f64) -> bool {
-    apart(x, y) < -1
+    apart(x, y) < -1.0
 }
 
-/// Edge `x` of a phrase on a lane whose clips start at `starts`: where the first that starts on its
-/// place does, so that what is cut there starts with that clip, and not a hair after it.
-pub(crate) fn edge(x: f64, starts: impl Iterator<Item = f64>) -> f64 {
-    starts.filter(|s| same_place(*s, x)).fold(x, f64::min)
+/// An edge of a phrase on one lane: the beat `at` that was asked for, which says what is in the
+/// phrase, and `cut`, on its place, where the lane's clips are cut there.
+#[derive(Clone, Copy)]
+pub(crate) struct Edge {
+    at: f64,
+    cut: f64,
+}
+
+/// Edge `x` of a phrase on a lane whose clips start at `starts`: cut where the first that starts on
+/// its place does, so that what is cut there starts with that clip, and not a hair after it.
+pub(crate) fn edge(x: f64, starts: impl Iterator<Item = f64>) -> Edge {
+    Edge { at: x, cut: starts.filter(|s| same_place(*s, x)).fold(x, f64::min) }
 }
 
 /// Where a clip that would start at `x` goes: where the last of `stays` on its place starts, so that
@@ -46,15 +54,15 @@ fn until(c: &mut Clip, end: f64) {
     c.set_length(if c.start() + length < end { length.next_up() } else { length });
 }
 
-/// Put the points of automation clip `c` that are on beat `x`'s place on it, for a cut there.
-fn points_on(c: &mut Clip, x: f64) {
-    let at = x - c.start();
+/// Put the points of automation clip `c` that are on edge `x`'s place where it is cut.
+fn points_on(c: &mut Clip, x: Edge) {
+    let (at, cut) = (x.at - c.start(), x.cut - c.start());
     let beats: Vec<&mut f64> = match c {
         Clip::Control(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
         Clip::Steps(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
         _ => return,
     };
-    beats.into_iter().filter(|b| same_place(**b, at)).for_each(|b| *b = at);
+    beats.into_iter().filter(|b| same_place(**b, at)).for_each(|b| *b = cut);
 }
 
 /// A clip cut at a phrase's edges, each part where it was. The first part has the clip's id, the
@@ -67,10 +75,10 @@ pub(crate) struct Cut {
 }
 
 impl Cut {
-    /// Clip `c` cut at the edges of beats `start` to `end`, or None where nothing of it is inside.
-    pub(crate) fn of(c: &Clip, start: f64, end: f64, tempo: &TempoMap) -> Result<Option<Cut>, EditError> {
-        let (starts_before, ends_after) = (before(c.start(), start), before(end, c.end()));
-        if !before(c.start(), end) || (starts_before && !before(start, c.end())) {
+    /// Clip `c` cut at the edges `start` and `end`, or None where nothing of it is inside.
+    pub(crate) fn of(c: &Clip, start: Edge, end: Edge, tempo: &TempoMap) -> Result<Option<Cut>, EditError> {
+        let (starts_before, ends_after) = (before(c.start(), start.at), before(end.at, c.end()));
+        if !before(c.start(), end.at) || (starts_before && !before(start.at, c.end())) {
             return Ok(None);
         }
         let mut cut = Cut { before: None, inside: c.clone(), after: None };
@@ -82,12 +90,12 @@ impl Cut {
         }
         if starts_before {
             points_on(&mut cut.inside, start);
-            let (before, rest) = cut.inside.split(start, tempo)?;
+            let (before, rest) = cut.inside.split(start.cut, tempo)?;
             (cut.before, cut.inside) = (Some(before), rest);
         }
         if ends_after {
             points_on(&mut cut.inside, end);
-            let (inside, after) = cut.inside.split(end, tempo)?;
+            let (inside, after) = cut.inside.split(end.cut, tempo)?;
             (cut.inside, cut.after) = (inside, Some(after));
         }
         Ok(Some(cut))
@@ -125,21 +133,22 @@ impl Cut {
     }
 }
 
-/// Notes clip `c` cut at beats `start` and `end` (None where it doesn't cross that edge), or None
+/// Notes clip `c` cut at edges `start` and `end` (None where it doesn't cross that edge), or None
 /// where no note of it starts between them. A note goes whole with the part it starts in, which
 /// lasts until it ends; one that starts past the clip's end is silent, and stays so in the last part.
-fn notes(c: &NoteClip, start: Option<f64>, end: Option<f64>) -> Option<Cut> {
+fn notes(c: &NoteClip, start: Option<Edge>, end: Option<Edge>) -> Option<Cut> {
     // Where each part starts and ends, in beats from the clip's start.
-    let from = start.map_or(0.0, |x| x - c.start);
-    let to = end.map_or(c.length, |x| x - c.start);
+    let from = start.map_or(0.0, |x| x.cut - c.start);
+    let to = end.map_or(c.length, |x| x.cut - c.start);
+    let sounds_before = |sounds: f64, x: Option<Edge>| x.is_some_and(|x| before(sounds, x.at - c.start));
     let mut parts = [(0.0, from, vec![]), (from, to, vec![]), (to, c.length, vec![])];
     let mut any = false;
     for n in &c.notes {
         let sounds = n.start.max(0.0);
         let k = match () {
             _ if n.start >= c.length => 1 + usize::from(end.is_some()),
-            _ if start.is_some() && before(sounds, from) => 0,
-            _ if end.is_none() || before(sounds, to) => 1,
+            _ if sounds_before(sounds, start) => 0,
+            _ if end.is_none() || sounds_before(sounds, end) => 1,
             _ => 2,
         };
         any |= k == 1 && n.start < c.length;
@@ -162,8 +171,8 @@ fn notes(c: &NoteClip, start: Option<f64>, end: Option<f64>) -> Option<Cut> {
     };
     Some(Cut {
         before: start.map(|_| clip(c.start, before, true)),
-        inside: clip(start.unwrap_or(c.start), inside, start.is_none()),
-        after: end.map(|x| clip(x, after, false)),
+        inside: clip(start.map_or(c.start, |x| x.cut), inside, start.is_none()),
+        after: end.map(|x| clip(x.cut, after, false)),
     })
 }
 

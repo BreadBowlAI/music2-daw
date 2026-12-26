@@ -550,6 +550,221 @@ fn an_edge_is_a_place_too() {
     assert_eq!([0.79, 1.0, 1.29, 1.31].map(|b| cutoff(&s, b).round()), [499.0, 500.0, 500.0, 700.0], "{:?}", lane(&s, "bass/cutoff"));
 }
 
+/// Hairs that leave a place where it is, and hairs that don't, in beats (KIT-11).
+const ON: [f64; 6] = [0.0, 4e-7, -4e-7, 9e-7, 1e-6, -1e-6];
+const OFF: [f64; 6] = [1.1e-6, -1.1e-6, 1.4e-6, -1.4e-6, -1.6e-6, 3e-6];
+/// Beats to try them at, some of which are sums that miss what is meant.
+const PLACES: [f64; 4] = [4.0, 13.0 / 3.0, 0.1 + 0.7 + 4.0, 1000.3];
+
+/// Each clip of `lane`: its id, its start and its length.
+fn clips_of(s: &Session, lane: &str) -> Vec<(String, f64, f64)> {
+    let a = addr(lane);
+    let row = |id: &Option<String>, start: f64, length: f64| (id.clone().unwrap(), start, length);
+    match &**s.accepted().compiled.data.lane(a.module.as_str(), a.lane.as_str()).unwrap() {
+        LaneData::Notes(cs) => cs.iter().map(|c| row(&c.id, c.start, c.length)).collect(),
+        LaneData::Control { clips, .. } => clips.iter().map(|c| row(&c.id, c.start, c.length)).collect(),
+        LaneData::Steps { clips, .. } => clips.iter().map(|c| row(&c.id, c.start, c.length)).collect(),
+        LaneData::Audio(cs) => cs.iter().map(|c| row(&c.id, c.start, c.length)).collect(),
+    }
+}
+
+/// `text` as the whole of `lane`, laid out as music2 saves it.
+fn saved(f: &Fixture, s: &mut Session, lane: &str, text: String) {
+    let (a, file) = (addr(lane), format!("data/{lane}.json"));
+    f.write(&file, text);
+    assert!(s.refresh());
+    let own = m2_song::canonical(s.accepted().compiled.data.lane(a.module.as_str(), a.lane.as_str()).unwrap());
+    f.write(&file, own);
+    s.refresh();
+}
+
+/// `g`, then its undo and its redo, which put back each byte; the song is left as `g` makes it.
+fn there_back_there(f: &Fixture, s: &mut Session, g: Gesture) {
+    let before = files(f);
+    go(s, g.clone());
+    let after = files(f);
+    s.undo().unwrap();
+    assert_eq!(files(f), before, "undo of {g:?}");
+    s.redo().unwrap();
+    assert_eq!(files(f), after, "redo of {g:?}");
+}
+
+// KIT-11, ARR-10 (#316): a millionth of a beat apart is one place, and a hair more is two: at both
+// edges of a phrase, for a note in its clip, moved and copied. The note on the edge or after it is
+// in what starts there; the one before it, in what ends there.
+#[test]
+fn a_note_is_on_an_edge_to_a_millionth() {
+    let (f, mut s) = song();
+    // As Codex's review found it.
+    let one = |at: f64| {
+        format!(
+            r#"{{"clips": [{{"id": "b0000001", "start": 0, "length": {}, "notes": [{{"pitch": 40, "start": {at}, "length": 0.5}}]}}]}}"#,
+            at.ceil() + 4.0
+        )
+    };
+    saved(&f, &mut s, "bass/notes", one(3.9999986));
+    there_back_there(&f, &mut s, phrase(&["bass/notes"], 0.0, 4.0, 8.0));
+    assert_eq!(sounding(&s, "bass/notes")[0].1, 11.9999986);
+    for edge in PLACES {
+        for hair in ON.into_iter().chain(OFF) {
+            let (at, before) = (edge + hair, hair < 0.0 && OFF.contains(&hair));
+            saved(&f, &mut s, "bass/notes", one(at));
+            for (start, end, goes) in [(edge - 2.0, edge, before), (edge, edge + 2.0, !before)] {
+                for copy in [false, true] {
+                    let what = format!("a note {hair:e} off {edge}, {start} to {end}, copied: {copy}");
+                    let g = if copy { copied(&["bass/notes"], start, end, 8.0) } else { phrase(&["bass/notes"], start, end, 8.0) };
+                    if !goes {
+                        assert!(refused(&f, &mut s, g).starts_with("Nothing on the lanes"), "{what}");
+                        continue;
+                    }
+                    there_back_there(&f, &mut s, g);
+                    let starts: Vec<f64> = sounding(&s, "bass/notes").iter().map(|n| n.1).collect();
+                    let want = if copy { vec![at, at + 8.0] } else { vec![at + 8.0] };
+                    // On an edge to a hair is on it.
+                    let near = |(x, y): (&f64, &f64)| (x - y).abs() <= if before { 1e-9 } else { 1.001e-6 };
+                    assert!(starts.len() == want.len() && starts.iter().zip(&want).all(near), "{what}: {starts:?}, not {want:?}");
+                    s.undo().unwrap();
+                }
+            }
+        }
+    }
+}
+
+// KIT-11, ARR-10 (#316): the same for where a clip of automation, of names or of audio starts and
+// ends, at both edges: on the edge to a millionth it is cut nowhere, and moves whole or not at all.
+#[test]
+fn a_clip_is_on_an_edge_to_a_millionth() {
+    let (f, mut s) = song();
+    let (sung, mut voice) = song();
+    let a = import::audio(&sung.0, Source::Bytes { name: "vox.wav".into(), bytes: wav() }, &mut |_| {}).unwrap();
+    import::place(&mut voice, std::slice::from_ref(&a), &Target::Track { module: "keys".into(), beat: 0.0 }).unwrap();
+    let vox = serde_json::from_str::<serde_json::Value>(&sung.read("data/vox/clips.json")).unwrap()["clips"][0]["hash"].to_string();
+    let names = named_lane();
+    let mut lead = opened(&names);
+    let curve = |start: f64, length: f64| {
+        format!(r#"{{"unit": "hz", "clips": [{{"id": "k0000001", "start": {start}, "length": {length}, "points": [[0, 300]]}}]}}"#)
+    };
+    let name = |start: f64, length: f64| {
+        format!(r#"{{"unit": "choice", "clips": [{{"id": "k0000001", "start": {start}, "length": {length}, "points": [[0, "sine"]]}}]}}"#)
+    };
+    let audio = |start: f64, length: f64| {
+        format!(
+            r#"{{"clips": [{{"id": "k0000001", "start": {start}, "length": {length}, "asset": "vox.wav", "hash": {vox}, "offset": 1, "gain_db": 0, "fade_in": 0, "fade_out": 0, "reverse": false, "pitch": 0, "warp": []}}]}}"#
+        )
+    };
+    type Lane<'a> = (&'a Fixture, &'a mut Session, &'a str, &'a dyn Fn(f64, f64) -> String);
+    let lanes: [Lane; 3] =
+        [(&names, &mut lead, "lead/shape", &name), (&f, &mut s, "bass/cutoff", &curve), (&sung, &mut voice, "vox/clips", &audio)];
+    for (f, s, lane, text) in lanes {
+        for edge in PLACES {
+            for hair in ON.into_iter().chain(OFF) {
+                let (at, off) = (edge + hair, OFF.contains(&hair));
+                let (early, late) = (off && hair < 0.0, off && hair > 0.0);
+                // The clip, the phrase, and the parts of the clip: what stays, and what goes.
+                for (from, until, start, end, stays, goes) in [
+                    // It starts on the phrase's start: before it, it is cut there.
+                    (at, edge + 1.0, edge, edge + 2.0, early, true),
+                    // It starts on the phrase's end: before it, that much goes.
+                    (at, edge + 1.0, edge - 2.0, edge, true, early),
+                    // It ends on the phrase's start: after it, that much goes.
+                    (edge - 1.0, at, edge, edge + 2.0, true, late),
+                    // It ends on the phrase's end: after it, it is cut there.
+                    (edge - 1.0, at, edge - 2.0, edge, late, true),
+                ] {
+                    saved(f, s, lane, text(from, until - from));
+                    let what = format!("{lane}: {from} to {until}, {hair:e} off {edge}, the phrase {start} to {end}");
+                    for copy in [false, true] {
+                        let g = if copy { copied(&[lane], start, end, 8.0) } else { phrase(&[lane], start, end, 8.0) };
+                        if !goes {
+                            assert!(refused(f, s, g).starts_with("Nothing on the lanes"), "{what}");
+                            continue;
+                        }
+                        there_back_there(f, s, g);
+                        let now = clips_of(s, lane);
+                        // Where the part that goes starts, and how many clips there are.
+                        let to = from.max(if stays && from < start { start } else { from }) + 8.0;
+                        let there = now.iter().find(|c| (c.1 - to).abs() < 1e-9);
+                        assert!(
+                            there.is_some() && now.len() == 1 + usize::from(copy || stays),
+                            "{what}, copied: {copy}: {now:?}, not at {to}"
+                        );
+                        assert!(now.iter().any(|c| c.0 == "k0000001"), "{what}: {now:?}");
+                        if copy {
+                            assert!(now.iter().any(|c| (c.1, c.2) == (from, until - from)), "a copy cuts nothing: {what}: {now:?}");
+                        }
+                        s.undo().unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// KIT-11, ARR-10 (#316): it lands on a clip that stays, or starts with the song, to a millionth.
+#[test]
+fn it_lands_on_a_place_to_a_millionth() {
+    let (f, mut s) = song();
+    for hair in ON.into_iter().chain(OFF) {
+        let (stays, one) = (12.0 + hair, ON.contains(&hair));
+        for copy in [false, true] {
+            curves(&f, &mut s, &[("c0000001", 4.0, 0.5, "[0, 300]"), ("c0000002", stays, 4.0, "[0, 1500]")]);
+            let g = if copy { copied(&["bass/cutoff"], 4.0, 5.0, 8.0) } else { phrase(&["bass/cutoff"], 4.0, 5.0, 8.0) };
+            there_back_there(&f, &mut s, g);
+            let there: Vec<f64> = placed(&s).iter().filter(|c| c.1 > 5.0 && c.2 == 300.0).map(|c| c.1).collect();
+            assert_eq!(there, [if one { stays } else { 12.0 }], "{hair:e}, copied: {copy}: {:?}", placed(&s));
+        }
+        // Before the song by more than a millionth is before it: the phrase's start, and where it goes.
+        curves(&f, &mut s, &[("c0000001", 4.0, 0.5, "[0, 300]")]);
+        let before = !one && hair < 0.0;
+        for (g, says) in [
+            (phrase(&["bass/cutoff"], hair, 5.0, 8.0), "A phrase can't start before the song starts"),
+            (copied(&["bass/cutoff"], hair, 5.0, 8.0), "A phrase can't start before the song starts"),
+            (phrase(&["bass/cutoff"], 4.0, 5.0, -4.0 + hair), "The phrase can't start before the song starts"),
+            (copied(&["bass/cutoff"], 4.0, 5.0, -4.0 + hair), "A copy of the phrase can't start before the song starts"),
+            (phrase(&["bass/cutoff"], 0.3, 5.0, -0.1 - 0.2 + hair), "The phrase can't start before the song starts"),
+        ] {
+            if before {
+                assert!(refused(&f, &mut s, g.clone()).starts_with(says), "{g:?}");
+            } else {
+                there_back_there(&f, &mut s, g);
+                s.undo().unwrap();
+            }
+        }
+    }
+}
+
+// KIT-11, ARR-10 (#316): the beat that was asked for says what is in the phrase, also where a clip
+// a hair before it is where the lane is cut: two hairs are more than a millionth.
+#[test]
+fn the_beat_asked_for_says_what_is_in_it() {
+    let (f, mut s) = song();
+    // A clip 0.8 millionths before beat 4, so on it, and what is 1.6 millionths before it, so not.
+    let (on, before) = (3.9999992, 3.9999984);
+    saved(
+        &f,
+        &mut s,
+        "bass/notes",
+        format!(
+            r#"{{"clips": [{{"id": "b0000001", "start": 0, "length": 8, "notes": [{{"pitch": 40, "start": {before}, "length": 1}}]}},
+  {{"id": "b0000002", "start": {on}, "length": 4, "notes": [{{"pitch": 41, "start": 0, "length": 1}}]}}]}}"#
+        ),
+    );
+    let starts = |s: &Session| sounding(s, "bass/notes").iter().map(|n| (n.0, n.1)).collect::<Vec<_>>();
+    there_back_there(&f, &mut s, phrase(&["bass/notes"], 0.0, 4.0, 8.0));
+    assert_eq!(starts(&s), [(41.0, on), (40.0, before + 8.0)], "the end: the note before it goes, the clip on it stays");
+    s.undo().unwrap();
+    there_back_there(&f, &mut s, phrase(&["bass/notes"], 4.0, 8.0, 8.0));
+    assert_eq!(starts(&s), [(40.0, before), (41.0, on + 8.0)], "the start: the note before it stays, the clip on it goes");
+    // Points before the edge aren't on it: the last of them is what the gap holds, and what goes.
+    let two = format!("[0, 300], [{before}, 500], [{before}, 700], [12, 700]");
+    curves(&f, &mut s, &[("c0000001", 0.0, 12.0, &two), ("c0000002", on, 0.5, "[0, 900]")]);
+    there_back_there(&f, &mut s, phrase(&["bass/cutoff"], 4.0, 8.0, 8.0));
+    assert_eq!([5.0, 12.2, 13.0].map(|b| cutoff(&s, b).round()), [700.0, 900.0, 700.0], "{:?}", lane(&s, "bass/cutoff"));
+    // And the parts still start with the clip on the edge, under it as they were.
+    let there: Vec<f64> = placed(&s).iter().map(|c| c.1).filter(|b| *b > 8.0).collect();
+    assert_eq!(there, [on + 8.0; 2], "{:?}", placed(&s));
+}
+
 // ARR-10: the gap a move leaves is filled to the last number before the phrase, or before what
 // follows it: 0.2 + (0.9 - 0.2) is less than 0.9, and the knob's own value would play there.
 #[test]
