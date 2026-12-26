@@ -573,6 +573,52 @@ fn a_part_rounding_moves_over_the_gate_is_matched_as_the_files_read() {
     }
 }
 
+// AGENT-52 (#296): one sound in a float file, and in a 24-bit one, where rounding took a part of it
+// off the gate. Each reads another loudness as it is, and both read the same as they are written: no
+// gain, and "Same loudness", never "Only quieter: 0.0 dB".
+#[test]
+fn two_sides_that_need_no_gain_are_the_same_loudness() {
+    let f = Fixture::new();
+    let two = |low: f64| {
+        let mut s = sine(1000.0, -31.0, 4.0);
+        s.frames.extend(sine(1500.0, low, 4.0).frames);
+        s
+    };
+    let gate = at_the_gate(&two, 0.0, -50.0, -36.0);
+    let mut met = 0;
+    for hair in (3..9).flat_map(|n| [10f64.powi(-n), -(10f64.powi(-n))]) {
+        let a = two(gate + hair);
+        let b = held(&a);
+        met += usize::from((read(&a).lufs.unwrap() - read(&b).lufs.unwrap()).abs() > SAME);
+        for sides in [[&a, &b], [&b, &a]] {
+            let p = files_pair(&f, sides, &FAIR);
+            assert_eq!(
+                (p.compared.gains(), &p.compared.says[..]),
+                ([0.0; 2], &["Same loudness".to_string()][..]),
+                "{hair} dB from the gate"
+            );
+        }
+    }
+    assert!(met > 0, "none of them reads two loudnesses");
+}
+
+// AGENT-52 (#296): a float file with samples that aren't numbers gives no gain, whichever comes
+// first, and the reason says how many.
+#[test]
+fn a_file_with_samples_that_arent_numbers_isnt_matched() {
+    let f = Fixture::new();
+    let fine = sine(1000.0, -20.0, 4.0);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut broken = sine(1000.0, -10.0, 4.0);
+        broken.frames[9000][1] = bad;
+        for (sides, name) in [([&broken, &fine], "Before"), ([&fine, &broken], "After")] {
+            let c = files_pair(&f, sides, &FAIR).compared;
+            assert_eq!((c.matched, c.gains()), (None, [0.0; 2]), "{bad}");
+            assert_eq!(c.why.unwrap(), format!("{name} has 1 samples here that aren't numbers"), "{bad}");
+        }
+    }
+}
+
 // AGENT-52 (F2 of #296): the quieter side with samples over 0 dBFS. At 0 dB they would be cut off,
 // and the file read 3.8 LU quieter than was said. Both go down until none is, whatever is asked.
 #[test]
@@ -699,11 +745,26 @@ fn a_match_is_held_to_what_its_files_read() {
     let (found, _) = to_files(&|i, gain| Some(own(i, gain) - if i == 1 { 2.0 } else { 0.0 }));
     let (m, _) = found.unwrap();
     assert_eq!((m.gains, m.target, m.same), ([-42.0, 0.0], -62.0, false));
-    // Never there, always a dB too low: twelve steps, each lower than the one before.
-    let (found, asked) = to_files(&|i, gain| Some(if i == 0 && gain < 0.0 { -61.0 } else { own(i, gain) }));
-    assert_eq!(found.unwrap_err(), Why::AtTheGate(0));
-    let steps: Vec<f64> = asked[4..].iter().map(|&(i, gain)| [gain, f64::NAN][i]).collect();
-    assert!(steps.len() == TRIES && steps.is_sorted_by(|a, b| a > b), "{steps:?}");
+    // Never there, always a dB under it: twelve steps, each lower than the one before, and then the
+    // other goes down to what the first read.
+    let low = |i, gain| Some(if i == 0 && gain < 0.0 { -61.0 } else { own(i, gain) });
+    let (found, asked) = to_files(&low);
+    let (m, read) = found.unwrap();
+    assert_eq!((m.gains, m.target, read.map(|r| r.lufs)), ([-40.0, -1.0], -61.0, [Some(-61.0); 2]));
+    let steps: Vec<f64> = asked[4..].iter().map_while(|&(i, gain)| (i == 0).then_some(gain)).collect();
+    assert!(steps.len() == TRIES && steps.is_sorted_by(|a, b| a > b), "{asked:?}");
+    // 3 dB less at the gain worked out and at every one under it: both read that.
+    let gate = |i, gain| Some(own(i, gain) - if i == 0 && gain < -39.995 { 3.0 } else { 0.0 });
+    let m = to_files(&gate).0.unwrap().0;
+    assert_eq!((m.gains, m.target), ([-40.0, -3.0], -63.0));
+    // The same with the sides the other way round.
+    let turned = in_files(Match { gains: [0.0, -40.0], ..by }, [&sides[1], &sides[0]], &FAIR, &mut |i, gain| {
+        Ok(side(gate(1 - i, gain).unwrap(), -50.0))
+    });
+    assert_eq!(turned.unwrap().unwrap().0, Match { gains: [-3.0, -40.0], ..m });
+    // Always a dB over what it is turned to: no gain does, and none read under it.
+    let (found, asked) = to_files(&|i, gain| Some(if i == 0 { -59.0 } else { own(i, gain) }));
+    assert_eq!((found.unwrap_err(), asked.len()), (Why::AtTheGate(0), 4 + TRIES));
     // Nothing to read in a file, as it is or turned down.
     assert_eq!(to_files(&|i, gain| (i == 0).then(|| own(i, gain))).0.unwrap_err(), Why::TooQuiet(1));
     assert_eq!(to_files(&|i, gain| (i == 1 || gain == 0.0).then(|| own(i, gain))).0.unwrap_err(), Why::TurnedUnder(0));
@@ -726,6 +787,33 @@ fn a_ceiling_holds_where_a_file_starts_in_the_middle_of_a_sound() {
     for revs in [[s.accepted_arc(), louder.clone()], [louder, s.accepted_arc()]] {
         let p = pair(sides(revs), NAMES, &options, &AtomicBool::new(false)).unwrap();
         holds_when_written(&f, &p, &options, "a sine cut at its top");
+    }
+}
+
+// AGENT-52 (#296): a file that ends in the middle of a sound has a peak just after its last sample,
+// and the ceiling asked holds there too. Written, then read backwards, so that the end is where every
+// meter looks: at its start.
+#[test]
+fn a_ceiling_holds_where_a_file_ends_in_the_middle_of_a_sound() {
+    let f = Fixture::new();
+    let steady = sine(1000.0, -12.0, 4.0);
+    for hz in [100.0, 1000.0, 6000.0] {
+        // To a sample at its top, a quarter of a turn past its last whole one.
+        let mut cut = sine(hz, -2.0, 4.0);
+        cut.frames.truncate(cut.frames.len() - (SR as f64 / hz * 0.75).round() as usize + 1);
+        for ceiling in [-1.0, -3.0, -20.0] {
+            let options = Options { target: None, ceiling: Some(ceiling) };
+            for sides in [[&cut, &steady], [&steady, &cut], [&cut, &cut]] {
+                let p = files_pair(&f, sides, &options);
+                holds_when_written(&f, &p, &options, &format!("{hz} Hz cut at its top"));
+                for (sound, gain) in p.sounds.iter().zip(p.compared.gains()) {
+                    let mut back = held(&turned(sound, gain));
+                    back.frames.reverse();
+                    let peak = read(&back).true_peak.unwrap();
+                    assert!(peak <= ceiling + 1e-3, "{hz} Hz, under {ceiling} dBTP: its end is at {peak}, at {gain} dB");
+                }
+            }
+        }
     }
 }
 

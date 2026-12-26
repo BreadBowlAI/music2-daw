@@ -45,6 +45,9 @@ pub const NOTHING: f64 = -70.0;
 const NEAR: f64 = 0.05;
 /// How many gains of one side are read back, at most, to find one that does.
 const TRIES: usize = 12;
+/// How many times both sides are taken down, at most, each time to the loudest a side read under the
+/// last.
+const ROUNDS: usize = 6;
 
 // ---------------------------------------------------------------- the match
 
@@ -189,7 +192,10 @@ fn down_to(side: &Blocks, most: f64, target: f64) -> Option<f64> {
 /// hear, but a steady part right at one of the meter's gates can so be in one reading and out of the
 /// other, and the whole then reads up to several dB louder or quieter. So when a gain worked out
 /// isn't [`NEAR`], both sides start again from the highest gains they may have, by what the files
-/// read there, and go down step by step, each read back: [`TRIES`] at most.
+/// read there, and go down step by step, each read back: [`TRIES`] at most. Where no step reads as
+/// loud as the other side does, as a part goes in and out of the meter's gate, both go on down to the
+/// loudest that was read under it: [`ROUNDS`] at most. Each round takes both sides alike, so the
+/// answer is the same whichever is first.
 ///
 /// An error is `read`'s own.
 fn in_files(
@@ -227,21 +233,34 @@ fn in_files(
             None => return Ok(Err(Why::TurnedUnder(i))),
         }
     }
-    for i in 0..2 {
-        let mut tries = 0;
-        while !near(&now[i], target) {
-            tries += 1;
-            if tries > TRIES {
-                return Ok(Err(Why::AtTheGate(i)));
+    for _ in 0..ROUNDS {
+        for i in 0..2 {
+            let mut under: Option<(f64, Measures)> = None;
+            let mut tries = 0;
+            while !near(&now[i], target) {
+                if now[i].lufs < Some(target) && under.as_ref().is_none_or(|(_, m)| m.lufs < now[i].lufs) {
+                    under = Some((gains[i], now[i].clone()));
+                }
+                tries += 1;
+                if tries > TRIES {
+                    let Some(loudest) = under else { return Ok(Err(Why::AtTheGate(i))) };
+                    (gains[i], now[i]) = loudest;
+                    break;
+                }
+                // By what the file read last; at least a hundredth, which takes a part off the gate.
+                let Some(down) = down_to(&now[i].blocks, 0.0, target) else { return Ok(Err(Why::TurnedUnder(i))) };
+                gains[i] = hundredths(gains[i] + down.min(-0.01)) / 100.0;
+                now[i] = read(i, gains[i])?;
             }
-            // By what the file read last; at least a hundredth, which takes a part off the gate.
-            let Some(down) = down_to(&now[i].blocks, 0.0, target) else { return Ok(Err(Why::TurnedUnder(i))) };
-            gains[i] = hundredths(gains[i] + down.min(-0.01)) / 100.0;
-            now[i] = read(i, gains[i])?;
         }
+        if now.iter().all(|m| near(m, target)) {
+            // They are as far apart as their gains.
+            let same = (gains[0] - gains[1]).abs() < SAME;
+            return Ok(Ok((Match { target, gains, same, short: by.short }, now)));
+        }
+        target = now.iter().filter_map(|m| m.lufs).fold(target, f64::min);
     }
-    let same = by.same && gains != [0.0; 2];
-    Ok(Ok((Match { target, gains, same, short: by.short }, now)))
+    Ok(Err(Why::AtTheGate(usize::from(now[0].lufs <= now[1].lufs))))
 }
 
 // ---------------------------------------------------------------- the sound
@@ -274,6 +293,7 @@ impl Sound {
             let side = |i: usize| -> Vec<f32> { turned.iter().map(|f| read_back(f[i])).collect() };
             meter.push(&side(0), &side(1));
         }
+        meter.end();
         Ok(meter.measures())
     }
 

@@ -360,8 +360,11 @@ pub fn measure(asset: &m2_runtime::audio::Asset, picture: bool) -> (Measures, Op
     for (l, r) in left.chunks(PIECE).zip(right.chunks(PIECE)) {
         m.push(l, r);
     }
+    m.end();
     let nyquist = rate as f64 / 2.0;
     let mut measures = m.measures();
+    // Its decoder read them as 0; a mono file's are on both sides, as all else of it is.
+    measures.non_finite += asset.not_numbers() * if asset.channels() == 1 { 2 } else { 1 };
     if let Some(b) = &mut measures.bands {
         for (level, hz) in b.iter_mut().zip(OCTAVES) {
             if hz / FRAC_1_SQRT_2 >= nyquist {
@@ -387,11 +390,13 @@ pub struct Meter {
     rate: f64,
     /// Each side's K-weighting.
     k: [[Biquad; 2]; 2],
-    /// Loudness's 10 ms steps: each one's mean square, both sides summed; and the one being filled.
+    /// Loudness's 10 ms steps: each one's mean square, both sides summed; how many were filled; and
+    /// the one being filled, of how many samples.
+    steps: Vec<f64>,
+    done: u64,
     step: usize,
     filled: usize,
     sum: f64,
-    steps: Vec<f64>,
     peaks: [TruePeak; 2],
     peak: f64,
     squares: f64,
@@ -440,6 +445,13 @@ struct Columns {
     done: Vec<[Option<f32>; 31]>,
 }
 
+/// How many samples loudness's 10 ms step `n` holds at `rate`: each ends at the sample nearest its
+/// time, so at a rate that 100 doesn't divide (22,050 Hz) they don't run late.
+fn step(n: u64, rate: f64) -> usize {
+    let at = |n: u64| (n as f64 * rate / 100.0).round();
+    (at(n + 1) - at(n)).max(1.0) as usize
+}
+
 /// `x` in dB, None for 0.
 fn db(power: f64) -> Option<f64> {
     (power > 0.0).then(|| 10.0 * power.log10())
@@ -478,10 +490,11 @@ impl Meter {
         Meter {
             rate,
             k: [k, k],
-            step: (rate / 100.0).round().max(1.0) as usize,
+            steps: vec![],
+            done: 0,
+            step: step(0, rate),
             filled: 0,
             sum: 0.0,
-            steps: vec![],
             peaks: [TruePeak::new(), TruePeak::new()],
             peak: 0.0,
             squares: 0.0,
@@ -534,6 +547,12 @@ impl Meter {
         self.read(left, right, false);
     }
 
+    /// The sound ends here, as a file does (AGENT-33): its true peak is read past its last sample, as
+    /// if silence followed. Not for a song's range, which goes on.
+    pub fn end(&mut self) {
+        self.peaks.iter_mut().for_each(|p| p.push(&[0.0; TAPS], 0.0, true));
+    }
+
     /// `left` and `right` through every filter; counted (`count`) or only heard.
     fn read(&mut self, left: &[f32], right: &[f32], count: bool) {
         debug_assert_eq!(left.len(), right.len());
@@ -559,6 +578,8 @@ impl Meter {
             if self.filled == self.step {
                 self.steps.push(self.sum / self.step as f64);
                 (self.sum, self.filled) = (0.0, 0);
+                self.done += 1;
+                self.step = step(self.done, self.rate);
                 // A recent meter forgets what is older than it keeps, now and then.
                 if let Some(keep) = self.keep
                     && self.steps.len() >= 2 * keep

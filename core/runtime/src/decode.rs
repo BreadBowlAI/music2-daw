@@ -485,9 +485,7 @@ pub fn load_cut(bytes: Arc<[u8]>, cut: Cut, name: &Path) -> Result<Asset> {
             let n = cut.kept as usize * ch;
             let rate = spec.sample_rate as f64;
             match spec.sample_format {
-                hound::SampleFormat::Float => {
-                    deal(r.into_samples::<f32>().take(n).map(|s| s.map(finite)), ch, keep, cut.kept).map(|c| Asset::new(c, rate))
-                }
+                hound::SampleFormat::Float => floats(r.into_samples::<f32>().take(n), ch, keep, cut.kept, rate),
                 hound::SampleFormat::Int if spec.bits_per_sample <= 16 => {
                     deal(r.into_samples::<i32>().take(n).map(|s| s.map(|v| v as i16)), ch, keep, cut.kept)
                         .map(|c| Asset::ints(boxed(c), spec.bits_per_sample, rate))
@@ -600,6 +598,20 @@ fn deal<T, E>(samples: impl Iterator<Item = Result<T, E>>, ch: usize, keep: usiz
     Ok(out)
 }
 
+/// A float WAV's `samples`, dealt as [`deal`] does, each [`finite`]; and how many of those kept
+/// weren't.
+fn floats<E>(samples: impl Iterator<Item = Result<f32, E>>, ch: usize, keep: usize, frames: u64, rate: f64) -> Result<Asset, E> {
+    let mut odd = 0;
+    let each = samples.enumerate().map(|(i, s)| {
+        s.map(|x| {
+            odd += u64::from(!x.is_finite() && i % ch < keep);
+            finite(x)
+        })
+    });
+    let kept = deal(each, ch, keep, frames)?;
+    Ok(Asset::new(kept, rate).with_not_numbers(odd))
+}
+
 /// A WAV or FLAC file given as its `bytes` (a download: `m2 check-address`, GAME-86), its header
 /// and its samples decoded whole by the code that decodes [`load`]'s, to the same bits, held to the
 /// same budget; `name` names it in the words of an error.
@@ -630,7 +642,7 @@ fn load_wav<R: Read>(mut r: hound::WavReader<R>, path: &Path) -> Result<Asset> {
     budget(&h).with_context(|| format!("reading {}", path.display()))?;
     let (keep, rate, bits) = (ch.min(2), spec.sample_rate as f64, spec.bits_per_sample);
     Ok(match spec.sample_format {
-        hound::SampleFormat::Float => Asset::new(deal(r.samples::<f32>().map(|s| s.map(finite)), ch, keep, frames)?, rate),
+        hound::SampleFormat::Float => floats(r.samples::<f32>(), ch, keep, frames, rate)?,
         hound::SampleFormat::Int if bits <= 16 => {
             Asset::ints(boxed(deal(r.samples::<i32>().map(|s| s.map(|v| v as i16)), ch, keep, frames)?), bits, rate)
         }
