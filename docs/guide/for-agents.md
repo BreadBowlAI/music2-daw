@@ -87,7 +87,7 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 |---|---|
 | make any change the app can make | `m2` commands; `m2 call` for the rest (`m2 routes` lists them) |
 | find out if you hear, see or only measure, and work on the sound with that | the test and the loop in [How an agent listens](agent-listening.md) |
-| preview and measure the mix | `m2 listen` with `--wav` for audio (`--every 4` for short files that [join up](listening.md#a-long-stretch-in-short-files)), `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
+| preview and measure the mix | `m2 listen` with `--wav` for audio (`--every` for [files short enough to reach you](agent-listening.md#how-long-a-file-reaches-you-whole) that [join up](listening.md#a-long-stretch-in-short-files)), `--png` for a picture and `--json` for measurements ([Listening](listening.md)) |
 | compare a change with the song before you make it, and hand both to something that can hear | `m2 compare` ([below](#compare-before-you-change)) |
 | slide a note's pitch: a fall, a slide into it, a quarter tone | the note's `bend`, `[[0.76, 0], [1, -0.7]]`, as `[beat, semitones]` points, in `m2 clips . json -`. Organs, drums, plugins and note effects can't play one, and `m2 check` says so ([Bend a note](code.md#bend-a-note)) |
 | move a phrase with its automation, or copy it, as one undo step | `m2 clips <song> move-phrase` ([Clips](commands.md#m2-clips)) |
@@ -97,9 +97,10 @@ npx @music2/web new audio/sounds --template game-sounds  # 12 sound effects, one
 
 - Playing, recording, mute and solo, and what the window shows are the musician's. Ask them.
 - Before you judge a sound, find out what reaches you, once a session: [the test](agent-listening.md#find-out-what-reaches-you)
-  takes a minute. Finding, reading or playing a WAV isn't hearing it. Say apart what you heard, saw
-  and measured, and ask the musician to listen. No number is a pitch: `m2 listen` can't say if a bend
-  is in tune.
+  takes a minute. If you hear, find [how long a file reaches you whole](agent-listening.md#how-long-a-file-reaches-you-whole)
+  too: a longer one can go missing without a word. Finding, reading or playing a WAV isn't hearing it.
+  Say apart what you heard, saw, measured and guess, and ask the musician to listen. No number is a
+  pitch: `m2 listen` can't say if a bend is in tune.
 - Change a song only with `m2`, never by editing its files yourself, and never touch its `.music2/`
   folder or `music2.lock`.
 
