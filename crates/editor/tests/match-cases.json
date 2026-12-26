@@ -20,6 +20,10 @@
       "tracks/main.ts": "import { db, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"main\", { name: \"Main\" }, () => gain(osc.sine(1000), db(-0.508)));\n",
       "tracks/side.ts": "import { track } from \"@m2/core\";\nimport { osc, vca } from \"std/dsp\";\n\nexport default track(\"side\", { name: \"Side\" }, () => vca(osc.sine(1500), 0));\n"
     },
+    "an-over-tone": {
+      "tracks/main.ts": "import { db, track } from \"@m2/core\";\nimport { gain, osc } from \"std/dsp\";\n\nexport default track(\"main\", { name: \"Main\" }, () => gain(osc.sine(1000), db(0.495)));\n",
+      "tracks/side.ts": "import { track } from \"@m2/core\";\nimport { osc, vca } from \"std/dsp\";\n\nexport default track(\"side\", { name: \"Side\" }, () => vca(osc.sine(1500), 0));\n"
+    },
     "short-bars": {
       "data/arrangement.json": "{\"tempo\": [{\"beat\": 0, \"bpm\": 240}], \"meter\": [{\"beat\": 0, \"beats\": 1, \"unit\": 4}]}\n"
     },
@@ -184,6 +188,14 @@
       "bars": [1, 2], "mute": [], "solo": [],
       "options": {"target": null, "ceiling": null},
       "expect": {"state": "matched", "gains": [0, -101], "target": -0.5, "why": null, "says": ["Only louder: 1.0 dB", "After has 80000 samples over 0 dBFS: played as it is, it clips"], "moved": false}
+    },
+    {
+      "name": "the quieter side over 0 dBFS",
+      "song": "an-over-tone",
+      "change": [{"file": "tracks/main.ts", "was": "osc.sine(1000), db(0.495)", "now": "osc.sine(1500), db(-0.505)"}],
+      "bars": [1, 2], "mute": [], "solo": [],
+      "options": {"target": null, "ceiling": null},
+      "expect": {"state": "matched", "gains": [-50, -84], "target": 0.0, "why": null, "says": ["Before has 80000 samples over 0 dBFS: played as it is, it clips"], "moved": false}
     },
     {
       "name": "bars the change moved to other seconds",

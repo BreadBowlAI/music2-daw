@@ -76,8 +76,9 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --strict --json
 
 The louder of two sounds seems better for a moment, whatever else changed. `m2 compare` takes that
 away. It renders the same bars of the song as it is and with your change, measures both, and turns
-the louder one down until the meter reads the same for both. It never turns one up. It plays
-nothing, and writes nothing into the song.
+the louder one down until the meter reads the same for both files. It never turns one up. A side over
+0 dBFS, the most a file can hold, goes down too, and the other with it: its tops would be cut off, and
+it would read quieter. It plays nothing, and writes nothing into the song.
 
 You can do all of this before the change is in the song, with the app open or closed:
 
@@ -112,18 +113,18 @@ You can do all of this before the change is in the song, with the app open or cl
 |---|---|
 | `before`, `after` | the song as it is, and with the change: its loudness and true peak, as they come out |
 | `gain` | how much that side's file was turned down. `0.00 dB`: not at all |
-| `Same loudness` | under 0.2 dB apart, too little to change a choice: neither was turned down, unless one is over a `--target` or `--ceiling` you gave |
+| `Same loudness` | under 0.2 dB apart, too little to change a choice: neither was turned down, unless one is over 0 dBFS, or over a `--target` or `--ceiling` you gave |
 | `Only louder: 2.0 dB`, `Only quieter` | once matched, nearly nothing is left: the change is a change of volume |
 | `once matched, what differs is 16.5 dB under the song` | how much of the sound isn't the same, wave for wave, once its loudness is taken away. It isn't how big the change sounds: a tiny detune of a wide synth can leave more than a drum taken out. Only the bars that changed are counted, so one changed bar gives nearly the same number over the whole song as by itself: a few dB apart, by how loud that bar is in the song |
 | `Short: a rough match` | under 3 seconds: one loud hit decides the loudness. Compare more bars |
-| `Not matched:` and why | a side is silent, too quiet (as it is, or once it is turned down), or shorter than 0.4 seconds: there is no loudness to match |
+| `Not matched:` and why | a side is silent, too quiet (as it is, or once it is turned down), or shorter than 0.4 seconds: there is no loudness to match. Or, very rarely, a part of it is right at the level where the meter stops counting: compare other bars |
 
 - **Matched is not equal.** The meter reads the same for both. Your ears may still find one louder,
   as when one is much brighter. And the numbers can't say which is better.
 - **As they are.** `--levels raw` writes both sides without a gain: of a song, bit for bit what
   `m2 listen --wav` writes. `--levels both` writes the matched pair and the raw one:
   `../try.before.raw.wav` and `../try.after.raw.wav`. The words and the JSON say each file's gain,
-  so a file turned down is never taken for the song.
+  so a file turned down is never taken for the song. A raw side over 0 dBFS is cut off in its file.
 - **Lower still.** `--target -15` turns both down to −15 LUFS, for many pairs at one level. When one
   side is quieter than that already, it changes nothing. `--ceiling -1` turns both down until no true
   peak is over −1 dBTP, which leaves room for an MP3.
@@ -136,8 +137,8 @@ You can do all of this before the change is in the song, with the app open or cl
   whole and at its own sample rate, and writes `../pair.a.wav` and `../pair.b.wav`.
 - **`--json`** has it all: `a` and `b`, the two sides; `match`, with the loudness both end at
   (`target`) and the two `gains`, or `why` there is none; `left_over`; and `files`, each with its
-  `side`, `levels` (`matched` or `raw`), `gain`, and its loudness and true peak
-  `without_gain` and `with_gain`.
+  `side`, `levels` (`matched` or `raw`), `gain`, and the loudness and true peak of the sound
+  `without_gain`, and of the file as it reads, `with_gain`.
 - **Exit status.** 0: done, also when you only measured and there is no match. 1: it failed, `--strict`
   found a part left out, or you asked for matched files and there is no match; no file is left. 2: a word it doesn't take.
 
