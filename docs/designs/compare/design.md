@@ -86,7 +86,7 @@ When it can't match, `match` is null and `why` says it in words. When asked, the
 
 The earlier proposal was: `T = min(−15, L_A, L_B, L_A + C − P_A, L_B + C − P_B)`. `L` is each side's loudness, `P` its true peak, `C` a ceiling of −1 dBTP. Each side's gain is `T − L`.
 
-**It is right.** The target is never above either side, so no gain is ever positive, so matching can't make anything clip. I applied it to the real pair and measured the files again: −15.0 and −15.0 LUFS.
+**It is right.** The target is never above either side, so no gain is ever positive, so matching can't make anything clip. I applied it to the real pair and measured the files again: −15.0 and −15.0 LUFS. (A side that is over 0 dBFS *by itself* is another matter: see the table.)
 
 **But it does more than V needs.** The −15 turns *both* sides down, so opening V would make your song quieter than when you just press play. For V, I recommend `T = min(L_A, L_B)`: the quieter side plays exactly as in the song, and only the louder one is turned down. The two sides end up equally matched either way. On the real pair: −13.8 and −13.8 LUFS.
 
@@ -104,12 +104,17 @@ The ceiling and the −15 are useful for *files* that leave music2 (many pairs a
 | The change is itself only volume | Matched, and says **"Only louder: 2.0 dB"** | Matching removes the whole change, so V would seem broken. Found by taking one matched side from the other: almost nothing is left (under −40 dB) |
 | One track turned up | Matched as a whole mix | You then hear the new *balance*, which is the real question |
 | The tempo or meter changed (`moved`) | V matches as usual. The blind compare plays one after the other, never "the same place" | The same bars are at other seconds |
-| Clipped sound, or a broken number in it | Says so. A broken number: not matched | A gain can't repair it |
+| A side with samples over 0 dBFS | It goes down until none is, the other side with it, and it says so. `T` also stays under `L − S`, where `S` is the side's loudest sample in dBFS, when that is over 0 | What is over 0 dBFS is cut off when it plays or is written, so that side would read quieter than was said: 3.8 LU quieter in one test. V turns down as the files do |
+| A broken number in a side | Not matched, and says so | A gain can't repair it |
 
-**Quiet parts and the meter's gate.** `T − L` is exact while everything that counts stays over −70 LUFS, as in any finished song. Below that, taking a side down takes parts out of what the meter counts. So the match keeps the meter's own blocks (one number for each tenth of a second) and asks them what the side reads at a gain, in the code `m2 listen` measures with. It takes off what is still over `T` and asks again, until nothing is. No second render, no sound kept. On our Linux server that took 0.1 ms for two sides of 3 minutes, and 6 ms at most for two of an hour. What it can't do:
+**Quiet parts and the meter's gate.** `T − L` is exact while everything that counts stays over −70 LUFS, as in any finished song. Below that, taking a side down takes parts out of what the meter counts. So the match keeps the meter's own blocks (one number for each tenth of a second) and asks them what the side reads at a gain, in the code `m2 listen` measures with. It takes off what is still over `T` and asks again, until nothing is. No second render. On our Linux server that took 0.1 ms for two sides of 3 minutes, and 6 ms at most for two of an hour.
+
+**Then it is read back.** Those gains are worked out from the sound as rendered. A file holds it rounded to 24 bits, and starts at the range's first bar, where the render's meter had heard what comes before. Both differences are far too small to hear, but a steady part right at the gate can count in one reading and not in the other, and the whole then reads up to several LU louder or quieter. So each side is turned and rounded in memory, just as its file will be, and the meter reads that. When both are within 0.05 LU of `T`, as in any finished song, the gains stand. When not, `T` becomes the quieter one of what the two *files* read at the highest gains they may have, and each side goes down to it step by step, read back at each. Twelve steps at most; then it isn't matched, and says that part of that side is right at the gate. What it says each side reads is what was read back. V uses the same gains.
+
+What it can't do:
 
 - Two gains can read the same loudness, when a part goes under the gate between them. The one that turns the side down less is taken. So a very quiet song and a louder copy of it may be matched a few dB off the copy's own change, though both read the same.
-- A steady part within about a thousandth of a dB of the gate can count in one reading and not in the next, as the render has heard a second before the range and a file hasn't.
+- A steady part right at the gate can still count in the song's own loudness and not in its raw file's, or the other way round. A side's own numbers are the render's, as `m2 listen` says them.
 
 A meter is not an ear. Two sides at the same LUFS can still *feel* different in loudness, most of all when one has much more bass. The UI says "Matched", never "equal".
 

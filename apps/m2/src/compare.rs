@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, anyhow, bail};
-use m2_editor::compare::{self, Level, Match, NOTHING, Options, Pair, Sides};
+use m2_editor::compare::{self, Match, NOTHING, Options, Pair, Sides};
 use m2_editor::render::Threads;
 use m2_runtime::decode::{Header, Kind};
 use m2_song::Sha;
@@ -266,13 +266,27 @@ impl Files {
             let reading = [&compared.a, &compared.b][*side];
             let gain = if *raw { 0.0 } else { compared.gains()[*side] };
             let sound = &pair.sounds[*side];
-            let written = sound.write(BufWriter::new(&file.file), gain).with_context(|| format!("writing {}", file.path.display()))?;
-            let with_gain: Option<Level> = if *raw { Some(reading.own) } else { reading.matched };
+            // What this file reads: a raw one over 0 dBFS is cut off there, and reads less than its sound.
+            let with_gain = match reading.matched {
+                Some(read) if reading.gain == Some(gain) => read,
+                _ => sound.written(gain, &AtomicBool::new(false))?.level(),
+            };
             said.push(json!({
                 "path": file.path, "side": sides[*side], "levels": levels_word(*raw), "gain": gain,
                 "without_gain": reading.own, "with_gain": with_gain,
-                "rate": sound.rate, "channels": 2, "bits": 24, "frames": written.frames,
+                "rate": sound.rate, "channels": 2, "bits": 24, "frames": sound.frames.len(),
             }));
+        }
+        // Every file is measured before the first is written, and all say one time (AGENT-49): how
+        // long a side took to measure would tell which it is.
+        for Claimed { side, raw, file } in &self.wavs {
+            let gain = if *raw { 0.0 } else { compared.gains()[*side] };
+            pair.sounds[*side].write(BufWriter::new(&file.file), gain).with_context(|| format!("writing {}", file.path.display()))?;
+        }
+        let now = std::time::SystemTime::now();
+        for Claimed { file, .. } in &self.wavs {
+            // A disk that can't: they were written one after the other, whichever is first.
+            let _ = file.file.set_modified(now);
         }
         Ok(said)
     }

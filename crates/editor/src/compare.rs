@@ -2,10 +2,12 @@
 //! turns the louder one down to the other, by the meter of `m2 listen` ([`crate::listen`]). Its
 //! design is `docs/designs/compare/design.md`.
 //!
-//! - [`matched`] is the match: two measurements in, two gains or a reason out. No sound in it.
-//! - [`pair`] makes both sides, a song's bars or two files, measures and matches them. It hands
-//!   over what to say ([`Compared`], which is also the JSON) and each side's sound ([`Sound`]) as
-//!   it is: a gain is put on only when a side is played or written.
+//! - [`matched`] works the match out: two measurements in, two gains or a reason out. No sound in
+//!   it.
+//! - [`in_files`] holds it to what the two files read, each turned and rounded as it is written.
+//! - [`pair`] makes both sides, a song's bars or two files, measures and matches them by both. It
+//!   hands over what to say ([`Compared`], which is also the JSON) and each side's sound
+//!   ([`Sound`]) as it is: a gain is put on only when a side is played or written.
 //! - [`order`] draws which side is heard first, for a blind compare.
 //! - [`Ticket`] is what a measurement was made for, and [`may_use`] whether it may be used.
 //!
@@ -20,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use m2_runtime::PackageSet;
-use m2_runtime::export::{CHUNK, Out, Written};
+use m2_runtime::export::{CHUNK, Out, Written, read_back};
 use m2_session::Revision;
 use m2_song::Sha;
 use serde::{Serialize, Serializer};
@@ -38,6 +40,14 @@ pub const SHORTEST: f64 = 0.4;
 pub const ONLY_VOLUME: f64 = -40.0;
 /// The least [`left_over`] says, in dB under the song: the meter reads nothing there.
 pub const NOTHING: f64 = -70.0;
+/// How near the loudness both sides end at each file must read, in dB. The gains worked out are
+/// within a hundredth of it, unless a part of a side is right at the meter's gate.
+const NEAR: f64 = 0.05;
+/// How many gains of one side are read back, at most, to find one that does.
+const TRIES: usize = 12;
+/// How many times both sides are taken down, at most, each time to the loudest a side read under the
+/// last.
+const ROUNDS: usize = 6;
 
 // ---------------------------------------------------------------- the match
 
@@ -79,6 +89,8 @@ pub enum Why {
     TooQuiet(usize),
     /// All of it is, once it is turned as far down as the other side or an option needs.
     TurnedUnder(usize),
+    /// No gain tried holds it at the other side's loudness: a part of it is right at the gate.
+    AtTheGate(usize),
 }
 
 impl Why {
@@ -92,16 +104,24 @@ impl Why {
             Why::TurnedUnder(i) => {
                 format!("{} is too quiet to measure once it is turned down: all of it is then under -70 LUFS", names[i])
             }
+            Why::AtTheGate(i) => {
+                format!(
+                    "a part of {} is right at the level the meter stops counting at, and no gain tried reads the same as the other",
+                    names[i]
+                )
+            }
         }
     }
 }
 
 /// The match of two sides by what the meter read of each, and how many seconds each lasts
 /// (AGENT-52). Both go down to the quieter one's loudness: `min(L_A, L_B)`, or lower where
-/// `options` ask for it. So a gain is never above 0 dB, and matching never makes a side clip. Both
-/// then read within a hundredth of a dB of each other, by the meter ([`Blocks::loudness`]).
+/// `options` ask for it, or a sample is over 0 dBFS, on the quieter side too: it would be cut off.
+/// So a gain is never above 0 dB, and no matched side clips. Both then read within a hundredth of a
+/// dB of each other, by the meter ([`Blocks::loudness`]).
 ///
-/// Sides less than [`SAME`] apart keep a gain of 0, unless one of them is over what `options` ask.
+/// Sides less than [`SAME`] apart keep a gain of 0, unless one of them is over what `options` ask,
+/// or over 0 dBFS.
 /// A side the meter has no loudness for, as it is or once turned down, or with a sample that isn't a
 /// number, gives no gain.
 pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> Result<Match, Why> {
@@ -120,18 +140,30 @@ pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> R
     let short = seconds.iter().any(|&s| s < SHORT);
     let same = (lufs[0] - lufs[1]).abs() < SAME;
     let over = |x: Option<f64>, most: Option<f64>| x.zip(most).is_some_and(|(x, most)| x > most);
-    let asked = sides.iter().any(|s| over(s.lufs, options.target) || over(s.true_peak, options.ceiling));
-    if same && !asked {
+    let down = sides.iter().any(|s| over(s.lufs, options.target) || over(s.true_peak, options.ceiling) || over(s.peak, Some(0.0)));
+    if same && !down {
         return Ok(Match { target: lufs[0].min(lufs[1]), gains: [0.0; 2], same, short });
     }
-    // The highest gain each may have: 0 dB, or what puts its peak at the ceiling.
-    let most = sides.map(|s| options.ceiling.zip(s.true_peak).map_or(0.0, |(ceiling, peak)| (ceiling - peak).min(0.0)));
+    let most = sides.map(|s| most(s, options));
     let mut target = options.target.unwrap_or(f64::INFINITY);
     for (i, side) in sides.iter().enumerate() {
         target = target.min(side.blocks.loudness(most[i]).ok_or(Why::TurnedUnder(i))?);
     }
     let gain = |i: usize| down_to(&sides[i].blocks, most[i], target).ok_or(Why::TurnedUnder(i));
     Ok(Match { target, gains: [gain(0)?, gain(1)?], same, short })
+}
+
+/// The highest gain a side may have: 0 dB, or what puts its true peak at the ceiling asked and its
+/// loudest sample at 0 dBFS.
+fn most(side: &Measures, options: &Options) -> f64 {
+    let under = |ceiling: Option<f64>, peak: Option<f64>| ceiling.zip(peak).map_or(0.0, |(ceiling, peak)| ceiling - peak);
+    under(options.ceiling, side.true_peak).min(under(Some(0.0), side.peak)).min(0.0)
+}
+
+/// The whole hundredths of a dB in `gain`, down, never up past the target or the ceiling; the
+/// millionth keeps -1.1 from becoming -1.11 by the last bit of a subtraction.
+fn hundredths(gain: f64) -> f64 {
+    (gain * 100.0 + 1e-6).floor()
 }
 
 /// The gain that brings a side down to `target`: the highest whole hundredth of a dB, `most` or
@@ -142,9 +174,6 @@ pub fn matched(sides: [&Measures; 2], seconds: [f64; 2], options: &Options) -> R
 /// side reads over its gain only rises as it goes down, so a step never passes a gain that would
 /// do, and one that no block went out at is the last: there are never more steps than blocks.
 fn down_to(side: &Blocks, most: f64, target: f64) -> Option<f64> {
-    // Down to a hundredth, never up past the target or the ceiling; the millionth keeps -1.1 from
-    // becoming -1.11 by the last bit of a subtraction.
-    let hundredths = |gain: f64| (gain * 100.0 + 1e-6).floor();
     let mut gain = hundredths(most);
     loop {
         let over = side.loudness(gain / 100.0)? - target;
@@ -153,6 +182,85 @@ fn down_to(side: &Blocks, most: f64, target: f64) -> Option<f64> {
         }
         gain = hundredths(gain / 100.0 - over).min(gain - 1.0);
     }
+}
+
+/// `by`, worked out from both sides as they were made, held to what their files read: `read` gives
+/// what side 0 or 1 reads at a gain, turned and rounded as it is written. Its gains where they do
+/// what they say there, else others that do, with what each side then reads.
+///
+/// What a file holds is the sound rounded to 24 bits, and its first sample starts it. Too little to
+/// hear, but a steady part right at one of the meter's gates can so be in one reading and out of the
+/// other, and the whole then reads up to several dB louder or quieter. So when a gain worked out
+/// isn't [`NEAR`], both sides start again from the highest gains they may have, by what the files
+/// read there, and go down step by step, each read back: [`TRIES`] at most. Where no step reads as
+/// loud as the other side does, as a part goes in and out of the meter's gate, both go on down to the
+/// loudest that was read under it: [`ROUNDS`] at most. Each round takes both sides alike, so the
+/// answer is the same whichever is first.
+///
+/// An error is `read`'s own.
+fn in_files(
+    by: Match,
+    sides: [&Measures; 2],
+    options: &Options,
+    read: &mut dyn FnMut(usize, f64) -> Result<Measures>,
+) -> Result<Result<(Match, [Measures; 2]), Why>> {
+    let within = |m: &Measures| {
+        let under = |x: Option<f64>, most: Option<f64>| x.zip(most).is_none_or(|(x, most)| x <= most + 1e-4);
+        under(m.lufs, options.target) && under(m.true_peak, options.ceiling)
+    };
+    let near = |m: &Measures, target: f64| m.lufs.is_some_and(|l| (l - target).abs() <= NEAR) && within(m);
+    let first = [read(0, by.gains[0])?, read(1, by.gains[1])?];
+    let holds = match by.gains == [0.0; 2] && by.same {
+        true => first[0].lufs.zip(first[1].lufs).is_some_and(|(a, b)| (a - b).abs() < SAME) && first.iter().all(within),
+        false => first.iter().all(|m| near(m, by.target)),
+    };
+    if holds {
+        return Ok(Ok((by, first)));
+    }
+    // The highest gain each file may have. Its true peak can be over the render's: it may start in
+    // the middle of a sound.
+    let top = |i: usize| {
+        let file = Measures { true_peak: first[i].true_peak.map(|p| p - by.gains[i]), ..Measures::default() };
+        hundredths(most(sides[i], options).min(most(&file, options))) / 100.0
+    };
+    let mut gains = [top(0), top(1)];
+    let mut now = [read(0, gains[0])?, read(1, gains[1])?];
+    let mut target = options.target.unwrap_or(f64::INFINITY);
+    for i in 0..2 {
+        match now[i].lufs {
+            Some(lufs) => target = target.min(lufs),
+            None if gains[i] == 0.0 => return Ok(Err(Why::TooQuiet(i))),
+            None => return Ok(Err(Why::TurnedUnder(i))),
+        }
+    }
+    for _ in 0..ROUNDS {
+        for i in 0..2 {
+            let mut under: Option<(f64, Measures)> = None;
+            let mut tries = 0;
+            while !near(&now[i], target) {
+                if now[i].lufs < Some(target) && under.as_ref().is_none_or(|(_, m)| m.lufs < now[i].lufs) {
+                    under = Some((gains[i], now[i].clone()));
+                }
+                tries += 1;
+                if tries > TRIES {
+                    let Some(loudest) = under else { return Ok(Err(Why::AtTheGate(i))) };
+                    (gains[i], now[i]) = loudest;
+                    break;
+                }
+                // By what the file read last; at least a hundredth, which takes a part off the gate.
+                let Some(down) = down_to(&now[i].blocks, 0.0, target) else { return Ok(Err(Why::TurnedUnder(i))) };
+                gains[i] = hundredths(gains[i] + down.min(-0.01)) / 100.0;
+                now[i] = read(i, gains[i])?;
+            }
+        }
+        if now.iter().all(|m| near(m, target)) {
+            // They are as far apart as their gains.
+            let same = (gains[0] - gains[1]).abs() < SAME;
+            return Ok(Ok((Match { target, gains, same, short: by.short }, now)));
+        }
+        target = now.iter().filter_map(|m| m.lufs).fold(target, f64::min);
+    }
+    Ok(Err(Why::AtTheGate(usize::from(now[0].lufs <= now[1].lufs))))
 }
 
 // ---------------------------------------------------------------- the sound
@@ -169,13 +277,30 @@ impl Sound {
     /// for bit what `m2 listen --wav` writes; at any other it is that sound times the gain, put on
     /// before what is over 0 dBFS is cut off.
     pub fn write<W: Write + Seek>(&self, to: W, gain: f64) -> Result<Written> {
-        let by = factor(gain);
         let mut out = Out::new(to, self.rate, false, None)?;
-        for frames in self.frames.chunks(CHUNK) {
-            let turned: Vec<[f32; 2]> = frames.iter().map(|f| f.map(|s| s * by)).collect();
+        for turned in self.turned(gain) {
             out.push(&turned)?;
         }
         out.finish()
+    }
+
+    /// What the meter reads of the file [`Sound::write`] makes at `gain`, with no file made. Once
+    /// `stop` is set it ends with an error.
+    pub fn written(&self, gain: f64, stop: &AtomicBool) -> Result<Measures> {
+        let mut meter = Meter::new(self.rate, Wants::default());
+        for turned in self.turned(gain) {
+            go_on(stop)?;
+            let side = |i: usize| -> Vec<f32> { turned.iter().map(|f| read_back(f[i])).collect() };
+            meter.push(&side(0), &side(1));
+        }
+        meter.end();
+        Ok(meter.measures())
+    }
+
+    /// It turned by `gain` dB, a [`CHUNK`] at a time.
+    fn turned(&self, gain: f64) -> impl Iterator<Item = Vec<[f32; 2]>> {
+        let by = factor(gain);
+        self.frames.chunks(CHUNK).map(move |frames| frames.iter().map(|f| f.map(|s| s * by)).collect())
     }
 
     fn seconds(&self) -> f64 {
@@ -222,6 +347,13 @@ pub struct Level {
     pub true_peak: Option<f64>,
 }
 
+impl Measures {
+    /// Its loudness and its true peak.
+    pub fn level(&self) -> Level {
+        Level { lufs: self.lufs, true_peak: self.true_peak }
+    }
+}
+
 /// One side's numbers: its own, and apart from them its gain and what it reads after it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Reading {
@@ -230,7 +362,7 @@ pub struct Reading {
     pub own: Level,
     /// Its gain in dB, never above 0. None when the sides aren't matched.
     pub gain: Option<f64>,
-    /// What it reads after its gain.
+    /// What its file reads after its gain ([`Sound::written`]), asked for or not.
     pub matched: Option<Level>,
 }
 
@@ -288,8 +420,9 @@ pub struct Pair {
 /// call them. Two sides that can't be matched are a [`Pair`] too, which says why; an error is a
 /// side that can't be rendered or read.
 ///
-/// Once `stop` is set it ends with an error. It is looked at before each side and at each block of
-/// the range, but not while a render plays the bars before the range (two at most).
+/// Once `stop` is set it ends with an error. It is looked at before each side, at each block of the
+/// range and of what is read back, but not while a render plays the bars before the range (two at
+/// most).
 pub fn pair(sides: Sides, names: [&str; 2], options: &Options, stop: &AtomicBool) -> Result<Pair> {
     let (mut bars, mut approximate, mut moved) = (None, None, None);
     let [a, b] = match sides {
@@ -305,15 +438,18 @@ pub fn pair(sides: Sides, names: [&str; 2], options: &Options, stop: &AtomicBool
         Sides::Files([a, b]) => [read(&a, stop)?, read(&b, stop)?],
     };
     let reads = [&a.measures, &b.measures];
-    let (matched, why) = match matched(reads, [&a, &b].map(|s| s.sound.seconds()), options) {
-        Ok(m) => (Some(m), None),
-        Err(why) => (None, Some(why.words(names))),
+    let found = match matched(reads, [&a, &b].map(|s| s.sound.seconds()), options) {
+        Ok(by) => in_files(by, reads, options, &mut |i, gain| [&a, &b][i].sound.written(gain, stop))?,
+        Err(why) => Err(why),
+    };
+    let (matched, in_file, why) = match found {
+        Ok((m, [a, b])) => (Some(m), [Some(a), Some(b)], None),
+        Err(why) => (None, [None, None], Some(why.words(names))),
     };
     let left_over = matched.filter(|_| moved.is_none()).and_then(|m| left_over([&a.sound, &b.sound], &m));
     let says = says(reads, names, matched.as_ref(), left_over);
-    let [a_gain, b_gain] = [0, 1].map(|i| matched.map(|m| m.gains[i]));
-    let compared =
-        Compared { bars, a: reading(reads[0], a_gain), b: reading(reads[1], b_gain), matched, why, says, left_over, approximate, moved };
+    let [a_side, b_side] = [0, 1].map(|i| reading(reads[i], matched.map(|m| m.gains[i]).zip(in_file[i].as_ref())));
+    let compared = Compared { bars, a: a_side, b: b_side, matched, why, says, left_over, approximate, moved };
     Ok(Pair { compared, sounds: [a.sound, b.sound] })
 }
 
@@ -382,9 +518,18 @@ fn number(x: f32) -> f32 {
     if x.is_finite() { x } else { 0.0 }
 }
 
-fn reading(m: &Measures, gain: Option<f64>) -> Reading {
-    let after = |g: f64| Level { lufs: m.blocks.loudness(g), true_peak: m.true_peak.map(|p| p + g) };
-    Reading { own: Level { lufs: m.lufs, true_peak: m.true_peak }, gain, matched: gain.map(after) }
+/// A side's numbers: `own`, and with its gain what its file reads.
+fn reading(own: &Measures, file: Option<(f64, &Measures)>) -> Reading {
+    // The peak is its own and the gain, to the last bit, where rounding is all the file adds.
+    let peak = |g: f64, read: Option<f64>| {
+        let turned = own.true_peak.map(|p| p + g);
+        if turned.zip(read).is_some_and(|(t, r)| (t - r).abs() < 1e-3) { turned } else { read }
+    };
+    Reading {
+        own: own.level(),
+        gain: file.map(|(g, _)| g),
+        matched: file.map(|(g, m)| Level { true_peak: peak(g, m.true_peak), ..m.level() }),
+    }
 }
 
 /// [`Compared::says`].
