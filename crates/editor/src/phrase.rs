@@ -2,14 +2,60 @@
 //! before and after it. The gesture `move_phrase` (`clips.rs`) does this to each clip of the lanes
 //! it names, and puts what was in the span somewhere else.
 
-use m2_song::{NoteClip, TempoMap};
+use std::collections::BTreeSet;
+
+use m2_song::{ClipId, NoteClip, TempoMap};
 
 use crate::EditError;
-use crate::clips::Clip;
+use crate::clips::{Clip, apart, clean};
 
-/// How near a beat is to an edge to be on it: beats added up from tenths miss by less, and a clip
-/// must not leave a sliver behind.
+/// How far a sum of beats misses the one that is meant, at most: 0.1 + 0.7 is 0.7999999999999999.
+/// Less than the lane format writes, so a third of a beat isn't one.
 pub(crate) const EPS: f64 = 1e-9;
+
+/// Whether `x` and `y` are one place: a millionth of a beat apart or less (KIT-11), so no edge
+/// leaves a sliver of a clip behind.
+fn same_place(x: f64, y: f64) -> bool {
+    (-1..=1).contains(&apart(x, y))
+}
+
+/// Whether beat `x` is before beat `y`, and not on its place.
+pub(crate) fn before(x: f64, y: f64) -> bool {
+    apart(x, y) < -1
+}
+
+/// Edge `x` of a phrase on a lane whose clips start at `starts`: where the first that starts on its
+/// place does, so that what is cut there starts with that clip, and not a hair after it.
+pub(crate) fn edge(x: f64, starts: impl Iterator<Item = f64>) -> f64 {
+    starts.filter(|s| same_place(*s, x)).fold(x, f64::min)
+}
+
+/// Where a clip that would start at `x` goes: where the last of `stays` on its place starts, so that
+/// the two start together, else `x` without what the sum missed by. A hair before the song is its
+/// start.
+pub(crate) fn landing(x: f64, stays: &[f64]) -> f64 {
+    let x = x.max(0.0);
+    let there = stays.iter().copied().filter(|s| same_place(*s, x)).max_by(f64::total_cmp);
+    let near = Some(clean(x)).filter(|c| (c - x).abs() < EPS);
+    there.or(near).unwrap_or(x)
+}
+
+/// Make clip `c` last until beat `end`, never a rounding less: 0.2 + (0.9 - 0.2) is under 0.9.
+fn until(c: &mut Clip, end: f64) {
+    let length = end - c.start();
+    c.set_length(if c.start() + length < end { length.next_up() } else { length });
+}
+
+/// Put the points of automation clip `c` that are on beat `x`'s place on it, for a cut there.
+fn points_on(c: &mut Clip, x: f64) {
+    let at = x - c.start();
+    let beats: Vec<&mut f64> = match c {
+        Clip::Control(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
+        Clip::Steps(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
+        _ => return,
+    };
+    beats.into_iter().filter(|b| same_place(**b, at)).for_each(|b| *b = at);
+}
 
 /// A clip cut at a phrase's edges, each part where it was. The first part has the clip's id, the
 /// others none. A notes clip's parts are of what plays: whoever cuts one whose versions wait says so
@@ -23,10 +69,10 @@ pub(crate) struct Cut {
 impl Cut {
     /// Clip `c` cut at the edges of beats `start` to `end`, or None where nothing of it is inside.
     pub(crate) fn of(c: &Clip, start: f64, end: f64, tempo: &TempoMap) -> Result<Option<Cut>, EditError> {
-        if c.end() <= start + EPS || c.start() >= end - EPS {
+        let (starts_before, ends_after) = (before(c.start(), start), before(end, c.end()));
+        if !before(c.start(), end) || (starts_before && !before(start, c.end())) {
             return Ok(None);
         }
-        let (starts_before, ends_after) = (c.start() < start - EPS, c.end() > end + EPS);
         let mut cut = Cut { before: None, inside: c.clone(), after: None };
         if !starts_before && !ends_after {
             return Ok(Some(cut));
@@ -35,10 +81,12 @@ impl Cut {
             return Ok(notes(n, starts_before.then_some(start), ends_after.then_some(end)));
         }
         if starts_before {
+            points_on(&mut cut.inside, start);
             let (before, rest) = cut.inside.split(start, tempo)?;
             (cut.before, cut.inside) = (Some(before), rest);
         }
         if ends_after {
+            points_on(&mut cut.inside, end);
             let (inside, after) = cut.inside.split(end, tempo)?;
             (cut.inside, cut.after) = (inside, Some(after));
         }
@@ -50,29 +98,27 @@ impl Cut {
         self.before.is_none() && self.after.is_none()
     }
 
-    /// The cut with what is inside moved by `by` beats. Automation holds the value played just
+    /// The cut with what is inside moved to start at `to`. Automation holds the value played just
     /// before the beats that leaves inside the clip, so the knob's own never sounds there; notes
     /// and audio leave them silent.
-    pub(crate) fn moved(mut self, by: f64) -> Cut {
-        let (from, to) = (self.inside.start(), self.inside.end());
-        self.inside.set_start(from + by);
-        // As near the part after it as the edges are read: on its first beat, not a hair off it.
-        if (from + by - to).abs() < EPS && self.after.is_some() {
-            self.inside.set_start(to);
-        }
+    pub(crate) fn moved(mut self, to: f64) -> Cut {
+        let from = self.inside.start();
+        // Where the part after it starts, or the clip ends.
+        let end = self.after.as_ref().map_or(self.inside.end(), Clip::start);
+        self.inside.set_start(to);
         if !matches!(self.inside, Clip::Control(_) | Clip::Steps(_)) {
             return self;
         }
-        let far = by.abs() > to - from + EPS;
+        let far = before(end - from, (to - from).abs());
         let (before, after) = (self.before.as_mut(), self.after.is_some());
-        match (by > 0.0, far) {
+        match (to > from, far) {
             // Later: the part before it plays on, up to the phrase, or to the part after it.
-            (true, false) => before.into_iter().for_each(|b| b.set_length(from + by - b.start())),
-            (true, true) if after => before.into_iter().for_each(|b| b.set_length(to - b.start())),
+            (true, false) => before.into_iter().for_each(|b| until(b, to)),
+            (true, true) if after => before.into_iter().for_each(|b| until(b, end)),
             // Earlier: the phrase plays on up to the part after it. Further than it is long, it lies
             // over the part before it, which plays on.
-            (false, false) if after => self.inside.set_length(to - self.inside.start()),
-            (false, true) if after => before.into_iter().for_each(|b| b.set_length(to - b.start())),
+            (false, false) if after => until(&mut self.inside, end),
+            (false, true) if after => before.into_iter().for_each(|b| until(b, end)),
             _ => {}
         }
         self
@@ -92,8 +138,8 @@ fn notes(c: &NoteClip, start: Option<f64>, end: Option<f64>) -> Option<Cut> {
         let sounds = n.start.max(0.0);
         let k = match () {
             _ if n.start >= c.length => 1 + usize::from(end.is_some()),
-            _ if start.is_some() && sounds < from - EPS => 0,
-            _ if end.is_none() || sounds < to - EPS => 1,
+            _ if start.is_some() && before(sounds, from) => 0,
+            _ if end.is_none() || before(sounds, to) => 1,
             _ => 2,
         };
         any |= k == 1 && n.start < c.length;
@@ -121,32 +167,95 @@ fn notes(c: &NoteClip, start: Option<f64>, end: Option<f64>) -> Option<Cut> {
     })
 }
 
-/// Give each automation clip of the phrase, `moved` (with whether the gesture made it), an id that
-/// plays it over those of `stays` that start on its beat: of two that start together the greater id
-/// plays (FMT-8a), and where a phrase is put, it is the phrase that is meant. One that plays already
-/// keeps its id.
-pub(crate) fn on_top(moved: &mut [(Clip, bool)], mut stays: Vec<&mut Clip>, mint: &mut dyn FnMut() -> String) {
-    for k in 0..moved.len() {
-        let (put, rest) = moved.split_at_mut(k);
-        let (clip, made) = &mut rest[0];
-        if !matches!(clip, Clip::Control(_) | Clip::Steps(_)) {
-            return;
-        }
-        let here = clip.start();
-        for c in stays.iter_mut().filter(|c| c.start() == here && c.named().is_none()) {
-            c.set_id(Some(mint()));
-        }
-        let under = stays.iter().map(|c| &**c).chain(put.iter().map(|(c, _)| c)).filter(|c| c.start() == here);
-        let Some(top) = under.filter_map(|c| c.named().map(str::to_string)).max() else { continue };
-        if clip.named().is_some_and(|id| *id > *top) {
-            continue;
-        }
-        // An id is 40 random bits, so one above `top` comes soon unless `top` is all but the last.
-        if let Some(id) = std::iter::repeat_with(&mut *mint).take(1 << 12).find(|id| *id > top) {
-            clip.set_id(Some(id));
-            *made = true;
+/// An automation clip on the lane a phrase is put on: `made` says whether the gesture made it, and is
+/// None for one that stays. `own` is its id, if it names it.
+struct Slot<'a> {
+    clip: &'a mut Clip,
+    made: Option<&'a mut bool>,
+    own: Option<String>,
+}
+
+/// The clip that leaves no id for one that must play over it (`over`), or under it: its id, and where
+/// it starts.
+pub(crate) struct NoId {
+    pub(crate) id: String,
+    pub(crate) at: f64,
+    pub(crate) over: bool,
+}
+
+/// Give the automation clips of a lane that start together ids in the order they play (FMT-8a, the
+/// greatest plays): first those that `stay`, then the phrase's, `moved` (with whether the gesture
+/// made it), and each of the two as they come here, in the order they played before (ARR-10). One
+/// that stays keeps its id, and one of the phrase's does where it isn't out of order. Every clip
+/// gets an id of its own, as `finished` gives them.
+pub(crate) fn in_order(stay: Vec<&mut Clip>, moved: &mut [(Clip, bool)], mint: &mut dyn FnMut() -> String) -> Result<(), NoId> {
+    if !matches!(moved.first(), Some((Clip::Control(_) | Clip::Steps(_), _))) {
+        return Ok(());
+    }
+    let mut taken = BTreeSet::new();
+    let phrase = moved.iter_mut().map(|(clip, made)| (clip, Some(made)));
+    let mut slots: Vec<Slot> = (stay.into_iter().map(|clip| (clip, None)).chain(phrase))
+        .map(|(clip, made)| {
+            let own = clip.named().filter(|id| taken.insert(id.to_string())).map(String::from);
+            Slot { clip, made, own }
+        })
+        .collect();
+    slots.sort_by(|a, b| a.clip.start().total_cmp(&b.clip.start()));
+    for together in slots.chunk_by_mut(|a, b| a.clip.start() == b.clip.start()) {
+        let ids = ordered(together, &taken, mint)?;
+        for (slot, id) in together.iter_mut().zip(ids) {
+            if slot.own.as_ref() == Some(&id) {
+                continue;
+            }
+            taken.insert(id.clone());
+            slot.clip.set_id(Some(id));
+            slot.made.iter_mut().for_each(|made| **made = true);
         }
     }
+    Ok(())
+}
+
+/// The ids of `slots`, which start together, each after the one before it.
+fn ordered(slots: &[Slot], taken: &BTreeSet<String>, mint: &mut dyn FnMut() -> String) -> Result<Vec<String>, NoId> {
+    // The phrase's clips keep their ids where that leaves room for every other, and else none does.
+    for keep in [true, false] {
+        let mut ids: Vec<String> = vec![];
+        for (k, slot) in slots.iter().enumerate() {
+            let stays = slot.made.is_none();
+            let Some(own) = slot.own.as_deref().filter(|_| stays || keep) else { continue };
+            // Those before it with no id yet go between the last one that has, and it.
+            match between(ids.last().map_or("", String::as_str), Some(own), k - ids.len(), taken, mint) {
+                Some(new) => ids.extend(new.into_iter().chain([own.to_string()])),
+                None if stays => return Err(NoId { id: own.to_string(), at: slot.clip.start(), over: false }),
+                None => {}
+            }
+        }
+        if let Some(new) = between(ids.last().map_or("", String::as_str), None, slots.len() - ids.len(), taken, mint) {
+            ids.extend(new);
+            return Ok(ids);
+        }
+    }
+    let top = slots.iter().rfind(|s| s.made.is_none() && s.own.is_some()).expect("without one that stays, any id will do");
+    Err(NoId { id: top.own.clone().unwrap_or_default(), at: top.clip.start(), over: true })
+}
+
+/// `n` ids after `low` and before `high`, in order, that no clip of the lane has: drawn ones, as new
+/// ids are, where enough of a few fit, else the next in text order (FMT-11). None where there are
+/// fewer.
+fn between(low: &str, high: Option<&str>, n: usize, taken: &BTreeSet<String>, mint: &mut dyn FnMut() -> String) -> Option<Vec<String>> {
+    let under = |id: &str| high.is_none_or(|h| id < h);
+    if n == 0 {
+        return under(low).then(Vec::new);
+    }
+    let mut drawn = BTreeSet::new();
+    for id in std::iter::repeat_with(&mut *mint).take(64 * n) {
+        if ClipId::valid(&id) && *id > *low && under(&id) && !taken.contains(&id) && drawn.insert(id) && drawn.len() == n {
+            return Some(drawn.into_iter().collect());
+        }
+    }
+    let next = std::iter::successors(ClipId::after(low), |id| ClipId::after(id));
+    let ids: Vec<String> = next.take_while(|id| under(id)).filter(|id| !taken.contains(id)).take(n).collect();
+    (ids.len() == n).then_some(ids)
 }
 
 #[cfg(test)]
