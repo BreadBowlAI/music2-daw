@@ -138,13 +138,14 @@ fn compare_song(a: &Args, dir: &Path) -> Result<()> {
     let _one = listen::one_at_a_time("m2 listen or m2 compare")?;
     let mut s = crate::reader(dir)?;
     let before = Arc::new(s.accepted().duplicate());
-    let range = listen::range(&before, a.bars.as_deref(), app.state(), dir, M2_COMPARE)?;
-    let heard_as = a.as_heard.then(|| listen::listening(app.state(), dir));
     let after = listen::checked(&mut s, with)?;
-    // DIAG-9: before anything is rendered or written.
+    // DIAG-9: before anything is rendered or written, and before the bars: a song whose only clips
+    // are left out has none.
     if a.strict {
         listen::whole(&s, &before, Some(&*after), a.json)?;
     }
+    let range = listen::range(&before, a.bars.as_deref(), app.state(), dir, M2_COMPARE)?;
+    let heard_as = a.as_heard.then(|| listen::listening(app.state(), dir));
     if a.out.is_some() {
         for rev in [&before, &after] {
             let span = range.span(rev);

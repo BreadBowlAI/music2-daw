@@ -419,6 +419,137 @@ fn a_strict_compare_refuses_a_change_that_isnt_read() {
     assert_eq!(o.status.code(), Some(2), "{o:?}");
 }
 
+/// A lane file with no clips, and what a change to it writes in place of its `CLIPS`.
+const EMPTY: &str = "{\n  \"clips\": []\n}\n";
+const CLIPS: &str = "\"clips\": []";
+
+fn clips(notes: &str) -> String {
+    format!("\"clips\": [{{\"id\": \"one\", \"start\": 0, \"length\": 4, \"notes\": [{notes}]}}]")
+}
+
+/// `m2 <command> <song> --with <tx>` and `more`: its exit status, what it printed, and what beside
+/// it, the command's own name taken out. It wrote nothing in the song.
+fn preview(s: &Song, command: &str, tx: &str, more: &[&str]) -> (i32, String, String) {
+    let before = s.files();
+    let o = s.heard(&[&[command, s.dir(), "--with", tx], more].concat());
+    assert!(s.files() == before, "it wrote in the song");
+    let printed = String::from_utf8(o.stderr).unwrap().replace(&format!("m2 {command}"), "m2");
+    (o.status.code().unwrap(), String::from_utf8(o.stdout).unwrap(), printed)
+}
+
+// DIAG-9, #300: a song whose only clips are in a lane that isn't read has no bars to compare. What
+// is wrong with it comes before that, and before bars past its end, in the JSON a listen prints: of
+// the song as it is, of the change, and of both. No output is made, and none of an earlier run is touched.
+#[test]
+fn a_strict_compare_says_whats_left_out_before_it_looks_for_bars() {
+    let (s, out, keys) = (Song::new("said-first"), Outputs::new("said-first"), Outputs::new("said-first-key"));
+    let lead = "data/lead/notes.json";
+    s.put("data/backing/notes.json", EMPTY);
+    for (name, bytes) in [("early.before.wav", "before"), ("early.after.wav", "after"), ("early.1.wav", "one"), ("early.2.wav", "two")] {
+        std::fs::write(out.at(name), bytes).unwrap();
+    }
+    std::fs::write(keys.at("early.json"), "which is which").unwrap();
+    let (wav, key, early, early_key) = (out.at("try.wav"), keys.at("key.json"), out.at("early.wav"), keys.at("early.json"));
+    let refused = clips(REFUSED);
+    let broken = clip(REFUSED);
+    let mut wrong = vec![];
+    for (name, now, was, to, left_out) in [
+        ("repaired", &broken[..], ", \"futureField\": 1", "", [vec![LANE], vec![]]),
+        ("both broken", &broken, "72, ", "60, ", [vec![LANE], vec![LANE]]),
+        ("broken by the change", EMPTY, CLIPS, &refused, [vec![], vec![LANE]]),
+    ] {
+        s.put(lead, now);
+        let tx = out.tx(&s, lead, was, to);
+        let files = || (out.files(), keys.files());
+        let there = files();
+        let listened = preview(&s, "listen", &tx, &["--strict", "--json"]);
+        let said: Value = serde_json::from_str(&listened.1).unwrap();
+        assert_eq!((listened.0, &said["ok"], codes(&said["before"]), codes(&said["after"])), {
+            let [before, after] = left_out;
+            (1, &json!(false), before, after)
+        });
+        for more in [
+            &[][..],
+            &["--bars", "1"],
+            &["--bars", "9"],
+            &["--wav", &wav],
+            &["--wav", &wav, "--levels", "both"],
+            &["--wav", &wav, "--blind", "--key", &key],
+        ] {
+            let compared = preview(&s, "compare", &tx, &[&["--strict", "--json"], more].concat());
+            if compared != listened {
+                wrong.push(format!("{name}, {more:?}: {compared:?}"));
+            }
+            assert!(files() == there, "{name}, {more:?} left {:?}", files());
+        }
+        // In words, its status tells, and the same lines beside it.
+        let words = preview(&s, "compare", &tx, &["--strict"]);
+        if words != (1, String::new(), listened.2.clone()) {
+            wrong.push(format!("{name}, in words: {words:?}"));
+        }
+        // Names an earlier run took are refused by themselves (AGENT-47).
+        for more in [&["--wav", &early][..], &["--wav", &early, "--blind", "--key", &key], &["--wav", &wav, "--blind", "--key", &early_key]]
+        {
+            let (status, said, _) = preview(&s, "compare", &tx, &[&["--strict", "--json"], more].concat());
+            assert_eq!((status, said.as_str()), (1, ""), "{name}, {more:?}");
+            assert!(files() == there, "{name}, {more:?} left {:?}", files());
+        }
+    }
+    assert!(wrong.is_empty(), "not as a listen says it:\n{}", wrong.join("\n"));
+}
+
+// DIAG-9: bars past the end of a song that plays don't hide what is left out of it either.
+#[test]
+fn a_strict_compare_says_whats_left_out_before_bars_past_the_end() {
+    let (s, out) = (Song::new("past-end"), Outputs::new("past-end"));
+    let lead = "data/lead/notes.json";
+    s.put(lead, &clip(REFUSED));
+    let tx = out.tx(&s, lead, ", \"futureField\": 1", "");
+    let mut wrong = vec![];
+    for bars in ["1", "9"] {
+        let more = ["--strict", "--json", "--bars", bars];
+        let [listened, compared] = ["listen", "compare"].map(|command| preview(&s, command, &tx, &more));
+        let said: Value = serde_json::from_str(&listened.1).unwrap();
+        assert_eq!((listened.0, codes(&said["before"]), codes(&said["after"])), (1, vec![LANE], vec![]), "{bars}");
+        if compared != listened {
+            wrong.push(format!("--bars {bars}: {compared:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "not as a listen says it:\n{}", wrong.join("\n"));
+}
+
+// DIAG-9: without the flag too, what the change brings is said, and a Tx that isn't read or applied,
+// though the song as it is has no bars to compare. A song with nothing wrong and no bars says only
+// that, strictly too.
+#[test]
+fn a_compare_with_no_bars_still_says_what_the_change_brings() {
+    let (s, out) = (Song::new("no-bars"), Outputs::new("no-bars"));
+    let lead = "data/lead/notes.json";
+    s.put("data/backing/notes.json", EMPTY);
+    let mut wrong = vec![];
+    let strict = &["--strict", "--json"][..];
+    let mut same = |name: &str, tx: &str, words: &[&str], flags: &[&[&str]]| {
+        for more in flags {
+            let [listened, compared] = ["listen", "compare"].map(|command| preview(&s, command, tx, more));
+            assert_eq!((listened.0, listened.1.as_str()), (1, ""), "{name}, {more:?}: {listened:?}");
+            assert!(words.iter().all(|w| listened.2.contains(w)), "{name}, {more:?}: {listened:?}");
+            if compared != listened {
+                wrong.push(format!("{name}, {more:?}: {compared:?}"));
+            }
+        }
+    };
+    s.put(lead, EMPTY);
+    let refused = out.tx(&s, lead, CLIPS, &clips(REFUSED));
+    same("a refused lane", &refused, &["error: with the change: ", "lane.invalid", "no clips"], &[&["--json"], &[]]);
+    let good = out.tx(&s, lead, CLIPS, &clips(NOTE));
+    same("a good clip", &good, &["no clips"], &[&["--json"], &[], strict]);
+    s.put(lead, &EMPTY.replace("[]", "[ ]"));
+    same("a Tx that doesn't apply", &good, &["--with ", "nothing was rendered"], &[&["--json"], &[], strict]);
+    std::fs::write(&good, "{").unwrap();
+    same("no Tx", &good, &["isn't a Tx"], &[&["--json"], &[], strict]);
+    assert!(wrong.is_empty(), "not as a listen says it:\n{}", wrong.join("\n"));
+}
+
 // DIAG-9: a render of a song with a part left out is refused before the file that was there is
 // touched; of a whole song it writes the same file as without the flag.
 #[test]
