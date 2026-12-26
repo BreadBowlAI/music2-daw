@@ -274,6 +274,7 @@ impl Sound {
             let side = |i: usize| -> Vec<f32> { turned.iter().map(|f| read_back(f[i])).collect() };
             meter.push(&side(0), &side(1));
         }
+        meter.end();
         Ok(meter.measures())
     }
 
