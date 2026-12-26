@@ -600,3 +600,259 @@ fn a_change_taken_back_stays_taken_back_after_closing() {
     assert_eq!(s.step_names().1.map(|t| t.id), Some(redo), "redo is as before the agent's change");
     assert!(s.step_names().0.is_none(), "and the agent's change is no step");
 }
+
+// ---- a lane whose file isn't in the canonical form ----
+
+fn cutoff() -> LaneAddr {
+    LaneAddr::new("bass", "cutoff").unwrap()
+}
+
+/// The lane file `text` holds, written in ways a person, a script or another program may, each of
+/// which music2 reads and none of which is the canonical form (FMT-8a).
+fn by_hand(text: &str) -> Vec<(&'static str, String)> {
+    let v: Value = serde_json::from_str(text).unwrap();
+    let numbered = |from: &str, to: &str| {
+        assert!(text.contains(from), "`{from}` in {text}");
+        text.replace(from, to)
+    };
+    let mut turned = v.clone();
+    for c in turned["clips"].as_array_mut().unwrap() {
+        if let Some(notes) = c.get_mut("notes").and_then(Value::as_array_mut) {
+            notes.reverse();
+        }
+    }
+    vec![
+        ("a number with a zero to spare", numbered("\"start\": 0,", "\"start\": 0.00,")),
+        ("a number with an exponent", numbered("\"start\": 0,", "\"start\": 0e0,")),
+        ("a zero with a minus", numbered("\"start\": 0,", "\"start\": -0,")),
+        ("compact", v.to_string()),
+        ("one key a line", serde_json::to_string_pretty(&v).unwrap()),
+        ("Windows line ends", text.replace('\n', "\r\n")),
+        ("no last line end", text.trim_end().to_string()),
+        ("two last line ends", format!("{text}\n")),
+        ("its notes in another order, each key on a line", serde_json::to_string_pretty(&turned).unwrap() + "\n"),
+        ("an escape in a string", numbered("\"clips\"", "\"\\u0063lips\"")),
+    ]
+}
+
+/// `text` written over the lane's file, a step of its own, as `m2 write` and a saved file make it.
+fn write_lane(d: &Dir, s: &mut Session, lane: &LaneAddr, text: &str) {
+    let lanes = Expect::Confined(Confined { lanes: vec![lane.clone()], ..Confined::default() });
+    let file = p(&format!("data/{}/{}.json", lane.module, lane.lane));
+    s.commit(based(d, vec![Op::Write { file, bytes: Payload::Text(text.into()) }], lanes)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Every step undone, then every one redone, twice: the song closed and opened before each way of
+/// the second round, so every step is read back and checked against the files (WRITE-24). `trees`
+/// are the project's files before each step and after the last.
+fn there_and_back(d: &Dir, mut s: Session, trees: &[Tree], what: &str) {
+    let n = trees.len() - 1;
+    for round in 0..2 {
+        let next = |s: Session| {
+            if round == 0 {
+                return s;
+            }
+            drop(s);
+            d.open()
+        };
+        s = next(s);
+        for i in (0..n).rev() {
+            assert!(s.can_undo(), "{what}: undo {i} is offered (round {round}); {:?}", s.undo_end());
+            s.undo().unwrap_or_else(|e| panic!("{what}: undo {i}: {e:?}"));
+            assert!(d.tree() == trees[i], "{what}: undo {i} puts every byte back (round {round})");
+        }
+        assert!(!s.can_undo() && s.undo_end().is_none(), "{what}: nothing more, and nothing cut it");
+        s = next(s);
+        for (i, tree) in trees.iter().enumerate().skip(1) {
+            assert!(s.can_redo(), "{what}: redo {i} is offered (round {round}); {:?}", s.undo_end());
+            s.redo().unwrap_or_else(|e| panic!("{what}: redo {i}: {e:?}"));
+            assert!(d.tree() == *tree, "{what}: redo {i} (round {round})");
+        }
+        assert!(!s.can_redo() && s.undo_end().is_none(), "{what}: nothing more to redo");
+    }
+}
+
+// ARR-10, WRITE-21, WRITE-23, WRITE-24: an edit of clips in a lane whose file isn't in the
+// canonical form is one step, which puts the file back byte for byte, so the steps before it still
+// apply: whichever way the file was written, in the song as it is open and once it was closed.
+#[test]
+fn undoing_a_clip_edit_puts_back_a_lane_written_by_hand_and_keeps_every_older_step() {
+    for (lane, mine) in
+        [(bass_notes(), clip("mine", "E1")), (cutoff(), json!({"id": "mine", "start": 64, "length": 4, "points": [[0, 300], [4, 900]]}))]
+    {
+        let text = Dir::first_song().read(&format!("data/bass/{}.json", lane.lane));
+        for (how, hand) in by_hand(&text) {
+            let what = format!("{}: {how}", lane.lane);
+            let d = Dir::first_song();
+            let mut s = d.open();
+            // Two steps on other files, the lane written by hand, then three edits of its clips:
+            // one added, the file's own changed, and one deleted.
+            let mut trees = vec![d.tree()];
+            s.commit(put(&d, kick_hits(), "k1", "C1")).unwrap();
+            trees.push(d.tree());
+            s.commit(pan(&d, 0.4)).unwrap();
+            trees.push(d.tree());
+            write_lane(&d, &mut s, &lane, &hand);
+            trees.push(d.tree());
+            assert_eq!(d.read(&format!("data/bass/{}.json", lane.lane)), hand, "{what}: written as it is");
+            let own: Value = serde_json::from_str::<Value>(&hand).unwrap()["clips"][0].clone();
+            let mut longer = own.clone();
+            longer["length"] = json!(48);
+            let edits = [(vec![longer], vec![]), (vec![mine.clone()], vec![]), (vec![], vec![own["id"].as_str().unwrap().to_string()])];
+            for (put, delete) in edits {
+                let lanes = Expect::Confined(Confined { lanes: vec![lane.clone()], ..Confined::default() });
+                s.commit(based(&d, vec![Op::Clips { lane: lane.clone(), put, delete }], lanes)).unwrap();
+                trees.push(d.tree());
+            }
+            there_and_back(&d, s, &trees, &what);
+        }
+    }
+}
+
+// The same for the other kinds of lane: recordings, and names or switches.
+#[test]
+fn undoing_a_clip_edit_puts_back_recordings_and_switches_written_by_hand() {
+    let song = "import { song, track } from \"@m2/core\";\n\
+                const v = track(\"vox\", ({ lane }) => { lane.control(\"on\", \"switch\", true); return lane.audio(\"takes\"); });\n\
+                export default song(() => v.out);\n";
+    for (lane, text) in [
+        ("takes", "{\"clips\": [{\"length\": 4.0, \"start\": 0.50, \"id\": \"a\", \"asset\": \"take.wav\", \"gain_db\": -3.0}]}"),
+        (
+            "on",
+            "{\"clips\": [{\"points\": [[0.0, true], [2, false]], \"id\": \"a\", \"start\": 0.50, \"length\": 4}], \"unit\": \"switch\"}",
+        ),
+    ] {
+        let file = format!("data/vox/{lane}.json");
+        let d = Dir::with(&[("song.ts", song), (&file, text)]);
+        d.write_bytes("assets/take.wav", &[0; 64]);
+        let mut s = d.open();
+        let mut trees = vec![d.tree()];
+        save(&d, &mut s, "an older step");
+        trees.push(d.tree());
+        let addr = LaneAddr::new("vox", lane).unwrap();
+        let mut moved = serde_json::from_str::<Value>(text).unwrap()["clips"][0].clone();
+        moved["start"] = json!(8);
+        let lanes = Expect::Confined(Confined { lanes: vec![addr.clone()], ..Confined::default() });
+        s.commit(based(&d, vec![Op::Clips { lane: addr, put: vec![moved], delete: vec![] }], lanes)).unwrap_or_else(|e| panic!("{e}"));
+        trees.push(d.tree());
+        there_and_back(&d, s, &trees, lane);
+    }
+}
+
+// WRITE-25: the same across a crash: the undo of such an edit, written ahead of its files, is taken
+// as landed when they landed, and as never begun when they didn't.
+#[test]
+fn a_crash_right_after_undoing_a_clip_edit_of_a_lane_written_by_hand_loses_no_step() {
+    let d = Dir::first_song();
+    let hand = d.read("data/bass/notes.json").replace("0.8}", "0.80}");
+    let mut s = d.open();
+    let mut trees = vec![d.tree()];
+    s.commit(pan(&d, 0.4)).unwrap();
+    trees.push(d.tree());
+    write_lane(&d, &mut s, &bass_notes(), &hand);
+    trees.push(d.tree());
+    s.commit(put(&d, bass_notes(), "b1", "E1")).unwrap();
+    trees.push(d.tree());
+    let kept = crashed(&d, &mut s, |s| drop(s.undo().unwrap()));
+    drop(s);
+    assert!(d.tree() == trees[2]);
+    restore(&d, &kept);
+    let mut s = d.open();
+    assert!(s.can_redo(), "the undone step is on redo");
+    s.redo().unwrap();
+    assert!(d.tree() == trees[3]);
+    for i in (0..3).rev() {
+        s.undo().unwrap();
+        assert!(d.tree() == trees[i], "undo {i}");
+    }
+}
+
+// WRITE-21, WRITE-24: exact bytes go back only over what the step left. A clip another program
+// changed meanwhile stays as it made it: the undo takes back its own clip alone; and when it is the
+// step's own clip that changed, the undo is refused, naming it, and writes nothing.
+#[test]
+fn an_undo_never_puts_a_lanes_old_bytes_over_someone_elses_clip() {
+    let start = |how: &str| {
+        let d = Dir::first_song();
+        let hand = d.read("data/bass/notes.json").replace("0.8}", how);
+        let mut s = d.open();
+        s.commit(pan(&d, 0.4)).unwrap();
+        write_lane(&d, &mut s, &bass_notes(), &hand);
+        s.commit(put(&d, bass_notes(), "mine", "E1")).unwrap();
+        (d, s)
+    };
+    let clips = |d: &Dir| serde_json::from_str::<Value>(&d.read("data/bass/notes.json")).unwrap()["clips"].as_array().unwrap().clone();
+    for how in ["0.80}", "0.8}"] {
+        // Another clip, changed outside: kept, and the song stays open.
+        let (d, mut s) = start(how);
+        let theirs = d.read("data/bass/notes.json").replace("\"length\": 32", "\"length\": 24");
+        d.write("data/bass/notes.json", &theirs);
+        s.refresh();
+        s.undo().unwrap_or_else(|e| panic!("{e:?}"));
+        let now = clips(&d);
+        assert_eq!((now.len(), &now[0]["id"], &now[0]["length"]), (1, &json!("db9f9t5s"), &json!(24)), "{how}: their length stays");
+        s.redo().unwrap();
+        assert_eq!((clips(&d).len(), &clips(&d)[0]["length"]), (2, &json!(24)), "{how}: and through redo");
+
+        // The same outside change read by no session first: the undo's own check finds it.
+        let (d, mut s) = start(how);
+        d.write("data/bass/notes.json", &theirs);
+        s.undo().unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(clips(&d)[0]["length"], json!(24), "{how}: their length stays");
+
+        // The step's own clip, changed outside: refused, and nothing is written.
+        let (d, mut s) = start(how);
+        let theirs = d.read("data/bass/notes.json").replace("\"E1\"", "\"F1\"");
+        assert!(theirs.contains("\"F1\""));
+        d.write("data/bass/notes.json", &theirs);
+        s.refresh();
+        assert!(!s.can_undo(), "{how}: not offered");
+        let e = s.undo().map(|_| ()).expect_err("their clip isn't written over");
+        assert!(format!("{e:?}").contains("mine"), "{how}: the clip is named: {e:?}");
+        assert_eq!(d.read("data/bass/notes.json"), theirs, "{how}: nothing is written");
+        drop(s);
+        // Closed and opened, a step whose files changed is gone, as WRITE-24 says of any.
+        let mut s = d.open();
+        assert!(!s.can_undo() && s.undo_end().is_some(), "{how}");
+        assert!(s.undo().is_err());
+        assert_eq!(d.read("data/bass/notes.json"), theirs, "{how}");
+    }
+}
+
+// AGENT-3: what the Compare key's Before plays, and a change taken back, are the lane as it was too.
+#[test]
+fn a_change_taken_back_leaves_a_lane_written_by_hand_as_it_was() {
+    let d = Dir::first_song();
+    let hand = d.read("data/bass/notes.json").replace("0.8}", "0.80}");
+    let mut s = d.open();
+    s.commit(pan(&d, 0.4)).unwrap();
+    write_lane(&d, &mut s, &bass_notes(), &hand);
+    let before = d.tree();
+    s.act_as(Source::Agent("Claude".into()), None);
+    s.commit(put(&d, bass_notes(), "b1", "E1")).unwrap();
+    let was = s.undone().unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(was.snapshot.files[Path::new("data/bass/notes.json")].as_ref(), hand, "Before is the lane as it was");
+    s.retract().unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(d.tree() == before);
+    drop(s);
+    let mut s = d.open();
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(!s.can_undo() && s.undo_end().is_none());
+}
+
+// WRITE-26: the text such a step keeps counts in undo's bound, on disk as in memory.
+#[test]
+fn the_bound_counts_the_text_of_a_lane_written_by_hand() {
+    let d = Dir::first_song();
+    let hand = d.read("data/bass/notes.json").replace("0.8}", &format!("{}0.8}}", " ".repeat(2000)));
+    assert!(hand.len() > 90_000);
+    let mut s = d.open();
+    write_lane(&d, &mut s, &bass_notes(), &hand);
+    s.commit(put(&d, bass_notes(), "b1", "E1")).unwrap();
+    let step = s.history.last().unwrap();
+    assert!(step.retained() > hand.len(), "the exact text is counted: {}", step.retained());
+    drop(s);
+    let s = d.open();
+    assert!(s.history.last().unwrap().retained() > hand.len(), "read back too");
+}
