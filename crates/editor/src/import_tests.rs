@@ -532,6 +532,22 @@ fn an_aiff_music2_cant_read_is_refused_and_leaves_nothing() {
     assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "no part, no file, no note");
 }
 
+// FMT-24 (#299): an AIFF whose first bytes can't be true, all its sound there, is refused in words
+// too, and leaves nothing in assets/: a rate whose 80 bits lost the 1 their number starts with
+// (bytes 28 to 38: 48,000 Hz).
+#[test]
+fn an_aiff_whose_header_cant_be_true_is_refused_and_leaves_nothing() {
+    let song = fixture("examples/resample");
+    let whole = aiff("16bit-stereo.aiff");
+    let with = |at: usize, b: &[u8]| [&whole[..at], b, &whole[at + b.len()..]].concat();
+    assert_eq!(whole[28..32], [0x40, 0x0E, 0xBB, 0x80]);
+    for (name, b, why) in [("half.aiff", with(30, &[0x5D, 0xC0]), "its header is damaged: it says no sample rate music2 can read")] {
+        let said = refusal(audio(&song.0, bytes(name, b)));
+        assert_eq!(said, format!("{name} doesn't read as an AIFF file ({why})"));
+        assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "{name}: no part, no file, no note");
+    }
+}
+
 // FMT-24 (as review F6 for a FLAC): an AIFF is read once: its hash, its header and the WAV come
 // from the same bytes, whatever the file became after it was first looked at.
 #[test]

@@ -173,11 +173,17 @@ fn header(r: &mut impl Read, packed: bool, size: u64, whole: u64) -> Result<Said
 }
 
 /// The whole number of hertz nearest the 80-bit number of `power` (its sign the first bit) and
-/// `number`: `number` × 2^(`power` − 16,383 − 63). None when it is nothing, less, no number, or
-/// more than a WAV's header holds.
+/// `number`: `number` × 2^(`power` − 16,383 − 63). None when it is nothing, less, in no valid form,
+/// or more than a WAV's header holds.
 fn rate(power: u16, number: u64) -> Option<u32> {
-    // The bits below the point; an AIFF's `number` fills its 64, so with fewer than 32 of them it
-    // is too much, and with more than 64 under a half. A sign makes `power` far too big.
+    // A valid `number` holds its own first 1. Without it these bits are no number (nothing, when
+    // `power` is 0 too), not a smaller one.
+    if number >> 63 == 0 {
+        return None;
+    }
+    // The bits below the point: as `number` fills its 64, with fewer than 32 of them it is too
+    // much, and with more than 64 under a half. A sign makes `power` far too big, and so does what
+    // is endless or no number.
     let below = 16_383 + 63 - power as i32;
     let near = (32..=64).contains(&below).then(|| (number as u128 + (1u128 << (below - 1))) >> below)?;
     u32::try_from(near).ok().filter(|&r| r > 0)

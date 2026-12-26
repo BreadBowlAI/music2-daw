@@ -185,6 +185,62 @@ fn a_rate_is_read_from_its_80_bits() {
     }
 }
 
+// FMT-24 (#299): a rate's 64-bit number holds its own first 1. A file whose rate lacks it says no
+// number, and is refused, never brought in at half its rate or less. So is every other form that is
+// no rate: nothing, too near nothing, endless, no number, and any of them below nothing.
+#[test]
+fn a_rate_in_no_valid_form_is_refused() {
+    let at = |power: u16, number: u64| {
+        let mut r = [0; 10];
+        r[..2].copy_from_slice(&power.to_be_bytes());
+        r[2..].copy_from_slice(&number.to_be_bytes());
+        let b = form(b"AIFF", &[comm(1, 1, 16, r, None), ssnd(0, &[0, 0])]);
+        Aiff::new(&b[..]).map(|a| a.spec().sample_rate).map_err(|e| format!("{e:#}"))
+    };
+    let first = 1u64 << 63;
+    for (what, power, number) in [
+        ("48,000 with its first 1 gone", 0x400E, 0x5DC0 << 48),
+        ("48,000 moved down by one", 0x400F, 0x5DC0 << 48),
+        ("44,100 moved down by one", 0x400F, 0x5622 << 48),
+        ("all but its first 1", 0x400E, first - 1),
+        ("a power and nothing", 0x400E, 0),
+        ("nothing", 0, 0),
+        ("the least there is", 0, 1),
+        ("no power, all but a first 1", 0, first - 1),
+        ("no power, a first 1", 0, first),
+        ("endless", 0x7FFF, first),
+        ("endless without its first 1", 0x7FFF, 0),
+        ("no number", 0x7FFF, 0xC000 << 48),
+        ("no number, a loud one", 0x7FFF, 0xA000 << 48),
+        ("no number without its first 1", 0x7FFF, 0x4000 << 48),
+    ] {
+        for sign in [0, 0x8000] {
+            let said = at(power | sign, number);
+            assert_eq!(said, Err("its header is damaged: it says no sample rate music2 can read".into()), "{what}, sign {sign:#x}");
+        }
+    }
+    // 48,000's number at every power there is, and the same without its first 1.
+    for power in 0..=u16::MAX {
+        let hz = (0xBB80 as f64 * 2f64.powi(power as i32 - 16_383 - 15) + 0.5).floor();
+        let good = power < 0x8000 && (1.0..=u32::MAX as f64).contains(&hz);
+        assert_eq!(at(power, 0xBB80 << 48).ok(), good.then_some(hz as u32), "power {power:#x}");
+        assert_eq!(at(power, 0x3B80 << 48).ok(), None, "power {power:#x}, no first 1");
+    }
+    // What programs write: an old Mac's two rates, a film's, one a hair under 44,100; and the ends.
+    for (power, number, hz) in [
+        (0x400D, 0xADDD_1746 << 32, 22_255),
+        (0x400D, 0xADDD_1745_D174_5D17, 22_255),
+        (0x400C, 0xADDD_1746 << 32, 11_127),
+        (0x400E, 0xBB50_0C46_0000_0000, 47_952),
+        (0x400E, 0xAC43_FFFF_FFFF_FFFF, 44_100),
+        (0x400B, 0xFA00 << 48, 8_000),
+        (0x3FFF, first, 1),
+        (0x401E, u64::MAX << 32, u32::MAX),
+    ] {
+        assert_eq!(at(power, number), Ok(hz), "{power:#x} {number:#x}");
+    }
+}
+
 // FMT-24: samples that are no plain whole numbers are refused in words that name them, never
 // played as noise: fractions and packed kinds (libsndfile's own files too), and other bits.
 #[test]
