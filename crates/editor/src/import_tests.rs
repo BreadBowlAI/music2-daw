@@ -787,7 +787,8 @@ fn a_flac_or_an_aiff_never_becomes_a_damaged_wav_there() {
 }
 
 // AGENT-53, FMT-15: the file read is the one there, which is what will play. One damaged just after
-// it was found is refused; one changed later, before its clip is placed, is said by the clip's hash.
+// it was found is refused; so is one changed once it was read, before it is named; and one changed
+// after that, before its clip is placed, is said by the clip's hash.
 #[test]
 fn a_file_there_that_changes_during_its_import_is_never_taken_for_good() {
     let song = fixture("examples/resample");
@@ -801,15 +802,92 @@ fn a_file_there_that_changes_during_its_import_is_never_taken_for_good() {
     assert!(words.starts_with("take.wav doesn't read as a WAV file (") && words.contains("assets/old.wav is cut short"), "{words}");
     assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json", "old.wav"]);
 
+    let from = json!({"folder": true});
+    for noted in [None, Some(&from)] {
+        song.write("assets/old.wav", &wav);
+        let staged = stage(&song.0, bytes("take.wav", wav.clone()), &mut |_| {}).unwrap();
+        song.write("assets/old.wav", tone(1.0, 2.0));
+        let words = staged.name_noted(noted).unwrap_err().to_string();
+        assert!(words.contains("take.wav") && words.contains("assets/old.wav") && words.contains("changed"), "{words}");
+        assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json", "old.wav"], "nor a note");
+    }
+
     song.write("assets/old.wav", &wav);
     let mut s = song.open();
-    let staged = stage(&song.0, bytes("take.wav", wav), &mut |_| {}).unwrap();
-    song.write("assets/old.wav", tone(1.0, 2.0));
-    let i = staged.name().unwrap();
+    let i = stage(&song.0, bytes("take.wav", wav), &mut |_| {}).unwrap().name().unwrap();
     assert!(i.reused);
+    song.write("assets/old.wav", tone(1.0, 2.0));
     place(&mut s, std::slice::from_ref(&i), &lane_target(20.0)).unwrap();
     let codes: Vec<_> = s.accepted().compiled.problems.iter().map(|d| d.code).collect();
     assert_eq!(codes, ["asset.changed"]);
+}
+
+// AGENT-53: a file the song has already must still be that file when the import goes into the
+// song. One that changes while a later file is copied refuses them all: nothing of the import is
+// left, and the file there stays as somebody made it. The same import again brings it in anew.
+#[test]
+fn a_file_there_that_changes_while_another_comes_in_refuses_the_import() {
+    let wav_of = |name: &str, file: Vec<u8>| {
+        let clean = fixture("examples/first-song");
+        let i = audio(&clean.0, bytes(name, file)).unwrap().0;
+        std::fs::read(clean.0.join("assets").join(i.asset.as_str())).unwrap()
+    };
+    let kinds = [("take.wav", tone(1.0, 1.0)), ("take.flac", flac("16bit-mono.flac")), ("take.aiff", aiff("16bit-stereo.aiff"))];
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("cut short", |p| std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(400).unwrap()),
+        ("other bytes, as many and of the same time", |p| {
+            let when = std::fs::metadata(p).unwrap().modified().unwrap();
+            let mut b = std::fs::read(p).unwrap();
+            *b.last_mut().unwrap() ^= 1;
+            std::fs::write(p, b).unwrap();
+            std::fs::OpenOptions::new().write(true).open(p).unwrap().set_modified(when).unwrap();
+        }),
+        ("longer", |p| std::fs::write(p, [std::fs::read(p).unwrap(), vec![0; 4]].concat()).unwrap()),
+        ("gone", |p| std::fs::remove_file(p).unwrap()),
+    ];
+    for (name, file) in kinds {
+        let whole = wav_of(name, file.clone());
+        for (what, change) in changes {
+            for before in [&[][..], &["first.wav"]] {
+                let song = fixture("examples/first-song");
+                song.write("assets/old.wav", &whole);
+                let old = song.0.join("assets/old.wav");
+                // An hour old: its hash is kept (FMT-15), as any file's is that was there a while.
+                let hour = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+                std::fs::OpenOptions::new().write(true).open(&old).unwrap().set_modified(hour).unwrap();
+                let files = || {
+                    let first = before.iter().map(|n| bytes(n, tone(0.25, 3.0)));
+                    first.chain([bytes(name, file.clone()), bytes("late.wav", tone(0.25, 2.0))]).collect()
+                };
+                let there = old.clone();
+                DURING.with(|d| {
+                    *d.borrow_mut() = Some(Box::new(move |p: &Path| {
+                        if p.to_string_lossy().contains("late.wav") {
+                            change(&there)
+                        }
+                    }))
+                });
+                let r = bring(&song.0, files(), &mut |_| {});
+                DURING.with(|d| *d.borrow_mut() = None);
+                let left = std::fs::read(&old).ok();
+                assert_ne!(left.as_ref(), Some(&whole), "{name}, {what}: it did change");
+                let why = match r {
+                    Err(e) => e.to_string(),
+                    Ok(done) => panic!("{name}, {what}: came in as {done:?}"),
+                };
+                assert!(why.contains(name) && why.contains("assets/old.wav") && why.contains("changed"), "{name}, {what}: {why}");
+                let kept: &[&str] = if left.is_some() { &["old.wav"] } else { &[] };
+                assert_eq!(assets(&song), kept, "{name}, {what}: nothing of the import, no part");
+
+                let done = bring(&song.0, files(), &mut |_| {}).unwrap();
+                let it = &done[before.len()];
+                assert_eq!((it.asset.as_str(), it.reused, it.hash), ("take.wav", false, m2_song::Sha::of(&whole)), "{name}, {what}");
+                assert_eq!(std::fs::read(song.0.join("assets/take.wav")).unwrap(), whole, "{name}, {what}");
+                assert_eq!(std::fs::read(&old).ok(), left, "{name}, {what}: somebody else's, never touched");
+            }
+        }
+    }
 }
 
 // AGENT-53: the disk failing between two names says which file, and what came in before it; what
