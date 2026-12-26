@@ -207,7 +207,7 @@ export const SUITES = [
   ["pl-mix", "fix", { expect: 47, s: 14, tier: "nightly", why: "speed: the meters floor within a second after a stop; flake: a first run failed (2026-10-18)" }],
   ["bus-mix", "fix", { expect: 38, s: 8 }],
   ["kits", "fix", { expect: 18, s: 6 }],
-  ["beat-grid", "fix", { expect: 62, s: 9 }],
+  ["beat-grid", "fix", { expect: 64, s: 9 }],
   ["make-kit", "fix", { expect: 24, s: 8 }],
   ["choke", "export", { expect: 20, s: 4 }],
   ["bounce", "fix", { expect: 26, s: 6 }],
