@@ -64,6 +64,10 @@ test-group = 'play-churn'
 [[profile.default.overrides]]
 filter = 'binary_id(m2::listen) | binary_id(m2::compare)'
 test-group = 'listens'
+# The two of the guide's tests (docs.rs) that listen take turns with them.
+[[profile.default.overrides]]
+filter = 'binary_id(m2::docs) & (test(=the_pages_own_test_makes_files_that_match_its_key) | test(=the_pages_test_of_length_says_if_a_file_came_whole))'
+test-group = 'listens'
 # The speed tests (CARD-75): each says this machine's speed against the Linux server's, which
 # scales its bound (m2_script::speed); kept in the log when they pass too.
 [[profile.default.overrides]]
