@@ -19,8 +19,8 @@
   | The pill says | It means |
   |---|---|
   | Matching… | Still measuring. V works meanwhile |
-  | Matched −1.1 dB | This side is the louder one, and is turned down by that much. The other says just "Matched" |
-  | Same loudness | They are less than 0.2 dB apart: nothing is turned down |
+  | Matched −1.1 dB | This side is the louder one, and is turned down by that much. The other says just "Matched". Both have a number when one goes over 0 dBFS, the most that can play without being cut off |
+  | Same loudness | They are less than 0.2 dB apart: nothing is turned down, unless one goes over 0 dBFS |
   | Only louder: 2.0 dB | The change made it louder and did nothing else you'd hear, so both sides sound the same now ("Only quieter" is the other way round) |
   | Short: a rough match | The loop is under 3 seconds, so one loud hit can decide it. A longer loop is fairer |
   | Not matched: … | It couldn't be fair, and why: a side is silent, too quiet or too short, the loop is over 3 minutes, or the song uses plugins. Both play as they are |

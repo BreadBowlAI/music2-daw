@@ -493,6 +493,242 @@ fn matched_files_measured_again_read_what_was_said() {
     }
 }
 
+/// `sound` as a 24-bit file holds it, once read.
+fn held(sound: &Sound) -> Sound {
+    let mut bytes = Cursor::new(vec![]);
+    sound.write(&mut bytes, 0.0).unwrap();
+    bytes.set_position(0);
+    let read: Vec<f32> = hound::WavReader::new(bytes).unwrap().into_samples::<i32>().map(|s| s.unwrap() as f32 / 8_388_608.0).collect();
+    Sound { rate: sound.rate, frames: read.chunks(2).map(|f| [f[0], f[1]]).collect() }
+}
+
+/// 10 ms of a 1 kHz sine of `high` each second, `low` between them, for 8 s.
+fn bursts(high: f32, low: f32) -> Sound {
+    let tone = sine(1000.0, 0.0, 8.0);
+    let level = |i: usize| if i % (SR as usize) < 480 { high } else { low };
+    Sound { rate: SR, frames: tone.frames.iter().enumerate().map(|(i, f)| f.map(|s| s * level(i))).collect() }
+}
+
+/// `p` written: each file reads what was said of it and is under what was asked, the two within a
+/// fifth of a dB of each other, and nothing in either is cut off. `what` says of which.
+fn holds_when_written(f: &Fixture, p: &Pair, options: &Options, what: &str) {
+    let c = &p.compared;
+    assert!(c.matched.is_some(), "{what}: {:?}", c.why);
+    let gains = c.gains();
+    assert!(gains.iter().all(|&g| g <= 0.0 && (g * 100.0 - (g * 100.0).round()).abs() < 1e-9), "{what}: {gains:?}");
+    for (sound, gain) in p.sounds.iter().zip(gains) {
+        let top = sound.frames.iter().flatten().fold(0.0f32, |top, s| top.max(s.abs())) as f64;
+        assert!(top * 10f64.powf(gain / 20.0) <= 1.0 + 1e-6, "{what}: a sample of {top} at {gain} dB is cut off");
+    }
+    let read = written_again(f, p);
+    let lufs = [0, 1].map(|i| read[i].lufs.unwrap());
+    assert!((lufs[0] - lufs[1]).abs() < SAME, "{what}: {lufs:?} LUFS written, at gains of {gains:?}");
+    for (m, side) in read.iter().zip([c.a, c.b]) {
+        assert!(options.target.is_none_or(|t| m.lufs.unwrap() <= t + 1e-3), "{what}: {:?} LUFS written", m.lufs);
+        assert!(options.ceiling.is_none_or(|t| m.true_peak.unwrap() <= t + 1e-3), "{what}: {:?} dBTP written", m.true_peak);
+        let said = side.matched.unwrap();
+        assert!((m.lufs.unwrap() - said.lufs.unwrap()).abs() < 1e-6, "{what}: {:?} LUFS written, {:?} said", m.lufs, said.lufs);
+        assert!((m.true_peak.unwrap() - said.true_peak.unwrap()).abs() < 2e-3, "{what}: {:?} dBTP written, {said:?}", m.true_peak);
+        assert!((m.lufs.unwrap() - c.matched.unwrap().target).abs() < 0.1, "{what}: {:?} LUFS written, for {:?}", m.lufs, c.matched);
+    }
+}
+
+/// The level of a quiet part, from `out` (the meter doesn't count it) up to `counted` (it does), that
+/// is right at the gate: `made` is the sound with the part at a level, and `gain` what it is turned by.
+fn at_the_gate(made: &dyn Fn(f64) -> Sound, gain: f64, out: f64, counted: f64) -> f64 {
+    let loudness = |level: f64| read(&made(level)).blocks.loudness(gain).unwrap();
+    let (mut out, mut counted) = (out, counted);
+    let half = (loudness(out) + loudness(counted)) / 2.0;
+    for _ in 0..36 {
+        let level = (out + counted) / 2.0;
+        *(if loudness(level) > half { &mut out } else { &mut counted }) = level;
+    }
+    out
+}
+
+// AGENT-52 (F1 of #296): a part that rounding to 24 bits puts on the other side of the meter's gate.
+// By the sound before it was rounded, the second half of `a` counts once it is turned down, so the
+// whole was said to read -64.4 LUFS; in the file it doesn't, and that read -62.2. The meter's second
+// gate, 10 LU under what the first lets through, does it at any level.
+#[test]
+fn a_part_rounding_moves_over_the_gate_is_matched_as_the_files_read() {
+    let f = Fixture::new();
+    let two = |hz, high, low| {
+        let mut s = sine(hz, high, 4.0);
+        s.frames.extend(sine(hz, low, 4.0).frames);
+        s
+    };
+    let steady = |dbfs| sine(1000.0, dbfs, 8.0);
+    let mut cases = vec![("codex's own".to_string(), held(&two(1500.0, -21.34446, -29.34446)), held(&steady(-64.37)))];
+    let first = at_the_gate(&|low| two(1500.0, -21.34446, low), -42.0, -30.0, -28.0);
+    let second = at_the_gate(&|low| two(1000.0, -20.0, low), -20.0, -36.0, -28.0);
+    for hair in [0.0, 1e-7, 1e-6, 1e-5, 1e-4].iter().flat_map(|&hair| [hair, -hair]) {
+        cases.push((format!("{hair} dB from the first gate"), two(1500.0, -21.34446, first + hair), steady(-64.37)));
+        cases.push((format!("{hair} dB from the second gate"), two(1000.0, -20.0, second + hair), steady(-40.0)));
+    }
+    for (what, a, b) in &cases {
+        for (order, sides) in [("first", [a, b]), ("second", [b, a])] {
+            holds_when_written(&f, &files_pair(&f, sides, &FAIR), &FAIR, &format!("{what}, {order}"));
+        }
+    }
+}
+
+// AGENT-52 (F2 of #296): the quieter side with samples over 0 dBFS. At 0 dB they would be cut off,
+// and the file read 3.8 LU quieter than was said. Both go down until none is, whatever is asked.
+#[test]
+fn a_side_over_0_dbfs_goes_down_until_nothing_is_cut_off() {
+    let f = Fixture::new();
+    let steady = held(&sine(1000.0, -1.08, 8.0));
+    let mut click = sine(1000.0, -30.0, 8.0);
+    click.frames[200_000] = [0.0, 1.8];
+    let asked = |target, ceiling| Options { target, ceiling };
+    let cases = [
+        ("codex's own", bursts(2.0, 0.0), steady.clone(), FAIR),
+        ("and quiet between", bursts(2.0, 0.01), steady.clone(), FAIR),
+        ("one sample on one side", click.clone(), sine(1000.0, -12.0, 8.0), FAIR),
+        ("both over", bursts(2.0, 0.0), sine(1000.0, 3.0, 8.0), FAIR),
+        ("both over, as loud", bursts(2.0, 0.0), bursts(1.99, 0.0), FAIR),
+        ("one just over, as loud", sine(1000.0, 0.05, 8.0), sine(1000.0, -0.05, 8.0), FAIR),
+        ("a target over both", bursts(2.0, 0.0), steady.clone(), asked(Some(-3.0), None)),
+        ("a target under what the peak needs", bursts(2.0, 0.0), steady.clone(), asked(Some(-20.0), None)),
+        ("a ceiling over 0 dBTP", bursts(2.0, 0.0), steady.clone(), asked(None, Some(3.0))),
+        ("a ceiling of -1", bursts(2.0, 0.0), steady.clone(), asked(None, Some(-1.0))),
+        ("both, on a click", click, steady, asked(Some(-31.0), Some(-1.0))),
+    ];
+    for (what, a, b, options) in &cases {
+        for (order, sides) in [("first", [a, b]), ("second", [b, a])] {
+            let p = files_pair(&f, sides, options);
+            holds_when_written(&f, &p, options, &format!("{what}, {order}"));
+            assert_eq!(p.compared.matched.unwrap().same, what.ends_with("as loud"), "{what}, {order}");
+        }
+    }
+}
+
+// AGENT-52: the same on made-up sounds of a few parts, loud and quiet, over 0 dBFS and near nothing,
+// half of them with a part a hair from the gate once the side is turned down. Each pair is matched
+// as its files read, the same way whichever side comes first, or isn't and says why.
+#[test]
+fn made_up_pairs_are_matched_as_their_files_read() {
+    let f = Fixture::new();
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut draw = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 32) as usize % n
+    };
+    let part = |hz: f64, level: f64, seconds: usize| {
+        let a = 10f64.powf(level / 20.0);
+        (0..8000 * seconds).map(move |i| [(a * (std::f64::consts::TAU * hz * i as f64 / 8000.0).sin()) as f32; 2])
+    };
+    let (mut fair, mut read_on) = (0, 0);
+    for round in 0..160 {
+        // What a steady part reads over its level: with it a part is put at -70 LUFS, turned down.
+        let hz = [300.0, 700.0, 1100.0, 1500.0, 1900.0][draw(5)];
+        let over = read(&Sound { rate: 8000, frames: part(hz, -20.0, 4).collect() }).lufs.unwrap() + 20.0;
+        let to = [-61.0, -62.5, -64.0, -66.0, -68.0, -20.0][draw(6)];
+        let loud = [0.0, 5.0, -20.0, -50.0][draw(4)];
+        // Each a level under the loud ones; none for the one that goes at the gate.
+        let parts: Vec<(Option<f64>, usize)> = (0..2 + draw(3))
+            .map(|k| ([Some(0.0), None, Some(-10.0), Some(-30.0), None][if k < 2 { k } else { draw(5) }], 1 + draw(3)))
+            .collect();
+        let made = |gate: f64| Sound {
+            rate: 8000,
+            frames: parts.iter().flat_map(|&(under, seconds)| part(hz, under.map_or(gate, |u| loud + u), seconds)).collect(),
+        };
+        let b = Sound { rate: 8000, frames: part(1000.0, to, 2 + draw(3)).collect() };
+        // The gain that has that part just over the gate, or just under it; then it is a hair away.
+        let (side, mut gate) = ([0.01, 0.01, -0.01][draw(3)], loud - 5.0);
+        for _ in 0..4 {
+            let gain = matched([&read(&made(gate + side)), &read(&b)], [8.0; 2], &FAIR).unwrap().gains[0];
+            gate = -70.0 - gain - over;
+        }
+        let a = made(gate + [0.0, 1e-6, 1e-5, 3e-5, 1e-4, 3e-4][draw(6)] * [1.0, 1.0, -1.0][draw(3)]);
+        let options = [FAIR, FAIR, Options { target: Some(-62.0), ceiling: None }, Options { target: None, ceiling: Some(-1.0) }][draw(4)];
+        let pairs = [files_pair(&f, [&a, &b], &options), files_pair(&f, [&b, &a], &options)];
+        let [one, other] = pairs.each_ref().map(|p| &p.compared);
+        assert_eq!(one.matched.map(|m| m.gains), other.matched.map(|m| [m.gains[1], m.gains[0]]), "round {round}: {:?}", one.why);
+        if one.matched.is_none() {
+            assert!(
+                one.why.as_ref().is_some_and(|w| w.contains("-70 LUFS") || w.contains("stops counting")),
+                "round {round}: {:?}",
+                one.why
+            );
+            continue;
+        }
+        fair += 1;
+        for p in &pairs {
+            holds_when_written(&f, p, &options, &format!("round {round}"));
+        }
+        let worked = matched([&read(&a), &read(&b)], [8.0; 2], &options);
+        read_on += usize::from(worked.is_ok_and(|m| m.gains != one.gains()));
+    }
+    assert!(fair >= 90 && read_on >= 5, "{fair} matched, {read_on} of them at other gains than worked out");
+}
+
+// AGENT-52: from the gains worked out to those that hold in the files, by what a file is said to
+// read here. Both sides start again from the highest gains they may have; each step is by what was
+// read last, and lower; there are twelve at most, and a reason when none will do.
+#[test]
+fn a_match_is_held_to_what_its_files_read() {
+    let sides = [side(-20.0, -10.0), side(-60.0, -50.0)];
+    let by = matched([&sides[0], &sides[1]], [8.0; 2], &FAIR).unwrap();
+    assert_eq!((by.gains, by.target), ([-40.0, 0.0], -60.0));
+    // `file` is what a side's file reads at a gain, in LUFS. Every read is kept.
+    let to_files = |file: &dyn Fn(usize, f64) -> Option<f64>| {
+        let mut asked = vec![];
+        let found = in_files(by, [&sides[0], &sides[1]], &FAIR, &mut |i, gain| {
+            asked.push((i, gain));
+            Ok(file(i, gain).map_or(Measures::default(), |lufs| side(lufs, -50.0)))
+        });
+        (found.unwrap(), asked)
+    };
+    let own = |i: usize, gain: f64| [-20.0, -60.0][i] + gain;
+    // They read what was worked out: each is read once.
+    let (found, asked) = to_files(&|i, gain| Some(own(i, gain)));
+    let (m, read) = found.unwrap();
+    assert_eq!((m, read.map(|r| r.lufs), asked), (by, [Some(-60.0); 2], vec![(0, -40.0), (1, 0.0)]));
+    // The louder one's file reads 2.2 dB more: that much lower.
+    let (found, asked) = to_files(&|i, gain| Some(own(i, gain) + if i == 0 { 2.2 } else { 0.0 }));
+    assert_eq!(found.unwrap().0.gains, [-42.2, 0.0]);
+    assert_eq!(asked, [(0, -40.0), (1, 0.0), (0, 0.0), (1, 0.0), (0, -42.2)]);
+    // 3 dB less, as a part that shouldn't counts there: a hundredth lower, where it doesn't.
+    let (found, asked) = to_files(&|i, gain| Some(own(i, gain) - if (i, gain) == (0, -40.0) { 3.0 } else { 0.0 }));
+    assert_eq!((found.unwrap().0.gains, asked.last()), ([-40.01, 0.0], Some(&(0, -40.01))));
+    // The quieter one reads less than was worked out: both end there.
+    let (found, _) = to_files(&|i, gain| Some(own(i, gain) - if i == 1 { 2.0 } else { 0.0 }));
+    let (m, _) = found.unwrap();
+    assert_eq!((m.gains, m.target, m.same), ([-42.0, 0.0], -62.0, false));
+    // Never there, always a dB too low: twelve steps, each lower than the one before.
+    let (found, asked) = to_files(&|i, gain| Some(if i == 0 && gain < 0.0 { -61.0 } else { own(i, gain) }));
+    assert_eq!(found.unwrap_err(), Why::AtTheGate(0));
+    let steps: Vec<f64> = asked[4..].iter().map(|&(i, gain)| [gain, f64::NAN][i]).collect();
+    assert!(steps.len() == TRIES && steps.is_sorted_by(|a, b| a > b), "{steps:?}");
+    // Nothing to read in a file, as it is or turned down.
+    assert_eq!(to_files(&|i, gain| (i == 0).then(|| own(i, gain))).0.unwrap_err(), Why::TooQuiet(1));
+    assert_eq!(to_files(&|i, gain| (i == 1 || gain == 0.0).then(|| own(i, gain))).0.unwrap_err(), Why::TurnedUnder(0));
+    // A read that is stopped is the end of it.
+    let stopped = in_files(by, [&sides[0], &sides[1]], &FAIR, &mut |_, _| bail!("the compare was stopped"));
+    assert_eq!(stopped.unwrap_err().to_string(), "the compare was stopped");
+}
+
+// AGENT-52: a file starts with the first beat of its bars, where the song is not at rest: the meter
+// reads a peak there the song hasn't. The ceiling asked holds of the files all the same.
+#[test]
+fn a_ceiling_holds_where_a_file_starts_in_the_middle_of_a_sound() {
+    let f = small_song();
+    // At bar 5, 4 s after the render begins, at bar 3, a sine of 220.0625 Hz is at its top.
+    f.write("tracks/bass.ts", f.read("tracks/bass.ts").replace("osc.sine(220)", "osc.sine(220.0625)"));
+    let mut s = f.open();
+    let louder = changed(&mut s, &f, "song.ts", "db(-6)", "db(-4)");
+    let options = Options { target: None, ceiling: Some(-20.0) };
+    let sides = |revs| Sides::Song { revs, packages: &s.packages, range: bars(5, 6), overlays: None, threads: Threads::Exactly(1) };
+    for revs in [[s.accepted_arc(), louder.clone()], [louder, s.accepted_arc()]] {
+        let p = pair(sides(revs), NAMES, &options, &AtomicBool::new(false)).unwrap();
+        holds_when_written(&f, &p, &options, "a sine cut at its top");
+    }
+}
+
 // AGENT-52: the gain found is the highest that does, as trying each hundredth from the top finds it:
 // over sounds whose parts lie on both sides of the gate, some of them a fade through it.
 #[test]

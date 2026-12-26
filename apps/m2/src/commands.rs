@@ -207,7 +207,8 @@ pub const COMMANDS: &[Command] = &[
                 solo. Or two WAV or FLAC files, each whole, at its own rate. `--wav out.wav` writes `out.before.wav` and \
                 `out.after.wav` (`out.a.wav` and `out.b.wav` of two files), 24-bit stereo, matched; `--levels raw` writes \
                 them as they are, `--levels both` also `out.before.raw.wav` and `out.after.raw.wav`; each file's gain is \
-                said. No side is ever turned up: `--target -15` turns both down to -15 LUFS, and changes nothing \
+                said. No side is ever turned up, and one with samples over 0 dBFS goes down too, the other with it, so \
+                nothing in a matched file is cut off. `--target -15` turns both down to -15 LUFS, and changes nothing \
                 when one is quieter than that; `--ceiling -1` turns both down until no peak is over -1 dBTP. \
                 `--blind` writes `out.1.wav` and `out.2.wav` in an order drawn at random, and says which is which, with \
                 every number, only in the `--key` file: a new file in another folder. Silence, or a side too short to \

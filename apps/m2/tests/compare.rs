@@ -169,6 +169,21 @@ fn sines(at: &Path, rate: u32, channels: u16, hz: f64, parts: &[(f64, f64)]) {
     w.finalize().unwrap();
 }
 
+/// Write 8 s of a sine as a 24-bit file at 48 kHz, as most programs do: rounded, full at 2^23 - 1.
+/// `at` is its pitch and level by the second.
+fn pcm(path: &Path, at: impl Fn(f64) -> (f64, f64)) {
+    let spec = hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for i in 0..8 * 48_000 {
+        let s = i as f64 / 48_000.0;
+        let (hz, db) = at(s);
+        let x = (8_388_607.0 * 10f64.powf(db / 20.0) * (std::f64::consts::TAU * hz * s).sin()).round() as i32;
+        w.write_sample(x).unwrap();
+        w.write_sample(x).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
 // ---------------------------------------------------------------- the match
 
 // AGENT-52, AGENT-48: `m2 compare` decides each case of the shared table as the table says, to the
@@ -200,10 +215,12 @@ fn sines(at: &Path, rate: u32, channels: u16, hz: f64, parts: &[(f64, f64)]) {
 // | with a ceiling of -0.55 | | the first is over it, so both are matched: -0.593 | -0.092: -0.10 |
 // | two-tones, louder after, with a target of -5 | | -5 is over both, and no side is turned up: -12.716 | as without it |
 // | a side over 0 dBFS | 1000 Hz 0.5 | 0.507 | -1.008: -1.01 |
+// | an-over-tone as it is | 1000 Hz 0.495 | 0.502, its peak 0.495 | down to 0 dBFS: -0.495: -0.50 |
+// | the same tone, higher | 1500 Hz -0.505 | 0.840 | target: 0.502 - 0.495 = 0.007: -0.833: -0.84 |
 // | a-quiet-half as it is | 1000 Hz, 4 s at -28, 4 s at -20 | -22.36 | -48.005: -48.01 |
 // | 48.005 dB down | the same, at -76.005 and -68.005 | -68.03: the first 4 s are under the gate | |
 //
-// The sine at 0.5 dBFS is 1.059 high, and a period of it is 48 samples: 5 at the top and 5 at the
+// The sines at 0.5 and at 0.495 dBFS are 1.059 high, and a period is 48 samples: 5 at the top and 5 at the
 // bottom are past 1. Two channels of 4000 periods, 4 seconds: 80,000 samples. A bar of short-bars
 // is 0.25 s, under one of the meter's blocks (0.4 s); four are 1 s, under the 3 s that make a match
 // rough. At -65 dB both tones are under -70 LUFS, the meter's gate, though not silent; at -120 dB
@@ -498,6 +515,74 @@ fn files_are_matched_as_the_meter_reads_them_turned_down() {
         assert!(said(&o).contains(&format!("Not matched: {why}. No file was written")), "{}", said(&o));
         assert_eq!(names(&t.out), Vec::<String>::new());
     }
+}
+
+/// The files of `once`, each side's: its gain and what the key says it reads, then what it reads.
+#[cfg(debug_assertions)]
+fn blind(t: &Tones, files: [&str; 2], first: &str) -> [Written; 2] {
+    let args = [files[0], files[1], "--wav", "out/pair.wav", "--blind", "--key", "keys/pair.json"];
+    let (_, wavs, key) = once(t, &args, first);
+    ["a", "b"].map(|side| {
+        let file = key["files"].as_array().unwrap().iter().find(|f| f["side"] == side).unwrap();
+        let bytes = &wavs[Path::new(Path::new(file["path"].as_str().unwrap()).file_name().unwrap())];
+        std::fs::write(t.temp.0.join("again.wav"), bytes).unwrap();
+        let said = &file["with_gain"];
+        let top = wav(bytes).1.iter().map(|s| s.unsigned_abs()).max().unwrap() as f64 / (1u32 << 23) as f64;
+        let read = (t.heard("again.wav").0, 20.0 * top.log10());
+        (file["gain"].as_f64().unwrap(), (said["lufs"].as_f64().unwrap(), said["true_peak"].as_f64().unwrap()), read)
+    })
+}
+
+// AGENT-52, AGENT-48 (#296): a pair is matched as its files read, not as was worked out. Of the
+// first two, the second half of `steps` is right at the meter's gate once it is turned down:
+// rounded to 24 bits it counts no more, and the file read 2.2 LU louder than was said. In the other
+// two, `bursts` is the quieter side and goes up to 2: at a gain of 0 its file was cut off at 0 dBFS
+// and read 3.8 LU quieter. Whichever comes first, with a ceiling or without, and blind.
+#[test]
+fn a_matched_pair_reads_what_was_said_of_its_files() {
+    let t = Tones::new("files", "two-tones");
+    let at = |name: &str| t.temp.0.join(name);
+    pcm(&at("steps.wav"), |s| if s < 4.0 { (1500.0, -21.34446) } else { (1500.0, -29.34446) });
+    pcm(&at("quiet.wav"), |_| (1000.0, -64.37));
+    sine(&at("steady.wav"), 48_000, 2, 1000.0, -1.08, 8.0);
+    let spec = hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(at("bursts.wav"), spec).unwrap();
+    for i in 0..8 * 48_000 {
+        let x = if i % 48_000 < 480 { 2.0 * (std::f32::consts::TAU * (i % 48) as f32 / 48.0).sin() } else { 0.0 };
+        w.write_sample(x).unwrap();
+        w.write_sample(x).unwrap();
+    }
+    w.finalize().unwrap();
+    let holds = |sides: [Written; 2], most: f64, what: &str| {
+        let [(_, _, a), (_, _, b)] = sides;
+        assert!((a.0 - b.0).abs() <= 0.2, "{what}: {} and {} LUFS written: {sides:?}", a.0, b.0);
+        for (gain, said, read) in sides {
+            assert!((said.0 - read.0).abs() <= 0.1 && gain <= 0.0, "{what}: said {said:?}, reads {read:?}");
+            assert!(read.1 <= most + 1e-6, "{what}: {} dBFS written, over {most}", read.1);
+        }
+    };
+    for files in [["steps.wav", "quiet.wav"], ["steady.wav", "bursts.wav"]] {
+        for (options, most) in [(&[][..], 0.0), (&["--target", "-67", "--ceiling", "-3"], -3.0)] {
+            for sides in written(&t, files, options) {
+                holds(sides, most, &format!("{files:?} {options:?}"));
+            }
+        }
+        #[cfg(debug_assertions)]
+        for first in ["1", "2"] {
+            holds(blind(&t, files, first), 0.0, &format!("{files:?} blind, {first} first"));
+        }
+    }
+    // As they are, nothing holds them under 0 dBFS, as in `m2 listen --wav`. What is said of such a
+    // file with its gain is what it reads, cut off; without it, what the sound reads.
+    let v = json_of(&t.compare(&["steady.wav", "bursts.wav", "--wav", "out/pair.wav", "--levels", "both", "--json"]));
+    let raw = v["files"].as_array().unwrap().iter().find(|f| f["side"] == "b" && f["levels"] == "raw").unwrap();
+    let [with, without] = ["with_gain", "without_gain"].map(|k| (raw[k]["lufs"].as_f64().unwrap(), raw[k]["true_peak"].as_f64().unwrap()));
+    assert_eq!(
+        (raw["gain"].as_f64(), &raw["without_gain"]),
+        (Some(0.0), &json!({"lufs": v["b"]["lufs"], "true_peak": v["b"]["true_peak"]})),
+        "{v:#}"
+    );
+    assert_eq!((with, without), (t.heard("out/pair.b.raw.wav"), (-10.0, 6.0)));
 }
 
 // AGENT-48, AGENT-52: sides that can't be matched: silent, or 0.3 s long. Only measuring, it says
