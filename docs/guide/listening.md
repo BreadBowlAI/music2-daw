@@ -66,11 +66,11 @@ m2 listen . --bars 1-2 --with ../edit.json --wav ../try.wav --strict --json
   pair. Each gives the file's `path`, sample rate in Hz (`rate`), `channels` (2), `bits` (24)
   and `frames` (pairs of samples). The meters read the mix before conversion to the WAV.
   A sample above 0 dBFS is clipped in the file. The meters still report it.
-- **For agents.** Wait for success. With audio input, open the WAV as audio using your own tools.
-  Use the same playback level for both files. A file path or plain text alone gives you no sound.
-  With image input, open the PNG and read `png.blocks` for the track names. If you only have text,
-  use the measurements. Say which evidence you used. music2 itself plays and uploads nothing.
-  Remove temporary previews when you're done.
+- **For agents.** [How an agent listens](agent-listening.md) has a test of what reaches you (sound,
+  pictures or numbers), and how to work with each. Wait for success before you open a file. With audio
+  input, open the WAV as audio using your own tools, both files at the same level. With image input,
+  open the PNG and read `png.blocks` for the track names. Say which evidence you used. music2 itself
+  plays and uploads nothing. Remove temporary previews when you're done.
 
 ## Compare a change
 
