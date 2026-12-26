@@ -56,9 +56,9 @@ await level.ready(); // load() needs no click; level.free() frees it; progress(p
    play only when the game calls `stinger("win")`.
 6. A song's code runs in `m2`, never in the game: import a song only as its folder with `?music2`,
    and keep songs outside `src/`. The page plays std and music2's own packs (`@m2/…`); no CLAP plugins.
-7. Never edit `music2.lock` or anything in `.music2/`.
-8. Does audio input reach you, and how many bars at once? `npx @music2/web docs agent-listening` tests
-   both. Say what you only measured or guess. Ask the person to listen in the game.
+7. Never edit `music2.lock` or `.music2/`.
+8. Test if audio input reaches you, and how much: `npx @music2/web docs agent-listening`. Say what you
+   only measured or guess. Ask the person to listen in the game.
    A track's "as heard" compares with `listen`'s "before the master" line, not the mix. Keep the music
    about 6 dB under the sound effects heard most (games.md, "How loud").
    A sound in 3D is at its own level up to `refDistance` (10 unless given) from the camera: set it
