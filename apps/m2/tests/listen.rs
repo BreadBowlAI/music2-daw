@@ -24,6 +24,30 @@ fn one_listen() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Under nextest each test is a process of its own, where [`one_listen`] keeps nothing apart: the
+/// group `listens` in `.config/nextest.toml` gives the turns there. So the group names every test
+/// file here that runs `m2 listen` or `m2 compare`.
+#[test]
+fn every_file_that_listens_takes_turns_under_nextest() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let config = std::fs::read_to_string(here.join("../../.config/nextest.toml")).unwrap();
+    let group: String = config.split("[[profile.default.overrides]]").filter(|o| o.contains("test-group = 'listens'")).collect();
+    let mut left_out = Vec::new();
+    for file in std::fs::read_dir(here.join("tests")).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let code = std::fs::read_to_string(&file).unwrap();
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        if ["[\"listen\"", "[\"compare\""].iter().any(|c| code.contains(c)) && !group.contains(&format!("binary_id(m2::{name})")) {
+            left_out.push(name.to_owned());
+        }
+    }
+    left_out.sort();
+    assert!(left_out.is_empty(), "these run `m2 listen` or `m2 compare` out of turn: {left_out:?}");
+}
+
 /// `m2 listen` with `home` as HOME, no device and no MIDI.
 fn listen(home: &Path, args: &[&str]) -> std::process::Output {
     let _one = one_listen();
