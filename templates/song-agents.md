@@ -67,7 +67,7 @@ are written in the code: `m2 docs code`. Example songs to read: `m2 new <folder>
 2. Change the song's files only with `m2`, never directly: then each change is an undo step, the app
    open or closed, and the app can refuse one while the musician is busy.
 3. Run `m2 check . --strict` after every edit, and fix what it says. Exit 1: a part with an `error:` is left out, and silent. But keep a field it doesn't know: it may be another music2's, whatever that one's number. Ask the musician.
-4. Open the WAV with audio input or view the PNG with image input. Otherwise report measurements alone. Ask the musician to listen.
+4. Before you judge a sound, run the test in `m2 docs agent-listening`, once a session: do audio input and image input reach you? The page says how to work with what does. Say apart what you heard, saw and measured, and ask the musician to listen.
    `m2 point` shows them where (with the app open); V in the app plays before and after your change.
 5. Explain each change to the musician in plain words: they may be new to music.
 6. Exit status 3 means the musician is busy with that part: wait, then try again. Exit status 2 means

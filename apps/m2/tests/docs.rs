@@ -83,6 +83,101 @@ fn wav_previews_are_in_the_agent_instructions() {
     }
 }
 
+// AGENT-55: whichever page an agent starts from sends it, before it judges a sound, to the one that
+// says how to find out what it can take in and how to work with that.
+#[test]
+fn every_page_an_agent_starts_from_sends_it_to_how_an_agent_listens() {
+    for (file, way) in [
+        ("templates/song-agents.md", "`m2 docs agent-listening`"),
+        ("templates/game-song-agents.md", "`npx @music2/web docs agent-listening`"),
+        ("templates/game-agents.md", "`npx @music2/web docs agent-listening`"),
+        ("skills/music2/SKILL.md", "`m2 docs agent-listening`"),
+        ("docs/guide/for-agents.md", "](agent-listening.md)"),
+        ("docs/guide/listening.md", "](agent-listening.md)"),
+    ] {
+        let page = std::fs::read_to_string(root().join(file)).unwrap();
+        assert!(page.contains(way), "{file} should send an agent to {way}");
+    }
+    let page = expanded("agent-listening");
+    for said in [
+        "isn't hearing",
+        "isn't seeing",
+        "the name of a model",
+        "never evidence of how the song sounds",
+        "\n## With sound\n",
+        "\n## With pictures and numbers\n",
+        "\n## With numbers alone\n",
+        "\n## When something fails\n",
+        "\n## The loop\n",
+    ] {
+        assert!(page.contains(said), "docs/guide/agent-listening.md should say {said:?}");
+    }
+}
+
+// AGENT-55: the lines of the page's test, run as they stand with this m2. They make five sounds and
+// five pictures, each what the key says it is, and nothing said on the way gives an answer away.
+#[test]
+fn the_pages_own_test_makes_files_that_match_its_key() {
+    let page = expanded("agent-listening");
+    let from = page.split_once("\n## Find out what reaches you\n").expect("the page's test has its place").1;
+    let lines = from.split_once("```bash\n").unwrap().1.split_once("```").unwrap().0;
+    let home = Home::new("agent-listening");
+    let bin = Path::new(env!("CARGO_BIN_EXE_m2")).parent().unwrap();
+    let out = Command::new("bash")
+        .args(["-euc", lines])
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("HOME", &home.0)
+        .env("TMPDIR", &home.0)
+        .env("M2_AUDIO", "none")
+        .env("M2_MIDI", "none")
+        .env("M2_REGISTRY", "none")
+        .current_dir(&home.0)
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert!(!said.contains("kick") && !said.contains("hats"), "it gives an answer away: {said}");
+    let check = std::fs::read_dir(&home.0)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.join("key.txt").is_file())
+        .expect("the test keeps its key in a folder of its own");
+    let song = check.join("song");
+    // What each answer names, made again by itself.
+    let made = |track: &str, kind: &str| {
+        let file = home.0.join(format!("{track}.{kind}"));
+        let out = m2_in(
+            &home.0,
+            &["listen", song.to_str().unwrap(), "--bars", "1", "--tracks", track, &format!("--{kind}"), file.to_str().unwrap()],
+        );
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read(file).unwrap()
+    };
+    let key = std::fs::read_to_string(check.join("key.txt")).unwrap();
+    let answers: Vec<_> = key.lines().map(|l| l.split_once(' ').unwrap()).collect();
+    assert_eq!(answers.iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], "{key}");
+    for kind in ["wav", "png"] {
+        let (kick, hats) = (made("kick", kind), made("hats", kind));
+        assert_ne!(kick, hats);
+        if kind == "wav" {
+            assert_eq!(kick.len(), hats.len(), "a sound's length gives its answer away");
+        }
+        for (n, track) in answers.iter().filter(|(n, _)| (n.parse::<u32>().unwrap() > 5) == (kind == "png")) {
+            let file = std::fs::read(check.join(format!("files/{n}.{kind}"))).unwrap();
+            assert!(file == *if *track == "kick" { &kick } else { &hats }, "{n}.{kind} isn't the {track} the key says");
+        }
+    }
+    assert_eq!(std::fs::read_dir(check.join("files")).unwrap().count(), 10);
+    // The two are as far apart as the page says: one low, one high.
+    let band = |track: &str, hz: &str| {
+        let out = m2_in(&home.0, &["listen", home.0.join(format!("{track}.wav")).to_str().unwrap(), "--json"]);
+        let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        said["measures"]["bands"][hz].as_f64().unwrap()
+    };
+    assert!(band("kick", "63") > band("kick", "8000") + 20.0);
+    assert!(band("hats", "8000") > band("hats", "63") + 20.0);
+}
+
 /// The pages `docs/guide/SUMMARY.md` names, in order: their topics.
 fn summary() -> Vec<String> {
     let text = std::fs::read_to_string(root().join("docs/guide/SUMMARY.md")).unwrap();

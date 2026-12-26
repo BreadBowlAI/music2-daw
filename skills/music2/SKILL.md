@@ -63,15 +63,14 @@ m2 tempo . 80 --as agent --why "slower and calmer"
 
 ## Hear a short preview
 
-- Start with the bars in question (`m2 focus .` shows the selection in the open app).
-  Use fresh paths outside the song. From the song run
+- Start with the bars in question (`m2 focus .` shows the app's selection), in fresh files outside the song:
   `m2 listen . --bars 1-2 --wav ../mix.wav --png ../bands.png --strict --json`. Omit files you won't use.
-- With audio input, open the WAV as audio in your own tools. A path or printed bytes won't do.
-  If your tool exposes `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded
-  file inside that tool. Don't print it. Check the result contains audio before judging sound.
-  With image input, view the PNG. If either fails or is unavailable, use the remaining evidence.
-- Hear the whole mix first. Add `--tracks kick,bass` to isolate those parts, or `--every 4` to
-  cut a long stretch into files that join up.
+- Once a session, find out if sound or pictures reach you: `m2 docs agent-listening` has the test, and
+  how to work with either or neither (an older `m2` has no such page). With audio input, open the WAV
+  as audio. A path, printed bytes or a WAV played on this computer isn't hearing. If your tool exposes
+  `audio(dataUrl)`, pass `data:audio/wav;base64,` plus the complete encoded file inside that tool, and
+  don't print it. No sound came back? Use the PNG or the numbers, and say so.
+- The whole mix first, then `--tracks kick,bass`. `--every 4` cuts a long stretch into files that join up.
 - Before applying an edit, run `m2 compare . --with ../edit.json --bars 1-2 --wav ../try.wav --strict --json`.
   Read the numbers, hear `../try.before.wav` and `../try.after.wav` (matched in loudness, as louder
   always seems better), then land it: `m2 tx . ../edit.json`. No `compare`? `m2 listen --with`.
@@ -138,6 +137,7 @@ file, [llms-full.txt](https://music2.breadbowl.ai/llms-full.txt).
 | `m2 docs sound-reference` | every instrument, effect and sound: each knob's unit, default and range |
 | `m2 docs sdk-reference` | every function a song's code calls, with its arguments |
 | `m2 docs web-reference` | every call of `@music2/web`, with its options, events and errors |
+| `m2 docs agent-listening` | what reaches you, how to work on a sound with it, and what to report |
 | `m2 docs listening` | what `m2 listen` measures, how loud to aim, when a track is heard |
 | `m2 docs changes` | how a change reaches the song, with the app open or closed |
 | `m2 docs versions` | ideas for a part, offered as versions |
