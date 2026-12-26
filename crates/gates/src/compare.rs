@@ -16,6 +16,7 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -99,26 +100,34 @@ pub struct Cost {
     pub found: Matching,
 }
 
-/// Measure `sides` over `range` as V does, alone: on a thread of its own, at background priority.
+/// Measure `sides` over `range` as V does, alone: on a thread of its own, at background priority. Its
+/// answer comes over a channel, as V's does. On a Mac a thread that waits for another to end lends it
+/// its own priority, so a measurement joined while it works would run on the fast cores and say too
+/// short a time.
 pub fn measure(sides: &Sides, packages: &PackageSet, range: Range) -> Result<Cost> {
     let held = || m2_os::process::memory().map(|m| m.footprint);
     let (before, most, done) = (held(), AtomicU64::new(0), AtomicBool::new(false));
     let (cpu, t) = (m2_os::process::cpu_time(), Instant::now());
-    let found = std::thread::scope(|s| {
+    let (found, seconds) = std::thread::scope(|s| {
         let watch = s.spawn(|| {
             while !done.load(Ordering::Relaxed) {
                 most.fetch_max(held().unwrap_or(0), Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(5));
             }
         });
-        let found = s.spawn(|| as_v(sides, packages, range, &AtomicBool::new(false))).join();
+        let (tell, told) = mpsc::channel();
+        let work = s.spawn(move || {
+            let _ = tell.send(as_v(sides, packages, range, &AtomicBool::new(false)));
+        });
+        let (found, seconds) = (told.recv(), t.elapsed().as_secs_f64());
+        let _ = work.join();
         done.store(true, Ordering::Relaxed);
         let _ = watch.join();
-        found
+        (found, seconds)
     });
     let Ok(Some(found)) = found else { bail!("the measurement stopped") };
     Ok(Cost {
-        seconds: t.elapsed().as_secs_f64(),
+        seconds,
         cpu: (m2_os::process::cpu_time() - cpu).as_secs_f64(),
         grew: before.map(|b| most.load(Ordering::Relaxed).saturating_sub(b)),
         found,
@@ -285,7 +294,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::mpsc;
     use std::time::SystemTime;
 
     use super::*;
