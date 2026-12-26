@@ -800,6 +800,102 @@ fn it_sounds_as_the_rule_says_on_made_up_lanes() {
     assert!(ties > 100 && no_id > 5, "the made-up lanes meet: {ties} {no_id}");
 }
 
+// ARR-10, FMT-8a (#317): -0 is 0, so clips there start together, and the one with the greatest id
+// plays, as in the file once it is saved. A clip that stays there keeps its id, whichever of the two
+// its start was written as, and nothing is refused; undo puts each clip back, and redo.
+#[test]
+fn clips_at_minus_0_and_0_start_together() {
+    let f = named_lane();
+    let mut lead = opened(&f);
+    let (g, mut bass) = song();
+    // The shape's names, and the cutoff's numbers, each clip by the first of its points.
+    for (f, s, lane, unit, says) in [
+        (&f, &mut lead, "lead/shape", "choice", [r#""saw""#, r#""square""#, r#""sine""#]),
+        (&g, &mut bass, "bass/cutoff", "hz", ["300", "500", "700"]),
+    ] {
+        let file = format!("data/{lane}.json");
+        for zeros in [["-0.0", "0"], ["0", "-0.0"], ["-0", "-0.0"], ["0", "0"]] {
+            for ids in [["z", "a"], ["a", "z"]] {
+                let what = format!("{lane}: {ids:?} at {zeros:?}");
+                let write = |s: &mut Session, long: f64| {
+                    let clip = |id: &str, start: &str, length: f64, v: &str| {
+                        format!(r#"  {{"id": "{id}", "start": {start}, "length": {length}, "points": [[0, {v}]]}}"#)
+                    };
+                    let clips =
+                        [clip(ids[0], zeros[0], long, says[0]), clip(ids[1], zeros[1], long, says[1]), clip("m", "8", 4.0, says[2])];
+                    f.write(&file, format!("{{\"unit\": \"{unit}\", \"clips\": [\n{}\n]}}\n", clips.join(",\n")));
+                    assert!(s.refresh());
+                };
+                // Which of the two plays: the one with the greater id.
+                let (under, over) = if ids[0] < ids[1] { (says[0], says[1]) } else { (says[1], says[0]) };
+                // Each clip's id (`*` where it is a new one), start and first value, in the order they play.
+                let now = || -> Vec<(String, f64, String)> {
+                    let file: serde_json::Value = serde_json::from_str(&f.read(&file)).unwrap();
+                    let mut clips: Vec<(String, f64, String)> = file["clips"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| {
+                            (
+                                c["id"].as_str().unwrap().to_string(),
+                                c["start"].as_f64().unwrap(),
+                                c["points"][0][1].to_string().replace(".0", ""),
+                            )
+                        })
+                        .collect();
+                    clips.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap().then(a.0.cmp(&b.0)));
+                    clips.into_iter().map(|(id, at, v)| (if ["a", "m", "z"].contains(&&*id) { id } else { "*".into() }, at, v)).collect()
+                };
+                let row = |id: &str, at: f64, v: &str| (id.to_string(), at, v.to_string());
+                let done = |s: &mut Session, long: f64, g: Gesture, want: &[(String, f64, String)]| {
+                    write(s, long);
+                    let before = by_id(s, lane);
+                    go(s, g.clone());
+                    assert_eq!(now(), want, "{what}: {g:?}");
+                    let after = by_id(s, lane);
+                    s.undo().unwrap();
+                    assert_eq!(by_id(s, lane), before, "{what}: undo of {g:?}");
+                    s.redo().unwrap();
+                    assert_eq!(by_id(s, lane), after, "{what}: redo of {g:?}");
+                };
+                let both = [row("a", 0.0, under), row("z", 0.0, over)];
+                // As Codex's review found it: a third clip moves, and the two are none of its business.
+                done(s, 4.0, phrase(&[lane], 8.0, 12.0, 8.0), &[&both[..], &[row("m", 16.0, says[2])]].concat());
+                done(s, 4.0, copied(&[lane], 8.0, 12.0, 8.0), &[&both[..], &[row("m", 8.0, says[2]), row("*", 16.0, says[2])]].concat());
+                // It lands on them: it plays over both, and they keep their ids.
+                done(s, 4.0, phrase(&[lane], 8.0, 12.0, -8.0), &[&both[..], &[row("*", 0.0, says[2])]].concat());
+                // They are the phrase: moved whole they keep their ids; cut or copied, their order.
+                done(s, 4.0, phrase(&[lane], 0.0, 4.0, 16.0), &[row("m", 8.0, says[2]), row("a", 16.0, under), row("z", 16.0, over)]);
+                done(s, 4.0, phrase(&[lane], -0.0, 4.0, 8.0), &[row("m", 8.0, says[2]), row("*", 8.0, under), row("z", 8.0, over)]);
+                done(
+                    s,
+                    4.0,
+                    copied(&[lane], 0.0, 4.0, 16.0),
+                    &[&both[..], &[row("m", 8.0, says[2]), row("*", 16.0, under), row("*", 16.0, over)]].concat(),
+                );
+                done(
+                    s,
+                    6.0,
+                    phrase(&[lane], 0.0, 4.0, 16.0),
+                    &[row("*", 4.0, under), row("*", 4.0, over), row("m", 8.0, says[2]), row("a", 16.0, under), row("z", 16.0, over)],
+                );
+            }
+        }
+    }
+}
+
+/// `lane`'s clips by their ids: which of two at -0 and 0 comes first in a file isn't theirs to say.
+fn by_id(s: &Session, lane: &str) -> LaneData {
+    let a = addr(lane);
+    let mut data = LaneData::clone(s.accepted().compiled.data.lane(a.module.as_str(), a.lane.as_str()).unwrap());
+    match &mut data {
+        LaneData::Control { clips, .. } => clips.sort_by(|a, b| a.id.cmp(&b.id)),
+        LaneData::Steps { clips, .. } => clips.sort_by(|a, b| a.id.cmp(&b.id)),
+        _ => unreachable!(),
+    }
+    data
+}
+
 // ARR-10: a copy leaves every clip as it was, uncut, and each clip it makes is new.
 #[test]
 fn a_copy_leaves_the_phrase_where_it_is() {
