@@ -35,8 +35,11 @@ m2 new "$check/song" > /dev/null
 mkdir "$check/files"
 for n in 1 2 3 4 5 6 7 8 9 10; do
   track=kick; [ $((RANDOM % 2)) = 0 ] && track=hats
-  kind=wav; [ $n -gt 5 ] && kind=png
-  m2 listen "$check/song" --bars 1 --tracks $track --$kind "$check/files/$n.$kind" > /dev/null
+  if [ $n -le 5 ]; then
+    m2 listen "$check/song" --bars 1 --tracks $track --wav "$check/files/$n.wav" > /dev/null
+  else
+    m2 listen "$check/song" --bars 1 --tracks $track --png "$check/files/$n.png" > /dev/null
+  fi
   echo "$n $track" >> "$check/key.txt"
 done
 echo "$check"
