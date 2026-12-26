@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use m2_song::{ControlLane, LaneData, LaneKind};
+
 fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
@@ -221,6 +223,56 @@ fn a_phrase_from_the_terminal() {
         assert!(!o.status.success() && said(&o).contains(says), "{args:?}: {}", said(&o));
     }
     assert_eq!(files(), was, "nothing written");
+}
+
+// ARR-10, FMT-8a (F4 of #298): from the terminal, whose ids are derived and not drawn: a phrase put on
+// an automation clip plays over it, whatever its id, on its place or a hair off it, moved or copied;
+// `m2 undo` puts every byte back; and the one id nothing comes after is refused, with nothing written.
+#[test]
+fn a_phrase_plays_over_what_it_lands_on() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-clips-cli-over-{}", std::process::id())));
+    let song = temp.0.join("first-song");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/first-song"), &song);
+    let (dir, file) = (song.to_str().unwrap(), song.join("data/bass/cutoff.json"));
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let kind = LaneKind::Control { unit: None };
+    let plays = |beat: f64| match LaneData::read(&read(), &kind).unwrap() {
+        LaneData::Control { clips, .. } => ControlLane::new(clips).value_at(beat, -1.0),
+        other => panic!("{other:?}"),
+    };
+    let write = |start: &str, id: &str, at: &str| {
+        let clip = |id: &str, start: &str, length: &str, hz: &str| {
+            format!("{{\"id\": \"{id}\", \"start\": {start}, \"length\": {length}, \"points\": [[0, {hz}]]}}")
+        };
+        let (phrase, there) = (clip("c0000001", start, "0.5", "300"), clip(id, at, "4", "1500"));
+        std::fs::write(&file, format!("{{\"unit\": \"hz\", \"clips\": [\n  {phrase},\n  {there}\n]}}\n")).unwrap();
+        read()
+    };
+    for (id, from, until, by, at) in [
+        ("zzzzzzzz", "0", "4", "8", "8"),
+        ("zzzzzzzzzzzzzzzy", "0", "4", "8", "8"),
+        ("c0000002", "0.1", "0.6", "0.7", "0.8"),
+        ("zzzzzzzz", "0.1", "0.6", "0.7", "0.8"),
+    ] {
+        for copy in [&[][..], &["--copy"]] {
+            let was = write(from, id, at);
+            let phrase = ["move-phrase", "bass/cutoff", "--from", from, "--until", until, "--by", by, "--beats"];
+            ok(dir, &[&phrase[..], copy].concat());
+            let start: f64 = at.parse().unwrap();
+            let heard = [start, start + 0.25, start + 0.6].map(&plays);
+            assert_eq!(heard, [300.0, 300.0, 1500.0], "{from} by {by} onto {id} {copy:?}: {}", read());
+            assert!(read().contains(&format!("{{\"id\": \"{id}\", \"start\": {at}, \"length\": 4")), "{}", read());
+            let o = m2(&["undo", dir]);
+            assert!(o.status.success() && read() == was, "{}{}", said(&o), read());
+        }
+    }
+    let was = write("0", "zzzzzzzzzzzzzzzz", "8");
+    let o = m2(&["clips", dir, "move-phrase", "bass/cutoff", "--from", "0", "--until", "4", "--by", "8", "--beats"]);
+    assert!(!o.status.success(), "{}", said(&o));
+    for word in ["bar 3", "`zzzzzzzzzzzzzzzz`", "No id is left after that one", "data/bass/cutoff.json"] {
+        assert!(said(&o).contains(word), "{word}: {}", said(&o));
+    }
+    assert_eq!(read(), was, "nothing written");
 }
 
 // HOME-2, G9: `m2 unautomate` puts what the lane plays at a place (else its fallback) back in the

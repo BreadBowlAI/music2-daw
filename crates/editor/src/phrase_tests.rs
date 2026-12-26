@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use m2_session::Session;
+use m2_song::lane::ControlLane;
 use m2_song::{ClipId, LaneAddr, LaneData};
 
 use super::EPS;
@@ -284,6 +285,333 @@ fn it_plays_over_a_curve_that_starts_with_it() {
     }
 }
 
+/// The cutoff's lane written with these clips, each `(id, start, length, points)`.
+fn curves(f: &Fixture, s: &mut Session, clips: &[(&str, f64, f64, &str)]) -> String {
+    let line = |(id, start, length, points): &(&str, f64, f64, &str)| {
+        format!("  {{\"id\": \"{id}\", \"start\": {start}, \"length\": {length}, \"points\": [{points}]}}")
+    };
+    let text = format!("{{\"unit\": \"hz\", \"clips\": [\n{}\n]}}\n", clips.iter().map(line).collect::<Vec<_>>().join(",\n"));
+    f.write("data/bass/cutoff.json", &text);
+    assert!(s.refresh(), "{text}");
+    text
+}
+
+/// The cutoff's clips, each with its id, its start as written and the first value in it.
+fn placed(s: &Session) -> Vec<(String, f64, f64)> {
+    match &**s.accepted().compiled.data.lane("bass", "cutoff").unwrap() {
+        LaneData::Control { clips, .. } => clips.iter().map(|c| (c.id.clone().unwrap(), c.start, c.points[0].1)).collect(),
+        _ => unreachable!(),
+    }
+}
+
+// ARR-10, FMT-11 (F4 of #298): whatever id the clip it lands on has, up to the last but one there
+// is, the phrase plays, moved or copied, and that clip keeps its id and its line. Undo and redo put
+// back what was there to the byte.
+#[test]
+fn it_plays_over_the_highest_ids() {
+    let (f, mut s) = song();
+    for top in ["zzzzzzzy", "zzzzzzzz", "zzzzzzzz0", "zzzzzzzzzzzzzzz", "yzzzzzzzzzzzzzzz", "zzzzzzzzzzzzzzzy"] {
+        for copy in [false, true] {
+            let was = curves(&f, &mut s, &[("c0000001", 0.0, 4.0, "[0, 300]"), (top, 8.0, 4.0, "[0, 1500]")]);
+            let g = if copy { copied(&["bass/cutoff"], 0.0, 4.0, 8.0) } else { phrase(&["bass/cutoff"], 0.0, 4.0, 8.0) };
+            go(&mut s, g);
+            assert_eq!([8.0, 10.0, 11.99].map(|b| cutoff(&s, b)), [300.0; 3], "over {top}, copy {copy}: {:?}", placed(&s));
+            assert_eq!(cutoff(&s, 2.0), if copy { 300.0 } else { -1.0 });
+            let line = was.lines().find(|l| l.contains(top)).unwrap().trim_end_matches(',');
+            let now = f.read("data/bass/cutoff.json");
+            assert!(now.lines().any(|l| l.trim_end_matches(',') == line), "{top} stays as it was: {now}");
+            assert_eq!(now.contains("c0000001"), copy, "a new id only where the old one would lose");
+            assert!(placed(&s).iter().all(|(id, ..)| ClipId::valid(id)), "{:?}", placed(&s));
+            s.undo().unwrap();
+            assert_eq!(f.read("data/bass/cutoff.json"), was);
+            s.redo().unwrap();
+            assert_eq!((f.read("data/bass/cutoff.json"), cutoff(&s, 8.0)), (now.clone(), 300.0));
+            let again = opened(&f);
+            assert_eq!(placed(&again), placed(&s), "closed and opened again");
+        }
+    }
+}
+
+// ARR-10 (F4 of #298): the sound, not only the lane: a phrase moved onto the clip `zzzzzzzz` renders
+// as a song does whose cutoff has the phrase's clip there and no other.
+#[test]
+fn what_is_rendered_is_the_phrase() {
+    let (f, mut s) = song();
+    let sound = |s: &Session| {
+        let rev = s.accepted();
+        m2_runtime::Renderer::new(&rev.compiled.flat, &rev.compiled.data, &s.packages, 48_000).unwrap().render(6.5).unwrap()
+    };
+    curves(&f, &mut s, &[("zzzzzzzz", 8.0, 4.0, "[0, 1500]")]);
+    let old = sound(&s);
+    curves(&f, &mut s, &[("c0000001", 8.0, 4.0, "[0, 300]")]);
+    let want = sound(&s);
+    assert!(want != old, "the two are told apart");
+    curves(&f, &mut s, &[("c0000001", 0.0, 4.0, "[0, 300]"), ("zzzzzzzz", 8.0, 4.0, "[0, 1500]")]);
+    go(&mut s, phrase(&["bass/cutoff"], 0.0, 4.0, 8.0));
+    assert!(sound(&s) == want, "the same samples");
+}
+
+// ARR-10 (F4 of #298): over the last id there is, sixteen `z`s, no id plays, so the phrase is refused
+// in words on every lane it names; so are two that start together where only one id is left.
+#[test]
+fn it_is_refused_where_no_id_is_left() {
+    let (f, mut s) = song();
+    let n = |s: &Session| s.accepted().number;
+    curves(&f, &mut s, &[("c0000001", 0.0, 4.0, "[0, 300]"), ("zzzzzzzzzzzzzzzz", 8.0, 4.0, "[0, 1500]")]);
+    let was = n(&s);
+    for g in [phrase(&LANES, 0.0, 4.0, 8.0), copied(&LANES, 0.0, 4.0, 8.0)] {
+        let why = refused(&f, &mut s, g);
+        assert!(why.contains("`zzzzzzzzzzzzzzzz`") && why.contains("bar 3") && why.contains("No id is left after"), "{why}");
+    }
+    curves(
+        &f,
+        &mut s,
+        &[("a0000001", 0.0, 4.0, "[0, 200]"), ("c0000001", 0.0, 4.0, "[0, 300]"), ("zzzzzzzzzzzzzzzy", 8.0, 4.0, "[0, 1500]")],
+    );
+    refused(&f, &mut s, phrase(&LANES, 0.0, 4.0, 8.0));
+    assert_eq!((n(&s), cutoff(&s, 8.0)), (was + 1, 1500.0), "one revision for the file written here, none for a refusal");
+    // Beside it, and with an id left, it goes.
+    go(&mut s, phrase(&["bass/cutoff"], 0.0, 4.0, 7.0));
+    assert_eq!([7.0, 8.0].map(|b| cutoff(&s, b)), [300.0, 1500.0]);
+}
+
+// ARR-10, KIT-11 (F4 of #298): two places a millionth of a beat apart or less are one. A phrase whose
+// sum misses the start of a clip that stays by a hair starts exactly there, and plays; one further
+// off keeps its place, and the later of the two plays.
+#[test]
+fn a_hair_off_is_the_same_place() {
+    let (f, mut s) = song();
+    let third = 1.0 / 3.0;
+    for (start, by, stays) in [
+        // 0.1 + 0.7 is 0.7999999999999999.
+        (0.1, 0.7, 0.8),
+        (0.1, 0.7, 0.8 + 4e-7),
+        (0.1, 0.7, 0.8 - 4e-7),
+        (0.1, 0.7, 0.800001),
+        (0.1, 0.7, 0.799999),
+        (third, 2.0 * third, 1.0),
+        (third, 1.0, 1.333333),
+        (8.0, -7.3, 0.7),
+        (100.1, 1.2, 101.3),
+    ] {
+        for (id, copy) in [("c0000002", false), ("a0000002", false), ("zzzzzzzz", false), ("c0000002", true)] {
+            curves(&f, &mut s, &[("c0000001", start, 0.5, "[0, 300]"), (id, stays, 4.0, "[0, 1500]")]);
+            let edges = (["bass/cutoff"], start, start + 0.5, by);
+            go(&mut s, if copy { copied(&edges.0, edges.1, edges.2, edges.3) } else { phrase(&edges.0, edges.1, edges.2, edges.3) });
+            let what = format!("{start} by {by} onto {id} at {stays}: {:?}", placed(&s));
+            assert_eq!([stays, stays + 0.25, stays + 0.49].map(|b| cutoff(&s, b)), [300.0; 3], "{what}");
+            assert_eq!(cutoff(&s, stays + 0.6), 1500.0, "{what}");
+            let starts: Vec<f64> = placed(&s).iter().filter(|c| c.1 != start).map(|c| c.1).collect();
+            assert_eq!(starts, [stays, stays], "{what}");
+            assert!(placed(&s).iter().any(|c| c.0 == id && c.2 == 1500.0), "what stays keeps its id: {what}");
+        }
+    }
+    // Three millionths apart are two places: the later start plays, and neither moves to the other.
+    for (stays, plays) in [(0.800003, 1500.0), (0.799997, 300.0)] {
+        curves(&f, &mut s, &[("c0000001", 0.1, 0.5, "[0, 300]"), ("c0000002", stays, 4.0, "[0, 1500]")]);
+        go(&mut s, phrase(&["bass/cutoff"], 0.1, 0.6, 0.7));
+        assert_eq!((cutoff(&s, 1.0), placed(&s).iter().any(|c| c.1 == stays)), (plays, true), "{:?}", placed(&s));
+    }
+}
+
+// ARR-10: a phrase that lands on nothing carries no float noise: there and back is the same file, on
+// every lane. What isn't noise is kept: a third of a beat isn't rounded to a millionth.
+#[test]
+fn a_start_carries_no_noise() {
+    let (f, mut s) = song();
+    for (start, by, lands) in [(0.1, 0.7, 0.8), (0.7, 0.1, 0.8), (2.25, 0.125, 2.375), (0.3, -0.1, 0.2)] {
+        let was = curves(&f, &mut s, &[("c0000001", start, 0.5, "[0, 300]")]);
+        f.write("data/hats/hits.json", format!("{{\"clips\": [\n  {{\"id\": \"h0000001\", \"start\": {start}, \"length\": 0.5, \"notes\": [\n    {{\"pitch\": \"C4\", \"start\": 0, \"length\": 0.25, \"velocity\": 0.8}}\n  ]}}\n]}}\n"));
+        assert!(s.refresh());
+        let hats = f.read("data/hats/hits.json");
+        go(&mut s, phrase(&["bass/cutoff", "hats/hits"], start, start + 0.5, by));
+        assert_eq!((placed(&s)[0].1, sounding(&s, "hats/hits")[0].1), (lands, lands), "{start} by {by}");
+        go(&mut s, phrase(&["bass/cutoff", "hats/hits"], lands, lands + 0.5, -by));
+        assert_eq!((f.read("data/bass/cutoff.json"), f.read("data/hats/hits.json")), (was, hats), "{start} by {by} and back");
+    }
+    let third = 1.0 / 3.0;
+    curves(&f, &mut s, &[("c0000001", third, 0.5, "[0, 300]")]);
+    go(&mut s, phrase(&["bass/cutoff"], third, third + 0.5, 1.0));
+    assert_eq!(placed(&s)[0].1, third + 1.0);
+}
+
+// ARR-10: clips that started together, or were cut at one edge, play in the order they had: the one
+// that played plays, in the phrase, where it lands and where it left. Ids are drawn, so each is tried
+// often enough that luck can't pass it.
+#[test]
+fn curves_over_each_other_keep_their_order() {
+    let (f, mut s) = song();
+    let over = [
+        // Two over both edges: the one that starts at beat 4 plays from there on.
+        ("z0000001", 0.0, 32.0, "[0, 300]"),
+        ("a0000001", 4.0, 20.0, "[0, 700]"),
+    ];
+    let edges = [
+        // One over both edges, under one that starts at each.
+        ("z0000001", 0.0, 32.0, "[0, 300]"),
+        ("d0000001", 8.0, 4.0, "[0, 700]"),
+        ("d0000002", 16.0, 4.0, "[0, 900]"),
+    ];
+    let hair = [("z0000001", 0.0, 32.0, "[0, 300]"), ("d0000001", 8.0 - 4e-7, 4.0, "[0, 700]"), ("d0000002", 16.0 - 4e-7, 4.0, "[0, 900]")];
+    for n in 0..16 {
+        let tx = format!("tx-{n}");
+        curves(&f, &mut s, &over);
+        go_as(&mut s, phrase(&["bass/cutoff"], 8.0, 16.0, 24.0), &tx);
+        assert_eq!(
+            [2.0, 5.0, 12.0, 17.0, 25.0, 33.0].map(|b| cutoff(&s, b)),
+            [300.0, 700.0, 700.0, 700.0, 300.0, 700.0],
+            "{tx}: {:?}",
+            placed(&s)
+        );
+        curves(&f, &mut s, &over);
+        go_as(&mut s, copied(&["bass/cutoff"], 8.0, 16.0, 24.0), &tx);
+        assert_eq!([12.0, 25.0, 33.0].map(|b| cutoff(&s, b)), [700.0, 300.0, 700.0], "a copy, {tx}: {:?}", placed(&s));
+        for lane in [&edges, &hair] {
+            curves(&f, &mut s, lane);
+            go_as(&mut s, phrase(&["bass/cutoff"], 8.0, 16.0, 32.0), &tx);
+            assert_eq!(
+                [7.0, 10.0, 17.0, 21.0, 41.0, 45.0].map(|b| cutoff(&s, b)),
+                [300.0, 300.0, 900.0, 300.0, 700.0, 300.0],
+                "{tx}: {:?}",
+                placed(&s)
+            );
+            for (id, value) in [("d0000001", 700.0), ("d0000002", 900.0)] {
+                assert!(placed(&s).iter().any(|c| c.0 == id && c.2 == value), "a clip uncut keeps its id, {tx}: {:?}", placed(&s));
+            }
+        }
+        // Onto one that shares its start with another: over both.
+        curves(&f, &mut s, &[("c0000001", 0.0, 4.0, "[0, 300]"), ("m0000001", 8.0, 4.0, "[0, 700]"), ("x0000001", 8.0, 2.0, "[0, 900]")]);
+        go_as(&mut s, phrase(&["bass/cutoff"], 0.0, 1.0, 8.0), &tx);
+        assert_eq!([8.5, 9.5, 11.0].map(|b| cutoff(&s, b)), [300.0, 900.0, 700.0], "{tx}: {:?}", placed(&s));
+    }
+    // A clip cut at the phrase's end goes on under the one that starts there: with the first id
+    // there is, nothing goes under it.
+    curves(&f, &mut s, &[("z0000001", 0.0, 32.0, "[0, 300]"), ("0", 16.0, 4.0, "[0, 900]")]);
+    let why = refused(&f, &mut s, phrase(&["bass/cutoff"], 8.0, 16.0, 0.5));
+    assert!(why.contains("`0`") && why.contains("bar 5") && why.contains("No id is left before"), "{why}");
+    curves(&f, &mut s, &[("z0000001", 0.0, 32.0, "[0, 300]"), ("01", 16.0, 4.0, "[0, 900]")]);
+    go(&mut s, phrase(&["bass/cutoff"], 8.0, 16.0, 0.5));
+    assert_eq!([16.75, 21.0].map(|b| cutoff(&s, b)), [900.0, 300.0], "{:?}", placed(&s));
+}
+
+// ARR-10, FMT-12: clips that stay and have no id, or one an earlier clip has, get theirs in order
+// too: the phrase plays over them, and they play among themselves as they did.
+#[test]
+fn it_plays_over_clips_without_an_id_of_their_own() {
+    let (f, mut s) = song();
+    for n in 0..16 {
+        curves(
+            &f,
+            &mut s,
+            &[
+                ("c0000001", 0.0, 4.0, "[0, 300]"),
+                ("c0000002", 4.0, 1.0, "[0, 400]"),
+                ("c0000002", 8.0, 2.0, "[0, 1500]"),
+                ("c0000002", 8.0, 4.0, "[0, 1600]"),
+            ],
+        );
+        let was = cutoff(&s, 9.0);
+        go_as(&mut s, phrase(&["bass/cutoff"], 0.0, 1.0, 8.0), &format!("tx-{n}"));
+        assert_eq!([8.5, 9.5].map(|b| cutoff(&s, b)), [300.0, was], "{:?}", placed(&s));
+        curves(&f, &mut s, &[("c0000001", 0.0, 4.0, "[0, 300]"), ("A clip", 8.0, 4.0, "[0, 1500]")]);
+        go_as(&mut s, phrase(&["bass/cutoff"], 0.0, 4.0, 8.0), &format!("tx-{n}"));
+        assert_eq!(cutoff(&s, 9.0), 300.0, "{:?}", placed(&s));
+    }
+}
+
+// ARR-10, KIT-11: an edge written to a millionth, as the lane format writes beats, is on a clip at a
+// third of a beat: no sliver of a clip is cut off, a note on the end stays, and two points on the
+// edge part, though the sums miss each other by a hair.
+#[test]
+fn an_edge_is_a_place_too() {
+    let (f, mut s) = song();
+    let (from, until) = (8.0 / 3.0, 14.0 / 3.0);
+    for (from, until) in [(from, until), (2.666667, 4.666667), (2.666666, 4.666666)] {
+        curves(&f, &mut s, &[("c0000001", 8.0 / 3.0, 2.0, "[0, 300]"), ("c0000002", 14.0 / 3.0, 2.0, "[0, 900]")]);
+        go(&mut s, phrase(&["bass/cutoff"], from, until, 32.0));
+        let ids: Vec<String> = placed(&s).into_iter().map(|c| c.0).collect();
+        assert_eq!(ids, ["c0000002", "c0000001"], "{from} to {until}: {:?}", placed(&s));
+    }
+    f.write(
+        "data/bass/notes.json",
+        format!(
+            r#"{{"clips": [{{"id": "b0000001", "start": 0, "length": 8, "notes": [{{"pitch": 40, "start": {}, "length": 1}}, {{"pitch": 41, "start": {}, "length": 1}}]}}]}}"#,
+            8.0 / 3.0,
+            14.0 / 3.0
+        ),
+    );
+    assert!(s.refresh());
+    go(&mut s, phrase(&["bass/notes"], 2.666667, 4.666667, 32.0));
+    let at: Vec<(f64, f64)> = sounding(&s, "bass/notes").iter().map(|n| (n.0, n.1.round())).collect();
+    assert_eq!(at, [(41.0, 5.0), (40.0, 35.0)], "the first edge's note goes, the last edge's stays");
+    // 0.8 - 0.1 is 0.7000000000000001: the points at 0.7 are on the edge all the same.
+    curves(&f, &mut s, &[("c0000001", 0.1, 8.0, "[0, 400], [0.7, 500], [0.7, 700], [4, 700]")]);
+    go(&mut s, phrase(&["bass/cutoff"], 0.8, 1.8, 0.5));
+    assert_eq!([0.79, 1.0, 1.29, 1.31].map(|b| cutoff(&s, b).round()), [499.0, 500.0, 500.0, 700.0], "{:?}", lane(&s, "bass/cutoff"));
+}
+
+// ARR-10: the gap a move leaves is filled to the last number before the phrase, or before what
+// follows it: 0.2 + (0.9 - 0.2) is less than 0.9, and the knob's own value would play there.
+#[test]
+fn the_parts_of_a_gap_meet() {
+    let (f, mut s) = song();
+    let mut short = 0;
+    for start in 1..24 {
+        for by in 1..30 {
+            let (start, by) = (start as f64 / 10.0, by as f64 / 10.0);
+            let (from, until) = (4.0, 7.0);
+            for by in [by, -by] {
+                // One that lands at the clip's start or before leaves no part ahead of it.
+                if from + by < start + 1e-6 {
+                    continue;
+                }
+                curves(&f, &mut s, &[("c0000001", start, 16.0, "[0, 300]")]);
+                go(&mut s, phrase(&["bass/cutoff"], from, until, by));
+                let mut at: Vec<f64> = placed(&s).iter().map(|c| c.1).collect();
+                at.retain(|x| *x > start);
+                assert_eq!(at.len(), 2);
+                for x in at {
+                    let just = x.next_down();
+                    short += usize::from(start + (x - start) < x);
+                    assert_eq!([just, x].map(|b| cutoff(&s, b)), [300.0; 2], "from {start} by {by}, at {just}: {:?}", placed(&s));
+                }
+            }
+        }
+    }
+    assert!(short > 20, "sums that miss are among them: {short}");
+}
+
+// ARR-10, CARD-15: names and switches play by the same rule: over the last id but one, and over one a
+// hair away.
+#[test]
+fn a_lane_of_names_plays_over_what_it_lands_on() {
+    let f = named_lane();
+    for (id, stays) in [("zzzzzzzz", 8.8), ("c0000002", 8.8), ("a0000002", 8.8 - 4e-7), ("zzzzzzzzzzzzzzzy", 8.8 + 4e-7)] {
+        f.write(
+            "data/lead/shape.json",
+            format!(
+                "{{\"unit\": \"choice\", \"clips\": [\n  {{\"id\": \"s0000001\", \"start\": 0.1, \"length\": 4, \"points\": [[0, \"sine\"], [2, \"square\"]]}},\n  {{\"id\": \"{id}\", \"start\": {stays}, \"length\": 8, \"points\": [[0, \"saw\"]]}}\n]}}\n"
+            ),
+        );
+        let mut s = opened(&f);
+        let was = f.read("data/lead/shape.json");
+        go(&mut s, phrase(&["lead/shape"], 0.1, 4.1, 8.7));
+        let plays = |s: &Session, b: f64| s.accepted().compiled.data.control("lead", "shape").value_at(b, -1.0);
+        // saw, square and sine are 0, 1 and 2.
+        assert_eq!(
+            [stays, 9.0, 11.0, 13.0].map(|b| plays(&s, b)),
+            [2.0, 2.0, 1.0, 0.0],
+            "over {id} at {stays}: {:?}",
+            lane(&s, "lead/shape")
+        );
+        assert!(f.read("data/lead/shape.json").contains(&format!("\"id\": \"{id}\", \"start\": {stays},")));
+        s.undo().unwrap();
+        assert_eq!((f.read("data/lead/shape.json"), plays(&s, 9.0)), (was, 0.0));
+        s.redo().unwrap();
+        assert_eq!(plays(&s, 9.0), 2.0);
+    }
+}
+
 // ARR-10, said once more from what is heard, on made-up lanes: every note that starts in the
 // phrase sounds `by` later for as long as it did, every other one as it did; and the curve plays
 // the phrase's values where it is put, what it held where it left, and its own everywhere else.
@@ -364,6 +692,112 @@ fn it_sounds_as_the_rule_says_on_made_up_lanes() {
             assert!((plays - want).abs() < 1e-3, "case {case}: {start} to {end} by {by}, at {b}: {plays}, not {want}");
         }
     }
+
+    // Up to five curves over each other, many of which start on one place, written as sums that
+    // miss it by a hair, with ids up to the last there is. What plays is worked out here from
+    // whole thirtieths of a beat and from the order the clips had, never from an id.
+    // A clip: where it starts, its id, how long it is, and its points.
+    type Made = (u64, String, u64, Vec<(u64, f64)>);
+    let mut any = |n: u64| (at(1 << 20) * 8.0) as u64 % n;
+    let (mut ties, mut no_id) = (0, 0);
+    for case in 0..400 {
+        let mut ids = vec!["0", "1", "c0000001", "k3f9q2zt", "zzzzzzzy", "zzzzzzzz", "zzzzzzzzzzzzzzzy", "zzzzzzzzzzzzzzzz"];
+        // Places come from a few, so that clips meet; a beat is 30.
+        let places = [0u64, 3, 10, 24, 30, 33, 50, 60, 72, 90];
+        let mut made: Vec<Made> = (0..2 + any(4))
+            .map(|_| {
+                let (start, length) = (places[any(10) as usize], [6, 20, 27, 45, 80][any(5) as usize]);
+                let id = ids.remove(any(ids.len() as u64) as usize).to_string();
+                let mut points: Vec<(u64, f64)> = (0..1 + any(3)).map(|_| (any(length), 100.0 + any(900) as f64)).collect();
+                points.sort_by_key(|p| p.0);
+                (start, id, length, points)
+            })
+            .collect();
+        made.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        // The clips that start together are written with one number, so that their ids order them.
+        let beat = |n: u64| match n % 3 {
+            0 => n as f64 / 30.0,
+            1 => (n.max(3) - 3) as f64 / 30.0 + 0.1 * n.min(3) as f64 / 3.0,
+            _ => n as f64 * (1.0 / 30.0),
+        };
+        let line = |(start, id, length, points): &Made| {
+            let points: Vec<String> = points.iter().map(|(b, v)| format!("[{}, {v}]", beat(*b))).collect();
+            format!("{{\"id\": \"{id}\", \"start\": {}, \"length\": {}, \"points\": [{}]}}", beat(*start), beat(*length), points.join(", "))
+        };
+        let lines: Vec<String> = made.iter().map(line).collect();
+        let text = format!("{{\"unit\": \"hz\", \"clips\": [\n  {}\n]}}\n", lines.join(",\n  "));
+        f.write("data/bass/cutoff.json", &text);
+        assert!(s.refresh(), "{text}");
+        let alone: Vec<ControlLane> = match &**s.accepted().compiled.data.lane("bass", "cutoff").unwrap() {
+            LaneData::Control { clips, .. } => clips.iter().map(|c| ControlLane::new(vec![c.clone()])).collect(),
+            _ => unreachable!(),
+        };
+        let start = places[any(8) as usize];
+        let end = start + [6, 20, 27, 40][any(4) as usize];
+        // Mostly onto the start of a clip, and never before the song.
+        let to = if any(4) == 0 { any(100) } else { made[any(made.len() as u64) as usize].0 };
+        if to == start {
+            continue;
+        }
+        let (by, copy) = (to as i64 - start as i64, any(4) == 0);
+        // Each part of each clip: where it starts, whether it is the phrase's, which clip's it is,
+        // where it ends, and what it plays at a beat.
+        type Part<'a> = (i64, bool, usize, i64, Box<dyn Fn(f64) -> f64 + 'a>);
+        let mut parts: Vec<Part> = vec![];
+        for (i, ((s0, _, length, _), curve)) in made.iter().zip(&alone).enumerate() {
+            let (a, z, start, end) = (*s0 as i64, (s0 + length) as i64, start as i64, end as i64);
+            let beats = |n: i64| n as f64 / 30.0;
+            let own = move |b: f64| curve.value_at(b, f64::NAN);
+            let (from, till) = (a.max(start), z.min(end));
+            if till <= from || copy {
+                parts.push((a, false, i, z, Box::new(own)));
+            }
+            if till <= from {
+                continue;
+            }
+            let near = by.abs() <= till - from;
+            // What it held just before the phrase, and at its end.
+            let (held, last) = (own(beats(start) - 1e-7), own(beats(till) - 1e-7));
+            if !copy && a < start {
+                let ends = match () {
+                    _ if by > 0 && near => from + by,
+                    _ if !near && z > end => till,
+                    _ => start,
+                };
+                parts.push((a, false, i, ends, Box::new(move |b| if b < beats(start) { own(b) } else { held })));
+            }
+            let ends = if !copy && by < 0 && near && z > end { till } else { till + by };
+            parts.push((from + by, true, i, ends, Box::new(move |b| if b < beats(till + by) { own(b - beats(by)) } else { last })));
+            if !copy && z > end {
+                parts.push((end, false, i, z, Box::new(own)));
+            }
+        }
+        let g = if copy {
+            copied(&["bass/cutoff"], beat(start), beat(end), beat(to) - beat(start))
+        } else {
+            phrase(&["bass/cutoff"], beat(start), beat(end), beat(to) - beat(start))
+        };
+        if !parts.iter().any(|p| p.1) {
+            refused(&f, &mut s, g);
+            continue;
+        }
+        let what = format!("case {case}: {start} to {end} by {by} thirtieths{} of\n{text}", if copy { ", a copy," } else { "" });
+        // Refused only where a clip that stays leaves no id for one that has to play over it, or under.
+        if let Err(e) = edit(&mut s, &g) {
+            let lost = |i: &usize| ["0", "1", "zzzzzzzzzzzzzzzy", "zzzzzzzzzzzzzzzz"].contains(&made[*i].1.as_str());
+            assert!(e.to_string().contains("No id is left "), "{what}{e}");
+            assert!(parts.iter().any(|p| !p.1 && lost(&p.2) && parts.iter().any(|q| q.0 == p.0 && (q.1, q.2) != (p.1, p.2))), "{what}{e}");
+            no_id += 1;
+            continue;
+        }
+        ties += usize::from(parts.iter().any(|p| p.1 && parts.iter().any(|q| !q.1 && q.0 == p.0)));
+        for b in (0..200 * 4).map(|k| (k as f64 + 0.5) / 120.0) {
+            let over = parts.iter().filter(|p| (p.0 as f64 / 30.0..p.3 as f64 / 30.0).contains(&b)).max_by_key(|p| (p.0, p.1, p.2));
+            let (want, plays) = (over.map_or(-1.0, |p| p.4(b)), cutoff(&s, b));
+            assert!((plays - want).abs() < 1e-3, "{what}at {b}: {plays}, not {want}, in\n{}", f.read("data/bass/cutoff.json"));
+        }
+    }
+    assert!(ties > 100 && no_id > 5, "the made-up lanes meet: {ties} {no_id}");
 }
 
 // ARR-10: a copy leaves every clip as it was, uncut, and each clip it makes is new.
@@ -436,10 +870,8 @@ fn only_notes_that_start_in_it_move() {
     assert_eq!(sounding(&s, "bass/notes"), [(40.0, 8.5, 10.5), (41.0, 12.0, 13.0)]);
 }
 
-// ARR-10, CARD-15: a lane of names moves as a curve does: the name in effect at each edge goes on
-// both sides of it, and the gap holds the one before.
-#[test]
-fn a_lane_of_names_moves_too() {
+/// A song with a lane of names, `lead/shape`: a saw, a square or a sine.
+fn named_lane() -> Fixture {
     let f = Fixture::new();
     f.write("music2.toml", MANIFEST);
     f.write(
@@ -449,6 +881,14 @@ fn a_lane_of_names_moves_too() {
          const lead = track(\"lead\", ({ lane }) => tone({ shape: lane.control(\"shape\", \"choice\", \"saw\") }));\n\
          export default song(() => lead.out);\n",
     );
+    f
+}
+
+// ARR-10, CARD-15: a lane of names moves as a curve does: the name in effect at each edge goes on
+// both sides of it, and the gap holds the one before.
+#[test]
+fn a_lane_of_names_moves_too() {
+    let f = named_lane();
     f.write(
         "data/lead/shape.json",
         "{\"unit\": \"choice\", \"clips\": [\n  {\"id\": \"s0000001\", \"start\": 16, \"length\": 32, \"points\": [[0, \"sine\"], [12, \"square\"]]}\n]}\n",
