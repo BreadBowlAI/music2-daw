@@ -2,6 +2,7 @@
 //! before and after it. The gesture `move_phrase` (`clips.rs`) does this to each clip of the lanes
 //! it names, and puts what was in the span somewhere else.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use m2_song::{ClipId, NoteClip, TempoMap};
@@ -167,6 +168,17 @@ fn notes(c: &NoteClip, start: Option<f64>, end: Option<f64>) -> Option<Cut> {
     })
 }
 
+/// The order automation clips play in, the last over the others (FMT-8a): by start, and by id where
+/// they start together. A start of -0 is 0, as the file has it once it is saved.
+pub(crate) fn plays(a: &Clip, b: &Clip) -> Ordering {
+    by_start(a, b).then_with(|| a.id().cmp(&b.id()))
+}
+
+/// Clips by where they start, -0 as 0 (which adding 0 makes it).
+fn by_start(a: &Clip, b: &Clip) -> Ordering {
+    (a.start() + 0.0).total_cmp(&(b.start() + 0.0))
+}
+
 /// An automation clip on the lane a phrase is put on: `made` says whether the gesture made it, and is
 /// None for one that stays. `own` is its id, if it names it.
 struct Slot<'a> {
@@ -200,8 +212,8 @@ pub(crate) fn in_order(stay: Vec<&mut Clip>, moved: &mut [(Clip, bool)], mint: &
             Slot { clip, made, own }
         })
         .collect();
-    slots.sort_by(|a, b| a.clip.start().total_cmp(&b.clip.start()));
-    for together in slots.chunk_by_mut(|a, b| a.clip.start() == b.clip.start()) {
+    slots.sort_by(|a, b| by_start(a.clip, b.clip));
+    for together in slots.chunk_by_mut(|a, b| by_start(a.clip, b.clip).is_eq()) {
         let ids = ordered(together, &taken, mint)?;
         for (slot, id) in together.iter_mut().zip(ids) {
             if slot.own.as_ref() == Some(&id) {
