@@ -1000,17 +1000,18 @@ fn a_song_with_a_plugin_is_compared_at_background_priority() {
 
 // ---------------------------------------------------------------- the command and the app
 
-/// One request of the musician's window to the app at `url`: its status and its JSON.
+/// One request of the musician's window to the app at `url`: its status and its JSON. It goes as a
+/// browser's does, a GET with no body, and all in one write: the app answers a GET and closes with
+/// no wait for a body it doesn't use, and one that came later would be a reset, not the answer.
 fn page(url: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
     let addr = url.trim_start_matches("http://");
     let mut s = TcpStream::connect(addr).unwrap();
-    let body = body.to_string();
-    write!(
-        s,
+    let body = if body.is_null() { String::new() } else { body.to_string() };
+    let ask = format!(
         "{method} {path} HTTP/1.1\r\nhost: {addr}\r\nx-m2-token: page\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
-    )
-    .unwrap();
+    );
+    s.write_all(ask.as_bytes()).unwrap();
     let mut answer = String::new();
     s.read_to_string(&mut answer).unwrap();
     let status = answer.split(' ').nth(1).unwrap_or_default().parse().unwrap_or_else(|_| panic!("no status: {answer}"));
