@@ -154,6 +154,43 @@ fn a_refused_import_adds_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// AGENT-53, FMT-14: a damaged file whose bytes the song has already is refused as one coming in new
+// is, wherever it was to go: no clip, no track, no undo step, nothing of the file beside it. A good
+// one there already is used, and its waveform is ready when it answers.
+#[test]
+fn a_damaged_file_there_already_is_refused_wherever_it_goes() {
+    let dir = project("damaged");
+    let (good, mut cut) = (float_wav(4_801).0, float_wav(48_000).0);
+    cut.truncate(400);
+    let there = float_wav(4_802).0;
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("assets/old.wav"), &cut).unwrap();
+    std::fs::write(dir.join("assets/there.wav"), &there).unwrap();
+    let (graph, session) = opened(&dir);
+    let undo = graph.state().unwrap()["undo_name"].clone();
+    let song = || (clips(&dir), std::fs::read_to_string(dir.join("song.ts")).unwrap(), dir.join("tracks").exists());
+    let assets = || {
+        let mut v: Vec<_> = std::fs::read_dir(dir.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        v.sort();
+        v
+    };
+    let was = song();
+    for target in [None, Some(onto_vox(0.0)), Some(Target::Below { beat: 0.0 })] {
+        match graph.import_audio(session, vec![bytes("good.wav", &good), bytes("cut.wav", &cut)], target.clone()) {
+            Err(why) => assert!(why.to_string().starts_with("cut.wav doesn't read as a WAV file ("), "{target:?}: {why}"),
+            Ok(done) => panic!("{target:?} came in: {done:#}"),
+        }
+        assert_eq!(assets(), ["old.wav", "there.wav"], "{target:?}: nothing of good.wav, no part");
+        assert_eq!((song(), &graph.state().unwrap()["undo_name"]), (was.clone(), &undo), "{target:?}");
+    }
+    let sha = m2_song::Sha::of(&there);
+    let done = graph.import_audio(session, vec![bytes("again.wav", &there)], None).unwrap();
+    assert_eq!((&done["assets"], &done["reused"]), (&json!(["there.wav"]), &json!([true])), "{done:#}");
+    assert!(Store::global().holds(sha), "its waveform is ready");
+    assert_eq!(Store::global().of(&dir.join("assets/there.wav")).unwrap().frames, 4_802);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // D31: the peaks come from the import's own decode, ready when it answers.
 #[test]
 fn the_peaks_are_ready_when_it_answers() {

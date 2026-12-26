@@ -15,7 +15,8 @@ use crate::testing::{Fixture, fixture};
 type During = Option<Box<dyn Fn(&Path)>>;
 
 thread_local! {
-    /// Run with the part file, after it is filled and pushed and before it is decoded and named.
+    /// Run with the part file, after it is filled and pushed and before it is decoded and named; or
+    /// with the asset whose bytes are the same, before it is decoded.
     pub(super) static DURING: RefCell<During> = const { RefCell::new(None) };
 }
 
@@ -119,7 +120,7 @@ fn the_same_bytes_use_the_asset_there() {
     let (_out, path) = outside("my keys.wav", &was);
     let (i, decoded) = audio(&song.0, Source::Path(path)).unwrap();
     assert_eq!((i.asset.as_str(), i.reused), ("keys-bounce.wav", true));
-    assert!(decoded.is_none(), "nothing copied, nothing decoded");
+    assert!(decoded.is_none(), "nothing copied, no pieces handed on");
     assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"]);
     // In a folder of assets/ too.
     song.write("assets/loops/drums.wav", tone(0.25, 9.0));
@@ -661,6 +662,133 @@ fn the_same_flac_twice_in_one_import_is_one_asset_with_its_note() {
     assert_eq!(assets(&song), ["kick.wav", "kick.wav.json"]);
     let note: Value = serde_json::from_slice(&std::fs::read(song.0.join("assets/kick.wav.json")).unwrap()).unwrap();
     assert_eq!(note["made_from"]["file"], "kick.flac");
+}
+
+/// `wav` as a copy that broke off leaves it: its header promises all of it, its data stops early.
+fn cut(mut wav: Vec<u8>) -> Vec<u8> {
+    wav.truncate(400);
+    wav
+}
+
+/// `wav` (16-bit) with a header that says each sample is 8 bits in its 2 bytes: whole by its length,
+/// and its header reads; only reading a sample finds it.
+fn odd_bits(mut wav: Vec<u8>) -> Vec<u8> {
+    assert_eq!(wav[34..36], [16, 0]);
+    wav[34] = 8;
+    wav
+}
+
+// AGENT-53, FMT-14: a file whose bytes are in assets/ already is read whole too: a damaged one is
+// refused, in the words it would be coming in new, and what is there stays as it was.
+#[test]
+fn a_damaged_file_there_already_is_refused_as_a_new_one_is() {
+    for (what, damaged) in [("cut short", cut(tone(8.0, 1.0))), ("odd bits", odd_bits(tone(8.0, 1.0)))] {
+        // Coming in new: the words, less the reason, which names the file read.
+        let clean = fixture("examples/resample");
+        let new = refusal(audio(&clean.0, bytes("take.wav", damaged.clone())));
+        let new = new.split_once('(').unwrap().0;
+        assert_eq!(new, "take.wav doesn't read as a WAV file ", "{what}");
+        let song = fixture("examples/resample");
+        song.write("assets/loops/old.wav", &damaged);
+        song.write("assets/loops/old.wav.json", r#"{"from": {"folder": true}}"#);
+        let (_out, path) = outside("take.wav", &damaged);
+        for from in [bytes("take.wav", damaged.clone()), Source::Path(path)] {
+            let words = refusal(audio(&song.0, from));
+            assert!(words.starts_with(new), "{what}: {words}");
+            assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json", "loops"], "{what}");
+            assert_eq!(std::fs::read(song.0.join("assets/loops/old.wav")).unwrap(), damaged, "{what}: never touched");
+            let note = std::fs::read_to_string(song.0.join("assets/loops/old.wav.json")).unwrap();
+            assert_eq!(note, r#"{"from": {"folder": true}}"#, "{what}");
+        }
+    }
+}
+
+// AGENT-53: one damaged file there already refuses its whole import, first, midway or last, with
+// one of the same bytes beside it too: nothing of the others is left.
+#[test]
+fn a_damaged_file_there_already_leaves_nothing_of_its_import() {
+    let (good, there, bad) = (tone(0.25, 1.0), tone(0.25, 2.0), cut(tone(8.0, 3.0)));
+    let orders: [&[&str]; 5] = [&["bad"], &["bad", "good", "there"], &["good", "bad", "there"], &["there", "good", "bad"], &["bad", "bad"]];
+    for order in orders {
+        let song = fixture("examples/first-song");
+        song.write("assets/old.wav", &bad);
+        song.write("assets/there.wav", &there);
+        let files = order.iter().map(|n| match *n {
+            "good" => bytes("good.wav", good.clone()),
+            "there" => bytes("again.wav", there.clone()),
+            _ => bytes("bad.wav", bad.clone()),
+        });
+        match bring(&song.0, files.collect(), &mut |_| {}) {
+            Err(e) => assert!(e.to_string().contains("bad.wav doesn't read as a WAV file ("), "{order:?}: {e}"),
+            Ok(done) => panic!("{order:?} came in: {:?}", done.iter().map(|i| (&i.name, &i.asset, i.reused)).collect::<Vec<_>>()),
+        }
+        assert_eq!(assets(&song), ["old.wav", "there.wav"], "{order:?}: nothing of the others, no part");
+    }
+}
+
+// AGENT-53, FMT-14: a good file there already is that asset: its own seconds, rate, channels and
+// hash are said, and it and its note stay as they were, down to when they were written.
+#[test]
+fn a_good_file_there_already_keeps_all_it_has() {
+    let song = fixture("examples/first-song");
+    let wav = wav_bytes(3, 44_100, 1.5, |i, c| 0.4 * (i as f32 * 0.02 + c as f32).sin());
+    let note = r#"{"from": {"pack": "@m2/felt", "version": "1.0.0", "file": "samples/C4.wav", "author": "A", "license": "CC0-1.0"}}"#;
+    song.write("assets/keys/C4.wav", &wav);
+    song.write("assets/keys/C4.wav.json", note);
+    let when = |name: &str| std::fs::metadata(song.0.join("assets/keys").join(name)).unwrap().modified().unwrap();
+    let was = (when("C4.wav"), when("C4.wav.json"));
+    let mut pieces = 0;
+    let done = bring(&song.0, vec![bytes("Mine.WAV", wav.clone()), bytes("new.wav", tone(0.25, 1.0))], &mut |_| pieces += 1).unwrap();
+    assert_eq!((done[0].name.as_str(), done[0].asset.as_str(), done[0].reused), ("Mine.WAV", "keys/C4.wav", true));
+    assert_eq!((done[0].seconds, done[0].rate, done[0].dropped_channels, done[0].hash), (1.5, 44_100, 1, m2_song::Sha::of(&wav)));
+    assert_eq!(done[1].asset.as_str(), "new.wav");
+    assert_eq!(pieces, 1, "the new file's only: one there already has its own waveform");
+    assert_eq!(assets(&song), ["keys", "new.wav"]);
+    assert_eq!((when("C4.wav"), when("C4.wav.json")), was, "neither written");
+    assert_eq!(std::fs::read(song.0.join("assets/keys/C4.wav")).unwrap(), wav);
+    assert_eq!(std::fs::read_to_string(song.0.join("assets/keys/C4.wav.json")).unwrap(), note);
+}
+
+// AGENT-53, FMT-24: a FLAC or an AIFF is read whole to make its WAV, so the same bytes in assets/
+// are a whole file; a damaged WAV of it there has other bytes, and is not that file.
+#[test]
+fn a_flac_or_an_aiff_never_becomes_a_damaged_wav_there() {
+    for (name, file) in [("kick.flac", flac("16bit-mono.flac")), ("kick.aiff", aiff("16bit-stereo.aiff"))] {
+        let clean = fixture("examples/first-song");
+        audio(&clean.0, bytes(name, file.clone())).unwrap();
+        let whole = std::fs::read(clean.0.join("assets/kick.wav")).unwrap();
+        let song = fixture("examples/first-song");
+        song.write("assets/kick.wav", cut(whole.clone()));
+        let (i, decoded) = audio(&song.0, bytes(name, file)).unwrap();
+        assert_eq!((i.asset.as_str(), i.reused, decoded.is_some()), ("kick 2.wav", false, true), "{name}");
+        assert_eq!(std::fs::read(song.0.join("assets/kick 2.wav")).unwrap(), whole, "{name}");
+    }
+}
+
+// AGENT-53, FMT-15: the file read is the one there, which is what will play. One damaged just after
+// it was found is refused; one changed later, before its clip is placed, is said by the clip's hash.
+#[test]
+fn a_file_there_that_changes_during_its_import_is_never_taken_for_good() {
+    let song = fixture("examples/resample");
+    let wav = tone(1.0, 1.0);
+    song.write("assets/old.wav", &wav);
+    let hurt = wav.clone();
+    DURING.with(|d| *d.borrow_mut() = Some(Box::new(move |there| std::fs::write(there, &hurt[..400]).unwrap())));
+    let r = audio(&song.0, bytes("take.wav", wav.clone()));
+    DURING.with(|d| *d.borrow_mut() = None);
+    let words = refusal(r);
+    assert!(words.starts_with("take.wav doesn't read as a WAV file (") && words.contains("assets/old.wav is cut short"), "{words}");
+    assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json", "old.wav"]);
+
+    song.write("assets/old.wav", &wav);
+    let mut s = song.open();
+    let staged = stage(&song.0, bytes("take.wav", wav), &mut |_| {}).unwrap();
+    song.write("assets/old.wav", tone(1.0, 2.0));
+    let i = staged.name().unwrap();
+    assert!(i.reused);
+    place(&mut s, std::slice::from_ref(&i), &lane_target(20.0)).unwrap();
+    let codes: Vec<_> = s.accepted().compiled.problems.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["asset.changed"]);
 }
 
 // AGENT-53: the disk failing between two names says which file, and what came in before it; what
