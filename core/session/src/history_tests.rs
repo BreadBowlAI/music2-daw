@@ -739,6 +739,32 @@ fn undoing_a_clip_edit_puts_back_recordings_and_switches_written_by_hand() {
     }
 }
 
+// The same where two clips start at 0 and one of them is written -0: they sort apart as written, and
+// by id once the canonical form has written both as 0 (FMT-8a). Whichever clip is edited.
+#[test]
+fn undoing_a_clip_edit_puts_back_a_lane_with_a_clip_at_minus_0() {
+    let at = |id: &str, start: &str| {
+        format!(
+            "{{\"id\": \"{id}\", \"start\": {start}, \"length\": 4, \"notes\": [{{\"pitch\": \"C1\", \"start\": 0, \"length\": 0.25}}]}}"
+        )
+    };
+    let text = format!("{{\"clips\": [{}, {}, {}]}}\n", at("e", "-0.0"), at("a", "0"), at("z", "8"));
+    for moved in ["z", "a", "e"] {
+        let d = Dir::first_song();
+        let mut s = d.open();
+        let mut trees = vec![d.tree()];
+        write_lane(&d, &mut s, &bass_notes(), &text);
+        trees.push(d.tree());
+        let clips = serde_json::from_str::<Value>(&text).unwrap()["clips"].take();
+        let mut put = clips.as_array().unwrap().iter().find(|c| c["id"] == moved).unwrap().clone();
+        put["start"] = json!(12);
+        let lanes = Expect::Confined(Confined { lanes: vec![bass_notes()], ..Confined::default() });
+        s.commit(based(&d, vec![Op::Clips { lane: bass_notes(), put: vec![put], delete: vec![] }], lanes)).unwrap();
+        trees.push(d.tree());
+        there_and_back(&d, s, &trees, &format!("{moved} moved"));
+    }
+}
+
 // WRITE-25: the same across a crash: the undo of such an edit, written ahead of its files, is taken
 // as landed when they landed, and as never begun when they didn't.
 #[test]
