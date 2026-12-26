@@ -370,6 +370,17 @@ fn clip_gestures_over_http() {
     let (status, refused) = post(url, "/api/graph/clips", Some("t0k"), &back);
     assert_eq!(status, 400);
     assert!(refused["error"].as_str().unwrap().contains("before the song starts"), "{refused:#}");
+    // ARR-10 (F9 of #298): the span of a phrase counts, not only the clip in it, which starts at beat 4.
+    for copy in [false, true] {
+        let early = json!({"session": session, "gesture": {
+            "op": "move_phrase", "lanes": [{"module": "kick", "lane": "hits"}], "start": 2, "end": 8, "by": -3, "copy": copy
+        }});
+        let (status, refused) = post(url, "/api/graph/clips", Some("t0k"), &early);
+        assert_eq!(status, 400, "{refused:#}");
+        let why = refused["error"].as_str().unwrap();
+        assert!(why.contains("the phrase starts at bar 1 beat 3, so it can go 2 beats earlier at most"), "{why}");
+        assert_eq!(std::fs::read_to_string(dir.join("data/kick/hits.json")).unwrap(), file, "nothing written");
+    }
     let gone = json!({"session": session, "gesture": {"op": "delete", "clips": [{"module": "kick", "lane": "hits", "id": "zzzzzzzz"}]}});
     let (status, refused) = post(url, "/api/graph/clips", Some("t0k"), &gone);
     assert_eq!((status, &refused["error"]), (400, &json!("kick's hits lane has no clip `zzzzzzzz` now.")), "said whole");

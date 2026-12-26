@@ -639,7 +639,8 @@ pub const COMMANDS: &[Command] = &[
         more: "`m2 clips . move-phrase bass/notes bass/cutoff --from 9 --until 11 --by 0.5` plays the bass of bars 9 \
                and 10 half a beat later, its cutoff's curve with it, and `m2 undo` takes it back whole. Clips that cross \
                an edge are cut there. A note goes with the beats it starts in and is never cut short; the curve holds \
-               its value where the phrase was. A lane you leave out stays: a track's lanes are the files of `data/<track>/`.\n\n\
+               its value where the phrase was. A phrase can't start before the song, even one \
+               that starts with a rest. A lane you leave out stays: a track's lanes are the files of `data/<track>/`.\n\n\
                Besides the gestures above, `json` takes the others `POST /api/graph/clips` takes: `paste` (with \
                `into`, copied notes into a clip), `notes`, `points`, `audio`, `set`, `stamp` (a chord built on the \
                song's key), `groove` (swing, laid back, pushed or accents) and `hits` (the beat grid's steps on a \

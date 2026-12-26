@@ -763,10 +763,13 @@ fn apply_then(
             }
         }
         Gesture::MovePhrase { lanes, start, end, by, copy } => {
-            starts(*start)?;
+            finite("the phrase's start", *start)?;
             finite("the phrase's end", *end)?;
             finite("how far it moves", *by)?;
             let no = |why: String| Err(EditError::Rejected(why));
+            if phrase::before(*start, 0.0) {
+                return no("A phrase can't start before the song starts (bar 1).".into());
+            }
             if lanes.is_empty() {
                 return no("Name at least one lane the phrase is on.".into());
             }
@@ -775,6 +778,16 @@ fn apply_then(
             }
             if *by == 0.0 {
                 return no("Say how far to move the phrase: 0 beats leaves it where it is.".into());
+            }
+            // The span itself, whatever the clips in it, so that a rest it starts with counts.
+            if phrase::before(start + by, 0.0) {
+                let what = if *copy { "A copy of the phrase" } else { "The phrase" };
+                let room = match m2_song::lane::number(clean(*start)).as_str() {
+                    "0" => "where the song does, so it can only go later".into(),
+                    "1" => format!("at {}, so it can go 1 beat earlier at most", crate::notes::clip_place(arr, *start)),
+                    n => format!("at {}, so it can go {n} beats earlier at most", crate::notes::clip_place(arr, *start)),
+                };
+                return no(format!("{what} can't start before the song starts: the phrase starts {room}."));
             }
             let lanes: BTreeSet<&LaneAddr> = lanes.iter().collect();
             let mut any = false;
@@ -797,7 +810,6 @@ fn apply_then(
                 let (mut moved, mut after) = (vec![], vec![None; cuts.len()]);
                 for (i, cut) in cuts.into_iter().enumerate() {
                     let Some(mut cut) = cut else { continue };
-                    starts(cut.inside.start() + by)?;
                     let to = phrase::landing(cut.inside.start() + by, &stay);
                     if *copy {
                         cut.inside.set_start(to);

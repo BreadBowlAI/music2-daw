@@ -147,6 +147,7 @@ echo '{"op": "delete", "clips": [{"module": "hats", "lane": "hits", "id": "92gr2
 - A note goes with the beats it starts in, and is never cut short.
 - An automation curve holds its value where the phrase was. What the phrase lands on stays: notes play together, and of two curves the one that starts later plays.
 - Name every lane that belongs to the phrase: one you leave out stays where it is.
+- A phrase can't start before the song, even one that starts with a rest: the answer then says how far it can go, and nothing changes.
 
 Here, two bars of the bass and their cutoff, half a beat later:
 

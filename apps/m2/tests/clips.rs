@@ -275,6 +275,36 @@ fn a_phrase_plays_over_what_it_lands_on() {
     assert_eq!(read(), was, "nothing written");
 }
 
+// ARR-10 (F9 of #298): from the terminal, a phrase whose rest would start before the song is refused,
+// moved or copied, though its clip wouldn't, with no file changed and nothing to undo.
+#[test]
+fn a_phrase_never_starts_before_the_song() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-clips-cli-start-{}", std::process::id())));
+    let song = temp.0.join("first-song");
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/first-song"), &song);
+    let (dir, file) = (song.to_str().unwrap(), song.join("data/bass/cutoff.json"));
+    let was = "{\"unit\": \"hz\", \"clips\": [\n  {\"id\": \"c0000001\", \"start\": 2, \"length\": 1, \"points\": [[0, 300]]}\n]}\n";
+    std::fs::write(&file, was).unwrap();
+    let notes = std::fs::read_to_string(song.join("data/bass/notes.json")).unwrap();
+    for (args, says) in [
+        (
+            &["--from", "0", "--until", "4", "--by", "-1", "--beats"][..],
+            "The phrase can't start before the song starts: the phrase starts where the song does",
+        ),
+        (&["--from", "1", "--until", "2", "--by", "-1"], "it can only go later"),
+        (&["--from", "1", "--until", "4", "--by", "-1.5", "--beats", "--copy"], "it can go 1 beat earlier at most"),
+        (&["bass/notes", "--from", "2", "--until", "4", "--by", "-3", "--beats"], "it can go 2 beats earlier at most"),
+    ] {
+        let o = m2(&[&["clips", dir, "move-phrase", "bass/cutoff"][..], args].concat());
+        assert!(!o.status.success() && said(&o).contains(says), "{args:?}: {}", said(&o));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), was, "{args:?}");
+        assert_eq!(std::fs::read_to_string(song.join("data/bass/notes.json")).unwrap(), notes, "{args:?}");
+    }
+    let o = m2(&["undo", dir]);
+    assert!(!o.status.success() && said(&o).contains("there is nothing to undo"), "{}", said(&o));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), was);
+}
+
 // HOME-2, G9: `m2 unautomate` puts what the lane plays at a place (else its fallback) back in the
 // code and takes the lane file away; it takes the lock.
 #[test]

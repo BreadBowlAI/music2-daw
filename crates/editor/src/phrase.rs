@@ -20,7 +20,7 @@ fn same_place(x: f64, y: f64) -> bool {
 }
 
 /// Whether beat `x` is before beat `y`, and not on its place.
-fn before(x: f64, y: f64) -> bool {
+pub(crate) fn before(x: f64, y: f64) -> bool {
     apart(x, y) < -1
 }
 
@@ -31,8 +31,10 @@ pub(crate) fn edge(x: f64, starts: impl Iterator<Item = f64>) -> f64 {
 }
 
 /// Where a clip that would start at `x` goes: where the last of `stays` on its place starts, so that
-/// the two start together, else `x` without what the sum missed by.
+/// the two start together, else `x` without what the sum missed by. A hair before the song is its
+/// start.
 pub(crate) fn landing(x: f64, stays: &[f64]) -> f64 {
+    let x = x.max(0.0);
     let there = stays.iter().copied().filter(|s| same_place(*s, x)).max_by(f64::total_cmp);
     let near = Some(clean(x)).filter(|c| (c - x).abs() < EPS);
     there.or(near).unwrap_or(x)

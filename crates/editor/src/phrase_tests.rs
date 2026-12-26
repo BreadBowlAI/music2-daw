@@ -1017,6 +1017,83 @@ fn it_is_refused_in_words() {
     }
 }
 
+// ARR-10 (F9 of #298): a phrase is its span, with the rests in it: it is refused where the span would
+// start before the song, though no clip would, moved or copied, on one lane or on several, and the
+// words say how far it can go. Nothing of the song changes: no file, no revision, no undo step.
+#[test]
+fn it_never_starts_before_the_song() {
+    let (f, mut s) = song();
+    // The curve starts two beats after the phrase does; the other lanes start at beats 0 and 8.
+    curves(&f, &mut s, &[("c0000001", 2.0, 1.0, "[0, 300]"), ("c0000002", 6.0, 8.0, "[0, 700]")]);
+    let (number, before) = (s.accepted().number, files(&f));
+    for (lanes, start, end, by, far) in [
+        // A leading rest, of a phrase at the song's start and of one after it.
+        (&["bass/cutoff"][..], 0.0, 4.0, -1.0, "the phrase starts where the song does, so it can only go later"),
+        (&["bass/cutoff"], 0.0, 4.0, -0.001, "it can only go later"),
+        (&["bass/cutoff"], 1.0, 4.0, -1.5, "the phrase starts at bar 1 beat 2, so it can go 1 beat earlier at most"),
+        (&["bass/cutoff"], 1.5, 4.0, -2.0, "the phrase starts at bar 1 beat 2.5, so it can go 1.5 beats earlier at most"),
+        (&["hats/hits"], 4.0, 16.0, -5.0, "the phrase starts at bar 2, so it can go 4 beats earlier at most"),
+        // Part of a clip, after a rest: the curve's second clip is cut at beat 8.
+        (&["bass/cutoff"], 4.0, 8.0, -5.0, "it can go 4 beats earlier at most"),
+        // On several lanes, on some of which nothing starts so early.
+        (&LANES, 4.0, 16.0, -4.5, "it can go 4 beats earlier at most"),
+        (&["bass/cutoff", "hats/hits"], 5.0, 16.0, -6.0, "it can go 5 beats earlier at most"),
+        // Three millionths of a beat too far is too far.
+        (&["bass/cutoff"], 1.0, 4.0, -1.000003, "it can go 1 beat earlier at most"),
+    ] {
+        for (g, what) in
+            [(phrase(lanes, start, end, by), "The phrase can't"), (copied(lanes, start, end, by), "A copy of the phrase can't")]
+        {
+            let why = refused(&f, &mut s, g.clone());
+            assert!(why.starts_with(&format!("{what} start before the song starts: ")) && why.contains(far), "{g:?}: {why}");
+        }
+    }
+    for start in [-1.0, -0.001] {
+        for g in [phrase(&["bass/cutoff"], start, 4.0, 2.0), copied(&["bass/cutoff"], start, 4.0, 2.0)] {
+            assert_eq!(refused(&f, &mut s, g), "A phrase can't start before the song starts (bar 1).", "from {start}");
+        }
+    }
+    assert_eq!((s.accepted().number, files(&f)), (number, before), "nothing written, and no step to undo");
+    // As far as it can go it goes, with its rest: the curve starts a beat after the song does.
+    go(&mut s, phrase(&["bass/cutoff"], 1.0, 4.0, -1.0));
+    assert_eq!(placed(&s)[0], ("c0000001".into(), 1.0, 300.0));
+}
+
+// ARR-10, KIT-11 (F9 of #298): a sum that misses the song's start by a hair is at it, and is written
+// as 0: 0.8 - 0.7999999999999999 isn't 0, and 0.8 - 0.8000000000000002 is less.
+#[test]
+fn a_hair_before_the_song_is_its_start() {
+    let (f, mut s) = song();
+    for (start, by) in [
+        (0.8, -0.8),
+        (0.8, -0.7999999999999999),
+        (0.8, -0.8000000000000002),
+        (0.8, -0.800001),
+        (0.7999999999999999, -0.8),
+        (0.1 + 0.2, -0.3),
+        (0.3, -0.1 - 0.2),
+        (1.0 / 3.0, -0.333333),
+        (1.0 / 3.0, -0.333334),
+    ] {
+        for copy in [false, true] {
+            curves(&f, &mut s, &[("c0000001", start, 0.5, "[0, 300]")]);
+            let lanes = ["bass/cutoff"];
+            go(&mut s, if copy { copied(&lanes, start, start + 0.5, by) } else { phrase(&lanes, start, start + 0.5, by) });
+            let first = placed(&s)[0].1;
+            // A third less 0.333333 is no float noise, but what was asked for.
+            assert!(first.is_sign_positive() && first < 4e-7, "{start} by {by} {copy}: {first}");
+            assert!(first == 0.0 || start == 1.0 / 3.0, "{start} by {by} {copy}: {first}");
+            assert!((cutoff(&s, first), cutoff(&s, 0.49)) == (300.0, 300.0));
+        }
+    }
+    // A phrase said to start a hair before the song, or at -0, starts with it.
+    for start in [-0.0, -1e-16, -4e-7] {
+        curves(&f, &mut s, &[("c0000001", 0.0, 0.5, "[0, 300]")]);
+        go(&mut s, phrase(&["bass/cutoff"], start, 0.5, 2.0));
+        assert_eq!(placed(&s), [("c0000001".into(), 2.0, 300.0)], "from {start}");
+    }
+}
+
 // ARR-10, AGENT-2: a phrase is named by its beats, so a change to one of its lanes since it was
 // drawn refuses it, though it touched another clip; one to a lane it doesn't name doesn't.
 #[test]
