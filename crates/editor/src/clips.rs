@@ -1035,7 +1035,7 @@ fn apply_then(
                 let (start, end) = bar(*a);
                 let k = ((a - start) / step).round();
                 let line = clean(start + k * step);
-                if apart(*a, line).abs() > 1 || apart(end, line) <= 1 {
+                if apart(*a, line).abs() > 1.0 || apart(end, line) <= 1.0 {
                     let lines = [0.0, 1.0, 2.0].map(|k| number(clean(k * step))).join(", ");
                     return Err(EditError::Rejected(format!(
                         "{} isn't where a step starts: on a grid of {} beats, steps start at {lines} and so on from each bar line.",
@@ -1083,7 +1083,7 @@ fn apply_then(
 fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: impl Fn(f64) -> (f64, f64)) {
     // A place starts in the step from `a` to `b` when it is at `a` or after it, and before `b`, a
     // millionth either way being the same place (KIT-11).
-    let within = |t: f64, a: f64, b: f64| apart(t, a) >= -1 && apart(t, b) < -1;
+    let within = |t: f64, a: f64, b: f64| apart(t, a) >= -1.0 && apart(t, b) < -1.0;
     let starts_in = |t: f64| steps.iter().any(|(a, b)| within(t, *a, *b));
     // A note's start in song time, when it plays: cut to its clip (FMT-8a).
     let start = |c: &NoteClip, n: &Note| {
@@ -1135,9 +1135,9 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                     _ => {
                         let (mut lo, mut hi) = bar(*a);
                         for c in l.keep.iter().flatten().chain(l.added.iter().map(|(c, _)| c)) {
-                            if apart(c.end(), *a) <= 1 {
+                            if apart(c.end(), *a) <= 1.0 {
                                 lo = lo.max(c.end());
-                            } else if apart(c.start(), *a) > 1 {
+                            } else if apart(c.start(), *a) > 1.0 {
                                 hi = hi.min(c.start());
                             }
                         }
@@ -1156,9 +1156,10 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
 /// (KIT-11). The beat grid's `SAME_PLACE` (`web/src/components/BeatView.tsx`) is the same.
 pub(crate) const SAME_PLACE: f64 = 1e-6;
 
-/// How far place `x` is after place `y`, in whole `SAME_PLACE`s (before: negative).
-pub(crate) fn apart(x: f64, y: f64) -> i64 {
-    ((x - y) / SAME_PLACE).round() as i64
+/// How far place `x` is after place `y`, in `SAME_PLACE`s (before: negative). To a thousandth of one,
+/// so what a sum of beats misses by (4 - 3.999999 is a hair over a millionth) isn't counted.
+pub(crate) fn apart(x: f64, y: f64) -> f64 {
+    ((x - y) / SAME_PLACE * 1e3).round() / 1e3
 }
 
 /// Beats as the lane format writes them: no float noise past a millionth, as the roll writes them.
