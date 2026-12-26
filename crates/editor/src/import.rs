@@ -6,8 +6,8 @@
 //! (Q3, D2). A FLAC or an AIFF is written there as the WAV of its samples, with its bits, as `<name>.wav`, and
 //! a note beside it says what it was made from: a song's clips stream WAV, which seeks exactly. Its
 //! name is the file's own, made safe ([`AssetName::for_import`]), with a number when taken in any
-//! capitals. The same bytes already in `assets/` are used again, with no copy (Q2). A failure
-//! leaves nothing. music2 never deletes an asset (Q4).
+//! capitals. The same bytes already in `assets/` are used again, with no copy (Q2), once they are
+//! read whole too. A failure leaves nothing. music2 never deletes an asset (Q4).
 //!
 //! The app does it in two parts ([`stage`], then [`Staged::name`]), so the copy is made before the
 //! session is asked, but becomes an asset only inside the change that places it, after that
@@ -236,7 +236,8 @@ pub(crate) fn assets_in(folder: &Path) -> Vec<(String, PathBuf)> {
 /// Copy the file `from` into `dir`'s `assets/` (Q2, Q3, D2): the asset it is now. Its check
 /// decodes it in pieces (D12), each handed to `each` (its first two channels, in order), so a
 /// waveform is made from the same decode; none when the same bytes were there (`reused`: nothing
-/// was copied or decoded). Checks all it can before copying; a failure leaves nothing.
+/// was copied, and the file there, decoded all the same, has its own waveform). Checks all it can
+/// before copying; a failure leaves nothing.
 pub fn audio(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Imported, EditError> {
     stage(dir, from, each)?.name()
 }
@@ -282,9 +283,9 @@ pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
 }
 
 /// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, locked
-/// (so no sweep takes it), pushed and decoded; or the same bytes found there already. It is no
-/// file of the song yet: [`Staged::name`] makes it an asset, inside the change that places it.
-/// Dropped unnamed, its part goes, and nothing of it is left.
+/// (so no sweep takes it), pushed and decoded; or the same bytes found there already, and decoded.
+/// It is no file of the song yet: [`Staged::name`] makes it an asset, inside the change that places
+/// it. Dropped unnamed, its part goes, and nothing of it is left.
 pub struct Staged {
     /// What it will be: the asset's name it asks for, until it is named.
     file: Imported,
@@ -378,7 +379,7 @@ impl Drop for Staged {
 }
 
 /// The first part of [`audio`]: `from` checked, copied to a hidden part file in `dir`'s `assets/`
-/// and decoded (each piece to `each`), or the same bytes found there; not yet an asset.
+/// and decoded (each piece to `each`), or the same bytes found there and decoded; not yet an asset.
 pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Staged, EditError> {
     let name = from.name();
     let h = match &from {
@@ -429,8 +430,13 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         Source::Path(p) => std::fs::metadata(p).map_err(io)?.len(),
         Source::Bytes { bytes, .. } => bytes.len() as u64,
     };
-    // The same bytes already there: that asset, with no copy.
+    // The same bytes already there: that asset, with no copy; but read whole, as it will play, all
+    // the same: a damaged one is refused as it would be coming in new (AGENT-53).
     if let Some(asset) = same_bytes(&folder, size, hash) {
+        let there = folder.join(asset.as_str());
+        #[cfg(test)]
+        tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(&there)));
+        decode(&there, &mut |_| {}).map_err(|e| copy_err(Copy::Decode(e.root_cause().to_string())))?;
         let file = Imported { asset, name, hash, seconds, rate: h.rate, dropped_channels, reused: true, made_from: None };
         return Ok(Staged { file, part: None, folder });
     }

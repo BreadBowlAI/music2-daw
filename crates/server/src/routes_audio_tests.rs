@@ -280,6 +280,34 @@ fn a_wav_dropped_on_a_sampler_sets_its_file_through_the_route() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// AGENT-53, CARD-5: a damaged WAV dropped on a sampler's card is refused when its bytes are in
+// assets/ already too, as an import's is: the card plays what it did, and nothing is written.
+#[test]
+fn a_damaged_file_there_already_dropped_on_a_card_is_refused() {
+    let dir = project("sample-damaged");
+    let song = "import { song, track } from '@m2/core';\nimport { sampler } from 'std/sampler';\n\
+                const s = track('s', ({ lane }) => sampler(lane.notes('notes')));\nexport default song(() => s.out);\n";
+    std::fs::write(dir.join("song.ts"), song).unwrap();
+    let mut cut = std::fs::read(dir.join("assets/tone.wav")).unwrap();
+    cut.truncate(cut.len() / 2);
+    std::fs::write(dir.join("assets/old.wav"), &cut).unwrap();
+    let running = start_with(
+        ServeOptions { port: 0, web_dir: dir.join("no-web"), token: "t00ls".into(), page_token: "t0k".into() },
+        Graph::silent().stored(),
+    )
+    .unwrap();
+    let session = running.state.graph.open(&dir).unwrap()["session"].as_u64().unwrap();
+    let (at, call, _) = sampler_node(&running.state.graph);
+    let enc = |s: &str| s.bytes().map(|b| format!("%{b:02X}")).collect::<String>();
+    let path = format!("/api/graph/sample?session={session}&at={at}&call={}&name=kick.wav", enc(&call));
+    let (status, why) = post(&running.url, &path, "application/octet-stream", &cut);
+    assert_eq!(status, 400, "{why:#}");
+    assert!(why["error"].as_str().unwrap().contains("kick.wav doesn't read as a WAV file ("), "{why:#}");
+    assert_eq!(std::fs::read_to_string(dir.join("song.ts")).unwrap(), song);
+    assert_eq!(std::fs::read(dir.join("assets/old.wav")).unwrap(), cut);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // FMT-24, CARD-5 over HTTP: an AIFF dropped on the Sampler's card (a browser's upload) comes in as
 // the WAV of its samples, and the call plays that WAV: one undo step, named after the WAV, as a FLAC's is.
 #[test]
