@@ -8,6 +8,7 @@
 mod app;
 
 use std::path::Path;
+use std::process::Output;
 use std::time::{Duration, Instant};
 
 use app::{App, Temp, copy, example, fake, m2_in, m2_started, packages, publish, said, until_said};
@@ -589,4 +590,63 @@ fn m2_import_files_only_in_the_app_makes_no_step() {
         v,
         json!({"files": [{"name": "same.wav", "asset": "tone.wav", "path": "assets/tone.wav", "sha256": sha, "seconds": 0.5, "rate": 48_000, "reused": true}]})
     );
+}
+
+// AGENT-1, AGENT-53: the same files say the same with the app open as with it closed: a good file
+// the song has already is used, and a damaged one is refused, with the exit code, the words and
+// the JSON of the other way, and the same files in `assets/` after.
+#[test]
+fn m2_import_takes_a_file_there_already_alike_open_and_closed() {
+    let files = Temp::new("import-alike");
+    let (good, same, cut) = (files.0.join("good.wav"), files.0.join("same.wav"), files.0.join("cut.wav"));
+    wav(&good, 0.25);
+    wav(&same, 0.5);
+    wav(&cut, 8.0);
+    let damaged = std::fs::read(&cut).unwrap()[..400].to_vec();
+    std::fs::write(&cut, &damaged).unwrap();
+    let there = |song: &Path| {
+        std::fs::create_dir_all(song.join("assets")).unwrap();
+        std::fs::copy(&same, song.join("assets/there.wav")).unwrap();
+        std::fs::write(song.join("assets/there.wav.json"), r#"{"from": {"folder": true}}"#).unwrap();
+        std::fs::write(song.join("assets/old.wav"), &damaged).unwrap();
+    };
+    let open = App::open("first-song", there);
+    let shut = files.0.join("song");
+    copy(&example("first-song"), &shut);
+    there(&shut);
+    let home = files.0.join("home");
+    let (good, same, cut) = (good.to_str().unwrap(), same.to_str().unwrap(), cut.to_str().unwrap());
+    let before = open.top();
+    let held = |song: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        names.sort();
+        names
+    };
+    let run = |more: &[&str]| {
+        let args = |song| [&["import", song][..], more, &["--as", "Claude"]].concat();
+        let said = |o: Output, song: &Path| {
+            // The app may name the song's folder by its real path (macOS's temporary folder is a link).
+            let real = song.canonicalize().unwrap();
+            let text =
+                |b: &[u8]| String::from_utf8_lossy(b).replace(&*real.to_string_lossy(), "SONG").replace(&*song.to_string_lossy(), "SONG");
+            (o.status.code(), text(&o.stdout), text(&o.stderr))
+        };
+        let a = said(open.m2(&args(open.dir())), &open.song);
+        let b = said(m2_in(&home, &args(shut.to_str().unwrap()), &[]), &shut);
+        assert_eq!(a, b, "{more:?}: the app open, then closed");
+        assert_eq!(held(&open.song), held(&shut), "{more:?}");
+        a
+    };
+    for refused in [&[good, same, cut, "--files-only"][..], &[good, same, cut, "--files-only", "--json"], &[cut, good]] {
+        let (code, out, err) = run(refused);
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{refused:?}: {err}");
+        assert!(err.starts_with("error: cut.wav doesn't read as a WAV file ("), "{refused:?}: {err}");
+        assert_eq!(held(&shut), ["old.wav", "there.wav", "there.wav.json"], "{refused:?}");
+    }
+    let (code, out, err) = run(&[same, good, "--files-only", "--json"]);
+    assert_eq!(code, Some(0), "{err}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let said: Vec<_> = v["files"].as_array().unwrap().iter().map(|f| (&f["asset"], &f["seconds"], &f["reused"])).collect();
+    assert_eq!(said, [(&json!("there.wav"), &json!(0.5), &json!(true)), (&json!("good.wav"), &json!(0.25), &json!(false))]);
+    assert_eq!(open.top(), before, "no undo step");
 }

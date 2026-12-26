@@ -203,6 +203,42 @@ fn a_bad_file_midway_leaves_nothing_of_the_others() {
     }
 }
 
+// AGENT-53, FMT-14: a damaged file is refused when the song has its bytes already too, in the words
+// one coming in new is refused in: nothing of the import comes in, placed or not, whichever file is
+// first. What was in `assets/` stays, with its note. (With the app open: forward.rs.)
+#[test]
+fn a_damaged_file_the_song_has_already_is_refused() {
+    let temp = Temp(std::env::temp_dir().join(format!("m2-import-damaged-{}", std::process::id())));
+    let (new, song) = (example(&temp, "first-song"), example(&temp, "resample"));
+    let (good, cut) = (temp.0.join("good.wav"), temp.0.join("cut.wav"));
+    wav(&good, 0.25);
+    wav(&cut, 8.0);
+    let damaged = std::fs::read(&cut).unwrap()[..400].to_vec();
+    std::fs::write(&cut, &damaged).unwrap();
+    std::fs::write(song.join("assets/old.wav"), &damaged).unwrap();
+    let note = r#"{"from": {"folder": true}}"#;
+    std::fs::write(song.join("assets/old.wav.json"), note).unwrap();
+    let files = song_files(&song);
+    let (good, cut) = (good.to_str().unwrap(), cut.to_str().unwrap());
+    let ways = [&[good, cut, "--files-only"][..], &[good, cut, "--files-only", "--json"], &[good, cut], &[cut, good, "--files-only"]];
+    for way in ways {
+        // Less the reason, which names the file read.
+        let words = |song: &Path| {
+            let out = m2(&[&["import", song.to_str().unwrap()][..], way].concat());
+            let err = text(&out.stderr);
+            (out.status.code(), text(&out.stdout), err.split_once('(').map_or(err.clone(), |(w, _)| w.to_string()))
+        };
+        let refused = (Some(1), String::new(), "error: cut.wav doesn't read as a WAV file ".to_string());
+        assert_eq!(words(&new), refused, "new: {way:?}");
+        assert!(!new.join("assets").exists(), "new: {way:?}");
+        assert_eq!(words(&song), refused, "there already: {way:?}");
+        assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json", "old.wav", "old.wav.json"], "{way:?}");
+        assert_eq!(song_files(&song), files, "{way:?}");
+    }
+    assert_eq!(std::fs::read(song.join("assets/old.wav")).unwrap(), damaged);
+    assert_eq!(std::fs::read_to_string(song.join("assets/old.wav.json")).unwrap(), note);
+}
+
 // AGENT-53: where a clip would go means nothing with no clip: refused before anything is copied.
 #[test]
 fn files_only_takes_no_place() {
