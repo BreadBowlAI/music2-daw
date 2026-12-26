@@ -272,6 +272,93 @@ fn the_inverse_restores_and_check_matches_commit() {
     assert_eq!(kinds.len(), 6, "every kind of Tx was made: {kinds:?}");
 }
 
+/// `text`, a data file, saying the same in another form: other spaces and line ends, and numbers
+/// with zeros or an exponent to spare.
+fn reworded(rng: &mut Rng, text: &str) -> String {
+    let mut out = String::new();
+    let (mut rest, mut quoted) = (text, false);
+    while let Some(c) = rest.chars().next() {
+        let number = rest.find(|c: char| !c.is_ascii_digit() && !"+-.eE".contains(c)).unwrap_or(rest.len());
+        let len = if quoted || number == 0 || !(c == '-' || c.is_ascii_digit()) { c.len_utf8() } else { number };
+        let (token, after) = rest.split_at(len);
+        rest = after;
+        quoted ^= c == '"';
+        match token {
+            _ if quoted || c == '"' => out.push_str(token),
+            _ if c.is_whitespace() => out.push_str(rng.pick(&["", " ", "  ", "\t", "\n", "\r\n"])),
+            _ if number == 0 || token.contains(['e', 'E']) => out.push_str(token),
+            _ => {
+                let spare: &[&str] = if token.contains('.') { &["", "0", "e0"] } else { &["", ".0", "e0"] };
+                out.push_str(token);
+                out.push_str(rng.pick(spare));
+            }
+        }
+    }
+    out
+}
+
+// ARR-10, WRITE-21, WRITE-23, WRITE-24: random steps, a third of them a lane written in a form of
+// its own, with clips changed after it: every one undone in turn restores every file as it was
+// before it, and redone makes them again, the song closed and opened at random between.
+#[test]
+fn every_step_undone_in_turn_restores_every_file_in_its_own_form() {
+    let mut own_form = 0;
+    for seed in 0..5u64 {
+        let mut rng = Rng(0x2950_0000 + seed);
+        let d = start();
+        let mut s = d.open();
+        let mut trees = vec![d.tree()];
+        let mut worded = false;
+        for n in 0..24 {
+            let tx = match rng.below(3) {
+                0 => {
+                    let text = reworded(&mut rng, &d.read("data/kick/hits.json"));
+                    if text == d.read("data/kick/hits.json") {
+                        continue;
+                    }
+                    let lanes = Confined { lanes: vec![LaneAddr::new("kick", "hits").unwrap()], ..Confined::default() };
+                    based(
+                        &d,
+                        vec![Op::Write { file: p("data/kick/hits.json"), bytes: Payload::Text(text.into()) }],
+                        Expect::Confined(lanes),
+                    )
+                }
+                _ => random(&mut rng, &s, &d, n),
+            };
+            own_form += usize::from(worded && matches!(tx.ops[0], Op::Clips { .. }));
+            worded = matches!(&tx.ops[0], Op::Write { file, .. } if file.as_str() == "data/kick/hits.json");
+            let mut tx = tx;
+            if matches!(tx.expect, Expect::Seen(_)) {
+                tx.expect = Expect::Seen(s.check(&tx).unwrap_or_else(|e| panic!("seed {seed}, step {n}: {e}")).hash);
+            }
+            s.commit(tx).unwrap_or_else(|e| panic!("seed {seed}, step {n}: {e}"));
+            // Writing what a file holds already is no step.
+            if d.tree() != trees[trees.len() - 1] {
+                trees.push(d.tree());
+            }
+        }
+        let again = |rng: &mut Rng, s: Session| {
+            if rng.below(4) > 0 {
+                return s;
+            }
+            drop(s);
+            d.open()
+        };
+        for i in (0..trees.len() - 1).rev() {
+            s = again(&mut rng, s);
+            s.undo().unwrap_or_else(|e| panic!("seed {seed}: undo {i}: {e}"));
+            assert!(d.tree() == trees[i], "seed {seed}: undo {i} restores every file");
+        }
+        assert!(!s.can_undo() && s.undo_end().is_none(), "seed {seed}");
+        for (i, tree) in trees.iter().enumerate().skip(1) {
+            s = again(&mut rng, s);
+            s.redo().unwrap_or_else(|e| panic!("seed {seed}: redo {i}: {e}"));
+            assert!(d.tree() == *tree, "seed {seed}: redo {i} makes them again");
+        }
+    }
+    assert!(own_form >= 5, "clips were changed in a lane in its own form: {own_form}");
+}
+
 // WRITE-4, WRITE-5, WRITE-21 (the G11 fix's A.1): one `commit_with` is `check`, the assertion,
 // then `commit`: over random Tx on two copies of one project, the planner sees the same candidate,
 // the commits say the same (revision, delta, patches, written paths), the disks are the same, and

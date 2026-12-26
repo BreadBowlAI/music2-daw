@@ -266,7 +266,7 @@ fn entry(dir: &Path, s: &Value, records: &Records) -> Option<Option<TxStep>> {
     if Sha::of(&bytes) != record {
         return Some(None);
     }
-    let Some(inverse) = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| Tx::from_json(&v).ok()) else { return Some(None) };
+    let Some(inverse) = unrecorded(&bytes) else { return Some(None) };
     let mut step = TxStep::new(inverse, raw, data_only, file);
     (step.id, step.source, step.name, step.before, step.record) = (id, source, name, before, Some(record));
     // The files its change moved, as recorded; else every one its undo touches (AGENT-2).
@@ -276,6 +276,28 @@ fn entry(dir: &Path, s: &Value, records: &Records) -> Option<Option<TxStep>> {
     // Whether it moved beats, as recorded; else that it may have (a history saved before it was).
     step.beats = s.get("beats").and_then(Value::as_bool).unwrap_or(true);
     Some(Some(step))
+}
+
+/// A step's record: its inverse's JSON, with the texts it puts back exactly beside it (WRITE-23).
+fn recorded(inverse: &Tx) -> Vec<u8> {
+    let mut v = inverse.to_json();
+    if !inverse.exact.is_empty() {
+        v["exact"] = inverse.exact_json();
+    }
+    serde_json::to_vec(&v).expect("JSON")
+}
+
+/// The inverse a record holds; None when it doesn't read.
+fn unrecorded(bytes: &[u8]) -> Option<Tx> {
+    let mut v: Value = serde_json::from_slice(bytes).ok()?;
+    let exact = v.as_object_mut()?.remove("exact");
+    let mut inverse = Tx::from_json(&v).ok()?;
+    if let Some(exact) = exact {
+        for (p, text) in exact.as_object()? {
+            inverse.exact.insert(TxPath::new(p).ok()?, text.as_str()?.into());
+        }
+    }
+    Some(inverse)
 }
 
 /// The before-images `step` names, each with its size as `.music2/tx/blobs/` has it; None when
@@ -310,7 +332,7 @@ pub(crate) fn write(dir: &Path, w: Writing, records: &mut Records) -> io::Result
         let made = match step.record {
             Some(sha) if records.0.contains(&sha) => sha,
             _ => {
-                let bytes = serde_json::to_vec(&step.inverse.to_json()).expect("JSON");
+                let bytes = recorded(&step.inverse);
                 let sha = Sha::of(&bytes);
                 if !records.0.contains(&sha) {
                     m2_os::fs::replace(&record_file(dir, &sha), &bytes)?;

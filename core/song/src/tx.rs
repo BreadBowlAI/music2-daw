@@ -47,6 +47,11 @@ pub struct Tx {
     /// a tempo or a meter change), so a gesture named by beats drawn before it names other music
     /// (AGENT-2). Never read from JSON.
     pub beats: bool,
+    /// The text a lane file goes back to, byte for byte, when the file is still the one its base
+    /// names: an undo's, of a `Clips` op on a lane whose file wasn't in the canonical form
+    /// (WRITE-21). Never read from JSON, nor in it: the undo history keeps it beside the Tx's
+    /// (WRITE-23).
+    pub exact: BTreeMap<TxPath, Arc<str>>,
 }
 
 /// A file's content as a Tx was planned on (WRITE-12).
@@ -377,7 +382,17 @@ fn invalid(message: impl Into<String>) -> Diagnostic {
 impl Tx {
     /// A Tx with no bases yet.
     pub fn new(id: &str, label: (String, String), ops: Vec<Op>, expect: Expect) -> Tx {
-        Tx { id: id.to_string(), base: BTreeMap::new(), label, ops, expect, hint: None, in_place: false, beats: false }
+        Tx {
+            id: id.to_string(),
+            base: BTreeMap::new(),
+            label,
+            ops,
+            expect,
+            hint: None,
+            in_place: false,
+            beats: false,
+            exact: BTreeMap::new(),
+        }
     }
 
     /// The paths the ops touch, in op order, each once.
@@ -529,9 +544,19 @@ impl Tx {
         if out.is_empty() { Ok(()) } else { Err(out) }
     }
 
-    /// The SHA-256 of the Tx's JSON in JCS form: what the check cache keys it by.
+    /// The SHA-256 of the Tx's JSON in JCS form, with the texts of `exact` where it has any: what
+    /// the check cache keys it by.
     pub fn hash(&self) -> Sha {
-        crate::jcs::hash(&self.to_json())
+        let mut json = self.to_json();
+        if !self.exact.is_empty() {
+            json["exact"] = self.exact_json();
+        }
+        crate::jcs::hash(&json)
+    }
+
+    /// `exact`, as an object of paths to texts.
+    pub fn exact_json(&self) -> Value {
+        self.exact.iter().map(|(p, text)| (p.to_string(), json!(&**text))).collect()
     }
 
     /// The Tx's JSON (1.2 of the step 6 design).
@@ -807,7 +832,7 @@ fn parse(v: &Value) -> Parse<Tx> {
     let Some(Value::Array(ops)) = o.get("ops") else { return bad("`ops` must be a list") };
     let ops = ops.iter().enumerate().map(|(i, op)| parse_op(op, i + 1)).collect::<Parse<Vec<_>>>()?;
     let expect = parse_expect(o.get("expect").map_or_else(|| bad("a Tx needs `expect`"), Ok)?)?;
-    Ok(Tx { id, base, label, ops, expect, hint, in_place: false, beats: false })
+    Ok(Tx { id, base, label, ops, expect, hint, in_place: false, beats: false, exact: BTreeMap::new() })
 }
 
 fn parse_op(v: &Value, n: usize) -> Parse<Op> {
