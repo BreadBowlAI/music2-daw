@@ -280,7 +280,8 @@ fn import_brings_in_an_aiff_as_a_wav() {
 
 // FMT-24 (#299): an AIFF whose first bytes can't be true is refused in words, with every frame of
 // its sound there, and nothing of it or of the file before it comes in: a rate whose 80 bits lost
-// the 1 their number starts with (bytes 28 to 38: 48,000 Hz).
+// the 1 their number starts with (bytes 28 to 38: 48,000 Hz), and a first size (bytes 4 to 8) that
+// ends the file inside its sound, or before its header, as one never filled in does.
 #[test]
 fn an_aiff_whose_header_cant_be_true_leaves_nothing() {
     let temp = Temp(std::env::temp_dir().join(format!("m2-import-untrue-{}", std::process::id())));
@@ -291,7 +292,11 @@ fn an_aiff_whose_header_cant_be_true_leaves_nothing() {
     let good = temp.0.join("good.aiff");
     std::fs::write(&good, &whole).unwrap();
     let files = song_files(&song);
-    for (name, b, why) in [("half.aiff", with(30, &[0x5D, 0xC0]), "its header is damaged: it says no sample rate music2 can read")] {
+    for (name, b, why) in [
+        ("half.aiff", with(30, &[0x5D, 0xC0]), "its header is damaged: it says no sample rate music2 can read"),
+        ("past.aiff", with(4, &58u32.to_be_bytes()), "it is damaged: its sound chunk goes past the end the file says it has"),
+        ("unfilled.aiff", with(4, &0u32.to_be_bytes()), "it is damaged: it says it ends before its header"),
+    ] {
         let bad = temp.0.join(name);
         std::fs::write(&bad, b).unwrap();
         let out = m2(&["import", song.to_str().unwrap(), good.to_str().unwrap(), bad.to_str().unwrap(), "--files-only"]);

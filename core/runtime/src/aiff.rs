@@ -4,12 +4,13 @@
 //! a FLAC. Nothing plays one: the kinds music2 plays are [`crate::decode::Kind`]'s.
 //!
 //! The file is chunks, each four letters, a size and its bytes, its numbers written with their
-//! first byte the biggest: `COMM`, the header; `SSND`, the sound; and others, passed over. An
-//! AIFF-C's header also names how its samples are written, by four letters.
+//! first byte the biggest: `COMM`, the header; `SSND`, the sound; and others, passed over. They
+//! stand in one more, `FORM`, whose size says where the file ends. An AIFF-C's header also names
+//! how its samples are written, by four letters.
 
-use std::io::Read;
+use std::io::{Read, Take};
 
-use anyhow::{Result, bail};
+use anyhow::{Error, Result, anyhow, bail};
 
 use crate::decode::{Blocks, HEAD, WAV_BYTES, read_up_to};
 
@@ -39,7 +40,8 @@ struct Said {
 /// An AIFF at its first frame: its header checked when it is opened, each block as it is read. It
 /// ends at the frames its header says: what follows (names, markers) is no audio.
 pub struct Aiff<R: Read> {
-    r: R,
+    /// The file, up to the end it says it has.
+    r: Take<R>,
     said: Said,
     /// Bytes of the sound chunk not read yet.
     left: u64,
@@ -57,6 +59,10 @@ impl<R: Read> Aiff<R> {
         if read_up_to(&mut r, &mut head)? < HEAD || !is(&head) {
             bail!("it isn't an AIFF file");
         }
+        // The end it says it has: its size counts what follows its first 8 bytes, 4 of them read by
+        // now. What stands past that is no part of it: never read as a chunk or a sample.
+        let size = u32::from_be_bytes([head[4], head[5], head[6], head[7]]) as u64;
+        let mut r = r.take(size.saturating_sub(4));
         let mut said: Option<Said> = None;
         loop {
             let mut next = [0; 8];
@@ -64,8 +70,8 @@ impl<R: Read> Aiff<R> {
                 match said {
                     // It may leave out its sound chunk when it has no sound.
                     Some(said) if said.frames == 0 => return Ok(Aiff { r, said, left: 0, done: 0, buf: vec![] }),
-                    Some(_) => bail!("it is cut short: it ends before its sound"),
-                    None => bail!("it is cut short: it ends before its header"),
+                    Some(_) => return Err(ends_before(&mut r, "sound")),
+                    None => return Err(ends_before(&mut r, "header")),
                 }
             }
             let size = u32::from_be_bytes([next[4], next[5], next[6], next[7]]) as u64;
@@ -80,6 +86,9 @@ impl<R: Read> Aiff<R> {
                     // disk's own layout needs.
                     let mut from = [0; 8];
                     let Some(left) = size.checked_sub(from.len() as u64) else { bail!("it is damaged: its sound chunk is too small") };
+                    if size > r.limit() {
+                        bail!("it is damaged: its sound chunk goes past the end the file says it has");
+                    }
                     if read_up_to(&mut r, &mut from)? < from.len() {
                         bail!("it is cut short: it ends before its sound");
                     }
@@ -127,20 +136,30 @@ impl<R: Read> Blocks for Aiff<R> {
     }
 
     fn into_inner(self) -> R {
-        self.r
+        self.r.into_inner()
+    }
+}
+
+/// Why the file has no `what`: its bytes end before it, or the end it says it has comes first, with
+/// more bytes after that.
+fn ends_before(r: &mut Take<impl Read>, what: &str) -> Error {
+    match read_up_to(r.get_mut(), &mut [0]) {
+        Ok(1) => anyhow!("it is damaged: it says it ends before its {what}"),
+        Ok(_) => anyhow!("it is cut short: it ends before its {what}"),
+        Err(e) => e.into(),
     }
 }
 
 /// The header chunk of `size` bytes (`whole` with the one that makes it even), read from `r` and
 /// checked; `packed`, an AIFF-C's, which also says how its samples are written.
-fn header(r: &mut impl Read, packed: bool, size: u64, whole: u64) -> Result<Said> {
+fn header(r: &mut Take<impl Read>, packed: bool, size: u64, whole: u64) -> Result<Said> {
     let mut b = [0; 22];
     let b = &mut b[..if packed { 22 } else { 18 }];
     if size < b.len() as u64 {
         bail!("its header is damaged: it is too small");
     }
     if read_up_to(r, b)? < b.len() {
-        bail!("it is cut short: it ends before its header");
+        return Err(ends_before(r, "header"));
     }
     pass(r, whole - b.len() as u64)?;
     let little = match b.get(18..) {

@@ -534,14 +534,19 @@ fn an_aiff_music2_cant_read_is_refused_and_leaves_nothing() {
 
 // FMT-24 (#299): an AIFF whose first bytes can't be true, all its sound there, is refused in words
 // too, and leaves nothing in assets/: a rate whose 80 bits lost the 1 their number starts with
-// (bytes 28 to 38: 48,000 Hz).
+// (bytes 28 to 38: 48,000 Hz), and a first size (bytes 4 to 8) that ends the file inside its sound,
+// or before its header, as one never filled in does.
 #[test]
 fn an_aiff_whose_header_cant_be_true_is_refused_and_leaves_nothing() {
     let song = fixture("examples/resample");
     let whole = aiff("16bit-stereo.aiff");
     let with = |at: usize, b: &[u8]| [&whole[..at], b, &whole[at + b.len()..]].concat();
     assert_eq!(whole[28..32], [0x40, 0x0E, 0xBB, 0x80]);
-    for (name, b, why) in [("half.aiff", with(30, &[0x5D, 0xC0]), "its header is damaged: it says no sample rate music2 can read")] {
+    for (name, b, why) in [
+        ("half.aiff", with(30, &[0x5D, 0xC0]), "its header is damaged: it says no sample rate music2 can read"),
+        ("past.aiff", with(4, &58u32.to_be_bytes()), "it is damaged: its sound chunk goes past the end the file says it has"),
+        ("unfilled.aiff", with(4, &0u32.to_be_bytes()), "it is damaged: it says it ends before its header"),
+    ] {
         let said = refusal(audio(&song.0, bytes(name, b)));
         assert_eq!(said, format!("{name} doesn't read as an AIFF file ({why})"));
         assert_eq!(assets(&song), ["keys-bounce.wav", "keys-bounce.wav.json"], "{name}: no part, no file, no note");
