@@ -796,7 +796,7 @@ fn apply_then(
                 let edge = |x: f64| phrase::edge(x, l.was.iter().map(Clip::start));
                 let (start, end) = (edge(*start), edge(*end));
                 let tempo = rev.compiled.data.tempo();
-                let cuts = l.was.iter().map(|c| Cut::of(c, start, end, tempo)).collect::<Result<Vec<_>, _>>()?;
+                let mut cuts = l.was.iter().map(|c| Cut::of(c, start, end, tempo)).collect::<Result<Vec<_>, _>>()?;
                 // Where the clips that stay start, and the parts that do.
                 let mut stay: Vec<f64> = vec![];
                 for (c, cut) in l.was.iter().zip(&cuts) {
@@ -808,8 +808,11 @@ fn apply_then(
                     stay.extend(cut.and_then(|cut| cut.after.as_ref()).map(Clip::start));
                 }
                 let (mut moved, mut after) = (vec![], vec![None; cuts.len()]);
-                for (i, cut) in cuts.into_iter().enumerate() {
-                    let Some(mut cut) = cut else { continue };
+                // As they play, so that each that starts with another keeps its place over it or under.
+                let mut order: Vec<usize> = (0..l.was.len()).collect();
+                order.sort_by(|a, b| phrase::plays(&l.was[*a], &l.was[*b]));
+                for &i in &order {
+                    let Some(mut cut) = cuts[i].take() else { continue };
                     let to = phrase::landing(cut.inside.start() + by, &stay);
                     if *copy {
                         cut.inside.set_start(to);
@@ -824,7 +827,8 @@ fn apply_then(
                     after[i] = cut.after;
                 }
                 any |= !moved.is_empty();
-                let stays = l.keep.iter_mut().zip(&mut after).flat_map(|(k, a)| k.iter_mut().chain(a)).collect();
+                let mut parts: Vec<_> = l.keep.iter_mut().zip(&mut after).map(Some).collect();
+                let stays = order.iter().filter_map(|i| parts[*i].take()).flat_map(|(k, a)| k.iter_mut().chain(a)).collect();
                 if let Err(none) = phrase::in_order(stays, &mut moved, &mut || mint(lane)) {
                     let (id, at) = (&none.id, crate::notes::clip_place(arr, none.at));
                     let rule = "of automation clips that start together the one with the last id plays";
