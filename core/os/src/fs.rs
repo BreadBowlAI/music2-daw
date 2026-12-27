@@ -34,6 +34,14 @@ pub struct FileId {
     pub(crate) index: u64,
 }
 
+impl FileId {
+    /// Its number on its volume, for a file's own name to carry: while the file is there, no other
+    /// one of the volume has it.
+    pub fn index(&self) -> u64 {
+        self.index
+    }
+}
+
 /// What identifies a file's version without reading it (FMT-16, WRITE-19): one type for the
 /// watcher and the hash cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

@@ -13,9 +13,11 @@
 //! session is asked, but becomes an asset only inside the change that places it, after that
 //! change's check (AGENT-3): a part file is no file of the song, and one dropped unnamed goes.
 //! Several files come in so too ([`bring`]): every one staged before [`name_all`] names the first,
-//! so one that is refused leaves nothing of the others (AGENT-53). The files used again are looked
-//! at once more just before that, all of them together ([`still_there`]): they are somebody else's,
-//! and may have changed since they were staged, or while one of them is read again.
+//! so one that is refused leaves nothing of the others (AGENT-53). Every one of them is looked at
+//! once more just before that, all together ([`still_there`]): a file used again is somebody else's,
+//! and a copy ([`Part`]) lies in a folder others write to, so either may have changed since it was
+//! staged, or while one of them is read again. A file another program put where a copy was is never
+//! named, nor taken away.
 //!
 //! [`place`] puts the files' clips in the song as one Tx, one undo step, after taking the new
 //! files in (D1): onto an audio lane, one after another; or onto a new audio track each
@@ -24,7 +26,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use m2_runtime::aiff::{self, Aiff};
@@ -36,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clips::{self, Gesture};
-use crate::render::{name_new, part_path, sweep};
+use crate::render::{name_new, numbered_part, part_path, sweep};
 use crate::tracks::{self, AUDIO_LANE, NewTrack, Play};
 use crate::{EditError, Edited};
 
@@ -45,8 +47,8 @@ use crate::{EditError, Edited};
 pub const LONGEST: f64 = 3.0 * 3600.0;
 /// Frames an import's check decodes at a time: the file never sits whole in memory.
 const PIECE: u64 = 65_536;
-/// Times an import reads a file the song has already which somebody touches while it is read, before
-/// it is refused: once is a backup's or a sync's doing, every time is somebody still writing it.
+/// Times an import reads a file which somebody touches while it is read, before it is refused: once
+/// is a backup's or a sync's doing, every time is somebody still writing it.
 const LOOKS: usize = 3;
 /// The sample rates an import takes.
 pub const RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
@@ -235,6 +237,8 @@ pub(crate) fn assets_in(folder: &Path) -> Vec<(String, PathBuf)> {
             }
         }
     }
+    #[cfg(test)]
+    tests::LISTED.with(|l| l.borrow().as_ref().map(|listed| listed(folder)));
     out
 }
 
@@ -261,17 +265,17 @@ pub fn bring(dir: &Path, from: Vec<Source>, each: &mut dyn FnMut(&[Vec<f32>])) -
     done
 }
 
-/// [`Staged::name`] for every file of one import, in order (AGENT-53), once every one that is used
-/// again is seen to be there still: one whose bytes an earlier one of them has is that one's asset.
-/// A name the disk refuses ends it, saying what came in before; what didn't goes.
+/// [`Staged::name`] for every file of one import, in order (AGENT-53), once every one is seen to be
+/// there still, unchanged: one whose bytes an earlier one of them has is that one's asset. A name the
+/// disk refuses ends it, saying what came in before; what didn't goes.
 pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
-    still_there(&staged)?;
+    let (looks, mut taken) = still_there(&staged)?;
     let mut named: Vec<Imported> = vec![];
-    for mut f in staged {
+    for (mut f, look) in staged.into_iter().zip(looks) {
         if let Some(same) = named.iter().find(|n| n.hash == f.file.hash) {
             f.is_there_as(same.asset.clone());
         }
-        match f.named(None) {
+        match f.named(look, &mut taken, None) {
             Ok((file, _)) => named.push(file),
             Err(EditError::Io(why)) => {
                 let new: Vec<String> = named.iter().filter(|n| !n.reused).map(|n| format!("{ASSETS}/{}", n.asset)).collect();
@@ -288,41 +292,119 @@ pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
     Ok(named)
 }
 
-/// Refuses an import when one of `files` was found in the song as it was staged, and isn't there now
-/// (AGENT-53): that file is no part of the import, so anybody may have changed it since. It is read
-/// again only if its stamp changed, which can take a while, so its hash counts only if the file stood
-/// still meanwhile, and the last thing asked, with nothing left to read, is if every one of them is
-/// still the file that was read. What happens after that no file system tells before it is done.
-fn still_there(files: &[Staged]) -> Result<(), EditError> {
-    let mut there: Vec<(&Staged, Option<Look>)> = files.iter().filter(|f| f.part.is_none()).map(|f| (f, None)).collect();
-    let holds = |look: &Option<Look>| look.as_ref().is_some_and(Look::holds);
-    for _ in 0..LOOKS {
-        for (f, look) in &mut there {
-            if !holds(look) {
-                *look = Some(f.look()?);
-            }
+/// Refuses an import when one of `files` isn't what it was as it was staged (AGENT-53): one found in
+/// the song, or a copy, which anybody may have changed since. It is read again only if its stamp
+/// changed (or is too new to tell), which can take a while, so its hash counts only if the file stood
+/// still meanwhile. The names the new ones can't have are listed next, which takes a while in a big
+/// folder; and the last thing asked, with nothing left to read, is if every file is still the one
+/// that was read. What happens after that no file system tells before it is done. Returned: how each
+/// was seen, and those names.
+fn still_there(files: &[Staged]) -> Result<(Vec<Look>, Vec<String>), EditError> {
+    let mut looks = files.iter().map(Staged::look).collect::<Result<Vec<_>, _>>()?;
+    let mut read = 1;
+    loop {
+        let new = files.iter().find(|f| f.part.is_some());
+        let taken = new.map_or(vec![], |f| assets_in(&f.folder).into_iter().flat_map(|(n, _)| takes_names(n)).collect());
+        let changed: Vec<usize> = (0..files.len()).filter(|&i| !files[i].holds(&looks[i])).collect();
+        let Some(&first) = changed.first() else { return Ok((looks, taken)) };
+        if read == LOOKS {
+            return Err(files[first].kept_changing());
         }
-        if there.iter().all(|(_, look)| holds(look)) {
-            return Ok(());
+        for i in changed {
+            looks[i] = files[i].look()?;
         }
+        read += 1;
     }
-    let Some((f, _)) = there.iter().find(|(_, look)| !holds(look)) else { return Ok(()) };
-    let Imported { name, asset, .. } = &f.file;
-    Err(refused(format!(
-        "{name} is in the song already, as {ASSETS}/{asset}, but another program kept changing that file while it was read, \
-         so nothing came in. Import again once it is done"
-    )))
 }
 
-/// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, locked
-/// (so no sweep takes it), pushed and decoded; or the same bytes found there already, and decoded.
-/// It is no file of the song yet: [`Staged::name`] makes it an asset, inside the change that places
-/// it. Dropped unnamed, its part goes, and nothing of it is left.
+/// The names an asset called `name` takes: its own, and a note's name (`kick.wav.json`) its asset's
+/// too.
+fn takes_names(name: String) -> impl Iterator<Item = String> {
+    let noted = name.strip_suffix(".json").map(String::from);
+    std::iter::once(name).chain(noted)
+}
+
+/// The hidden file a new recording is copied to until it is named: open and locked all along, so no
+/// sweep takes it. A path says nothing of what is there now, so the part is found by its file, never
+/// by its name alone (AGENT-53): a file somebody moved there, or a link, is neither read, named nor
+/// taken away. Dropped unnamed, it goes.
+struct Part {
+    path: PathBuf,
+    file: File,
+    /// Its own hashes: a part is no file of the song, for the kept ones to hold.
+    hashes: HashCache,
+}
+
+impl Part {
+    /// An empty one in `folder` for `wanted`, made create-only. Its name has its file's number, so a
+    /// later sweep tells it from another file as well; that is known once the file is there, so it
+    /// is made as `.new` first.
+    fn new(folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
+        let name = |of: &str| part_path(&folder.join(of)).map_err(std::io::Error::other);
+        let path = name("new")?;
+        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let _ = m2_os::fs::try_lock(&file);
+        let mut part = Part { path, file, hashes: HashCache::new() };
+        let numbered = numbered_part(&name(wanted.as_str())?, m2_os::fs::file_id_of(&part.file)?);
+        name_new(&part.path, &numbered)?;
+        part.path = numbered;
+        Ok(part)
+    }
+
+    /// Whether its path is still its file's, and no link to it. Asked of both now: some volumes
+    /// number a file anew once it holds something.
+    fn is_ours(&self) -> bool {
+        let ours = m2_os::fs::file_id_of(&self.file).ok();
+        m2_os::fs::entry(&self.path).is_ok_and(|e| e.file && Some(e.id) == ours)
+    }
+
+    /// Its bytes, looked at by its path, as naming it will find them; None when they can't be read,
+    /// or are another file's.
+    fn look(&self) -> Option<Look> {
+        let look = self.is_ours().then(|| self.hashes.look(&self.path).ok()).flatten();
+        look.filter(|_| self.is_ours())
+    }
+
+    /// `from`'s bytes copied in and pushed: the hash of what was written.
+    fn fill(&self, from: &Source) -> std::io::Result<Sha> {
+        let mut read = Sha::reading(match from {
+            Source::Path(p) => Box::new(File::open(p)?) as Box<dyn Read>,
+            Source::Bytes { bytes, .. } => Box::new(&bytes[..]),
+        });
+        let mut to = std::io::BufWriter::with_capacity(1 << 16, &self.file);
+        std::io::copy(&mut read, &mut to)?;
+        to.flush()?;
+        drop(to);
+        m2_os::fs::push(&self.file)?;
+        Ok(read.sha())
+    }
+
+    /// The header of what is in it, for a file called `name`.
+    fn header(&self, name: &str) -> Result<Header, EditError> {
+        let mut file = &self.file;
+        file.rewind().map_err(|e| refused(format!("{name} can't be read ({e})")))?;
+        header(name, Box::new(file))
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        // Its file is open still, so no other one can have its number.
+        if self.is_ours() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, pushed
+/// and decoded; or the same bytes found there already, and decoded. It is no file of the song yet:
+/// [`Staged::name`] makes it an asset, inside the change that places it. Dropped unnamed, its part
+/// goes, and nothing of it is left.
 pub struct Staged {
     /// What it will be: the asset's name it asks for, until it is named.
     file: Imported,
-    /// Its part file, and the lock held on it until it is named.
-    part: Option<(PathBuf, File)>,
+    /// Its part file, until it is named.
+    part: Option<Part>,
     folder: PathBuf,
 }
 
@@ -333,7 +415,7 @@ impl Staged {
     }
 
     /// Make it an asset: its part given the first free name, create-only, and its folder synced (a
-    /// file whose bytes were there already is that asset; refused if that one changed since). A name
+    /// file whose bytes were there already is that asset); refused if either changed since. A name
     /// whose note's name (`kick.wav.json`, LIB-7) is taken is taken too, so no file inherits
     /// another's note. The lock goes after. A FLAC's or an AIFF's WAV gets its note, saying what it
     /// was made from (FMT-24).
@@ -345,25 +427,51 @@ impl Staged {
     /// WRITE-1): `from`, a sample's credit, and what a FLAC's or an AIFF's WAV was made from (FMT-24). Whether
     /// a note was written now (one there already is kept, but for a note of yours).
     pub fn name_noted(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
-        still_there(std::slice::from_ref(&self))?;
-        self.named(from)
+        let (looks, mut taken) = still_there(std::slice::from_ref(&self))?;
+        let look = looks.into_iter().next().expect("one for its file");
+        self.named(look, &mut taken, from)
     }
 
-    /// The file in the song whose bytes it has, looked at again: refused when they are others now.
+    /// The file in the song whose bytes it has, or its own copy, looked at again: refused when they
+    /// are others now.
     fn look(&self) -> Result<Look, EditError> {
         let Imported { name, asset, hash, .. } = &self.file;
-        let now = HashCache::global().look(&self.folder.join(asset.as_str())).ok().filter(|now| now.sha == *hash);
-        now.ok_or_else(|| {
-            refused(format!(
+        let now = match &self.part {
+            None => HashCache::global().look(&self.folder.join(asset.as_str())).ok(),
+            Some(part) => part.look(),
+        };
+        now.filter(|now| now.sha == *hash).ok_or_else(|| match self.part {
+            None => refused(format!(
                 "{name} was in the song already, as {ASSETS}/{asset}, but that file changed while the import went on, so nothing came in. \
                  Import again: {name} gets a file of its own"
-            ))
+            )),
+            Some(_) => copy_changed(name),
         })
     }
 
-    fn named(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
+    /// Why it is refused when it never stood still while it was read.
+    fn kept_changing(&self) -> EditError {
+        let Imported { name, asset, .. } = &self.file;
+        let (there, what) = match self.part {
+            None => (format!("is in the song already, as {ASSETS}/{asset}"), "file"),
+            Some(_) => ("was copied into the song".into(), "copy"),
+        };
+        refused(format!(
+            "{name} {there}, but another program kept changing that {what} while it was read, so nothing came in. \
+             Import again once it is done"
+        ))
+    }
+
+    /// Whether what `look` saw is there still: stats, nothing read.
+    fn holds(&self, look: &Look) -> bool {
+        look.holds() && self.part.as_ref().is_none_or(Part::is_ours)
+    }
+
+    /// Named, and noted, once `look` saw it with every other file of its import. `taken`: the names
+    /// that are, its own added.
+    fn named(self, look: Look, taken: &mut Vec<String>, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
         let song = self.folder.parent().map(Path::to_path_buf).unwrap_or_default();
-        let file = self.name_only()?;
+        let file = self.name_only(look, taken)?;
         let mut note = serde_json::Map::new();
         if let Some(from) = from {
             note.insert("from".into(), from.clone());
@@ -374,6 +482,7 @@ impl Staged {
         if note.is_empty() {
             return Ok((file, false));
         }
+        taken.push(format!("{}.json", file.asset));
         let noted = crate::library::samples::write_note(&song, file.asset.as_str(), &Value::Object(note))
             .map_err(|e| EditError::Io(format!("couldn't write the note of {}: {e}", file.asset)))?;
         Ok((file, noted))
@@ -381,51 +490,45 @@ impl Staged {
 
     /// Its bytes became `asset` since it was staged: it is that asset, and its part goes.
     fn is_there_as(&mut self, asset: AssetName) {
-        self.drop_part();
+        self.part = None;
         self.file = Imported { asset, reused: true, ..self.file.clone() };
     }
 
-    fn drop_part(&mut self) {
-        if let Some((part, lock)) = self.part.take() {
-            let _ = std::fs::remove_file(&part);
-            drop(lock);
-        }
-    }
-
-    fn name_only(mut self) -> Result<Imported, EditError> {
-        let Some((part, lock)) = self.part.take() else { return Ok(self.file.clone()) };
+    fn name_only(self, look: Look, taken: &mut Vec<String>) -> Result<Imported, EditError> {
+        let Some(part) = &self.part else { return Ok(self.file) };
         let named = (|| -> std::io::Result<AssetName> {
-            let there: Vec<String> = assets_in(&self.folder).into_iter().map(|(n, _)| n).collect();
-            // A note's name taken takes its asset's: `kick.wav.json` takes `kick.wav`.
-            let notes = there.iter().filter_map(|n| n.strip_suffix(".json")).map(String::from).collect::<Vec<_>>();
-            let mut taken: Vec<String> = there.into_iter().chain(notes).collect();
-            let asset = loop {
+            loop {
                 let name = self.file.asset.untaken_folded(taken.iter().map(String::as_str));
-                match name_new(&part, &self.folder.join(name.as_str())) {
-                    Ok(()) => break name,
+                #[cfg(test)]
+                tests::NAMING.with(|n| n.borrow().as_ref().map(|naming| naming(&part.path)));
+                // The files named before it took a moment: what is there may be another's by now.
+                if !self.holds(&look) && !self.look().is_ok_and(|now| self.holds(&now)) {
+                    return Err(std::io::Error::other("another program changed its copy just before it was named"));
+                }
+                match name_new(&part.path, &self.folder.join(name.as_str())) {
+                    Ok(()) => {
+                        taken.extend(takes_names(name.as_str().to_string()));
+                        m2_os::fs::sync_dir(&self.folder)?;
+                        return Ok(name);
+                    }
                     // Made a moment ago by someone else: the next number.
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => taken.push(name.as_str().to_string()),
                     Err(e) => return Err(e),
                 }
-            };
-            m2_os::fs::sync_dir(&self.folder)?;
-            Ok(asset)
-        })();
-        drop(lock);
-        match named {
-            Ok(asset) => Ok(Imported { asset, ..self.file.clone() }),
-            Err(e) => {
-                let _ = std::fs::remove_file(&part);
-                Err(EditError::Io(format!("couldn't bring {} in: {e}", self.file.name)))
             }
+        })();
+        match named {
+            Ok(asset) => Ok(Imported { asset, ..self.file }),
+            Err(e) => Err(EditError::Io(format!("couldn't bring {} in: {e}", self.file.name))),
         }
     }
 }
 
-impl Drop for Staged {
-    fn drop(&mut self) {
-        self.drop_part();
-    }
+/// `name`'s own copy isn't what it was.
+fn copy_changed(name: &str) -> EditError {
+    refused(format!(
+        "{name} was copied into the song, but another program changed that copy before it was named, so nothing came in. Import again"
+    ))
 }
 
 /// The first part of [`audio`]: `from` checked, copied to a hidden part file in `dir`'s `assets/`
@@ -451,27 +554,22 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         // header and its audio are the same bytes (review F6). Then the same bytes there are that
         // asset.
         let wanted = AssetName::for_import(&as_wav(&name));
-        let part = part_path(&folder.join(wanted.as_str())).map_err(|e| EditError::Io(e.to_string()))?;
         sweep(&folder);
+        let part = Part::new(&folder, &wanted).map_err(io)?;
         let written = match &from {
             Source::Path(p) => File::open(p).map_err(Copy::Io).and_then(|f| as_wav_in(&name, h.kind, f, &part)),
             Source::Bytes { bytes, .. } => as_wav_in(&name, h.kind, &bytes[..], &part),
         };
-        let (lock, hash, h, source) = written.map_err(copy_err)?;
+        let (hash, h, source) = written.map_err(copy_err)?;
         let (seconds, dropped_channels) = (h.frames as f64 / h.rate as f64, h.channels.saturating_sub(2));
         let made_from = Some(MadeFrom { file: name.clone(), format: h.kind, hash: source });
-        let wav_size = lock.metadata().map_err(io)?.len();
+        let wav_size = part.file.metadata().map_err(io)?.len();
         let file = Imported { asset: wanted, name: name.clone(), hash, seconds, rate: h.rate, dropped_channels, reused: false, made_from };
         if let Some(asset) = same_bytes(&folder, wav_size, hash) {
-            drop(lock);
-            let _ = std::fs::remove_file(&part);
             return Ok(Staged { file: Imported { asset, reused: true, ..file }, part: None, folder });
         }
-        decode(&part, each)
-            .map_err(|e| Copy::Decode(e.root_cause().to_string()))
-            .inspect_err(|_| drop(std::fs::remove_file(&part)))
-            .map_err(copy_err)?;
-        return Ok(Staged { file, part: Some((part, lock)), folder });
+        let h = checked(&part, &name, h.kind, hash, each)?;
+        return Ok(Staged { file: Imported { seconds: h.frames as f64 / h.rate as f64, rate: h.rate, ..file }, part: Some(part), folder });
     }
     std::io::copy(&mut read, &mut std::io::sink()).map_err(io)?;
     let hash = read.sha();
@@ -493,13 +591,29 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         return Ok(Staged { file: said(h, asset, hash, true), part: None, folder });
     }
     let wanted = AssetName::for_import(&name);
-    let part = part_path(&folder.join(wanted.as_str())).map_err(|e| EditError::Io(e.to_string()))?;
     sweep(&folder);
-    let (lock, hash) = copy_in(&from, &part, each).map_err(copy_err)?;
-    // Of the copy, as its hash is: the file may be another since its header was read.
-    let copied = File::open(&part).map_err(io).and_then(|f| header(&name, Box::new(f)));
-    let h = copied.inspect_err(|_| drop(std::fs::remove_file(&part)))?;
-    Ok(Staged { file: said(h, wanted, hash, false), part: Some((part, lock)), folder })
+    let part = Part::new(&folder, &wanted).map_err(io)?;
+    // The bytes written, as the clip pins them: a file still being written elsewhere may have
+    // changed since it was first read.
+    let hash = part.fill(&from).map_err(io)?;
+    #[cfg(test)]
+    tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(&part.path)));
+    let h = checked(&part, &name, h.kind, hash, each)?;
+    Ok(Staged { file: said(h, wanted, hash, false), part: Some(part), folder })
+}
+
+/// The copy in `part` of the file `name` (of `kind`), whose bytes hashed to `hash` as they were
+/// written, read whole as it will play: refused if it doesn't, or if it isn't the one that was
+/// written any more, whatever it reads as (the app keeps the peaks it made of `each`, by the hash,
+/// from then on). Its header, so what is said of it is of the copy as its hash is: the file may be
+/// another since its own was read.
+fn checked(part: &Part, name: &str, kind: Format, hash: Sha, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Header, EditError> {
+    // Its own file or nothing: a pipe put there would be waited for.
+    let read = part.is_ours().then(|| decode(&part.path, each));
+    let same = part.look().is_some_and(|now| now.sha == hash);
+    let read = read.filter(|_| same).ok_or_else(|| copy_changed(name))?;
+    read.map_err(|e| refused(doesnt_read(name, kind, &e.root_cause().to_string())))?;
+    part.header(name)
 }
 
 /// The asset in `folder` (`assets/`) whose bytes are `size` long and hash to `hash`, if any: size
@@ -511,36 +625,25 @@ fn same_bytes(folder: &Path, size: u64, hash: Sha) -> Option<AssetName> {
     })
 }
 
-/// The FLAC or the AIFF `name` (`kind`), read from `from` once, written into the part file `part` as the WAV of its
-/// samples (FMT-24), made create-only and locked at once (so no sweep takes it), then pushed: its
-/// lock, held until it is named, the hash of the WAV's bytes, the file's header as it was read and
-/// checked (as an import checks one, D31), and the hash of every byte read (what follows its
-/// frames too). A failure removes the part this made, and only it.
-fn as_wav_in(name: &str, kind: Format, from: impl Read, part: &Path) -> Result<(File, Sha, Header, Sha), Copy> {
-    let f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(part)?;
-    let made = (|| {
-        let _ = m2_os::fs::try_lock(&f);
-        #[cfg(test)]
-        tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(part)));
-        let from = Sha::reading(from);
-        let doesnt = |e: anyhow::Error| Copy::Decode(format!("{e:#}"));
-        let (h, mut rest) = match kind {
-            Format::Aiff => write_checked(name, kind, Aiff::new(from).map_err(doesnt)?, &f)?,
-            _ => write_checked(name, kind, Flac::new(from).map_err(doesnt)?, &f)?,
-        };
-        // The rest of the file (a tag after its frames), so the hash is of every byte read.
-        std::io::copy(&mut rest, &mut std::io::sink())?;
-        m2_os::fs::push(&f)?;
-        Ok((Sha::of_file(part)?, h, rest.sha()))
-    })();
-    match made {
-        Ok((hash, h, source)) => Ok((f, hash, h, source)),
-        Err(e) => {
-            drop(f);
-            let _ = std::fs::remove_file(part);
-            Err(e)
-        }
-    }
+/// The FLAC or the AIFF `name` (`kind`), read from `from` once, written into the part file `part` as
+/// the WAV of its samples (FMT-24), then pushed: the hash of the WAV's bytes, the file's header as
+/// it was read and checked (as an import checks one, D31), and the hash of every byte read (what
+/// follows its frames too).
+fn as_wav_in(name: &str, kind: Format, from: impl Read, part: &Part) -> Result<(Sha, Header, Sha), Copy> {
+    #[cfg(test)]
+    tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(&part.path)));
+    let from = Sha::reading(from);
+    let doesnt = |e: anyhow::Error| Copy::Decode(format!("{e:#}"));
+    let (h, mut rest) = match kind {
+        Format::Aiff => write_checked(name, kind, Aiff::new(from).map_err(doesnt)?, &part.file)?,
+        _ => write_checked(name, kind, Flac::new(from).map_err(doesnt)?, &part.file)?,
+    };
+    // The rest of the file (a tag after its frames), so the hash is of every byte read.
+    std::io::copy(&mut rest, &mut std::io::sink())?;
+    m2_os::fs::push(&part.file)?;
+    // Read once: a WAV's lengths are written last, at its start, so no hash made on the way is its.
+    let copy = part.look().ok_or_else(|| Copy::Refused(copy_changed(name)))?;
+    Ok((copy.sha, h, rest.sha()))
 }
 
 /// `from`, a file of `kind` called `name` at its first frame, checked as an import checks one and
@@ -571,33 +674,6 @@ impl From<std::io::Error> for Copy {
     fn from(e: std::io::Error) -> Copy {
         Copy::Io(e)
     }
-}
-
-/// The copy itself: the part made create-only and locked at once (so no sweep takes it), filled,
-/// pushed and decoded in pieces (each to `each`): its lock, held until it is named, and the hash of
-/// the bytes written.
-fn copy_in(from: &Source, part: &Path, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<(File, Sha), Copy> {
-    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(part)?;
-    // A failure removes the part this made, and only it (review F2).
-    fill(from, f, part, each).inspect_err(|_| drop(std::fs::remove_file(part)))
-}
-
-fn fill(from: &Source, mut f: File, part: &Path, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<(File, Sha), Copy> {
-    let _ = m2_os::fs::try_lock(&f);
-    match from {
-        Source::Path(p) => {
-            std::io::copy(&mut File::open(p)?, &mut f)?;
-        }
-        Source::Bytes { bytes, .. } => f.write_all(bytes)?,
-    }
-    m2_os::fs::push(&f)?;
-    // The bytes written, as the clip pins them: a file still being written elsewhere may have
-    // changed since it was first read.
-    let hash = Sha::of_file(part)?;
-    #[cfg(test)]
-    tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(part)));
-    decode(part, each).map_err(|e| Copy::Decode(e.root_cause().to_string()))?;
-    Ok((f, hash))
 }
 
 /// Decode the WAV at `path` in pieces, as it will play, each to `each`: its rate, once every

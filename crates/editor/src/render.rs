@@ -536,22 +536,44 @@ pub(crate) fn part_path(path: &Path) -> Result<PathBuf> {
     Ok(path.with_file_name(format!(".{}.{n}.{}.part", name.to_string_lossy(), std::process::id())))
 }
 
-/// A [`part_path`] name: `.<file>.<count>.<process id>.part` (`.<file>.<process id>.part` before).
+/// The [`part_path`] name `part` with the number of the file it is of, `.<file>.<count>.<process
+/// id>.f<number>.part`: another file found at such a name isn't the one that was made there
+/// (AGENT-53).
+pub(crate) fn numbered_part(part: &Path, id: m2_os::fs::FileId) -> PathBuf {
+    part.with_extension(format!("f{}.part", id.index()))
+}
+
+/// A [`part_path`] name: `.<file>.<count>.<process id>.part` (`.<file>.<process id>.part` before),
+/// or its [`numbered_part`].
 fn is_part(name: &str) -> bool {
     let rest = name.strip_prefix('.').and_then(|n| n.strip_suffix(".part"));
-    rest.and_then(|r| r.rsplit_once('.'))
+    rest.map(|r| numbered(r).map_or(r, |(r, _)| r))
+        .and_then(|r| r.rsplit_once('.'))
         .is_some_and(|(file, pid)| !file.is_empty() && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Remove the part files in `dir` left by renders that never finished: a render holds its
-/// part's lock until the part is named, and a killed program's locks are let go.
+/// A part's name without its `.part`, where it ends in its file's number: what is before that, and
+/// the number.
+fn numbered(rest: &str) -> Option<(&str, u64)> {
+    let (rest, number) = rest.rsplit_once(".f")?;
+    Some((rest, number.parse().ok()?))
+}
+
+/// Remove the part files in `dir` left by renders and imports that never finished: each holds its
+/// part's lock until the part is named, and a killed program's locks are let go. One whose name has
+/// its file's number goes only while it is that file.
 pub(crate) fn sweep(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
-        if !e.file_type().is_ok_and(|t| t.is_file()) || !e.file_name().to_str().is_some_and(is_part) {
+        let name = e.file_name();
+        let Some(name) = name.to_str().filter(|n| is_part(n)) else { continue };
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
             continue;
         }
-        if File::open(e.path()).is_ok_and(|f| m2_os::fs::try_lock(&f).is_ok_and(|taken| taken)) {
+        let Ok(f) = File::open(e.path()) else { continue };
+        let number = name.strip_suffix(".part").and_then(numbered).map(|(_, n)| n);
+        let its_own = number.is_none_or(|n| m2_os::fs::file_id_of(&f).is_ok_and(|id| id.index() == n));
+        if its_own && m2_os::fs::try_lock(&f).is_ok_and(|taken| taken) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -923,6 +945,31 @@ mod tests {
         assert!(live.exists() && other.exists());
         drop(held);
         assert!(is_part(".a.wav.12.part") && !is_part(".a.wav.part") && !is_part("a.wav.12.part") && !is_part("..12.part"));
+    }
+
+    // AGENT-53: a part with its file's number in its name is swept while it is that file, whatever
+    // the file it is for is called, and any other file under that name isn't.
+    #[test]
+    fn a_part_with_its_files_number_is_swept_only_while_it_is_that_file() {
+        let dir = pad_song(r#"{"clips": []}"#);
+        for name in ["take.wav", "a.f1.wav", ".f2", "one.f3.4"] {
+            let plain = part_path(&dir.0.join(name)).unwrap();
+            std::fs::write(&plain, "ours").unwrap();
+            let id = m2_os::fs::file_id_of(&File::open(&plain).unwrap()).unwrap();
+            let own = numbered_part(&plain, id);
+            std::fs::rename(&plain, &own).unwrap();
+            assert_eq!(parts(&dir.0), [own.file_name().unwrap().to_str().unwrap()], "{name}");
+            // Moved aside, so its number stays taken, and another file put there.
+            let aside = dir.0.join("aside");
+            std::fs::rename(&own, &aside).unwrap();
+            std::fs::write(&own, "theirs").unwrap();
+            sweep(&dir.0);
+            assert_eq!(std::fs::read_to_string(&own).unwrap(), "theirs", "{name}");
+            std::fs::rename(&aside, &own).unwrap();
+            sweep(&dir.0);
+            assert!(parts(&dir.0).is_empty(), "{name}: {:?}", parts(&dir.0));
+        }
+        assert!(!is_part(".a.wav.f12.part") && !is_part(".a.wav.12.f.part") && !is_part("a.wav.12.f7.part") && !is_part("..12.f7.part"));
     }
 
     fn compiled(dir: &Dir) -> (Arc<m2_session::Compiled>, PackageSet) {

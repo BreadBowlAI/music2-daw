@@ -777,3 +777,125 @@ fn m2_import_refuses_a_file_there_that_changes_as_it_is_checked_alike_open_and_c
     }
     assert_eq!(open.top(), before, "no undo step");
 }
+
+// AGENT-1, AGENT-53: a new recording waits in a hidden file of the import's own until the last one is
+// copied. One that somebody changes meanwhile refuses them all, with the app open as with it closed;
+// what somebody else put in its place stays, whatever else refuses the import. The last file is a
+// pipe, so the import waits there for as long as this takes.
+#[cfg(unix)]
+#[test]
+fn m2_import_refuses_a_new_file_that_changes_before_it_is_named_alike_open_and_closed() {
+    fn moved_over(part: &Path) {
+        let next = part.with_extension("next");
+        wav(&next, 0.5);
+        std::fs::rename(&next, part).unwrap();
+    }
+    fn cut(p: &Path) {
+        std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(400).unwrap();
+    }
+    fn written(p: &Path) {
+        let mut f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(100)).unwrap();
+        std::io::Write::write_all(&mut f, b"new!").unwrap();
+    }
+    type Change = fn(&Path);
+    // What is done to first.wav's hidden file, if what is there then is somebody else's, and if the
+    // file that input.wav was found to be is cut short too.
+    let changes: [(&str, Change, bool, bool); 4] = [
+        ("another moved over it", moved_over, true, false),
+        ("cut short", cut, false, false),
+        ("written over", written, false, false),
+        ("another moved over it, and the file there cut short", moved_over, true, true),
+    ];
+    let files = Temp::new("import-new-changes");
+    let at = |n: &str| files.0.join(n);
+    wav(&at("input.wav"), 0.75);
+    wav(&at("first.wav"), 1.5);
+    wav(&at("late.wav"), 0.25);
+    wav(&at("theirs.wav"), 0.5);
+    let read = |n: &str| std::fs::read(at(n)).unwrap();
+    let (input, first, late, theirs) = (read("input.wav"), read("first.wav"), read("late.wav"), read("theirs.wav"));
+    let open = App::open("first-song", |song| std::fs::create_dir_all(song.join("assets")).unwrap());
+    let shut = at("song");
+    copy(&example("first-song"), &shut);
+    std::fs::create_dir_all(shut.join("assets")).unwrap();
+    let (home, pipe) = (at("home"), at("pipe.wav"));
+    let before = open.top();
+    let import = |song: &Path, last: &Path, more: &[&str]| {
+        let names = [song, &at("input.wav"), &at("first.wav"), last].map(|p| p.to_str().unwrap().to_string());
+        let args = [&["import"][..], &names.each_ref().map(String::as_str), more].concat();
+        if song == open.song { open.m2_with(&args, &[("M2_AS", "Claude")]) } else { m2_in(&home, &args, &[]) }
+    };
+    let held = |song: &Path| {
+        let mut held: Vec<_> =
+            std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        held.sort();
+        held
+    };
+    let run = |song: &Path, (what, change, new, old_too): (&str, Change, bool, bool), more: &[&str]| {
+        let old = song.join("assets/old.wav");
+        std::fs::write(&old, &input).unwrap();
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let (o, part) = std::thread::scope(|t| {
+            let import = t.spawn(|| import(song, &pipe, more));
+            // Opened for writing: no sooner than `m2`, or the app, opens it to read.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let to = pipe.clone();
+            std::thread::spawn(move || tx.send(std::fs::OpenOptions::new().write(true).open(to)));
+            let mut to = rx.recv_timeout(Duration::from_secs(60)).expect("the import never read its last file").unwrap();
+            let part = held(song).into_iter().find(|n| n.starts_with(".first.wav.") && n.ends_with(".part")).expect("first.wav's part");
+            change(&song.join("assets").join(&part));
+            if old_too {
+                cut(&old);
+            }
+            // The rest of it reads a plain file.
+            std::fs::write(at("next.wav"), &late).unwrap();
+            std::fs::rename(at("next.wav"), &pipe).unwrap();
+            let _ = std::io::Write::write_all(&mut to, &late);
+            drop(to);
+            (import.join().unwrap(), part)
+        });
+        let kept = if new { vec![part.clone(), "old.wav".into()] } else { vec!["old.wav".to_string()] };
+        assert_eq!(held(song), kept, "{what}, {more:?}: nothing of the import: {}", said(&o));
+        if new {
+            assert_eq!(std::fs::read(song.join("assets").join(&part)).unwrap(), theirs, "{what}, {more:?}: never touched");
+            std::fs::remove_file(song.join("assets").join(&part)).unwrap();
+        }
+        // The app says of any edit it refuses that it was one.
+        let err = String::from_utf8(o.stderr).unwrap().replacen("error: edit rejected: ", "error: ", 1);
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), err)
+    };
+    for change in changes {
+        for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
+            let (a, b) = (run(&open.song, change, more), run(&shut, change, more));
+            assert_eq!(a, b, "{}, {more:?}: the app open, then closed", change.0);
+            let (code, out, err) = a;
+            assert_eq!((code, out.as_str()), (Some(1), ""), "{}, {more:?}: {err}", change.0);
+            let of = if change.3 { "input.wav" } else { "first.wav" };
+            assert!(err.starts_with(&format!("error: {of} ")) && err.contains("changed"), "{}, {more:?}: {err}", change.0);
+        }
+    }
+    assert_eq!(open.top(), before, "no undo step");
+    // With nobody in between, the same three come in, and what is said of them is so of the files there.
+    for song in [&open.song, &shut] {
+        std::fs::write(song.join("assets/old.wav"), &input).unwrap();
+        let o = import(song, &at("late.wav"), &["--files-only", "--json"]);
+        assert!(o.status.success(), "{}", said(&o));
+        let done: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let of = |name: &str, asset: &str, reused: bool, bytes: &[u8], seconds: f64| {
+            assert_eq!(std::fs::read(song.join("assets").join(asset)).unwrap(), bytes, "{asset}");
+            json!({
+                "name": name, "asset": asset, "path": format!("assets/{asset}"), "sha256": m2_song::Sha::of(bytes).hex(),
+                "seconds": seconds, "rate": 48_000, "reused": reused,
+            })
+        };
+        let all = [
+            of("input.wav", "old.wav", true, &input, 0.75),
+            of("first.wav", "first.wav", false, &first, 1.5),
+            of("late.wav", "late.wav", false, &late, 0.25),
+        ];
+        assert_eq!(done["files"], json!(all));
+        assert_eq!(held(song), ["first.wav", "late.wav", "old.wav"]);
+    }
+}
