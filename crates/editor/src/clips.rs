@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use m2_ir::LaneDecl;
 use m2_session::{ConflictFile, Revision, Session};
-use m2_song::lane::{Step, StepClip, number};
+use m2_song::lane::{Step, StepClip, number, number_order};
 use m2_song::tx::{Confined, Expect, Op, Payload, TxPath};
 use m2_song::{AudioClip, ClipId, ControlClip, DataPath, LaneAddr, LaneData, LaneKind, Note, NoteClip, canonical};
 use serde::{Deserialize, Serialize};
@@ -703,7 +703,7 @@ fn apply_then(
                             .filter(|i| matches!(&l.keep[*i], Some(Clip::Notes(k)) if k.start <= at && at < k.start + k.length))
                             .max_by(|a, b| {
                                 let start = |i: usize| l.keep[i].as_ref().map_or(f64::NEG_INFINITY, Clip::start);
-                                start(*a).total_cmp(&start(*b)).then(a.cmp(b))
+                                number_order(start(*a), start(*b)).then(a.cmp(b))
                             });
                         match under {
                             Some(i) => {
@@ -887,7 +887,7 @@ fn apply_then(
             let l = w.lanes.get_mut(lane).expect("resolved");
             let mut picked: Vec<usize> = refs.iter().map(|(_, i)| *i).collect();
             // The earliest keeps its id: by start, then the lane's order.
-            picked.sort_by(|a, b| l.was[*a].start().total_cmp(&l.was[*b].start()).then(a.cmp(b)));
+            picked.sort_by(|a, b| number_order(l.was[*a].start(), l.was[*b].start()).then(a.cmp(b)));
             let notes: Vec<&NoteClip> = picked
                 .iter()
                 .map(|i| match &l.was[*i] {
@@ -947,12 +947,12 @@ fn apply_then(
                             Point::Step(_) => Err(EditError::Rejected("Each point is a beat and a value, both numbers.".into())),
                         })
                         .collect::<Result<_, _>>()?;
-                    c.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    c.points.sort_by(|a, b| number_order(a.0, b.0));
                     l.keep[i] = Some(Clip::Control(c));
                 }
                 Clip::Steps(mut c) => {
                     c.points = points.iter().map(|(b, v)| Ok((*b, l.step(v)?))).collect::<Result<_, EditError>>()?;
-                    c.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    c.points.sort_by(|a, b| number_order(a.0, b.0));
                     l.keep[i] = Some(Clip::Steps(c));
                 }
                 _ => return Err(EditError::Rejected("Only an automation clip has points to draw.".into())),
@@ -1127,7 +1127,7 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                 };
                 // Of the clips that hold it, the one that starts last.
                 let kept = l.keep.iter_mut().flatten().chain(l.added.iter_mut().map(|(c, _)| c)).filter(|c| holds(c));
-                match kept.max_by(|x, y| x.start().total_cmp(&y.start())) {
+                match kept.max_by(|x, y| number_order(x.start(), y.start())) {
                     Some(Clip::Notes(c)) => {
                         let n = hit(c);
                         c.notes.push(n);

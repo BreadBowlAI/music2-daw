@@ -884,6 +884,128 @@ fn clips_at_minus_0_and_0_start_together() {
     }
 }
 
+/// The first `seconds` of the song as the engine plays them, every sample.
+fn heard(s: &Session, seconds: f64) -> Vec<[f32; 2]> {
+    let rev = s.accepted();
+    m2_runtime::Renderer::new(&rev.compiled.flat, &rev.compiled.data, &s.packages, 48_000).unwrap().render(seconds).unwrap()
+}
+
+// ARR-10, FMT-8a (#311), as Codex's review heard it: two cutoff clips start together, one written -0,
+// and an edit elsewhere on the lane changed which of them bar 1 plays. The one with the greater id plays,
+// sample by sample as if it were alone, before the edit as after it, its undo and its redo.
+#[test]
+fn an_edit_elsewhere_leaves_bar_1_as_it_plays() {
+    let f = fixture("examples/first-song");
+    let mut s = opened(&f);
+    let file = "data/bass/cutoff.json";
+    let mut plays = |text: &str| {
+        f.write(file, text);
+        assert!(s.refresh());
+        heard(&s, 2.0)
+    };
+    let mut alone = |hz: u32| {
+        plays(&format!(r#"{{"unit": "hz", "clips": [{{"id": "a", "start": 0, "length": 1, "points": [[0, {hz}], [1, {hz}]]}}]}}"#))
+    };
+    let (a, z) = (alone(1500), alone(300));
+    assert!(a != z && z.iter().any(|x| x[0] != 0.0), "the bass is heard at each cutoff");
+    let mixed = r#"{"unit": "hz", "clips": [
+  {"id": "z", "start": -0.0, "length": 1, "points": [[0, 300], [1, 300]]},
+  {"id": "a", "start": 0, "length": 1, "points": [[0, 1500], [1, 1500]]},
+  {"id": "b", "start": 8, "length": 1, "points": [[0, 500], [1, 500]]}]}
+"#;
+    let said = |x: &[[f32; 2]]| match x {
+        _ if x == a => "1500 Hz",
+        _ if x == z => "300 Hz",
+        _ => "neither",
+    };
+    let mut now = vec![("before", said(&plays(mixed)))];
+    go(&mut s, phrase(&["bass/cutoff"], 8.0, 9.0, 8.0));
+    now.push(("after", said(&heard(&s, 2.0))));
+    s.undo().unwrap();
+    let saved = f.read(file);
+    now.push(("undo", said(&heard(&s, 2.0))));
+    s.redo().unwrap();
+    now.push(("redo", said(&heard(&s, 2.0))));
+    assert_eq!(now, ["before", "after", "undo", "redo"].map(|when| (when, "300 Hz")));
+    let lane = |text: &str| LaneData::read(text, &m2_song::LaneKind::Control { unit: Some("hz".into()) }).unwrap();
+    assert_eq!(lane(&saved), lane(mixed), "undo saves the lane as it was");
+}
+
+/// A song whose one track plays lane `lead/play`: a saw at the pitch its curve says, or a kernel that plays the
+/// place of the name its steps say.
+fn heard_lane(names: bool) -> Fixture {
+    let f = Fixture::new();
+    let pack = crate::testing::fixtures().join("packs/kinds");
+    f.write("music2.toml", format!("{MANIFEST}\"@test/kinds\" = {{ path = {:?} }}\n", pack.to_string_lossy()));
+    let sound = match names {
+        false => "osc.saw(lane.control(\"play\", \"hz\", 500))",
+        true => "shape({ shape: lane.control(\"play\", \"choice\", \"saw\") })",
+    };
+    f.write(
+        "song.ts",
+        format!(
+            "import {{ song, track }} from \"@m2/core\";\nimport {{ shape }} from \"@test/kinds\";\nimport {{ osc }} from \"std/dsp\";\n\
+             const lead = track(\"lead\", ({{ lane }}) => {sound});\nexport default song(() => lead.out);\n"
+        ),
+    );
+    f
+}
+
+// ARR-10, FMT-8a, CARD-15 (#311): the same for a curve and for a lane of names, whichever of the two is
+// written -0, whichever id is the greater and whichever comes first in the file. A move or a copy of a third
+// clip changes nothing before it; a clip moved onto the two plays over both; the two moved on, the same
+// one plays. Undo and redo play what was there.
+#[test]
+fn what_plays_at_minus_0_is_what_plays_once_saved() {
+    const LANE: [&str; 1] = ["lead/play"];
+    for (names, unit, [first, second, third]) in
+        [(false, "hz", ["300", "1500", "700"]), (true, "choice", [r#""square""#, r#""sine""#, r#""saw""#])]
+    {
+        let f = heard_lane(names);
+        let mut s = opened(&f);
+        let clip = |id: &str, start: &str, v: &str| format!(r#"{{"id": "{id}", "start": {start}, "length": 1, "points": [[0, {v}]]}}"#);
+        let write = |s: &mut Session, clips: &[String]| {
+            f.write("data/lead/play.json", format!(r#"{{"unit": "{unit}", "clips": [{}]}}"#, clips.join(", ")));
+            assert!(s.refresh());
+        };
+        // Beats 0 to 2, a second, with one clip alone.
+        let mut alone = |start: &str, v: &str| {
+            write(&mut s, &[clip("a", start, v)]);
+            heard(&s, 1.0)
+        };
+        let controls = [first, second].map(|v| [alone("0", v), alone("1", v)]);
+        let landed = alone("0", third);
+        assert!(controls[0][0] != controls[1][0] && controls[0][1] != controls[1][1] && landed != controls[1][0], "each is heard");
+        for zeros in [["-0.0", "0"], ["0", "-0.0"], ["-0", "-0.0"], ["0", "0"]] {
+            for ids in [["z", "a"], ["a", "z"]] {
+                let [there, later] = &controls[usize::from(ids[1] > ids[0])];
+                for turned in [false, true] {
+                    let mut clips = vec![clip(ids[0], zeros[0], first), clip(ids[1], zeros[1], second), clip("m", "8", third)];
+                    if turned {
+                        clips.reverse();
+                    }
+                    for (g, after) in [
+                        (phrase(&LANE, 8.0, 9.0, 8.0), there),
+                        (copied(&LANE, 8.0, 9.0, 8.0), there),
+                        (phrase(&LANE, 8.0, 9.0, -8.0), &landed),
+                        (phrase(&LANE, 0.0, 1.0, 1.0), later),
+                    ] {
+                        let what = format!("{unit}: {ids:?} at {zeros:?}, turned {turned}, {g:?}");
+                        write(&mut s, &clips);
+                        assert!(heard(&s, 1.0) == *there, "{what}: before it");
+                        go(&mut s, g);
+                        assert!(heard(&s, 1.0) == *after, "{what}: after it");
+                        s.undo().unwrap();
+                        assert!(heard(&s, 1.0) == *there, "{what}: undone");
+                        s.redo().unwrap();
+                        assert!(heard(&s, 1.0) == *after, "{what}: done again");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `lane`'s clips by their ids: which of two at -0 and 0 comes first in a file isn't theirs to say.
 fn by_id(s: &Session, lane: &str) -> LaneData {
     let a = addr(lane);

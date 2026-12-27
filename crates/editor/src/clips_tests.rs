@@ -1945,3 +1945,60 @@ fn section_edits_keep_a_notes_bend() {
         assert_eq!(f.read("data/keys/chords.json"), before, "undone: {what}");
     }
 }
+
+// FMT-8a: a clip at -0 starts with one at 0, and the greater id comes later. What a gesture does to
+// the two is what it does once the lane is saved and both are at 0.
+#[test]
+fn a_gesture_on_clips_at_minus_0_is_the_one_on_them_saved() {
+    let hits = |to: Hit| Gesture::Hits { lane: addr("kick/hits"), at: vec![1.0], step: 0.25, to };
+    let ids = [by_id("kick/hits", "a"), by_id("kick/hits", "z")];
+    let into = Taken { lane: addr("kick/hits"), clip: take(0.0, 1.0, &[(57.0, 0.25, 0.5)]), how: How::Into };
+    let mut wrong = vec![];
+    for g in [Gesture::Join { clips: ids.into() }, hits(Hit::On), Gesture::Record { takes: vec![into] }] {
+        for reversed in [false, true] {
+            // What each gesture makes of two clips that start at `zeros`, `z` 8 beats and `a` 4.
+            let made = |zeros: [&str; 2]| {
+                let f = fixture("examples/first-song");
+                let clip = |id: &str, start: &str, length: f64, pitch: f64| {
+                    format!(
+                        "  {{\"id\": \"{id}\", \"start\": {start}, \"length\": {length}, \"notes\": [\n    {{\"pitch\": {pitch}, \"start\": 0, \"length\": 0.5, \"velocity\": 0.8}}\n  ]}}"
+                    )
+                };
+                let mut two = [clip("z", zeros[0], 8.0, 36.0), clip("a", zeros[1], 4.0, 38.0)];
+                if reversed {
+                    two.reverse();
+                }
+                f.write("data/kick/hits.json", format!("{{\"clips\": [\n{}\n]}}\n", two.join(",\n")));
+                let mut s = f.open();
+                go(&mut s, g.clone());
+                f.read("data/kick/hits.json")
+            };
+            let want = made(["0", "0"]);
+            for zeros in [["-0.0", "0"], ["0", "-0.0"], ["-0.0", "-0.0"]] {
+                if made(zeros) != want {
+                    wrong.push(format!("{} of z and a at {zeros:?}, reversed: {reversed}: {}, not {want}", gesture_name(&g), made(zeros)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// FMT-8a: two points at -0 and 0 are at one beat, and come in the order they are given: the step
+// between them stays a step up.
+#[test]
+fn points_at_minus_0_and_0_keep_their_order() {
+    let f = fixture("examples/first-song");
+    let mut s = f.open();
+    let mut points = |from: f64, to: f64| {
+        let points = vec![(from, Point::Number(1000.0)), (to, Point::Number(200.0)), (8.0, Point::Number(500.0))];
+        go(&mut s, Gesture::Points { clip: by_id("bass/cutoff", "adp0sw76"), points });
+        let LaneData::Control { clips, .. } = data(&s, "bass/cutoff").unwrap() else { unreachable!() };
+        clips[0].points.clone()
+    };
+    let want = points(0.0, 0.0);
+    assert_eq!(want, [(0.0, 1000.0), (0.0, 200.0), (8.0, 500.0)]);
+    for (from, to) in [(0.0, -0.0), (-0.0, 0.0), (-0.0, -0.0)] {
+        assert_eq!(points(from, to), want, "from {from:?} to {to:?}");
+    }
+}

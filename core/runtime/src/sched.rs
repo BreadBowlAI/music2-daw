@@ -45,7 +45,8 @@ impl ClipKey {
                 b[..id.len()].copy_from_slice(id.as_bytes());
                 ClipKey::Id(b, id.len() as u8)
             }
-            None => ClipKey::Start(clip.start.to_bits()),
+            // `-0` is `0`, as its file is saved (FMT-8a).
+            None => ClipKey::Start((clip.start + 0.0).to_bits()),
         }
     }
 }
@@ -1362,6 +1363,28 @@ mod tests {
         let ev = drive(&mut s, &mut t, 2000);
         assert_eq!(ids(&ev, false).len(), 5);
         assert_eq!(s.held(), 0);
+    }
+
+    // RENDER-26a, FMT-8a (#311): -0 is 0. An edit elsewhere in a lane writes its file again, with 0 where
+    // it said -0: a note that sounds there plays on, whether its clip is known by its id or its start.
+    #[test]
+    fn a_note_at_minus_0_plays_on_once_it_is_saved_as_0() {
+        for id in [json!("a"), Value::Null] {
+            let lane = |zero: f64| {
+                let clip = |start: f64, pitch: f64| {
+                    let mut c = json!({"id": id, "start": start, "length": 8, "notes": [{"pitch": pitch, "start": start, "length": 4}]});
+                    c.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+                    c
+                };
+                json!({"clips": [clip(zero, 60.0), clip(zero, zero)]})
+            };
+            let mut s = Sched::new(data(lane(-0.0)));
+            let mut t = Transport::new(0, true);
+            assert_eq!(ids(&drive(&mut s, &mut t, 200), true).len(), 2);
+            s.swap(data(lane(0.0))).unwrap();
+            assert!(drive(&mut s, &mut t, 1).is_empty(), "{id}: nothing ends and nothing starts again");
+            assert_eq!(s.held(), 2);
+        }
     }
 
     // RENDER-26a: a swap that needs more room than the scheduler has is refused (an activation

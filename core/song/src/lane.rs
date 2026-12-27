@@ -195,7 +195,7 @@ fn bend<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(f64, f64)>, D::Er
 /// A bend in its one form (FMT-26): its points by beat, two on one beat as they were (a step), and
 /// none at all when it is always 0.
 fn tidy_bend(bend: &mut Vec<(f64, f64)>) {
-    bend.sort_by(|a, b| a.0.total_cmp(&b.0));
+    bend.sort_by(|a, b| number_order(a.0, b.0));
     if level(bend) {
         bend.clear();
     }
@@ -602,7 +602,7 @@ impl LaneData {
                         let what = if names { "an option's name, as [4, \"square\"]" } else { "true or false, as [4, true]" };
                         return Err(invalid(format!("{}: point {}: a point of {} holds {what}", at(i, c.start), j + 1, noun(kind))));
                     }
-                    c.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    c.points.sort_by(|a, b| number_order(a.0, b.0));
                 }
                 Ok(LaneData::Steps { of, clips: sorted(clips, |c| (c.start, c.id.as_deref())) })
             }
@@ -625,7 +625,7 @@ impl LaneData {
                 let mut clips = each::<ControlClip>(clips, kind)?;
                 for c in &mut clips {
                     // Stable: two points at one beat are a step, in the order written.
-                    c.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    c.points.sort_by(|a, b| number_order(a.0, b.0));
                 }
                 Ok(LaneData::Control { unit, clips: sorted(clips, |c| (c.start, c.id.as_deref())) })
             }
@@ -973,27 +973,26 @@ fn shape_hint(c: &Value, kind: &LaneKind) -> &'static str {
 
 /// Sung notes by `at`, then by each other field (VOX-40).
 fn sung_order(a: &Sung, b: &Sung) -> Ordering {
-    a.at.total_cmp(&b.at)
-        .then(a.length.total_cmp(&b.length))
-        .then(a.pitch.total_cmp(&b.pitch))
-        .then(a.move_by.total_cmp(&b.move_by))
-        .then(a.straighten.total_cmp(&b.straighten))
+    number_order(a.at, b.at)
+        .then(number_order(a.length, b.length))
+        .then(number_order(a.pitch, b.pitch))
+        .then(number_order(a.move_by, b.move_by))
+        .then(number_order(a.straighten, b.straighten))
 }
 
 /// Notes by start, then pitch, then length, velocity and bend: a total order, so no two notes'
 /// order is left to the file.
 fn note_order(a: &Note, b: &Note) -> Ordering {
-    a.start
-        .total_cmp(&b.start)
-        .then(a.pitch.total_cmp(&b.pitch))
-        .then(a.length.total_cmp(&b.length))
-        .then(a.velocity.total_cmp(&b.velocity))
+    number_order(a.start, b.start)
+        .then(number_order(a.pitch, b.pitch))
+        .then(number_order(a.length, b.length))
+        .then(number_order(a.velocity, b.velocity))
         .then_with(|| bend_order(&a.bend, &b.bend))
 }
 
 /// Bends point by point, none first.
 fn bend_order(a: &[(f64, f64)], b: &[(f64, f64)]) -> Ordering {
-    let by_point = a.iter().zip(b).map(|(p, q)| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
+    let by_point = a.iter().zip(b).map(|(p, q)| number_order(p.0, q.0).then(number_order(p.1, q.1)));
     by_point.fold(Ordering::Equal, Ordering::then).then(a.len().cmp(&b.len()))
 }
 
@@ -1003,7 +1002,7 @@ fn bend_order(a: &[(f64, f64)], b: &[(f64, f64)]) -> Ordering {
 fn sorted<T: Clip>(mut clips: Vec<T>, key: impl Fn(&T) -> (f64, Option<&str>)) -> Vec<T> {
     let order = |a: &T, b: &T| {
         let ((sa, ia), (sb, ib)) = (key(a), key(b));
-        sa.total_cmp(&sb).then(ia.cmp(&ib))
+        number_order(sa, sb).then(ia.cmp(&ib))
     };
     clips.sort_by(order);
     let mut i = 0;
@@ -1273,6 +1272,12 @@ pub fn number(x: f64) -> String {
     if x == 0.0 { "0".into() } else { x.to_string() }
 }
 
+/// Two numbers' order, as data files write them ([`number`]): `-0` is `0`. By `total_cmp`, a clip at `-0`
+/// would come before one at `0` until its file is saved, and by its id from then on (FMT-8a).
+pub fn number_order(a: f64, b: f64) -> Ordering {
+    (a + 0.0).total_cmp(&(b + 0.0))
+}
+
 /// [`number`], written onto `out`.
 fn write_number(out: &mut String, x: f64) {
     if x == 0.0 {
@@ -1376,7 +1381,9 @@ pub fn notes_keyed(clips: &[NoteClip]) -> Vec<(AbsNote, usize, usize)> {
         for (k, n) in c.notes.iter().enumerate() {
             let (s, e) = (n.start.max(0.0), (n.start + n.length).min(c.length));
             if e > s {
-                out.push((AbsNote { start: c.start + s, end: c.start + e, pitch: n.pitch, velocity: n.velocity.clamp(0.0, 1.0) }, i, k));
+                // Never `-0`, so a note is the same one once its file is saved (RENDER-26a).
+                let (start, end) = (c.start + s + 0.0, c.start + e + 0.0);
+                out.push((AbsNote { start, end, pitch: n.pitch + 0.0, velocity: n.velocity.clamp(0.0, 1.0) + 0.0 }, i, k));
             }
         }
     }
@@ -1427,7 +1434,7 @@ impl ControlLane {
 
     pub fn value_at(&self, beat: f64, default: f64) -> f64 {
         // `max_by` keeps the last of equals: in canonical order, the greater id.
-        let clip = self.clips.iter().filter(|c| beat >= c.start && beat < c.start + c.length).max_by(|a, b| a.start.total_cmp(&b.start));
+        let clip = self.clips.iter().filter(|c| beat >= c.start && beat < c.start + c.length).max_by(|a, b| number_order(a.start, b.start));
         let Some(c) = clip else { return default };
         let t = beat - c.start;
         let p = &c.points;
@@ -1436,14 +1443,16 @@ impl ControlLane {
             let held = p.iter().rev().find(|(b, _)| *b <= t).or(p.first()).map_or(default, |x| x.1);
             return if held.is_nan() { default } else { held };
         }
-        match p.iter().position(|(b, _)| *b > t) {
+        let plays = match p.iter().position(|(b, _)| *b > t) {
             None => p.last().map_or(default, |x| x.1),
             Some(0) => p[0].1,
             Some(i) => {
                 let ((b0, v0), (b1, v1)) = (p[i - 1], p[i]);
                 if b1 > b0 { v0 + (v1 - v0) * (t - b0) / (b1 - b0) } else { v1 }
             }
-        }
+        };
+        // Never `-0`: what the file plays once it is saved.
+        plays + 0.0
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1672,6 +1681,82 @@ mod tests {
         let (x, y) =
             (r#"{"id": "x", "start": 0, "length": 4, "points": [[0, 1]]}"#, r#"{"id": "y", "start": 0, "length": 4, "points": [[0, 2]]}"#);
         assert_eq!((lane(x, y), lane(y, x)), (2.0, 2.0));
+    }
+
+    // FMT-8a (#311): a file never says -0, so a clip at -0 and one at 0 start together, before the lane is
+    // written as after it: they come by id, the greater id plays, and the text is the one two clips
+    // at 0 have. In every kind of lane, whichever is written -0, whichever comes first.
+    #[test]
+    fn clips_at_minus_0_and_0_come_by_id() {
+        let clip = |id: &str, start: &str, body: &str| format!(r#"{{"id": "{id}", "start": {start}, "length": 4, {body}}}"#);
+        let points = |v: &str| format!(r#""points": [[0, {v}]]"#);
+        let kinds = [
+            (hz(), "hz", points("300"), points("1500")),
+            (shapes(), "choice", points("\"saw\""), points("\"sine\"")),
+            (LaneKind::Switch, "switch", points("false"), points("true")),
+            (notes_kind(), "", r#""notes": []"#.into(), r#""notes": [{"pitch": 60, "start": 0, "length": 1}]"#.into()),
+            (LaneKind::Audio, "", r#""asset": "a.wav""#.into(), r#""asset": "b.wav""#.into()),
+        ];
+        for (kind, unit, under, over) in kinds {
+            let unit = if unit.is_empty() { String::new() } else { format!(r#""unit": "{unit}", "#) };
+            let read = |clips: [String; 2]| LaneData::read(&format!(r#"{{{unit}"clips": [{}]}}"#, clips.join(", ")), &kind).unwrap();
+            let saved = canonical(&read([clip("a", "0", &under), clip("z", "0", &over)]));
+            for zeros in [["-0.0", "0"], ["0", "-0.0"], ["-0", "-0.0"], ["0", "0"]] {
+                for turned in [false, true] {
+                    let mut clips = [clip("a", zeros[0], &under), clip("z", zeros[1], &over)];
+                    if turned {
+                        clips.reverse();
+                    }
+                    let what = format!("{unit}{zeros:?} {turned}");
+                    let data = read(clips);
+                    assert_eq!(data.ids(), [Some("a"), Some("z")], "{what}");
+                    assert_eq!(canonical(&data), saved, "{what}");
+                    let plays = match &data {
+                        LaneData::Control { clips, .. } => Some((ControlLane::new(clips.clone()), 1500.0)),
+                        LaneData::Steps { clips, of: of @ StepsOf::Choice(_) } => Some((ControlLane::steps(clips, of), 2.0)),
+                        LaneData::Steps { clips, of } => Some((ControlLane::steps(clips, of), 1.0)),
+                        _ => None,
+                    };
+                    if let Some((lane, over)) = plays {
+                        assert_eq!([lane.value_at(0.0, 9.0), lane.value_at(3.5, 9.0)], [over; 2], "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    // FMT-8a, FMT-26 (#311): the same inside a clip. Notes at -0 and at 0 start together, so they come by
+    // pitch; two points there are a step, in the order written, in a curve, a lane of names and a bend.
+    #[test]
+    fn notes_and_points_at_minus_0_and_0_are_at_one_beat() {
+        for [a, b] in [["-0.0", "0"], ["0", "-0.0"], ["-0", "-0.0"], ["0", "0"]] {
+            let note = |pitch: f64, start: &str| format!(r#"{{"pitch": {pitch}, "start": {start}, "length": 1}}"#);
+            for notes in [[note(64.0, a), note(60.0, b)], [note(60.0, b), note(64.0, a)]] {
+                let text = format!(r#"{{"clips": [{{"start": 0, "length": 4, "notes": [{}]}}]}}"#, notes.join(", "));
+                let LaneData::Notes(c) = LaneData::read(&text, &notes_kind()).unwrap() else { panic!() };
+                assert_eq!(c[0].notes.iter().map(|n| n.pitch).collect::<Vec<_>>(), [60.0, 64.0], "{text}");
+            }
+            // Two clips' notes that start together in the song, one written -0 in a clip at -0.
+            let clip =
+                |id: &str, at: &str, pitch: f64| format!(r#"{{"id": "{id}", "start": {at}, "length": 4, "notes": [{}]}}"#, note(pitch, at));
+            let text = format!(r#"{{"clips": [{}, {}]}}"#, clip("a", a, 64.0), clip("z", b, 60.0));
+            let LaneData::Notes(c) = LaneData::read(&text, &notes_kind()).unwrap() else { panic!() };
+            assert_eq!(super::notes(&c).iter().map(|n| n.pitch).collect::<Vec<_>>(), [60.0, 64.0], "{text}");
+
+            let curve = format!(r#"{{"unit": "hz", "clips": [{{"start": 0, "length": 4, "points": [[{a}, 300], [{b}, 1500]]}}]}}"#);
+            let LaneData::Control { clips, .. } = LaneData::read(&curve, &hz()).unwrap() else { panic!() };
+            assert_eq!(ControlLane::new(clips).value_at(0.0, 9.0), 1500.0, "{curve}");
+
+            let names = format!(r#"{{"unit": "choice", "clips": [{{"start": 0, "length": 4, "points": [[{a}, "saw"], [{b}, "sine"]]}}]}}"#);
+            let LaneData::Steps { clips, of } = LaneData::read(&names, &shapes()).unwrap() else { panic!() };
+            assert_eq!(ControlLane::steps(&clips, &of).value_at(0.0, 9.0), 2.0, "{names}");
+
+            let bent = format!(
+                r#"{{"clips": [{{"start": 0, "length": 4, "notes": [{{"pitch": 60, "start": 0, "length": 1, "bend": [[{a}, 1], [{b}, 2]]}}]}}]}}"#
+            );
+            let LaneData::Notes(c) = LaneData::read(&bent, &notes_kind()).unwrap() else { panic!() };
+            assert_eq!(c[0].notes[0].bend, [(0.0, 1.0), (0.0, 2.0)], "{bent}");
+        }
     }
 
     #[test]
