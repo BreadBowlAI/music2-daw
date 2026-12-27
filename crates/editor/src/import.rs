@@ -13,8 +13,9 @@
 //! session is asked, but becomes an asset only inside the change that places it, after that
 //! change's check (AGENT-3): a part file is no file of the song, and one dropped unnamed goes.
 //! Several files come in so too ([`bring`]): every one staged before [`name_all`] names the first,
-//! so one that is refused leaves nothing of the others (AGENT-53). A file used again is looked at
-//! once more just before that: it is somebody else's, and may have changed since it was staged.
+//! so one that is refused leaves nothing of the others (AGENT-53). The files used again are looked
+//! at once more just before that, all of them together ([`still_there`]): they are somebody else's,
+//! and may have changed since they were staged, or while one of them is read again.
 //!
 //! [`place`] puts the files' clips in the song as one Tx, one undo step, after taking the new
 //! files in (D1): onto an audio lane, one after another; or onto a new audio track each
@@ -30,7 +31,7 @@ use m2_runtime::aiff::{self, Aiff};
 use m2_runtime::decode::{self, Blocks, Flac};
 use m2_session::Session;
 use m2_song::path::ASSETS;
-use m2_song::{AssetName, HashCache, Key, LaneAddr, LaneKind, Sha, Snapshot, TempoMap};
+use m2_song::{AssetName, HashCache, Key, LaneAddr, LaneKind, Look, Sha, Snapshot, TempoMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -44,6 +45,9 @@ use crate::{EditError, Edited};
 pub const LONGEST: f64 = 3.0 * 3600.0;
 /// Frames an import's check decodes at a time: the file never sits whole in memory.
 const PIECE: u64 = 65_536;
+/// Times an import reads a file the song has already which somebody touches while it is read, before
+/// it is refused: once is a backup's or a sync's doing, every time is somebody still writing it.
+const LOOKS: usize = 3;
 /// The sample rates an import takes.
 pub const RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
 
@@ -261,7 +265,7 @@ pub fn bring(dir: &Path, from: Vec<Source>, each: &mut dyn FnMut(&[Vec<f32>])) -
 /// again is seen to be there still: one whose bytes an earlier one of them has is that one's asset.
 /// A name the disk refuses ends it, saying what came in before; what didn't goes.
 pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
-    staged.iter().try_for_each(Staged::still_there)?;
+    still_there(&staged)?;
     let mut named: Vec<Imported> = vec![];
     for mut f in staged {
         if let Some(same) = named.iter().find(|n| n.hash == f.file.hash) {
@@ -282,6 +286,32 @@ pub fn name_all(staged: Vec<Staged>) -> Result<Vec<Imported>, EditError> {
         }
     }
     Ok(named)
+}
+
+/// Refuses an import when one of `files` was found in the song as it was staged, and isn't there now
+/// (AGENT-53): that file is no part of the import, so anybody may have changed it since. It is read
+/// again only if its stamp changed, which can take a while, so its hash counts only if the file stood
+/// still meanwhile, and the last thing asked, with nothing left to read, is if every one of them is
+/// still the file that was read. What happens after that no file system tells before it is done.
+fn still_there(files: &[Staged]) -> Result<(), EditError> {
+    let mut there: Vec<(&Staged, Option<Look>)> = files.iter().filter(|f| f.part.is_none()).map(|f| (f, None)).collect();
+    let holds = |look: &Option<Look>| look.as_ref().is_some_and(Look::holds);
+    for _ in 0..LOOKS {
+        for (f, look) in &mut there {
+            if !holds(look) {
+                *look = Some(f.look()?);
+            }
+        }
+        if there.iter().all(|(_, look)| holds(look)) {
+            return Ok(());
+        }
+    }
+    let Some((f, _)) = there.iter().find(|(_, look)| !holds(look)) else { return Ok(()) };
+    let Imported { name, asset, .. } = &f.file;
+    Err(refused(format!(
+        "{name} is in the song already, as {ASSETS}/{asset}, but another program kept changing that file while it was read, \
+         so nothing came in. Import again once it is done"
+    )))
 }
 
 /// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, locked
@@ -315,22 +345,20 @@ impl Staged {
     /// WRITE-1): `from`, a sample's credit, and what a FLAC's or an AIFF's WAV was made from (FMT-24). Whether
     /// a note was written now (one there already is kept, but for a note of yours).
     pub fn name_noted(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
-        self.still_there()?;
+        still_there(std::slice::from_ref(&self))?;
         self.named(from)
     }
 
-    /// Refuses one whose bytes were found in the song when it was staged and aren't there now
-    /// (AGENT-53): that file is no part of this import, so anybody may have changed it since. It is
-    /// read again only if its stamp changed.
-    fn still_there(&self) -> Result<(), EditError> {
+    /// The file in the song whose bytes it has, looked at again: refused when they are others now.
+    fn look(&self) -> Result<Look, EditError> {
         let Imported { name, asset, hash, .. } = &self.file;
-        if self.part.is_some() || HashCache::global().hash(&self.folder.join(asset.as_str())).is_ok_and(|now| now == *hash) {
-            return Ok(());
-        }
-        Err(refused(format!(
-            "{name} was in the song already, as {ASSETS}/{asset}, but that file changed while the import went on, so nothing came in. \
-             Import again: {name} gets a file of its own"
-        )))
+        let now = HashCache::global().look(&self.folder.join(asset.as_str())).ok().filter(|now| now.sha == *hash);
+        now.ok_or_else(|| {
+            refused(format!(
+                "{name} was in the song already, as {ASSETS}/{asset}, but that file changed while the import went on, so nothing came in. \
+                 Import again: {name} gets a file of its own"
+            ))
+        })
     }
 
     fn named(self, from: Option<&Value>) -> Result<(Imported, bool), EditError> {
@@ -404,10 +432,12 @@ impl Drop for Staged {
 /// and decoded (each piece to `each`), or the same bytes found there and decoded; not yet an asset.
 pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Staged, EditError> {
     let name = from.name();
-    let h = match &from {
-        Source::Path(p) => header(&name, Box::new(File::open(p).map_err(|e| refused(format!("{name} can't be read ({e})")))?)),
-        Source::Bytes { bytes, .. } => header(&name, Box::new(&bytes[..])),
-    }?;
+    // One read for its header and its hash, so what is said of it is of the bytes looked for.
+    let mut read = Sha::reading(match &from {
+        Source::Path(p) => Box::new(File::open(p).map_err(|e| refused(format!("{name} can't be read ({e})")))?) as Box<dyn Read>,
+        Source::Bytes { bytes, .. } => Box::new(&bytes[..]),
+    });
+    let h = header(&name, Box::new(&mut read))?;
     let io = |e: std::io::Error| EditError::Io(format!("couldn't bring {name} in: {e}"));
     let folder = dir.join(ASSETS);
     m2_os::fs::make_dirs(&folder).map_err(io)?;
@@ -443,14 +473,15 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
             .map_err(copy_err)?;
         return Ok(Staged { file, part: Some((part, lock)), folder });
     }
-    let (seconds, dropped_channels) = (h.frames as f64 / h.rate as f64, h.channels.saturating_sub(2));
-    let hash = match &from {
-        Source::Path(p) => Sha::of_file(p).map_err(io)?,
-        Source::Bytes { bytes, .. } => Sha::of(bytes),
-    };
+    std::io::copy(&mut read, &mut std::io::sink()).map_err(io)?;
+    let hash = read.sha();
     let size = match &from {
         Source::Path(p) => std::fs::metadata(p).map_err(io)?.len(),
         Source::Bytes { bytes, .. } => bytes.len() as u64,
+    };
+    let said = |h: Header, asset, hash, reused| {
+        let (seconds, dropped_channels) = (h.frames as f64 / h.rate as f64, h.channels.saturating_sub(2));
+        Imported { asset, name: name.clone(), hash, seconds, rate: h.rate, dropped_channels, reused, made_from: None }
     };
     // The same bytes already there: that asset, with no copy; but read whole, as it will play, all
     // the same: a damaged one is refused as it would be coming in new (AGENT-53).
@@ -459,15 +490,16 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         #[cfg(test)]
         tests::DURING.with(|d| d.borrow().as_ref().map(|during| during(&there)));
         decode(&there, &mut |_| {}).map_err(|e| copy_err(Copy::Decode(e.root_cause().to_string())))?;
-        let file = Imported { asset, name, hash, seconds, rate: h.rate, dropped_channels, reused: true, made_from: None };
-        return Ok(Staged { file, part: None, folder });
+        return Ok(Staged { file: said(h, asset, hash, true), part: None, folder });
     }
     let wanted = AssetName::for_import(&name);
     let part = part_path(&folder.join(wanted.as_str())).map_err(|e| EditError::Io(e.to_string()))?;
     sweep(&folder);
     let (lock, hash) = copy_in(&from, &part, each).map_err(copy_err)?;
-    let file = Imported { asset: wanted, name, hash, seconds, rate: h.rate, dropped_channels, reused: false, made_from: None };
-    Ok(Staged { file, part: Some((part, lock)), folder })
+    // Of the copy, as its hash is: the file may be another since its header was read.
+    let copied = File::open(&part).map_err(io).and_then(|f| header(&name, Box::new(f)));
+    let h = copied.inspect_err(|_| drop(std::fs::remove_file(&part)))?;
+    Ok(Staged { file: said(h, wanted, hash, false), part: Some((part, lock)), folder })
 }
 
 /// The asset in `folder` (`assets/`) whose bytes are `size` long and hash to `hash`, if any: size

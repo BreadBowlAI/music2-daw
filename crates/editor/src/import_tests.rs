@@ -801,6 +801,253 @@ fn a_file_there_that_changes_during_its_import_is_never_taken_for_good() {
     assert_eq!(codes, ["asset.changed"]);
 }
 
+/// What somebody else does to a file the song has.
+type Change = fn(&Path);
+
+/// The same path, another file: written beside and moved over, as most programs save.
+fn move_over(there: &Path, bytes: Vec<u8>) {
+    let next = there.with_extension("next");
+    std::fs::write(&next, bytes).unwrap();
+    std::fs::rename(next, there).unwrap();
+}
+
+/// Two seconds of another tone, moved over it.
+fn replaced(there: &Path) {
+    move_over(there, tone(2.0, 9.0));
+}
+
+/// Four bytes near its beginning written over, where they are.
+fn near_the_start(there: &Path) {
+    use std::io::Seek;
+    let mut f = std::fs::OpenOptions::new().write(true).open(there).unwrap();
+    f.seek(std::io::SeekFrom::Start(1_000)).unwrap();
+    f.write_all(&[1, 2, 3, 4]).unwrap();
+}
+
+/// [`near_the_start`], and its time put back. The time of its last change can't be: this goes on
+/// until the volume's clock has moved past the one before, as it has when somebody writes later.
+fn near_the_start_unsaid(there: &Path) {
+    let was = m2_os::fs::Stamp::at(there).unwrap();
+    let when = std::fs::metadata(there).unwrap().modified().unwrap();
+    while m2_os::fs::Stamp::at(there).unwrap().ctime == was.ctime {
+        near_the_start(there);
+        at_time(there, when);
+    }
+}
+
+fn at_time(there: &Path, when: std::time::SystemTime) {
+    std::fs::OpenOptions::new().write(true).open(there).unwrap().set_modified(when).unwrap();
+}
+
+/// Its bytes as they were, its time now.
+fn touched(there: &Path) {
+    at_time(there, std::time::SystemTime::now());
+}
+
+/// `bytes` in `song`'s `assets/` as `name`, an hour old: its hash is kept (FMT-16), as any file's
+/// is that was there a while.
+fn there_a_while(song: &Fixture, name: &str, bytes: &[u8]) -> PathBuf {
+    song.write(&format!("assets/{name}"), bytes);
+    let there = song.0.join("assets").join(name);
+    at_time(&there, std::time::SystemTime::now() - std::time::Duration::from_secs(3_600));
+    there
+}
+
+/// `files` brought in with `while_late` run as `late.wav`, the last of them, is copied, when every
+/// file before it was read, and found in the song.
+fn bring_while(song: &Fixture, files: Vec<Source>, while_late: impl Fn() + 'static) -> Result<Vec<Imported>, EditError> {
+    DURING.with(|d| {
+        *d.borrow_mut() = Some(Box::new(move |p: &Path| {
+            if p.to_string_lossy().contains("late.wav") {
+                while_late()
+            }
+        }))
+    });
+    let r = bring(&song.0, files, &mut |_| {});
+    DURING.with(|d| *d.borrow_mut() = None);
+    r
+}
+
+// AGENT-53: the last look at a file the song has already takes as long as reading it does, when
+// somebody touched it. One that somebody changes during that reading, behind where it has come to,
+// is refused as well: what was read is no file any more, or another than the one that is there.
+#[test]
+fn a_file_there_that_changes_while_it_is_checked_refuses_the_import() {
+    let whole = tone(3.0, 1.0);
+    let changes: [(&str, Change); 5] = [
+        ("replaced", replaced),
+        ("written over near its start", near_the_start),
+        ("written over near its start, its time put back", near_the_start_unsaid),
+        ("cut short", |p| std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(150_000).unwrap()),
+        ("gone", |p| std::fs::remove_file(p).unwrap()),
+    ];
+    let from = json!({"folder": true});
+    for (what, change) in changes {
+        // Several files; one, as a Sampler's is set; and one with a sample's note (LIB-7).
+        for how in ["several", "one", "noted"] {
+            let song = fixture("examples/first-song");
+            let old = there_a_while(&song, "old.wav", &whole);
+            let changed = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let (at, left) = (old.clone(), changed.clone());
+            let checked = move || {
+                touched(&at);
+                let (at, left) = (at.clone(), left.clone());
+                m2_song::WhileHashed::new(&at.clone(), move |read| {
+                    let mut left = left.lock().unwrap();
+                    if read > 100_000 && left.is_none() {
+                        change(&at);
+                        *left = Some(std::fs::read(&at).ok());
+                    }
+                })
+            };
+            let take = bytes("take.wav", whole.clone());
+            let r = match how {
+                "several" => {
+                    let kept = std::cell::RefCell::new(None);
+                    bring_while(&song, vec![take, bytes("late.wav", tone(0.25, 2.0))], move || *kept.borrow_mut() = Some(checked()))
+                }
+                _ => {
+                    let staged = stage(&song.0, take, &mut |_| {}).unwrap();
+                    let _checked = checked();
+                    staged.name_noted((how == "noted").then_some(&from)).map(|(file, _)| vec![file])
+                }
+            };
+            let left = changed.lock().unwrap().take().expect("it was read again, and changed");
+            let why = match r {
+                Err(e) => e.to_string(),
+                Ok(done) => panic!("{what}, {how}: came in as {done:?}"),
+            };
+            assert!(why.contains("take.wav") && why.contains("assets/old.wav") && why.contains("changed"), "{what}, {how}: {why}");
+            let kept: &[&str] = if left.is_some() { &["old.wav"] } else { &[] };
+            assert_eq!(assets(&song), kept, "{what}, {how}: nothing of the import, no part, no note");
+            assert_ne!(left.as_ref(), Some(&whole), "{what}, {how}: it did change");
+            assert_eq!(std::fs::read(&old).ok(), left, "{what}, {how}: somebody else's, never touched");
+        }
+    }
+}
+
+// AGENT-53: the files the song has already are looked at together. One that changes while another of
+// them is read, before it or after, refuses the import.
+#[test]
+fn a_file_there_that_changes_while_another_is_checked_refuses_the_import() {
+    let (one, two) = (tone(3.0, 1.0), tone(3.0, 2.0));
+    let changes: [(&str, Change); 3] =
+        [("replaced", replaced), ("written over near its start", near_the_start), ("gone", |p| std::fs::remove_file(p).unwrap())];
+    for (what, change) in changes {
+        // The one that changes, and the one that is read: the first of the import, or the second.
+        for (changes, read) in [("one.wav", "two.wav"), ("two.wav", "one.wav")] {
+            // Whether the one that changes was read again too, or known by its stamp.
+            for both in [false, true] {
+                let song = fixture("examples/first-song");
+                there_a_while(&song, "one.wav", &one);
+                there_a_while(&song, "two.wav", &two);
+                let of = |n: &str| song.0.join("assets").join(n);
+                let (at, by, done) = (of(changes), of(read), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                let (kept, was) = (std::cell::RefCell::new(None), done.clone());
+                let r = bring_while(
+                    &song,
+                    vec![bytes("first.wav", one.clone()), bytes("second.wav", two.clone()), bytes("late.wav", tone(0.25, 3.0))],
+                    move || {
+                        touched(&by);
+                        if both {
+                            touched(&at);
+                        }
+                        let (at, was) = (at.clone(), was.clone());
+                        *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&by, move |read| {
+                            if read > 100_000 && !was.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                                change(&at);
+                            }
+                        }));
+                    },
+                );
+                let case = format!("{changes} {what} while {read} is read, both touched: {both}");
+                assert!(done.load(std::sync::atomic::Ordering::SeqCst), "{case}: it was read again");
+                let why = match r {
+                    Err(e) => e.to_string(),
+                    Ok(done) => panic!("{case}: came in as {done:?}"),
+                };
+                let said = if changes == "one.wav" { "first.wav" } else { "second.wav" };
+                assert!(why.contains(said) && why.contains(&format!("assets/{changes}")) && why.contains("changed"), "{case}: {why}");
+                let kept: Vec<&str> = ["one.wav", "two.wav"].into_iter().filter(|n| *n != changes || what != "gone").collect();
+                assert_eq!(assets(&song), kept, "{case}");
+                assert_eq!(std::fs::read(of(read)).unwrap(), if read == "one.wav" { &one[..] } else { &two[..] }, "{case}");
+            }
+        }
+    }
+}
+
+// AGENT-53: a file the song has already whose bytes are what they were is that file still, whatever
+// became of its time, before it is looked at again or while it is. It is read again only as often as
+// it changed under the reading.
+#[test]
+fn a_file_there_that_is_only_touched_comes_in_still() {
+    let whole = tone(3.0, 1.0);
+    type Meanwhile = fn(&Path, &[u8]);
+    let cases: [(&str, Option<Meanwhile>, bool, usize); 4] = [
+        // This new, it may have changed in the tick it was made in.
+        ("nobody touched it", None, false, 1),
+        ("touched before", None, true, 1),
+        ("touched before, and as it is read", Some(|p, _| touched(p)), true, 2),
+        ("saved again as it is read, the same bytes", Some(|p, b| move_over(p, b.to_vec())), true, 2),
+    ];
+    for (what, meanwhile, before, reads) in cases {
+        let song = fixture("examples/first-song");
+        let old = there_a_while(&song, "old.wav", &whole);
+        let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (kept, count, at, b) = (std::cell::RefCell::new(None), read.clone(), old.clone(), whole.clone());
+        let files = vec![bytes("take.wav", whole.clone()), bytes("late.wav", tone(0.25, 2.0))];
+        let done = bring_while(&song, files, move || {
+            if before {
+                touched(&at);
+            }
+            let (at, b, count) = (at.clone(), b.clone(), count.clone());
+            *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&at.clone(), move |read| {
+                let nth = count.load(std::sync::atomic::Ordering::SeqCst);
+                if read == 0 {
+                    count.store(nth + 1, std::sync::atomic::Ordering::SeqCst);
+                }
+                if let (131_072, 1, Some(meanwhile)) = (read, nth, meanwhile) {
+                    meanwhile(&at, &b);
+                }
+            }));
+        });
+        let done = done.unwrap_or_else(|e| panic!("{what}: {e}"));
+        let said: Vec<_> = done.iter().map(|f| (f.asset.as_str(), f.reused, f.seconds, f.hash)).collect();
+        let late = m2_song::Sha::of(&tone(0.25, 2.0));
+        assert_eq!(said, [("old.wav", true, 3.0, m2_song::Sha::of(&whole)), ("late.wav", false, 0.25, late)], "{what}");
+        assert_eq!(assets(&song), ["late.wav", "old.wav"], "{what}");
+        assert_eq!(std::fs::read(&old).unwrap(), whole, "{what}");
+        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), reads, "{what}: how often it was read again");
+    }
+}
+
+// AGENT-53: a file somebody writes to all the time never stands still to be looked at. The import
+// doesn't go on reading it for ever, nor take a hash that is of no moment of it.
+#[test]
+fn a_file_there_that_never_stands_still_refuses_the_import() {
+    let whole = tone(3.0, 1.0);
+    let song = fixture("examples/first-song");
+    let old = there_a_while(&song, "old.wav", &whole);
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (kept, count, at) = (std::cell::RefCell::new(None), read.clone(), old.clone());
+    let files = vec![bytes("take.wav", whole.clone()), bytes("late.wav", tone(0.25, 2.0))];
+    let r = bring_while(&song, files, move || {
+        touched(&at);
+        let (at, count) = (at.clone(), count.clone());
+        *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&at.clone(), move |read| {
+            if read == 131_072 {
+                touched(&at);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }));
+    });
+    let why = r.expect_err("it never stood still").to_string();
+    assert!(why.contains("take.wav") && why.contains("assets/old.wav") && why.contains("kept changing"), "{why}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 3, "read so often, and no more");
+    assert_eq!(assets(&song), ["old.wav"]);
+    assert_eq!(std::fs::read(&old).unwrap(), whole);
+}
+
 // AGENT-53: a file the song has already must still be that file when the import goes into the
 // song. One that changes while a later file is copied refuses them all: nothing of the import is
 // left, and the file there stays as somebody made it. The same import again brings it in anew.
@@ -866,6 +1113,37 @@ fn a_file_there_that_changes_while_another_comes_in_refuses_the_import() {
                 assert_eq!(std::fs::read(&old).ok(), left, "{name}, {what}: somebody else's, never touched");
             }
         }
+    }
+}
+
+// AGENT-53: a file another takes the place of while it is imported comes in as one of them, whole:
+// its seconds and its rate are of the bytes its hash is of. It is a pipe as it is first opened, so
+// the other one is there from the second time on.
+#[cfg(unix)]
+#[test]
+fn what_is_said_of_a_file_is_of_the_bytes_that_came_in() {
+    let (long, short) = (tone(3.0, 1.0), tone(0.25, 2.0));
+    for there in [None, Some(&short), Some(&long)] {
+        let song = fixture("examples/first-song");
+        if let Some(there) = there {
+            song.write("assets/old.wav", there);
+        }
+        let (take, next) = (song.0.join("take.wav"), song.0.join("next.wav"));
+        assert!(std::process::Command::new("mkfifo").arg(&take).status().unwrap().success());
+        std::fs::write(&next, &short).unwrap();
+        let done = std::thread::scope(|t| {
+            t.spawn(|| {
+                // Opened no sooner than the import opens it.
+                let mut to = std::fs::OpenOptions::new().write(true).open(&take).unwrap();
+                std::fs::rename(&next, &take).unwrap();
+                // Its reader may have all it wants, and close, before the end.
+                let _ = std::io::Write::write_all(&mut to, &long);
+            });
+            bring(&song.0, vec![Source::Path(take.clone())], &mut |_| {}).unwrap().remove(0)
+        });
+        let came = std::fs::read(song.0.join("assets").join(done.asset.as_str())).unwrap();
+        let seconds = if came == long { 3.0 } else { 0.25 };
+        assert_eq!((done.hash, done.seconds), (m2_song::Sha::of(&came), seconds), "{done:?}");
     }
 }
 

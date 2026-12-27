@@ -40,7 +40,9 @@ use std::sync::Arc;
 pub use arrangement::{Arrangement, Meter, Tempo, TempoMap};
 pub use data::{AssetDecl, DataSet, Decls, Sidecar, StateDecl, Unused};
 pub use diag::{Diagnostic, Fix, Severity};
-pub use hash::{HashCache, Hashing, Sha};
+#[cfg(any(test, feature = "testing"))]
+pub use hash::WhileHashed;
+pub use hash::{HashCache, Hashing, Look, Sha};
 pub use key::{ClipId, Key, LaneAddr, ROOT};
 pub use lane::{
     AbsNote, AudioClip, ControlClip, ControlLane, Holds, LaneData, LaneError, LaneKind, Note, NoteClip, StepsOf, Sung, canonical,

@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -66,10 +67,15 @@ impl Sha {
 
     /// Hash a file as it streams by.
     pub fn of_file(path: &Path) -> std::io::Result<Sha> {
-        let mut f = std::fs::File::open(path)?;
+        Sha::of_open(path, &File::open(path)?)
+    }
+
+    /// [`Self::of_file`], through `f`, which `path` was opened as.
+    fn of_open(path: &Path, mut f: &File) -> std::io::Result<Sha> {
         let mut h = Sha256::new();
         let mut buf = vec![0u8; 1 << 16];
         loop {
+            before_a_piece(path, f);
             let n = f.read(&mut buf)?;
             if n == 0 {
                 return Ok(Sha(h.finalize().into()));
@@ -167,6 +173,47 @@ impl fmt::Debug for Sha {
     }
 }
 
+/// Something a test does while a file is hashed ([`Sha::of_file`]), until it is dropped: what a
+/// program beside music2 does to a file music2 is reading, at one place of the reading every time.
+#[cfg(any(test, feature = "testing"))]
+pub struct WhileHashed(PathBuf);
+
+#[cfg(any(test, feature = "testing"))]
+type Doing = Arc<dyn Fn(u64) + Send + Sync>;
+
+/// By the file's real path. Tests hash other files beside these.
+#[cfg(any(test, feature = "testing"))]
+static DOING: Mutex<BTreeMap<PathBuf, Doing>> = Mutex::new(BTreeMap::new());
+
+#[cfg(any(test, feature = "testing"))]
+impl WhileHashed {
+    /// `what` is run before each piece of the file at `path` is read, on the thread that reads it,
+    /// with how many of its bytes were read by then: 0 first, all of them last.
+    pub fn new(path: &Path, what: impl Fn(u64) + Send + Sync + 'static) -> WhileHashed {
+        let path = path.canonicalize().expect("a file to hash");
+        DOING.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone(), Arc::new(what));
+        WhileHashed(path)
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for WhileHashed {
+    fn drop(&mut self) {
+        DOING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn before_a_piece(path: &Path, mut f: &File) {
+    let doing = |p: PathBuf| DOING.lock().unwrap_or_else(|e| e.into_inner()).get(&p).cloned();
+    if let Some(what) = path.canonicalize().ok().and_then(doing) {
+        what(std::io::Seek::stream_position(&mut f).expect("a plain file"));
+    }
+}
+
+#[cfg(not(any(test, feature = "testing")))]
+fn before_a_piece(_: &Path, _: &File) {}
+
 /// What identifies a file's version on disk without reading it: `m2_os::fs::Stamp`'s four
 /// numbers, in the form the cache file saves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +229,11 @@ impl Stamp {
         let m2_os::fs::Stamp { size, mtime, ctime, inode } = m2_os::fs::Stamp::of(meta);
         Stamp { size, mtime, ctime, inode }
     }
+
+    /// Of what is at `path`, links followed; None when nothing is.
+    fn at(path: &Path) -> Option<Stamp> {
+        std::fs::metadata(path).ok().map(|m| Stamp::of(&m))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -196,6 +248,31 @@ impl Entry {
     /// Whether the file can't have changed within its mtime's resolution after it was hashed.
     fn verified(&self) -> bool {
         self.stamp.mtime < self.cached - RESOLUTION_NS
+    }
+
+    /// [`Self::verified`], by the time of its last change too: a file saved with an older time (a
+    /// copy that keeps it, a sync) was changed when it was saved, not when its mtime says.
+    fn settled(&self) -> bool {
+        self.verified() && self.stamp.ctime < self.cached - RESOLUTION_NS
+    }
+}
+
+/// A file as it was hashed ([`HashCache::look`]).
+#[derive(Debug)]
+pub struct Look {
+    pub sha: Sha,
+    path: PathBuf,
+    /// The stamp it kept from before its first byte was read until after its last; None when it
+    /// changed meanwhile, or something else took its place.
+    stamp: Option<Stamp>,
+}
+
+impl Look {
+    /// Whether the path still names the file [`Self::sha`] is of, with nothing written to it since
+    /// its first byte was read. By its stamp: a stat, nothing read. What a stamp can't tell, this
+    /// can't: a write within the tick of the volume's clock the last one before it was in.
+    pub fn holds(&self) -> bool {
+        self.stamp.is_some() && Stamp::at(&self.path) == self.stamp
     }
 }
 
@@ -237,23 +314,41 @@ impl HashCache {
     /// The SHA-256 of the file at `path`, from the cache when its stamp still matches and the
     /// entry is verified, and otherwise by reading it.
     pub fn hash(&self, path: &Path) -> std::io::Result<Sha> {
+        self.seen(path, Entry::verified).map(|l| l.sha)
+    }
+
+    /// [`Self::hash`], for what must be done with that very file, or not at all: with what says,
+    /// after anything else that takes a while, if the hash is still of what is there. A kept hash
+    /// serves only when the file wasn't changed just before it was made, whatever its mtime says.
+    pub fn look(&self, path: &Path) -> std::io::Result<Look> {
+        self.seen(path, Entry::settled)
+    }
+
+    fn seen(&self, path: &Path, good: fn(&Entry) -> bool) -> std::io::Result<Look> {
+        let seen = |sha, stamp| Look { sha, path: path.to_path_buf(), stamp };
         let meta = std::fs::metadata(path)?;
         let stamp = Stamp::of(&meta);
         if let Some(e) = self.entries.lock().expect("not poisoned").get(path)
             && e.stamp == stamp
-            && e.verified()
+            && good(e)
             && let Some(sha) = Sha::parse(&e.sha)
         {
-            return Ok(sha);
+            return Ok(seen(sha, Some(stamp)));
         }
         let cached = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i128);
-        let sha = Sha::of_file(path)?;
+        let f = File::open(path)?;
+        // Of the file that is open: the path may name another by now.
+        let stamp = Stamp::of(&f.metadata()?);
+        let sha = Sha::of_open(path, &f)?;
         self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // The stamp from before the read: a write during it changes the stamp, so the entry
-        // can't match the file it didn't hash.
+        // A write during the read, or another file moved over this one, and the hash is of no file
+        // that is there: it's what was read, but nothing to keep.
+        if Stamp::of(&f.metadata()?) != stamp || Stamp::at(path) != Some(stamp) {
+            return Ok(seen(sha, None));
+        }
         self.entries.lock().expect("not poisoned").insert(path.to_path_buf(), Entry { stamp, cached, sha: sha.hex() });
         self.disk.lock().expect("not poisoned").1 = true;
-        Ok(sha)
+        Ok(seen(sha, Some(stamp)))
     }
 
     /// Save the cache, if it is kept on disk and changed. Failing to is not an error: the
@@ -330,6 +425,93 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
 
+    // FMT-16, AGENT-53: a hash is of the file that is there only if that file was one and the same
+    // from before its first byte was read until after its last. One that changed meanwhile, in what
+    // was read already or as a whole, is told apart, whatever its time says, and its hash isn't kept.
+    #[test]
+    fn a_file_that_changes_while_it_is_read_is_no_file_that_was_read() {
+        use std::io::{Seek, SeekFrom, Write};
+        type Change = fn(&Path);
+        fn moved_over(p: &Path) {
+            std::fs::write(p.with_extension("next"), b"another file").unwrap();
+            std::fs::rename(p.with_extension("next"), p).unwrap();
+        }
+        fn written(p: &Path) {
+            let mut f = File::options().write(true).open(p).unwrap();
+            f.seek(SeekFrom::Start(100)).unwrap();
+            f.write_all(b"new!").unwrap();
+        }
+        fn touched(p: &Path) {
+            File::options().write(true).open(p).unwrap().set_modified(SystemTime::now()).unwrap();
+        }
+        let cases: [(&str, Change); 5] = [
+            ("another moved over it", moved_over),
+            ("written over behind the reading", written),
+            ("made longer", |p| File::options().append(true).open(p).unwrap().write_all(b"more").map(drop).unwrap()),
+            ("gone", |p| std::fs::remove_file(p).unwrap()),
+            ("touched", touched),
+        ];
+        let whole: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
+        // As the first piece is about to be read, half way, and with every byte read.
+        for when in [0, 131_072, 200_000] {
+            for (what, change) in cases {
+                let d = dir("while-read");
+                let f = d.join("a.wav");
+                std::fs::write(&f, &whole).unwrap();
+                File::options().write(true).open(&f).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+                let (cache, at) = (HashCache::new(), f.clone());
+                let look = {
+                    let _changing = WhileHashed::new(&f, move |read| {
+                        if read == when {
+                            change(&at)
+                        }
+                    });
+                    cache.look(&f).unwrap()
+                };
+                assert!(!look.holds(), "{what} at {when}");
+                assert!(cache.entries.lock().unwrap().is_empty(), "{what} at {when}: nothing kept");
+                if let Ok(now) = std::fs::read(&f) {
+                    let again = cache.look(&f).unwrap();
+                    assert!(again.sha == Sha::of(&now) && again.holds(), "{what} at {when}: the next look is of what is there");
+                }
+                std::fs::remove_dir_all(d).ok();
+            }
+        }
+    }
+
+    // AGENT-53: a look holds for as long as nobody changes the file after it, a kept one too, and
+    // asking reads nothing.
+    #[test]
+    fn a_look_holds_until_the_file_changes() {
+        for kept in [false, true] {
+            let d = dir("holds");
+            let f = d.join("a.wav");
+            std::fs::write(&f, b"one").unwrap();
+            let old = SystemTime::now() - std::time::Duration::from_secs(60);
+            File::options().write(true).open(&f).unwrap().set_modified(old).unwrap();
+            let cache = HashCache::new();
+            let look = || cache.look(&f).unwrap();
+            if kept {
+                look();
+                // As if it had been hashed long after it was saved, not just after.
+                cache.entries.lock().unwrap().get_mut(&f).unwrap().cached += 60 * 1_000_000_000;
+            }
+            let first = look();
+            assert!(first.holds() && first.holds() && first.sha == Sha::of(b"one"));
+            assert_eq!(cache.reads(), 1, "read once, kept: {kept}");
+            std::fs::write(&f, b"two").unwrap();
+            assert!(!first.holds(), "written over, kept: {kept}");
+            let second = look();
+            assert!(second.holds() && second.sha == Sha::of(b"two") && !first.holds());
+            std::fs::write(d.join("b.wav"), b"two").unwrap();
+            std::fs::rename(d.join("b.wav"), &f).unwrap();
+            assert!(!second.holds(), "another file, of the same bytes");
+            std::fs::remove_file(&f).unwrap();
+            assert!(!second.holds(), "gone");
+            std::fs::remove_dir_all(d).ok();
+        }
+    }
+
     // FMT-16: git's racy-timestamp rule. A file written in place with the same length and the
     // same mtime right after it was hashed must not keep the old hash.
     #[test]
@@ -358,6 +540,31 @@ mod tests {
         assert!(!at(10 * s, 12 * s).verified());
         assert!(at(10 * s, 12 * s + 1).verified());
         assert!(at(10 * s, 60 * s).verified());
+    }
+
+    // AGENT-53: a look goes by the time of a file's last change too, which nobody can set. A file
+    // saved with an older time (a copy that keeps it, a sync) was changed when it was saved, not when
+    // it says, and can be again in the same tick, with the same time again.
+    #[test]
+    fn a_look_at_a_new_file_with_an_old_time_reads_it() {
+        let at = |ctime: i128, cached: i128| Entry { stamp: Stamp { size: 1, mtime: 10, ctime, inode: 1 }, cached, sha: String::new() };
+        let s = 1_000_000_000;
+        assert!(!at(60 * s, 60 * s).settled());
+        assert!(!at(60 * s, 62 * s).settled());
+        assert!(at(60 * s, 62 * s + 1).settled());
+        assert!(at(0, 62 * s).settled(), "a volume that has no such time");
+
+        let d = dir("old-time");
+        let f = d.join("a.wav");
+        let old = SystemTime::now() - std::time::Duration::from_secs(3_600);
+        let cache = HashCache::new();
+        for i in 0..500u32 {
+            let bytes = i.to_le_bytes();
+            std::fs::write(&f, bytes).unwrap();
+            File::options().write(true).open(&f).unwrap().set_modified(old).unwrap();
+            assert_eq!(cache.look(&f).unwrap().sha, Sha::of(&bytes), "save {i}");
+        }
+        std::fs::remove_dir_all(d).ok();
     }
 
     #[test]

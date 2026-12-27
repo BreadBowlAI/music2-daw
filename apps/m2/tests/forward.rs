@@ -707,3 +707,73 @@ fn m2_import_refuses_a_file_there_that_changes_meanwhile_alike_open_and_closed()
     }
     assert_eq!(open.top(), before, "no undo step");
 }
+
+// AGENT-1, AGENT-53: a file the song has already that is another by the time it was read once more,
+// as the import is about to land, refuses it too, with the app open as with it closed. It is a pipe
+// while it is read, so the other one takes its name with all but its last byte given: what was read
+// is the bytes it had, and what is there isn't.
+#[cfg(unix)]
+#[test]
+fn m2_import_refuses_a_file_there_that_changes_as_it_is_checked_alike_open_and_closed() {
+    let files = Temp::new("import-checked");
+    let (take, late, pipe) = (files.0.join("take.wav"), files.0.join("late.wav"), files.0.join("pipe.wav"));
+    wav(&take, 8.0);
+    wav(&late, 0.25);
+    let (whole, short) = (std::fs::read(&take).unwrap(), std::fs::read(&late).unwrap());
+    let open = App::open("first-song", |song| std::fs::create_dir_all(song.join("assets")).unwrap());
+    let shut = files.0.join("song");
+    copy(&example("first-song"), &shut);
+    std::fs::create_dir_all(shut.join("assets")).unwrap();
+    let home = files.0.join("home");
+    let before = open.top();
+    let mkfifo = |at: &Path| assert!(std::process::Command::new("mkfifo").arg(at).status().unwrap().success());
+    // Opened for writing: no sooner than `m2`, or the app, opens it to read.
+    let read_by_now = |at: &Path, what: &str| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let at = at.to_path_buf();
+        std::thread::spawn(move || tx.send(std::fs::OpenOptions::new().write(true).open(at)));
+        rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| panic!("the import never read {what}")).unwrap()
+    };
+    let run = |song: &Path, more: &[&str]| {
+        let old = song.join("assets/old.wav");
+        std::fs::write(&old, &whole).unwrap();
+        let _ = std::fs::remove_file(&pipe);
+        mkfifo(&pipe);
+        let args = [&["import", song.to_str().unwrap(), take.to_str().unwrap(), pipe.to_str().unwrap()][..], more].concat();
+        let o = std::thread::scope(|t| {
+            let import = t.spawn(|| if song == open.song { open.m2_with(&args, &[("M2_AS", "Claude")]) } else { m2_in(&home, &args, &[]) });
+            let mut to = read_by_now(&pipe, "its second file");
+            // take.wav was found to be old.wav. What reads that once more waits for this.
+            let next = files.0.join("next.wav");
+            mkfifo(&next);
+            std::fs::rename(&next, &old).unwrap();
+            std::fs::write(&next, &short).unwrap();
+            std::fs::rename(&next, &pipe).unwrap();
+            let _ = std::io::Write::write_all(&mut to, &short);
+            drop(to);
+            let mut to = read_by_now(&old, "the file there again");
+            let (last, all) = whole.split_last().unwrap();
+            std::io::Write::write_all(&mut to, all).unwrap();
+            std::fs::write(&next, &short).unwrap();
+            std::fs::rename(&next, &old).unwrap();
+            std::io::Write::write_all(&mut to, &[*last]).unwrap();
+            drop(to);
+            import.join().unwrap()
+        });
+        let mut held: Vec<_> = std::fs::read_dir(song.join("assets")).unwrap().flatten().map(|e| e.file_name()).collect();
+        held.sort();
+        assert_eq!(held, ["old.wav"], "{more:?}: nothing of the import: {}", said(&o));
+        assert_eq!(std::fs::read(&old).unwrap(), short, "{more:?}: never touched");
+        // The app says of any edit it refuses that it was one.
+        let err = String::from_utf8(o.stderr).unwrap().replacen("error: edit rejected: ", "error: ", 1);
+        (o.status.code(), String::from_utf8(o.stdout).unwrap(), err)
+    };
+    for more in [&["--files-only"][..], &["--files-only", "--json"], &[]] {
+        let (a, b) = (run(&open.song, more), run(&shut, more));
+        assert_eq!(a, b, "{more:?}: the app open, then closed");
+        let (code, out, err) = a;
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{more:?}: {err}");
+        assert!(err.starts_with("error: ") && err.contains("take.wav") && err.contains("assets/old.wav"), "{more:?}: {err}");
+    }
+    assert_eq!(open.top(), before, "no undo step");
+}
