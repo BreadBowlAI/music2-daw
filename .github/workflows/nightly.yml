@@ -6,15 +6,16 @@ on:
     inputs:
       ref: {description: "the commit, in full", required: true}
       cmd: {description: "the lines to run in it", required: true}
+      os: {description: "the runner", default: macos-15}
 permissions:
   contents: read
 concurrency:
-  group: mac-probe-${{ inputs.ref }}
+  group: mac-probe-${{ inputs.ref }}-${{ inputs.os }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
   probe:
-    runs-on: macos-15
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 90
     env:
       M2_AUDIO: none
