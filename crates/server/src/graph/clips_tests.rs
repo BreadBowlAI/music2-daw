@@ -91,6 +91,38 @@ fn a_louder_note_beside_a_clip_at_minus_0_reads_the_same_by_both_routes() {
     }
 }
 
+// AGENT-27, as Codex's review found it: the same of two clips with no ids that start together, last as
+// long and hold one note, when that of one is made louder than the other's.
+#[test]
+fn a_note_past_the_next_clips_velocity_reads_the_same_by_both_routes() {
+    for (zero, by_roll) in [("-0.0", true), ("-0.0", false), ("0", true), ("0", false)] {
+        let fixture = Fixture::new();
+        fixture.write(KICK);
+        let line = |start: &str, velocity: f64| {
+            format!(r#"{{"start": {start}, "length": 4, "notes": [{{"pitch": 57, "start": 0, "length": 0.25, "velocity": {velocity}}}]}}"#)
+        };
+        fixture.put("data/kick/hits.json", &format!("{{\"clips\": [{}, {}]}}\n", line("0", 0.5), line(zero, 0.65)));
+        let graph = fixture.open();
+        let state = graph.state().unwrap();
+        let (token, revision) = (state["session"].as_u64().unwrap(), state["view"]["revision"].as_u64().unwrap());
+        let louder: m2_song::NoteClip = serde_json::from_str(&line("0", 0.85)).unwrap();
+        let said = if by_roll {
+            let clip = ClipRef { lane: LaneAddr::new("kick", "hits").unwrap(), id: None, at: Some((0.0, 0)), sha: None };
+            done(graph.clips(token, Gesture::Notes { clip, notes: louder.notes, length: None }).unwrap())
+        } else {
+            let next = serde_json::from_str(&line("0", 0.65)).unwrap();
+            graph.write_notes(token, revision, "kick", "hits", &[louder, next]).unwrap()
+        };
+        let (soft, loud) = ("A3 at bar 1 beat 1, velocity 50%", "A3 at bar 1 beat 1, velocity 85%");
+        let case = format!("the next at {zero}, by {}", if by_roll { "the roll" } else { "a lane write" });
+        let words = |v: &Value| (v["before"].as_str().unwrap().to_string(), v["after"].as_str().unwrap().to_string());
+        assert_eq!(words(&said), (soft.into(), loud.into()), "{case}");
+        assert_eq!(words(&graph.undo(token).unwrap()), (loud.into(), soft.into()), "{case}: undone");
+        assert_eq!(words(&graph.redo(token).unwrap()), (soft.into(), loud.into()), "{case}: redone");
+        assert!(synced(&graph), "{case}");
+    }
+}
+
 // WRITE-12, G6: every clip in the published timeline carries its `sha`; a gesture that names a
 // clip with the `sha` it was drawn with goes ahead, and one drawn before an outside change is
 // answered 409's words, naming the clip, and changes nothing.
