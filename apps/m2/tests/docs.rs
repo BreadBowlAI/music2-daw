@@ -115,14 +115,19 @@ fn every_page_an_agent_starts_from_sends_it_to_how_an_agent_listens() {
     }
 }
 
+/// The lines that follow `heading` on the page for an agent that listens, as they stand.
+fn lines_after(heading: &str) -> String {
+    let page = expanded("agent-listening");
+    let from = page.split_once(&format!("\n{heading}\n")).expect("the page's test has its place").1;
+    from.split_once("```bash\n").unwrap().1.split_once("```").unwrap().0.to_string()
+}
+
 /// The lines that follow `heading` on the page for an agent that listens, run with this m2 in a
 /// scratch `home`, as they stand but for `with` (each once in them, and what it is here): what they
 /// said, and the folder of their own that they keep their key in.
 fn the_pages_lines(heading: &str, with: &[(&str, &str)], home: &Home) -> (String, PathBuf) {
-    let page = expanded("agent-listening");
-    let from = page.split_once(&format!("\n{heading}\n")).expect("the page's test has its place").1;
-    let lines = from.split_once("```bash\n").unwrap().1.split_once("```").unwrap().0;
-    let lines = with.iter().fold(lines.to_string(), |lines, (was, now)| {
+    let lines = lines_after(heading);
+    let lines = with.iter().fold(lines, |lines, (was, now)| {
         assert_eq!(lines.matches(was).count(), 1, "{was:?} is once in:\n{lines}");
         lines.replace(was, now)
     });
@@ -228,6 +233,86 @@ fn the_pages_test_of_length_says_if_a_file_came_whole() {
         let last = bars * 4 - 4;
         assert_eq!(heard, (last..last + claps).collect::<Vec<_>>(), "{n}: the beats with a clap");
         assert!((0..bars * 4).all(|b| high(b) > 0.1), "{n} has a kick on every beat, so its end can be told from silence");
+    }
+}
+
+/// A program at `path`, for the lines of a page to find in place of the real one.
+#[cfg(unix)]
+fn stand_in(path: &Path, lines: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{lines}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+// AGENT-55: both tests of the page keep their files in a new folder of the temporary one the agent
+// was given, on a Mac too: there `mktemp -d` alone takes the user's own, whatever TMPDIR says. So
+// each run says which folder is its own, and to delete that one leaves another run's. The lines run
+// as they stand, with stand-ins for a Mac's `mktemp` and, to be quick, for `m2`: the two tests above
+// run them with the real ones.
+#[cfg(unix)]
+#[test]
+fn the_pages_tests_keep_their_files_in_the_temporary_folder_they_are_given() {
+    let home = Home::new("agent-folders");
+    let (tools, users) = (home.0.join("tools"), home.0.join("the user's own"));
+    for d in [&tools, &users] {
+        std::fs::create_dir(d).unwrap();
+    }
+    stand_in(
+        &tools.join("mktemp"),
+        "for a; do case $a in -*) ;; *) command -p mktemp \"$@\"; exit;; esac; done\ncommand -p mktemp \"$@\" \"$USERS/tmp.XXXXXX\"\n",
+    );
+    stand_in(
+        &tools.join("m2"),
+        "if [ \"$1\" = new ]; then mkdir -p \"$2/data/kick\" \"$2/data/clap\"; exit; fi\n\
+         for a; do case $was in --wav | --png) echo sound > \"$a\";; esac; was=$a; done\n",
+    );
+    let plain = home.0.join("tmp");
+    let spaced = home.0.join("a folder of mine");
+    for d in [&plain, &spaced] {
+        std::fs::create_dir(d).unwrap();
+    }
+    let slashed = PathBuf::from(format!("{}/", plain.display()));
+    for heading in ["## Find out what reaches you", "### How long a file reaches you whole"] {
+        let run = |tmp: Option<&Path>| {
+            let mut bash = Command::new("bash");
+            bash.args(["-euc", &lines_after(heading)])
+                .env("PATH", format!("{}:{}", tools.display(), std::env::var("PATH").unwrap()))
+                .env("USERS", &users)
+                .env("HOME", &home.0)
+                .env_remove("TMPDIR")
+                .current_dir(&home.0);
+            if let Some(tmp) = tmp {
+                bash.env("TMPDIR", tmp);
+            }
+            let out = bash.output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{heading}");
+            PathBuf::from(String::from_utf8(out.stdout).unwrap().trim_end())
+        };
+        // With no TMPDIR it is /tmp, as for every program.
+        for (tmp, root) in [
+            (Some(plain.as_path()), plain.as_path()),
+            (Some(slashed.as_path()), plain.as_path()),
+            (Some(spaced.as_path()), spaced.as_path()),
+            (None, Path::new("/tmp")),
+            (Some(Path::new("")), Path::new("/tmp")),
+        ] {
+            let (one, other) = (run(tmp), run(tmp));
+            let whole = |at: &Path| {
+                let key = std::fs::read_to_string(at.join("key.txt")).unwrap_or_default();
+                (key.lines().count(), std::fs::read_dir(at.join("files")).map_or(0, Iterator::count)) == (10, 10)
+            };
+            let (at, both) = (one.parent().map(Path::to_path_buf), whole(&one) && whole(&other));
+            // Each removes its own, as the page says, before anything here can fail.
+            let removed = std::fs::remove_dir_all(&one).is_ok();
+            let left = !one.exists() && whole(&other);
+            let _ = std::fs::remove_dir_all(&other);
+            assert_eq!(at.as_deref(), Some(root), "{heading} with TMPDIR {tmp:?} worked in {}", one.display());
+            assert_ne!(one, other, "{heading}: two runs share a folder");
+            assert!(both, "{heading} with TMPDIR {tmp:?}: ten files and ten answers in {} and {}", one.display(), other.display());
+            assert!(removed && left, "{heading}: to delete {} touched {}", one.display(), other.display());
+        }
+        assert_eq!(std::fs::read_dir(&users).unwrap().count(), 0, "{heading} left something in the user's own temporary folder");
     }
 }
 

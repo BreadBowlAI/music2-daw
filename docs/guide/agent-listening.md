@@ -32,7 +32,7 @@ kick or its hi-hats, drawn at random, and a key says which. Your songs aren't to
 sent anywhere.
 
 ```bash
-check="$(mktemp -d)"
+check="$(mktemp -d "${TMPDIR:-/tmp}/m2-listen.XXXXXX")"
 m2 new "$check/song" > /dev/null
 mkdir "$check/files"
 for n in 1 2 3 4 5 6 7 8 9 10; do
@@ -75,7 +75,7 @@ each length: 1, 2, 4, 8 and 16 bars. There is a kick on every beat, and claps in
 4 of them. It takes music2 about 25 seconds.
 
 ```bash
-long="$(mktemp -d)"
+long="$(mktemp -d "${TMPDIR:-/tmp}/m2-length.XXXXXX")"
 m2 new "$long/song" > /dev/null
 mkdir "$long/files"
 hits() { # a track's notes: its pitch, on each beat from the first to the last
