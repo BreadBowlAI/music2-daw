@@ -1,12 +1,15 @@
-# Temporary, on the branch mac-probe only, never merged: why the V test's requests are reset on a
-# Mac (#318), and whether V and `m2 compare` agree there.
+# Temporary, on the branch mac-probe only, never merged: runs one commit's tests on a real Mac
+# (#315, #319). It holds no fix itself: each run checks out the commit it is given.
 name: Nightly
 on:
   workflow_dispatch:
+    inputs:
+      ref: {description: "the commit, in full", required: true}
+      cmd: {description: "the lines to run in it", required: true}
 permissions:
   contents: read
 concurrency:
-  group: mac-probe
+  group: mac-probe-${{ inputs.ref }}
 env:
   CARGO_TERM_COLOR: never
 jobs:
@@ -17,18 +20,12 @@ jobs:
       M2_AUDIO: none
       M2_MIDI: none
       M2_REGISTRY: none
+      CMD: ${{ inputs.cmd }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
-      - run: sw_vers; sysctl hw.ncpu machdep.cpu.brand_string || true
+      - run: sw_vers; sysctl hw.ncpu machdep.cpu.brand_string || true; /bin/bash --version | head -1; git log -1 --format='%H %s'
       - run: ci/pr.sh toolchain
-      - run: cargo build --locked -p m2-plugins --bin m2-plugin-host
-      - name: a GET's body, sent later and later
-        run: cargo test --locked -p m2 --test zz_reset -- --nocapture 2>&1 | grep -E "PROBE|test |error|panicked"
-      - name: the V test as it is, five times
-        if: ${{ !cancelled() }}
-        run: for i in 1 2 3 4 5; do cargo test --locked -p m2 --test compare v_in_the_app -- --nocapture 2>&1 | grep -E "^test |panicked|Error|reset|os error" || true; done
-      - name: the V test with the helper of page-ask, five times
-        if: ${{ !cancelled() }}
-        run: git apply page.patch; for i in 1 2 3 4 5; do cargo test --locked -p m2 --test compare v_in_the_app -- --nocapture 2>&1 | grep -E "^test |panicked|Error|reset|os error" || true; done
+      - run: bash -euxo pipefail -c "$CMD"
