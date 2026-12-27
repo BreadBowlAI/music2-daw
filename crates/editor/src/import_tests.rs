@@ -829,11 +829,14 @@ fn near_the_start(there: &Path) {
 }
 
 /// [`near_the_start`], and its time put back. The time of its last change can't be: this goes on
-/// until the volume's clock has moved past the one before, as it has when somebody writes later.
+/// until the volume's clock has moved past the one before, as it has when somebody writes later. On
+/// a volume with no such time (exFAT and FAT on a Mac) it never moves: that is said, not waited for.
 fn near_the_start_unsaid(there: &Path) {
     let was = m2_os::fs::Stamp::at(there).unwrap();
     let when = std::fs::metadata(there).unwrap().modified().unwrap();
+    let began = std::time::Instant::now();
     while m2_os::fs::Stamp::at(there).unwrap().ctime == was.ctime {
+        assert!(began.elapsed().as_secs() < 30, "this volume keeps no time of a change but the one a program can set");
         near_the_start(there);
         at_time(there, when);
     }
