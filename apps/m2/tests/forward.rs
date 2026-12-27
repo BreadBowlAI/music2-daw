@@ -1069,13 +1069,13 @@ fn m2_import_checks_a_wav_it_made_alike_new_and_there_open_and_closed() {
                 std::thread::scope(|t| {
                     let import =
                         t.spawn(|| if song == open.song { open.m2_with(&args, &[("M2_AS", "Claude")]) } else { m2_in(&home, &args, &[]) });
-                    // Read once for its header (what it doesn't take stays in the pipe), and then, as
-                    // another pipe, for all of it.
-                    let mut to = read_by_now(&pipe);
+                    // Read once for its header, and then, as another pipe, for all of it. Nobody reads
+                    // the rest of the first, and a Mac's pipe holds less than that, so a thread writes
+                    // it, which may wait until the import lets go of that pipe.
+                    let (mut to, frames) = (read_by_now(&pipe), from[..frames].to_vec());
                     mkfifo(&at("next"));
                     std::fs::rename(at("next"), &pipe).unwrap();
-                    std::io::Write::write_all(&mut to, &from[..frames]).unwrap();
-                    drop(to);
+                    std::thread::spawn(move || std::io::Write::write_all(&mut to, &frames));
                     let mut to = read_by_now(&pipe);
                     std::io::Write::write_all(&mut to, &from).unwrap();
                     let part = part_of(song, "take.wav");
