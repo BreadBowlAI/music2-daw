@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clips::{self, Gesture};
-use crate::render::{name_new, numbered_part, part_path, sweep};
+use crate::render::{is_at, name_new, numbered_part, part_path, sweep_copies};
 use crate::tracks::{self, AUDIO_LANE, NewTrack, Play};
 use crate::{EditError, Edited};
 
@@ -336,26 +336,29 @@ struct Part {
 }
 
 impl Part {
-    /// An empty one in `folder` for `wanted`, made create-only. Its name has its file's number, so a
+    /// An empty one in `folder` for `wanted`, made create-only. Its name says which file it is, so a
     /// later sweep tells it from another file as well; that is known once the file is there, so it
-    /// is made as `.new` first.
+    /// is made as `.new` first. No sweep of an import's takes one called so.
     fn new(folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
         let name = |of: &str| part_path(&folder.join(of)).map_err(std::io::Error::other);
-        let path = name("new")?;
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let (path, file) = past_taken(|| {
+            let path = name("new")?;
+            let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+            Ok((path, file))
+        })?;
         let _ = m2_os::fs::try_lock(&file);
         let mut part = Part { path, file, hashes: HashCache::new() };
-        let numbered = numbered_part(&name(wanted.as_str())?, m2_os::fs::file_id_of(&part.file)?);
-        name_new(&part.path, &numbered)?;
-        part.path = numbered;
+        part.path = past_taken(|| {
+            let numbered = numbered_part(&name(wanted.as_str())?, &part.file)?;
+            name_new(&part.path, &numbered)?;
+            Ok(numbered)
+        })?;
         Ok(part)
     }
 
-    /// Whether its path is still its file's, and no link to it. Asked of both now: some volumes
-    /// number a file anew once it holds something.
+    /// Whether its path is still its file's.
     fn is_ours(&self) -> bool {
-        let ours = m2_os::fs::file_id_of(&self.file).ok();
-        m2_os::fs::entry(&self.path).is_ok_and(|e| e.file && Some(e.id) == ours)
+        is_at(&self.file, &self.path)
     }
 
     /// Its bytes, looked at by its path, as naming it will find them; None when they can't be read,
@@ -394,6 +397,18 @@ impl Drop for Part {
             let _ = std::fs::remove_file(&self.path);
         }
     }
+}
+
+/// What `make` gives, each time with a new name, once that name is free: what a killed import or
+/// somebody else left may have the names this one would take next (a process id comes back).
+fn past_taken<T>(mut make: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 1..100 {
+        match make() {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            made => return made,
+        }
+    }
+    make()
 }
 
 /// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, pushed
@@ -554,22 +569,32 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         // header and its audio are the same bytes (review F6). Then the same bytes there are that
         // asset.
         let wanted = AssetName::for_import(&as_wav(&name));
-        sweep(&folder);
+        sweep_copies(&folder);
         let part = Part::new(&folder, &wanted).map_err(io)?;
         let written = match &from {
             Source::Path(p) => File::open(p).map_err(Copy::Io).and_then(|f| as_wav_in(&name, h.kind, f, &part)),
             Source::Bytes { bytes, .. } => as_wav_in(&name, h.kind, &bytes[..], &part),
         };
         let (hash, h, source) = written.map_err(copy_err)?;
-        let (seconds, dropped_channels) = (h.frames as f64 / h.rate as f64, h.channels.saturating_sub(2));
         let made_from = Some(MadeFrom { file: name.clone(), format: h.kind, hash: source });
         let wav_size = part.file.metadata().map_err(io)?.len();
-        let file = Imported { asset: wanted, name: name.clone(), hash, seconds, rate: h.rate, dropped_channels, reused: false, made_from };
-        if let Some(asset) = same_bytes(&folder, wav_size, hash) {
-            return Ok(Staged { file: Imported { asset, reused: true, ..file }, part: None, folder });
-        }
-        let h = checked(&part, &name, h.kind, hash, each)?;
-        return Ok(Staged { file: Imported { seconds: h.frames as f64 / h.rate as f64, rate: h.rate, ..file }, part: Some(part), folder });
+        let there = same_bytes(&folder, wav_size, hash);
+        // Read whole either way: the bytes there may be a damaged WAV's, and what is said is of the
+        // WAV, not of the file it was made from (AGENT-53). The peaks of one there are there too.
+        let mut unasked = |_: &[Vec<f32>]| {};
+        let wav = checked(&part, &name, h.kind, hash, if there.is_some() { &mut unasked } else { each })?;
+        let reused = there.is_some();
+        let file = Imported {
+            asset: there.unwrap_or(wanted),
+            name,
+            hash,
+            seconds: wav.frames as f64 / wav.rate as f64,
+            rate: wav.rate,
+            dropped_channels: h.channels.saturating_sub(2),
+            reused,
+            made_from,
+        };
+        return Ok(Staged { file, part: (!reused).then_some(part), folder });
     }
     std::io::copy(&mut read, &mut std::io::sink()).map_err(io)?;
     let hash = read.sha();
@@ -591,7 +616,7 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         return Ok(Staged { file: said(h, asset, hash, true), part: None, folder });
     }
     let wanted = AssetName::for_import(&name);
-    sweep(&folder);
+    sweep_copies(&folder);
     let part = Part::new(&folder, &wanted).map_err(io)?;
     // The bytes written, as the clip pins them: a file still being written elsewhere may have
     // changed since it was first read.
@@ -641,6 +666,8 @@ fn as_wav_in(name: &str, kind: Format, from: impl Read, part: &Part) -> Result<(
     // The rest of the file (a tag after its frames), so the hash is of every byte read.
     std::io::copy(&mut rest, &mut std::io::sink())?;
     m2_os::fs::push(&part.file)?;
+    #[cfg(test)]
+    tests::WRITTEN.with(|w| w.borrow().as_ref().map(|written| written(&part.path)));
     // Read once: a WAV's lengths are written last, at its start, so no hash made on the way is its.
     let copy = part.look().ok_or_else(|| Copy::Refused(copy_changed(name)))?;
     Ok((copy.sha, h, rest.sha()))
