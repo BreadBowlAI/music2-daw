@@ -1,0 +1,19 @@
+{
+  "what": "Where a Kick hit beside beat 1 (or on it) is on the beat grid at 1/16: the step it's in, and if it is on that step's line. A millionth of a beat apart is one place, and the last digit counts (KIT-11). The editor (`crates/editor/src/kits_tests.rs`) and the browser (`beat-grid.mjs`) are both checked against this one list.",
+  "hits": [
+    { "hit": 0.9999986, "step": 0.75, "on_line": false },
+    { "hit": 0.9999989, "step": 0.75, "on_line": false },
+    { "hit": 0.9999989994, "step": 0.75, "on_line": false },
+    { "hit": 0.9999989996, "step": 0.75, "on_line": false },
+    { "hit": 0.9999989999999, "step": 0.75, "on_line": false },
+    { "hit": 0.999999, "step": 1, "on_line": true },
+    { "hit": 0.9999990001, "step": 1, "on_line": true },
+    { "hit": 1, "step": 1, "on_line": true },
+    { "hit": 1.0000009999, "step": 1, "on_line": true },
+    { "hit": 1.000001, "step": 1, "on_line": true },
+    { "hit": 1.0000010000001, "step": 1, "on_line": false },
+    { "hit": 1.0000010004, "step": 1, "on_line": false },
+    { "hit": 1.0000010006, "step": 1, "on_line": false },
+    { "hit": 1.0000014, "step": 1, "on_line": false }
+  ]
+}

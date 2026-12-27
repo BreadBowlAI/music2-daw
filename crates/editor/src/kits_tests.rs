@@ -350,6 +350,36 @@ fn a_hit_more_than_a_millionth_before_a_line_is_in_the_step_before() {
     }
 }
 
+// KIT-11 (#316): the editor and the web's grid put each hit in one step, to the last digit: both are
+// checked against one list, `e2e/beat-places.json` (the web's grid in `e2e/beat-grid.mjs`).
+#[test]
+fn a_hit_is_in_the_step_the_grid_shows_it_in() {
+    let f = fixture(BUSES);
+    let mut s = f.open();
+    let list: serde_json::Value = serde_json::from_str(include_str!("../../../e2e/beat-places.json")).unwrap();
+    let hits_of = list["hits"].as_array().unwrap();
+    assert!(hits_of.len() > 10);
+    for row in hits_of {
+        let (hit, step, on_line) = (row["hit"].as_f64().unwrap(), row["step"].as_f64().unwrap(), row["on_line"].as_bool().unwrap());
+        for at in [0.5, 0.75, 1.0, 1.25] {
+            f.write(
+                "data/kick/hits.json",
+                format!(
+                    r#"{{"clips": [{{"id": "kkkkkkkk", "start": 0, "length": 4, "notes": [{{"pitch": 36, "start": {hit}, "length": 0.25}}]}}]}}"#
+                ),
+            );
+            s.refresh();
+            assert_eq!(played(&s, "kick").len(), 1);
+            go(&mut s, hits("kick", &[at], 0.25, Hit::Off));
+            assert_eq!(played(&s, "kick").is_empty(), at == step, "a hit at {hit}, off at {at}");
+        }
+        f.write("data/kick/hits.json", "{\"clips\": []}\n");
+        s.refresh();
+        let done = clips::edit(&mut s, &hits("kick", &[hit], 0.25, Hit::On));
+        assert_eq!(done.is_ok(), on_line, "a step that starts at {hit}: {done:?}");
+    }
+}
+
 // KIT-11: a hit a millionth before a line starts on it, as the lane format writes beats: it is in
 // the step at that line, so off there takes it and on there adds no second hit beside it. (The
 // web's grid pins the same place, `e2e/beat-grid.mjs`.)

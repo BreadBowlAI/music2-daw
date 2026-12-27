@@ -40,10 +40,14 @@ const VEL_PAD = 8;
  * the `hits` gesture agree on which step a hit starts in.
  */
 const SAME_PLACE = 1e-6;
-/** How far place `x` is after place `y`, in `SAME_PLACE`s (before: negative), to a thousandth of one, so what a sum misses by isn't counted. */
-const apart = (x: number, y: number) => Math.round(((x - y) / SAME_PLACE) * 1e3) / 1e3;
-/** Whether `x` and `y` are one place. */
-const same = (x: number, y: number) => Math.abs(apart(x, y)) <= 1;
+/**
+ * Whether beat `x` is before beat `y`, and not on its place. Both are beats of the song. The last part
+ * is what a sum of beats misses the one that is meant by, at most (0.1 + 0.7 is 0.7999999999999999):
+ * the editor's `before` and `missed` are the same, to the bit.
+ */
+const before = (x: number, y: number) => y - x > SAME_PLACE + 4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y));
+/** Whether beats `x` and `y` are one place. */
+const same = (x: number, y: number) => !before(x, y) && !before(y, x);
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -76,7 +80,7 @@ function stepsTo(meter: Meter[], end: number, step: number): Step[] {
   const out: Step[] = [];
   for (const b of barList(meter, end)) {
     const barEnd = b.start + b.length;
-    for (let k = 0; apart(barEnd, b.start + k * step) > 1; k++) {
+    for (let k = 0; before(b.start + k * step, barEnd); k++) {
       const start = clean(b.start + k * step);
       out.push({ start, end: Math.min(clean(b.start + (k + 1) * step), barEnd), odd: Math.floor(k * step + SAME_PLACE) % 2 === 1 });
     }
@@ -89,7 +93,7 @@ function byStep(steps: Step[], hits: Hit[]): Map<number, Hit[]> {
   const out = new Map<number, Hit[]>();
   for (const h of hits) {
     const s = stepAt(steps, h.start);
-    if (s && apart(h.start, s.end) < -1) out.set(s.start, [...(out.get(s.start) ?? []), h]);
+    if (s && before(h.start, s.end)) out.set(s.start, [...(out.get(s.start) ?? []), h]);
   }
   return out;
 }
@@ -99,7 +103,7 @@ function stepAt(steps: Step[], beat: number): Step | null {
   let lo = 0, hi = steps.length - 1, found = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (apart(beat, steps[mid].start) >= -1) [found, lo] = [mid, mid + 1];
+    if (!before(beat, steps[mid].start)) [found, lo] = [mid, mid + 1];
     else hi = mid - 1;
   }
   return found < 0 ? null : steps[found];
@@ -111,9 +115,8 @@ const fill = (tone: TrackColor, velocity: number) => `color-mix(in oklab, ${tone
 /** What an off-grid hit's mark says (KIT-11): where it starts, by bar, beat and sixteenth as the transport says it, and how long it is. */
 function offGridWords(meter: Meter[], h: Hit) {
   const bar = barAt(meter, h.start);
-  const sixteenths = (h.start - bar.start) * 4;
-  const onOne = same(sixteenths / 4, Math.round(sixteenths) / 4);
-  const at = onOne ? `at ${position(meter, bar.start + Math.round(sixteenths) / 4)}` : `a little after ${position(meter, h.start)}`;
+  const sixteenth = bar.start + Math.round((h.start - bar.start) * 4) / 4;
+  const at = same(h.start, sixteenth) ? `at ${position(meter, sixteenth)}` : `a little after ${position(meter, h.start)}`;
   const n = Number(h.length.toFixed(3));
   return `It starts ${at} and is ${n} ${n > 1 ? "beats" : "beat"} long. The grid leaves it where it is; click its step to take it away.`;
 }

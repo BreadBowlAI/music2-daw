@@ -767,7 +767,7 @@ fn apply_then(
             finite("the phrase's end", *end)?;
             finite("how far it moves", *by)?;
             let no = |why: String| Err(EditError::Rejected(why));
-            if phrase::before(*start, 0.0) {
+            if before(*start, 0.0) {
                 return no("A phrase can't start before the song starts (bar 1).".into());
             }
             if lanes.is_empty() {
@@ -780,7 +780,7 @@ fn apply_then(
                 return no("Say how far to move the phrase: 0 beats leaves it where it is.".into());
             }
             // The span itself, whatever the clips in it, so that a rest it starts with counts.
-            if phrase::before(start + by, 0.0) {
+            if before(*start, -by) {
                 let what = if *copy { "A copy of the phrase" } else { "The phrase" };
                 let room = match m2_song::lane::number(clean(*start)).as_str() {
                     "0" => "where the song does, so it can only go later".into(),
@@ -810,7 +810,7 @@ fn apply_then(
                 let (mut moved, mut after) = (vec![], vec![None; cuts.len()]);
                 for (i, cut) in cuts.into_iter().enumerate() {
                     let Some(mut cut) = cut else { continue };
-                    let to = phrase::landing(cut.inside.start() + by, &stay);
+                    let to = phrase::landing(cut.inside.start(), *by, &stay);
                     if *copy {
                         cut.inside.set_start(to);
                         cut.inside.set_id(None);
@@ -1023,7 +1023,8 @@ fn apply_then(
             // from its bar's start as the grid draws them, to the next line or the bar's end.
             // (A beat a millionth before a bar line is on it, so in the bar after it.)
             let bar = |a: f64| {
-                let start = clean(a + SAME_PLACE - arr.bar_at(a + SAME_PLACE).1);
+                let on = a + SAME_PLACE + missed(a);
+                let start = clean(on - arr.bar_at(on).1);
                 (start, start + arr.meter_at(start).bar())
             };
             let mut steps: Vec<(f64, f64)> = vec![];
@@ -1031,7 +1032,7 @@ fn apply_then(
                 let (start, end) = bar(*a);
                 let k = ((a - start) / step).round();
                 let line = clean(start + k * step);
-                if apart(*a, line).abs() > 1.0 || apart(end, line) <= 1.0 {
+                if !same_place(*a, line) || !before(line, end) {
                     let lines = [0.0, 1.0, 2.0].map(|k| number(clean(k * step))).join(", ");
                     return Err(EditError::Rejected(format!(
                         "{} isn't where a step starts: on a grid of {} beats, steps start at {lines} and so on from each bar line.",
@@ -1079,7 +1080,7 @@ fn apply_then(
 fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: impl Fn(f64) -> (f64, f64)) {
     // A place starts in the step from `a` to `b` when it is at `a` or after it, and before `b`, a
     // millionth either way being the same place (KIT-11).
-    let within = |t: f64, a: f64, b: f64| apart(t, a) >= -1.0 && apart(t, b) < -1.0;
+    let within = |t: f64, a: f64, b: f64| !before(t, a) && before(t, b);
     let starts_in = |t: f64| steps.iter().any(|(a, b)| within(t, *a, *b));
     // A note's start in song time, when it plays: cut to its clip (FMT-8a).
     let start = |c: &NoteClip, n: &Note| {
@@ -1131,9 +1132,9 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
                     _ => {
                         let (mut lo, mut hi) = bar(*a);
                         for c in l.keep.iter().flatten().chain(l.added.iter().map(|(c, _)| c)) {
-                            if apart(c.end(), *a) <= 1.0 {
+                            if !before(*a, c.end()) {
                                 lo = lo.max(c.end());
-                            } else if apart(c.start(), *a) > 1.0 {
+                            } else if before(*a, c.start()) {
                                 hi = hi.min(c.start());
                             }
                         }
@@ -1152,10 +1153,23 @@ fn hits(l: &mut Lane, steps: &[(f64, f64)], to: Hit, sound: Option<&str>, bar: i
 /// (KIT-11). The beat grid's `SAME_PLACE` (`web/src/components/BeatView.tsx`) is the same.
 pub(crate) const SAME_PLACE: f64 = 1e-6;
 
-/// How far place `x` is after place `y`, in `SAME_PLACE`s (before: negative). To a thousandth of one,
-/// so what a sum of beats misses by (4 - 3.999999 is a hair over a millionth) isn't counted.
-pub(crate) fn apart(x: f64, y: f64) -> f64 {
-    ((x - y) / SAME_PLACE * 1e3).round() / 1e3
+/// The most a sum of beats, the greatest of them `size`, misses the one that is meant by: 0.1 + 0.7 is
+/// 0.7999999999999999. Each number of it, and the sum, is off by at most half its last bit
+/// (`EPSILON / 2` of it), and no place here is made of more than eight.
+pub(crate) fn missed(size: f64) -> f64 {
+    4.0 * f64::EPSILON * size.abs()
+}
+
+/// Whether beat `x` is before beat `y`, and not on its place (KIT-11). Both are beats of the song, not
+/// how far one is from another: that is a small number with the rounding of two great ones. The beat
+/// grid's `before` is the same, to the bit.
+pub(crate) fn before(x: f64, y: f64) -> bool {
+    y - x > SAME_PLACE + missed(x.abs().max(y.abs()))
+}
+
+/// Whether beats `x` and `y` are one place (KIT-11).
+pub(crate) fn same_place(x: f64, y: f64) -> bool {
+    !before(x, y) && !before(y, x)
 }
 
 /// Beats as the lane format writes them: no float noise past a millionth, as the roll writes them.

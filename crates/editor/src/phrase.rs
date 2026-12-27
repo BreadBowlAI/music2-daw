@@ -7,22 +7,7 @@ use std::collections::BTreeSet;
 use m2_song::{ClipId, NoteClip, TempoMap};
 
 use crate::EditError;
-use crate::clips::{Clip, apart, clean};
-
-/// How far a sum of beats misses the one that is meant, at most: 0.1 + 0.7 is 0.7999999999999999.
-/// Less than the lane format writes, so a third of a beat isn't one.
-pub(crate) const EPS: f64 = 1e-9;
-
-/// Whether `x` and `y` are one place: a millionth of a beat apart or less (KIT-11), so no edge
-/// leaves a sliver of a clip behind.
-fn same_place(x: f64, y: f64) -> bool {
-    (-1.0..=1.0).contains(&apart(x, y))
-}
-
-/// Whether beat `x` is before beat `y`, and not on its place.
-pub(crate) fn before(x: f64, y: f64) -> bool {
-    apart(x, y) < -1.0
-}
+use crate::clips::{Clip, SAME_PLACE, before, clean, missed, same_place};
 
 /// An edge of a phrase on one lane: the beat `at` that was asked for, which says what is in the
 /// phrase, and `cut`, on its place, where the lane's clips are cut there.
@@ -38,14 +23,16 @@ pub(crate) fn edge(x: f64, starts: impl Iterator<Item = f64>) -> Edge {
     Edge { at: x, cut: starts.filter(|s| same_place(*s, x)).fold(x, f64::min) }
 }
 
-/// Where a clip that would start at `x` goes: where the last of `stays` on its place starts, so that
-/// the two start together, else `x` without what the sum missed by. A hair before the song is its
-/// start.
-pub(crate) fn landing(x: f64, stays: &[f64]) -> f64 {
-    let x = x.max(0.0);
-    let there = stays.iter().copied().filter(|s| same_place(*s, x)).max_by(f64::total_cmp);
-    let near = Some(clean(x)).filter(|c| (c - x).abs() < EPS);
-    there.or(near).unwrap_or(x)
+/// Where a clip that starts at `from` goes, `by` beats on: where the last of `stays` on its place
+/// starts, so that the two start together, else there without what the sum missed by. A hair before
+/// the song is its start.
+pub(crate) fn landing(from: f64, by: f64, stays: &[f64]) -> f64 {
+    let to = (from + by).max(0.0);
+    // Back from beat 1000 to beat 8, the sum misses by what a beat near 1000 does.
+    let missed = missed(from.abs().max(by.abs()).max(to));
+    let near = |x: f64, reach: f64| (x - to).abs() <= reach;
+    let there = stays.iter().copied().filter(|s| near(*s, SAME_PLACE + missed)).max_by(f64::total_cmp);
+    there.or(Some(clean(to)).filter(|c| near(*c, missed))).unwrap_or(to)
 }
 
 /// Make clip `c` last until beat `end`, never a rounding less: 0.2 + (0.9 - 0.2) is under 0.9.
@@ -56,13 +43,13 @@ fn until(c: &mut Clip, end: f64) {
 
 /// Put the points of automation clip `c` that are on edge `x`'s place where it is cut.
 fn points_on(c: &mut Clip, x: Edge) {
-    let (at, cut) = (x.at - c.start(), x.cut - c.start());
+    let (from, cut) = (c.start(), x.cut - c.start());
     let beats: Vec<&mut f64> = match c {
         Clip::Control(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
         Clip::Steps(c) => c.points.iter_mut().map(|p| &mut p.0).collect(),
         _ => return,
     };
-    beats.into_iter().filter(|b| same_place(**b, at)).for_each(|b| *b = cut);
+    beats.into_iter().filter(|b| same_place(from + **b, x.at)).for_each(|b| *b = cut);
 }
 
 /// A clip cut at a phrase's edges, each part where it was. The first part has the clip's id, the
@@ -117,7 +104,8 @@ impl Cut {
         if !matches!(self.inside, Clip::Control(_) | Clip::Steps(_)) {
             return self;
         }
-        let far = before(end - from, (to - from).abs());
+        // Whether it goes further than it is long: past its end, or it ends before it started.
+        let far = if to > from { before(end, to) } else { before(to + (end - from), from) };
         let (before, after) = (self.before.as_mut(), self.after.is_some());
         match (to > from, far) {
             // Later: the part before it plays on, up to the phrase, or to the part after it.
@@ -140,7 +128,7 @@ fn notes(c: &NoteClip, start: Option<Edge>, end: Option<Edge>) -> Option<Cut> {
     // Where each part starts and ends, in beats from the clip's start.
     let from = start.map_or(0.0, |x| x.cut - c.start);
     let to = end.map_or(c.length, |x| x.cut - c.start);
-    let sounds_before = |sounds: f64, x: Option<Edge>| x.is_some_and(|x| before(sounds, x.at - c.start));
+    let sounds_before = |sounds: f64, x: Option<Edge>| x.is_some_and(|x| before(c.start + sounds, x.at));
     let mut parts = [(0.0, from, vec![]), (from, to, vec![]), (to, c.length, vec![])];
     let mut any = false;
     for n in &c.notes {
