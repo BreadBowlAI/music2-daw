@@ -1,0 +1,209 @@
+//! AGENT-53: a stopped import's hidden copies are found by the list music2 keeps, and by nothing a
+//! file says of itself.
+
+use std::cell::RefCell;
+
+use super::*;
+use crate::testing::fixture;
+
+/// What a test runs as a copy is cleared up.
+type During = Option<Box<dyn Fn(&Path)>>;
+
+thread_local! {
+    /// Run once a copy is found to be one to take away, before its path is asked again: what another
+    /// program does meanwhile.
+    pub(crate) static CLEARING: RefCell<During> = const { RefCell::new(None) };
+}
+
+/// A number and a nanosecond, asked apart from the code: what anybody can read of the file at `p`.
+pub(crate) fn number_and_time(p: &Path) -> (u64, u64) {
+    let f = File::open(p).unwrap();
+    let made = f.metadata().unwrap().created().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    (m2_os::fs::file_id_of(&f).unwrap().index(), made.try_into().unwrap())
+}
+
+/// `song`'s list: each entry's file name, and what it says.
+pub(crate) fn listed(song: &Path) -> Vec<(String, serde_json::Value)> {
+    let Ok(entries) = std::fs::read_dir(song.join(".music2/imports")) else { return vec![] };
+    let all = entries.map(|e| e.unwrap()).map(|e| {
+        let text = std::fs::read(e.path()).unwrap();
+        (e.file_name().to_string_lossy().into_owned(), serde_json::from_slice(&text).unwrap_or_default())
+    });
+    all.collect()
+}
+
+/// The copy for `asset` that a killed import leaves in `song`: on the list, and held by nobody.
+/// (Never one that was held: a program another test starts holds its lock too, until it runs.)
+pub(crate) fn dead(song: &Path, asset: &str, bytes: &[u8]) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = format!("c{:032x}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let name = copy_name(asset, &id);
+    let path = song.join("assets").join(&name);
+    std::fs::create_dir_all(song.join("assets")).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    std::mem::forget(list(song, &id, name, &File::open(&path).unwrap()).expect("listed"));
+    path
+}
+
+/// The entry of the copy at `copy`.
+fn entry_of(song: &Path, copy: &Path) -> PathBuf {
+    let id = copy.to_string_lossy().rsplit('.').nth(1).unwrap().to_string();
+    song.join(format!(".music2/imports/{id}.json"))
+}
+
+fn text(p: &Path) -> String {
+    std::fs::read_to_string(p).unwrap()
+}
+
+// A copy on the list is taken away while it is the very file that was listed, by its number and the
+// time it was made, whatever the asset is called. Any other file under its name stays, and so does
+// the copy under any other name. A render's sweep takes none of them.
+#[test]
+fn a_part_with_its_files_number_is_swept_only_while_it_is_that_file() {
+    for asset in ["take.wav", "a.f1.wav", ".f2", "one.f3.4", "b.f5-6", "kick.wav.12"] {
+        let song = fixture("examples/first-song");
+        let song = &song.0;
+        // Moved aside, so its number stays taken, and another file put there.
+        let own = dead(song, asset, b"ours");
+        crate::render::sweep(&song.join("assets"));
+        assert_eq!(text(&own), "ours", "{asset}: no render's");
+        let aside = song.join("assets/aside");
+        std::fs::rename(&own, &aside).unwrap();
+        std::fs::write(&own, "theirs").unwrap();
+        clear_up(song);
+        assert_eq!((text(&own), text(&aside)), ("theirs".into(), "ours".into()), "{asset}");
+        assert!(listed(song).is_empty(), "{asset}: that copy isn't there any more");
+        // Its number, made some other time; its time, and another number.
+        for other in ["file", "made"] {
+            let own = dead(song, asset, b"ours");
+            let at = entry_of(song, &own);
+            let mut entry: serde_json::Value = serde_json::from_str(&text(&at)).unwrap();
+            entry[other] = (entry[other].as_u64().unwrap() + 1).into();
+            std::fs::write(&at, entry.to_string()).unwrap();
+            clear_up(song);
+            assert_eq!(text(&own), "ours", "{asset}: another {other}");
+            assert!(!at.exists(), "{asset}: another {other}");
+        }
+        // Gone.
+        let own = dead(song, asset, b"ours");
+        std::fs::remove_file(&own).unwrap();
+        clear_up(song);
+        assert!(listed(song).is_empty(), "{asset}: gone");
+        // Itself.
+        let own = dead(song, asset, b"ours");
+        clear_up(song);
+        assert!(!own.exists() && listed(song).is_empty(), "{asset}");
+    }
+}
+
+// Another file put where a copy was, once it was looked at, stays.
+#[test]
+fn a_file_put_where_a_copy_was_while_it_is_cleared_up_stays() {
+    let song = fixture("examples/first-song");
+    let copy = dead(&song.0, "take.wav", b"ours");
+    CLEARING.with(|c| {
+        *c.borrow_mut() = Some(Box::new(|p: &Path| {
+            std::fs::rename(p, p.with_file_name("aside")).unwrap();
+            std::fs::write(p, "theirs").unwrap();
+        }))
+    });
+    clear_up(&song.0);
+    CLEARING.with(|c| *c.borrow_mut() = None);
+    assert_eq!(text(&copy.with_file_name("aside")), "ours", "it was looked at");
+    assert_eq!(text(&copy), "theirs");
+}
+
+// A copy that an import holds stays, and so does its entry, for when that import is stopped.
+#[test]
+fn a_copy_that_is_held_stays_on_the_list() {
+    let song = fixture("examples/first-song");
+    let copy = dead(&song.0, "take.wav", b"ours");
+    let held = File::open(&copy).unwrap();
+    assert!(m2_os::fs::try_lock(&held).unwrap());
+    clear_up(&song.0);
+    assert_eq!(text(&copy), "ours");
+    assert!(entry_of(&song.0, &copy).exists());
+}
+
+// An entry that can't be read, one that says another id's copy and one that leads out of `assets/`
+// take nothing away, nor are they taken away: one of them may be just being written.
+#[test]
+fn an_entry_that_is_no_copys_takes_nothing_away() {
+    let song = fixture("examples/first-song");
+    let whole = |copy: &Path, name: &str| {
+        let (file, made) = number_and_time(copy);
+        serde_json::json!({"copy": name, "file": file, "made": made}).to_string()
+    };
+    let out = song.0.join("tracks/kick.ts");
+    let was = text(&out);
+    type Say = Box<dyn Fn(&Path, &str) -> String>;
+    let says: [(&str, Say); 9] = [
+        ("nothing", Box::new(|_, _| String::new())),
+        ("half", Box::new(move |c, n| whole(c, n)[..40].to_string())),
+        ("no time", Box::new(|c, n| serde_json::json!({"copy": n, "file": number_and_time(c).0}).to_string())),
+        ("no number", Box::new(|c, n| serde_json::json!({"copy": n, "made": number_and_time(c).1}).to_string())),
+        ("another id", Box::new(move |c, n| whole(c, &n.replace(".part", "0.part")))),
+        ("no copy's name", Box::new(move |c, _| whole(c, "take.wav"))),
+        (
+            "out of the folder",
+            Box::new({
+                let out = out.clone();
+                move |_, _| whole(&out, "../tracks/kick.ts")
+            }),
+        ),
+        ("out of it, hidden", Box::new(move |c, n| whole(c, &format!("./../assets/{n}")))),
+        ("out of it, a Windows way", Box::new(move |c, n| whole(c, &format!(".\\..\\assets\\{n}")))),
+    ];
+    for (what, say) in says {
+        let copy = dead(&song.0, "take.wav", b"ours");
+        let at = entry_of(&song.0, &copy);
+        let said = say(&copy, copy.file_name().unwrap().to_str().unwrap());
+        std::fs::write(&at, &said).unwrap();
+        clear_up(&song.0);
+        assert_eq!(text(&copy), "ours", "{what}");
+        assert_eq!(text(&at), said, "{what}");
+    }
+    assert_eq!(text(&out), was);
+}
+
+// A folder, a link and a named pipe where a copy was are somebody else's: they stay, nothing waits
+// for them, and what a link leads to stays too, even the copy itself.
+#[cfg(unix)]
+#[test]
+fn what_is_no_file_where_a_copy_was_stays() {
+    let song = fixture("examples/first-song");
+    let aside = song.0.join("assets/aside");
+    for what in ["a folder", "a link to the copy", "a pipe"] {
+        let copy = dead(&song.0, "take.wav", b"ours");
+        std::fs::rename(&copy, &aside).unwrap();
+        match what {
+            "a folder" => std::fs::create_dir(&copy).unwrap(),
+            "a pipe" => assert!(std::process::Command::new("mkfifo").arg(&copy).status().unwrap().success()),
+            _ => std::os::unix::fs::symlink(&aside, &copy).unwrap(),
+        }
+        clear_up(&song.0);
+        assert!(copy.symlink_metadata().is_ok_and(|m| !m.is_file()), "{what}");
+        assert_eq!(text(&aside), "ours", "{what}");
+        assert!(listed(&song.0).is_empty(), "{what}");
+    }
+}
+
+// In a copy of the whole song, `.music2/` and hidden files too, the files are others: they stay.
+#[test]
+fn a_song_that_was_copied_keeps_its_files() {
+    let song = fixture("examples/first-song");
+    let copy = dead(&song.0, "take.wav", b"ours");
+    let (other, name) = (fixture("examples/first-song"), copy.file_name().unwrap());
+    let there = other.0.join("assets").join(name);
+    for folder in ["assets", ".music2/imports"] {
+        std::fs::create_dir_all(other.0.join(folder)).unwrap();
+        for e in std::fs::read_dir(song.0.join(folder)).unwrap().flatten() {
+            std::fs::copy(e.path(), other.0.join(folder).join(e.file_name())).unwrap();
+        }
+    }
+    clear_up(&other.0);
+    assert_eq!(text(&there), "ours");
+    assert_eq!(text(&copy), "ours");
+    clear_up(&song.0);
+    assert!(!copy.exists());
+}

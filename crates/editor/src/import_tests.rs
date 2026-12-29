@@ -10,6 +10,8 @@ use m2_song::{LaneData, Stored};
 
 use super::*;
 use crate::Gestures;
+use crate::copies::tests::{dead, listed, number_and_time};
+use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
 
 /// What a test runs mid-copy.
@@ -209,8 +211,8 @@ fn extra_channels_are_counted() {
     assert_eq!(decoded.unwrap().channels(), 2);
 }
 
-// D2: a part file is locked from the moment it is made: a render's or another import's sweep of
-// `assets/` never takes it halfway.
+// D2: a part file is locked from the moment it is made: neither a render's sweep of `assets/` nor
+// what another import clears up takes it halfway.
 #[test]
 fn a_part_being_copied_is_never_swept() {
     let song = fixture("examples/resample");
@@ -218,14 +220,14 @@ fn a_part_being_copied_is_never_swept() {
     DURING.with(|d| {
         *d.borrow_mut() = Some(Box::new(move |part: &Path| {
             crate::render::sweep(&folder);
-            crate::render::sweep_copies(&folder);
+            crate::copies::clear_up(folder.parent().unwrap());
             assert!(part.exists(), "the sweep left the part being copied");
         }))
     });
     let done = audio(&song.0, bytes("vox.wav", tone(0.5, 7.0)));
     DURING.with(|d| *d.borrow_mut() = None);
     assert_eq!(done.unwrap().0.asset.as_str(), "vox.wav");
-    // One whose name doesn't say which file it is may be anybody's: it stays, byte for byte.
+    // One that isn't on the list may be anybody's: it stays, byte for byte.
     let old = song.0.join("assets/.old.wav.1.part");
     std::fs::write(&old, b"half").unwrap();
     audio(&song.0, bytes("next.wav", tone(0.5, 8.0))).unwrap();
@@ -1503,15 +1505,6 @@ fn a_file_that_changes_while_the_names_are_listed_refuses_the_import() {
     }
 }
 
-/// The name music2 gives the hidden copy `file` of a recording, for one it named `like`: a killed
-/// import leaves it so.
-fn own_name(like: &Path, file: &Path) -> PathBuf {
-    let like = like.to_string_lossy();
-    let f = File::open(file).unwrap();
-    let made = f.metadata().unwrap().created().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    PathBuf::from(format!("{}.f{}-{made}.part", like.rsplit_once(".f").unwrap().0, m2_os::fs::file_id_of(&f).unwrap().index()))
-}
-
 // AGENT-53, D2: the part a killed import left is swept by the next; a file somebody put at its name
 // isn't, though nobody holds it either, not even one with the number of the file that went (ext4
 // gives a number away again at once).
@@ -1519,34 +1512,118 @@ fn own_name(like: &Path, file: &Path) -> PathBuf {
 fn a_dead_imports_part_is_swept_and_not_somebody_elses_file_there() {
     for (what, theirs) in [("its own", false), ("another's", true), ("another's, with its number", true)] {
         let song = fixture("examples/first-song");
-        let staged = stage(&song.0, bytes("take.wav", tone(0.5, 1.0)), &mut |_| {}).unwrap();
-        let named = part_of(&song.0, "take.wav");
-        assert_eq!(own_name(&named, &named), named, "{what}: its name says which file it is");
-        drop(staged);
-        // As a killed import leaves it: a file under the name that says it is that file, which nobody
-        // holds. (Not the one just dropped: a program that another test starts holds its lock too,
-        // until it runs.)
-        let dead = song.0.join("dead");
-        std::fs::write(&dead, tone(0.5, 1.0)).unwrap();
-        let mut part = own_name(&named, &dead);
-        if what == "another's, with its number" {
-            // The file that went was made some other time.
-            let name = part.to_string_lossy().into_owned();
-            part = PathBuf::from(name.replace(".part", "7.part"));
-        }
-        std::fs::rename(&dead, &part).unwrap();
+        let part = dead(&song.0, "take.wav", &tone(0.5, 1.0));
+        assert_eq!(part_of(&song.0, "take.wav"), part, "{what}: called as an import's is");
         let mut held = BTreeMap::from([("next.wav".to_string(), tone(0.25, 2.0))]);
         if theirs {
             match what {
                 "another's" => move_over(&part, tone(2.0, 9.0)),
-                _ => std::fs::write(&part, tone(2.0, 9.0)).unwrap(),
+                _ => {
+                    std::fs::write(&part, tone(2.0, 9.0)).unwrap();
+                    // The file that went was made some other time.
+                    let (entry, mut says) = listed(&song.0).remove(0);
+                    assert_eq!(
+                        (says["file"].as_u64(), says["made"].as_u64()),
+                        (Some(number_and_time(&part).0), Some(number_and_time(&part).1))
+                    );
+                    says["made"] = (number_and_time(&part).1 - 1).into();
+                    song.write(&format!(".music2/imports/{entry}"), says.to_string().as_bytes());
+                }
             }
             held.insert(part.file_name().unwrap().to_string_lossy().into_owned(), tone(2.0, 9.0));
         }
         let next = bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
         assert_eq!(next[0].asset.as_str(), "next.wav");
         assert_eq!(all_of(&song), held, "{what}");
+        assert!(listed(&song.0).is_empty(), "{what}");
     }
+}
+
+// AGENT-53: the entry of an import's copy says that very file while the import holds it, so a copy it
+// leaves when it is killed is found; it goes when the import lands, is refused or is let go.
+#[test]
+fn a_copy_is_on_the_list_until_its_import_is_done() {
+    for (kind, from) in kinds() {
+        let song = fixture("examples/first-song");
+        let both = || vec![bytes("one.wav", tone(0.5, 1.0)), bytes(kind, from.clone())];
+        let on_it = move |song: &Path| {
+            let mut says: Vec<_> = listed(song);
+            says.sort_by_key(|(_, says)| says["copy"].to_string());
+            let mut copies: Vec<PathBuf> = std::fs::read_dir(song.join("assets")).unwrap().map(|e| e.unwrap().path()).collect();
+            copies.retain(|p| p.file_name().unwrap().to_string_lossy().starts_with('.'));
+            copies.sort();
+            assert_eq!(says.len(), copies.len(), "{kind}");
+            for ((entry, says), copy) in says.iter().zip(&copies) {
+                let name = copy.file_name().unwrap().to_str().unwrap();
+                let (file, made) = number_and_time(copy);
+                assert_eq!(*says, serde_json::json!({"copy": name, "file": file, "made": made}), "{kind}");
+                assert!(name.ends_with(&entry.replace(".json", ".part")), "{kind}: {name} {entry}");
+            }
+            copies.len()
+        };
+        // Held: the second is being copied, and another import's look leaves both.
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (song_at, most) = (song.0.clone(), seen.clone());
+        DURING.with(|d| {
+            *d.borrow_mut() = Some(Box::new(move |_: &Path| {
+                crate::copies::clear_up(&song_at);
+                most.set(most.get().max(on_it(&song_at)));
+            }))
+        });
+        let r = bring(&song.0, both(), &mut |_| {});
+        DURING.with(|d| *d.borrow_mut() = None);
+        r.unwrap();
+        assert_eq!(seen.get(), 2, "{kind}");
+        assert!(listed(&song.0).is_empty(), "{kind}: landed");
+        // Refused, and staged but not wanted.
+        bring(&song.0, vec![bytes("two.wav", tone(0.5, 2.0)), bytes(kind, b"no sound".to_vec())], &mut |_| {}).unwrap_err();
+        assert!(listed(&song.0).is_empty(), "{kind}: refused");
+        let staged = stage(&song.0, bytes("three.wav", tone(0.5, 3.0)), &mut |_| {}).unwrap();
+        assert_eq!(listed(&song.0).len(), 1, "{kind}");
+        drop(staged);
+        assert!(listed(&song.0).is_empty(), "{kind}: let go");
+        assert!(assets(&song).iter().all(|n| !n.starts_with('.')), "{kind}: {:?}", assets(&song));
+    }
+}
+
+// AGENT-53: a copy that can't be taken away just then stays on the list for a later import: an
+// import's own, and one that a killed import left.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_cant_be_taken_away_stays_on_the_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |song: &Fixture, m| std::fs::set_permissions(song.0.join("assets"), std::fs::Permissions::from_mode(m)).unwrap();
+    for killed in [false, true] {
+        let song = fixture("examples/first-song");
+        if killed {
+            dead(&song.0, "take.wav", &tone(0.5, 1.0));
+            mode(&song, 0o555);
+            clear_up(&song.0);
+        } else {
+            let staged = stage(&song.0, bytes("take.wav", tone(0.5, 1.0)), &mut |_| {}).unwrap();
+            mode(&song, 0o555);
+            drop(staged);
+        }
+        mode(&song, 0o755);
+        let (all, copy) = (listed(&song.0), part_of(&song.0, "take.wav"));
+        assert_eq!(all.len(), 1, "killed: {killed}");
+        assert_eq!(
+            (all[0].1["file"].as_u64(), all[0].1["made"].as_u64()),
+            (Some(number_and_time(&copy).0), Some(number_and_time(&copy).1))
+        );
+    }
+}
+
+// AGENT-53: an import whose copies can't be put on the list comes in all the same; only, such a copy
+// stays if that import is killed.
+#[test]
+fn an_import_that_cant_list_its_copies_comes_in_still() {
+    let song = fixture("examples/first-song");
+    song.write(".music2/imports", b"a file where the list goes");
+    let done = bring(&song.0, vec![bytes("take.wav", tone(0.5, 1.0))], &mut |_| {}).unwrap();
+    assert_eq!(done[0].asset.as_str(), "take.wav");
+    assert_eq!(all_of(&song), BTreeMap::from([("take.wav".to_string(), tone(0.5, 1.0))]));
+    assert_eq!(std::fs::read(song.0.join(".music2/imports")).unwrap(), b"a file where the list goes");
 }
 
 /// Every file in `assets/`, dot files too, with its bytes.
@@ -1573,15 +1650,19 @@ fn like_parts(song: &Fixture) -> BTreeMap<String, Vec<u8>> {
     for n in &names {
         song.write(&format!("assets/{n}"), format!("{n}, somebody else's").as_bytes());
     }
-    // One whose name has its own number, as anybody can see it, and no time or another.
-    for more in ["", "-0", "-7"] {
-        let at = song.0.join("assets/numbered");
-        std::fs::write(&at, format!("numbered{more}, somebody else's")).unwrap();
-        let number = m2_os::fs::file_id_of(&File::open(&at).unwrap()).unwrap().index();
-        std::fs::rename(&at, song.0.join(format!("assets/.take.wav.1.12345.f{number}{more}.part"))).unwrap();
+    // One whose name tells its own number, as anybody can read it, and no time, another, or the very
+    // nanosecond it was made: all that a file can say of itself.
+    for of in [".first.wav.1.12345", ".x.2"] {
+        for (what, time) in [("no time", None), ("none known", Some(0)), ("its own", Some(1)), ("one later", Some(2))] {
+            let at = song.0.join("assets/numbered");
+            std::fs::write(&at, format!("{of}, {what}, somebody else's")).unwrap();
+            let (number, made) = number_and_time(&at);
+            let time = time.map_or(String::new(), |t| format!("-{}", if t == 0 { 0 } else { made + t - 1 }));
+            std::fs::rename(&at, song.0.join(format!("assets/{of}.f{number}{time}.part"))).unwrap();
+        }
     }
     let all = all_of(song);
-    assert_eq!(all.len(), names.len() + 3);
+    assert_eq!(all.len(), names.len() + 8);
     all
 }
 

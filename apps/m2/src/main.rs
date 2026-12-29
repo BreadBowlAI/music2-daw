@@ -1184,6 +1184,7 @@ fn run(args: Vec<String>) -> Result<()> {
             let words = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
             let sample = search::song_sample(&s, &id)?;
             m2_editor::library::samples::still_plain(&sample).map_err(|e| anyhow!("{id} can't be added: {e}."))?;
+            m2_editor::import::clear_up(&dir);
             let staged =
                 m2_editor::import::stage(&dir, m2_editor::import::Source::Path(sample.file.clone()), &mut |_| {}).map_err(words)?;
             let (file, noted) = staged.name_noted(Some(&sample.from)).map_err(words)?;

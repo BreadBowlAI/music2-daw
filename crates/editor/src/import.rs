@@ -38,7 +38,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clips::{self, Gesture};
-use crate::render::{is_at, name_new, numbered_part, part_path, sweep_copies};
+pub use crate::copies::clear_up;
+use crate::copies::{self, Listed};
+use crate::render::{is_at, name_new};
 use crate::tracks::{self, AUDIO_LANE, NewTrack, Play};
 use crate::{EditError, Edited};
 
@@ -248,6 +250,7 @@ pub(crate) fn assets_in(folder: &Path) -> Vec<(String, PathBuf)> {
 /// was copied, and the file there, decoded all the same, has its own waveform). Checks all it can
 /// before copying; a failure leaves nothing.
 pub fn audio(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Imported, EditError> {
+    clear_up(dir);
     stage(dir, from, each)?.name()
 }
 
@@ -256,6 +259,7 @@ pub fn audio(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
 pub fn bring(dir: &Path, from: Vec<Source>, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Vec<Imported>, EditError> {
     let folder = dir.join(ASSETS);
     let made_folder = !folder.exists();
+    clear_up(dir);
     let staged = from.into_iter().map(|f| stage(dir, f, each)).collect::<Result<Vec<_>, _>>();
     let done = staged.and_then(name_all);
     if done.is_err() && made_folder {
@@ -333,29 +337,25 @@ struct Part {
     file: File,
     /// Its own hashes: a part is no file of the song, for the kept ones to hold.
     hashes: HashCache,
+    /// It on the song's list of copies, for the next import if this one is stopped. It goes after the
+    /// file is named, or taken away.
+    listed: Option<Listed>,
 }
 
 impl Part {
-    /// An empty one in `folder` for `wanted`, made create-only. Its name says which file it is, so a
-    /// later sweep tells it from another file as well; that is known once the file is there, so it
-    /// is made as `.new` first. No sweep of an import's takes one called so.
-    fn new(folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
-        let name = |of: &str, drawn: &str| part_path(&folder.join(format!("{of}.{drawn}"))).map_err(std::io::Error::other);
-        let (path, file) = past_taken(folder, |drawn| {
-            let path = name("new", drawn)?;
+    /// An empty one in `song`'s `folder` (its `assets/`) for `wanted`, made create-only, locked, and
+    /// put on the song's list of copies: what a stopped import left is known by that alone.
+    fn new(song: &Path, folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
+        let (id, path, file) = past_taken(folder, |id| {
+            let path = folder.join(copies::copy_name(wanted.as_str(), id));
             #[cfg(test)]
             tests::MAKING.with(|m| m.borrow().as_ref().map(|making| making(&path)));
             let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
-            Ok((path, file))
+            Ok((id.to_string(), path, file))
         })?;
-        let _ = m2_os::fs::try_lock(&file);
-        let mut part = Part { path, file, hashes: HashCache::new() };
-        part.path = past_taken(folder, |drawn| {
-            let numbered = numbered_part(&name(wanted.as_str(), drawn)?, &part.file)?;
-            name_new(&part.path, &numbered)?;
-            Ok(numbered)
-        })?;
-        Ok(part)
+        let locked = m2_os::fs::try_lock(&file).is_ok_and(|taken| taken);
+        let listed = locked.then(|| copies::list(song, &id, copies::copy_name(wanted.as_str(), &id), &file)).flatten();
+        Ok(Part { path, file, hashes: HashCache::new(), listed })
     }
 
     /// Whether its path is still its file's.
@@ -395,8 +395,9 @@ impl Part {
 impl Drop for Part {
     fn drop(&mut self) {
         // Its file is open still, so no other one can have its number.
-        if self.is_ours() {
-            let _ = std::fs::remove_file(&self.path);
+        if self.is_ours() && std::fs::remove_file(&self.path).is_err() {
+            // There still: its entry stays too, for the next import.
+            std::mem::forget(self.listed.take());
         }
     }
 }
@@ -421,7 +422,7 @@ fn past_taken<T>(folder: &Path, mut make: impl FnMut(&str) -> std::io::Result<T>
     }
 }
 
-/// 128 random bits as hex, after a letter: no part's name ends in it as in a process id.
+/// 128 random bits as hex, after a letter: no copy's name ends in it as in a process id.
 fn drawn() -> String {
     use std::hash::{BuildHasher, Hasher, RandomState};
     let half = || RandomState::new().build_hasher().finish();
@@ -565,6 +566,7 @@ fn copy_changed(name: &str) -> EditError {
 
 /// The first part of [`audio`]: `from` checked, copied to a hidden part file in `dir`'s `assets/`
 /// and decoded (each piece to `each`), or the same bytes found there and decoded; not yet an asset.
+/// An import begins with one [`clear_up`], whatever it stages.
 pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Result<Staged, EditError> {
     let name = from.name();
     // One read for its header and its hash, so what is said of it is of the bytes looked for.
@@ -586,8 +588,7 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         // header and its audio are the same bytes (review F6). Then the same bytes there are that
         // asset.
         let wanted = AssetName::for_import(&as_wav(&name));
-        sweep_copies(&folder);
-        let part = Part::new(&folder, &wanted).map_err(io)?;
+        let part = Part::new(dir, &folder, &wanted).map_err(io)?;
         let written = match &from {
             Source::Path(p) => File::open(p).map_err(Copy::Io).and_then(|f| as_wav_in(&name, h.kind, f, &part)),
             Source::Bytes { bytes, .. } => as_wav_in(&name, h.kind, &bytes[..], &part),
@@ -633,8 +634,7 @@ pub fn stage(dir: &Path, from: Source, each: &mut dyn FnMut(&[Vec<f32>])) -> Res
         return Ok(Staged { file: said(h, asset, hash, true), part: None, folder });
     }
     let wanted = AssetName::for_import(&name);
-    sweep_copies(&folder);
-    let part = Part::new(&folder, &wanted).map_err(io)?;
+    let part = Part::new(dir, &folder, &wanted).map_err(io)?;
     // The bytes written, as the clip pins them: a file still being written elsewhere may have
     // changed since it was first read.
     let hash = part.fill(&from).map_err(io)?;

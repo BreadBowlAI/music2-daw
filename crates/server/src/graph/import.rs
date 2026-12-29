@@ -90,6 +90,7 @@ impl Graph {
     /// found), its peaks made from that one decode (D31): none is in the song yet. One refused says
     /// why, and those staged before it go. The caller holds [`IMPORTING`] until they are named.
     fn stage(dir: &Path, sources: Vec<Source>) -> Result<Vec<Staged>> {
+        import::clear_up(dir);
         let mut staged = vec![];
         for src in sources {
             let mut peaks = Peaks::builder();

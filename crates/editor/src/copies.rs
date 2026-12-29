@@ -1,0 +1,111 @@
+//! The list of the hidden copies imports are making in a song's `assets/` (AGENT-53): a small file
+//! for each in `.music2/imports/` (FMT-20). Anybody can give a file any name, and read off a file's
+//! number and time and put them in it, so no name says who made a file. This list does: music2
+//! writes it, and what a stopped import left is found by it, never by the names in `assets/`.
+
+use std::fs::File;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use m2_song::path::{ASSETS, LOCAL};
+use serde::{Deserialize, Serialize};
+
+use crate::render::is_at;
+
+/// Where the list is, in [`LOCAL`].
+const LIST: &str = "imports";
+
+/// One copy: its name in `assets/`, and which file it is ([`which`]).
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    copy: String,
+    file: u64,
+    made: u64,
+}
+
+/// A copy on the list, until this goes.
+pub(crate) struct Listed(PathBuf);
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `id`'s copy in `folder`: the name of a hidden file for `asset`. No render's: those end in a
+/// process id, and `id` starts with a letter.
+pub(crate) fn copy_name(asset: &str, id: &str) -> String {
+    format!(".{asset}.{id}.part")
+}
+
+/// Put `copy` ([`copy_name`]) of `id`, which is `file`, on `song`'s list. Its lock is held by now,
+/// so nobody clears it up. None if it can't be told from another file, or the list can't be
+/// written: then it is never cleared up, only left.
+pub(crate) fn list(song: &Path, id: &str, copy: String, file: &File) -> Option<Listed> {
+    let (number, made) = which(file)?;
+    let entry = serde_json::to_vec(&Entry { copy, file: number, made }).ok()?;
+    let folder = song.join(LOCAL).join(LIST);
+    std::fs::create_dir_all(&folder).ok()?;
+    let at = folder.join(format!("{id}.json"));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&at).ok()?;
+    let listed = Listed(at);
+    f.write_all(&entry).ok()?;
+    Some(listed)
+}
+
+/// Take away the copies on `song`'s list that nobody holds: imports that were stopped left them. An
+/// entry goes with its copy, or when that isn't there any more. One that can't be read stays, as it
+/// may be one just being written.
+pub fn clear_up(song: &Path) {
+    let Ok(entries) = std::fs::read_dir(song.join(LOCAL).join(LIST)) else { return };
+    for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+        let at = e.path();
+        if read(&at).is_some_and(|entry| is_gone(&song.join(ASSETS).join(&entry.copy), &entry)) {
+            let _ = std::fs::remove_file(at);
+        }
+    }
+}
+
+/// The entry at `at`, if it is of a copy of its own id's name: never a path to somewhere else.
+fn read(at: &Path) -> Option<Entry> {
+    let id = at.file_name()?.to_str()?.strip_suffix(".json")?;
+    let entry: Entry = serde_json::from_slice(&std::fs::read(at).ok()?).ok()?;
+    let asset = entry.copy.strip_prefix('.')?.strip_suffix(&format!(".{id}.part"))?;
+    (!asset.contains(['/', '\\'])).then_some(entry)
+}
+
+/// Whether the copy at `path` isn't there, once it is taken away if it is and nobody holds it.
+/// Another file there is somebody else's, and stays.
+fn is_gone(path: &Path, entry: &Entry) -> bool {
+    match m2_os::fs::entry(path) {
+        // A pipe there would be waited for, a link followed.
+        Ok(there) if !there.file => return true,
+        Err(e) if e.kind() == ErrorKind::NotFound => return true,
+        Err(_) => return false,
+        Ok(_) => {}
+    }
+    let Ok(f) = File::open(path) else { return false };
+    let Some(now) = which(&f) else { return false };
+    if now != (entry.file, entry.made) {
+        return true;
+    }
+    if !m2_os::fs::try_lock(&f).is_ok_and(|taken| taken) {
+        return false;
+    }
+    #[cfg(test)]
+    tests::CLEARING.with(|c| c.borrow().as_ref().map(|clearing| clearing(path)));
+    // Asked of its path last: another file may be there since it was opened.
+    !is_at(&f, path) || std::fs::remove_file(path).is_ok()
+}
+
+/// Which file `file` is: its number on the disk and the nanosecond it was made, as a volume may give
+/// a gone file's number to the next one (ext4 does). None when the volume doesn't say when.
+fn which(file: &File) -> Option<(u64, u64)> {
+    let made = file.metadata().ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let made = u64::try_from(made.as_nanos()).ok().filter(|made| *made != 0)?;
+    Some((m2_os::fs::file_id_of(file).ok()?.index(), made))
+}
+
+#[cfg(test)]
+#[path = "copies_tests.rs"]
+pub(crate) mod tests;

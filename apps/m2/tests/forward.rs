@@ -929,6 +929,15 @@ fn part_of(song: &Path, asset: &str) -> std::path::PathBuf {
     song.join("assets").join(all_of(song).keys().find(named).unwrap_or_else(|| panic!("no hidden copy of {asset}")))
 }
 
+/// `name` with the number the file at `at` has on its disk, and the nanosecond it was made.
+#[cfg(unix)]
+fn telling_name(name: &str, at: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let it = std::fs::metadata(at).unwrap();
+    let made = it.created().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    format!("{name}.f{}-{made}.part", it.ino())
+}
+
 // AGENT-53: an import that was killed leaves its hidden copy, and the next import takes that away,
 // with the app open as with it closed. What somebody else put at its name stays, byte for byte, and
 // so does every file that is only called like one.
@@ -944,6 +953,8 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
         ".take.wav.1.12345.f123-456.part",
         ".notes.part",
     ];
+    // These tell the number and the nanosecond of the very file they name, as anybody can read them.
+    let telling = [".first.wav.1.12345", ".x.2"];
     let files = Temp::new("import-killed");
     let at = |n: &str| files.0.join(n);
     wav(&at("first.wav"), 1.5);
@@ -977,6 +988,12 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
             for name in theirs {
                 std::fs::write(song.join("assets").join(name), format!("{name}, somebody else's")).unwrap();
             }
+            for name in telling {
+                let at = song.join("assets").join(name);
+                std::fs::write(&at, format!("{name}, somebody else's")).unwrap();
+                std::fs::rename(&at, song.join("assets").join(telling_name(name, &at))).unwrap();
+            }
+            let before = all_of(song);
             let pipe = at("pipe.wav");
             let _ = std::fs::remove_file(&pipe);
             mkfifo(&pipe);
@@ -984,7 +1001,12 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
             let args = [&["import"][..], &args.each_ref().map(String::as_str), &["--files-only"]].concat();
             let (mut import, _) = m2_started(&home, &args, &[]);
             let to = read_by_now(&pipe);
-            let part = part_of(song, "first.wav");
+            let mut now = all_of(song);
+            for (name, bytes) in &before {
+                assert!(now.remove(name).is_some_and(|b| b == *bytes), "{what}: an import took somebody else's {name}");
+            }
+            assert_eq!(now.len(), 1, "{what}: {:?}", now.keys());
+            let part = song.join("assets").join(now.keys().next().unwrap());
             import.kill().unwrap();
             import.wait().unwrap();
             drop(to);
@@ -998,10 +1020,21 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
         let open = App::open("first-song", killed);
         for song in [&open.song, &shut] {
             let case = format!("{what}, the app {}", if song == &shut { "closed" } else { "open" });
-            let mut held: BTreeMap<_, _> = theirs.map(|n| (n.to_string(), format!("{n}, somebody else's").into_bytes())).into();
-            if stays {
-                let part = part_of(song, "first.wav").file_name().unwrap().to_string_lossy().into_owned();
-                held.insert(part, b"somebody else's".to_vec());
+            let mut held = all_of(song);
+            for name in theirs {
+                assert_eq!(held[name], format!("{name}, somebody else's").as_bytes(), "{case}");
+            }
+            let told = telling.map(|name| {
+                let at = held.keys().find(|n| n.starts_with(&format!("{name}.f"))).unwrap().clone();
+                assert_eq!(held[&at], format!("{name}, somebody else's").as_bytes(), "{case}");
+                assert_eq!(at, telling_name(name, &song.join("assets").join(&at)), "{case}: its own number and time still");
+                at
+            });
+            let part = held.keys().find(|n| !theirs.contains(&n.as_str()) && !told.contains(n)).unwrap().clone();
+            assert_eq!(held[&part] == b"somebody else's", stays, "{case}");
+            assert_eq!(held.len(), theirs.len() + telling.len() + 1, "{case}");
+            if !stays {
+                held.remove(&part);
             }
             held.insert("late.wav".into(), late.clone());
             let args = ["import", song.to_str().unwrap(), &at("late.wav").to_string_lossy(), "--files-only", "--json"].map(String::from);
