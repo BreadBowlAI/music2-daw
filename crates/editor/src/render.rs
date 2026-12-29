@@ -526,7 +526,7 @@ fn file_id(p: &Path) -> Option<m2_os::fs::FileId> {
     m2_os::fs::file_id(p).ok()
 }
 
-/// Where a render or an import is written until it's complete: hidden, beside the file it becomes,
+/// Where a render or a take is written until it's complete: hidden, beside the file it becomes,
 /// and its own (a count in its name): two files of one name made at once never share a part
 /// (review F2).
 pub(crate) fn part_path(path: &Path) -> Result<PathBuf> {
@@ -544,17 +544,32 @@ fn is_part(name: &str) -> bool {
 }
 
 /// Remove the part files in `dir` left by renders that never finished: a render holds its
-/// part's lock until the part is named, and a killed program's locks are let go.
+/// part's lock until the part is named, and a killed program's locks are let go. An import's
+/// copies aren't called so, and go by their own list ([`crate::copies`]).
 pub(crate) fn sweep(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         if !e.file_type().is_ok_and(|t| t.is_file()) || !e.file_name().to_str().is_some_and(is_part) {
             continue;
         }
-        if File::open(e.path()).is_ok_and(|f| m2_os::fs::try_lock(&f).is_ok_and(|taken| taken)) {
+        let Ok(f) = File::open(e.path()) else { continue };
+        if !m2_os::fs::try_lock(&f).is_ok_and(|taken| taken) {
+            continue;
+        }
+        #[cfg(test)]
+        tests::SWEEPING.with(|s| s.borrow().as_ref().map(|sweeping| sweeping(&e.path())));
+        // Asked of its path last: another file may be there since it was opened.
+        if is_at(&f, &e.path()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// Whether `file` is what is at `path`, and no link to it. Asked of both now: some volumes number
+/// a file anew once it holds something.
+pub(crate) fn is_at(file: &File, path: &Path) -> bool {
+    let id = m2_os::fs::file_id_of(file).ok();
+    m2_os::fs::entry(path).is_ok_and(|e| e.file && Some(e.id) == id)
 }
 
 /// Give the finished `part` the name `path` only if nothing has it: a create-only rename fails if
@@ -573,6 +588,15 @@ mod tests {
     use m2_song::Project;
 
     use super::*;
+
+    /// What a test runs mid-sweep.
+    type During = Option<Box<dyn Fn(&Path)>>;
+
+    thread_local! {
+        /// Run once a part is found to be one to sweep, before its path is asked again: what another
+        /// program does meanwhile.
+        pub(super) static SWEEPING: std::cell::RefCell<During> = const { std::cell::RefCell::new(None) };
+    }
 
     /// The rate these tests render at; a project renders at its own (RENDER-31a).
     const SAMPLE_RATE: u32 = 48_000;
@@ -923,6 +947,33 @@ mod tests {
         assert!(live.exists() && other.exists());
         drop(held);
         assert!(is_part(".a.wav.12.part") && !is_part(".a.wav.part") && !is_part("a.wav.12.part") && !is_part("..12.part"));
+    }
+
+    // AGENT-53: a name that ends in anything but a process id is no render's part: an import's copy
+    // isn't called as one, nor is a file whose name tells its own number and time.
+    #[test]
+    fn a_name_that_tells_a_files_number_is_no_renders_part() {
+        for n in ["take.wav.12.f7", "take.wav.1.12.f7-8", "take.wav.f7-8", "x.2.f7-8", "take.wav.c0123456789abcdef0123456789abcdef"] {
+            assert!(!is_part(&format!(".{n}.part")), "{n}");
+        }
+    }
+
+    // AGENT-53: another file put where a part was once a render's sweep has looked at that part stays.
+    #[test]
+    fn a_file_put_where_a_part_was_while_it_is_swept_stays() {
+        let dir = pad_song(r#"{"clips": []}"#);
+        let part = part_path(&dir.0.join("take.wav")).unwrap();
+        std::fs::write(&part, "ours").unwrap();
+        SWEEPING.with(|s| {
+            *s.borrow_mut() = Some(Box::new(|p: &Path| {
+                std::fs::rename(p, p.with_file_name("aside")).unwrap();
+                std::fs::write(p, "theirs").unwrap();
+            }))
+        });
+        sweep(&dir.0);
+        SWEEPING.with(|s| *s.borrow_mut() = None);
+        assert_eq!(std::fs::read_to_string(dir.0.join("aside")).unwrap(), "ours", "it was looked at");
+        assert_eq!(std::fs::read_to_string(&part).unwrap(), "theirs");
     }
 
     fn compiled(dir: &Dir) -> (Arc<m2_session::Compiled>, PackageSet) {

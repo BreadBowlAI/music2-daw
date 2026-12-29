@@ -2,6 +2,7 @@
 //! refusals in words that leave nothing), and the placing (one Tx, the file taken in first).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use m2_session::Session;
@@ -9,15 +10,26 @@ use m2_song::{LaneData, Stored};
 
 use super::*;
 use crate::Gestures;
+use crate::copies::tests::{dead, listed, number_and_time};
+use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
 
 /// What a test runs mid-copy.
 type During = Option<Box<dyn Fn(&Path)>>;
 
 thread_local! {
+    /// Run with the path a part is about to be made at, each time one is tried.
+    pub(super) static MAKING: RefCell<During> = const { RefCell::new(None) };
     /// Run with the part file, after it is filled and pushed and before it is decoded and named; or
     /// with the asset whose bytes are the same, before it is decoded.
     pub(super) static DURING: RefCell<During> = const { RefCell::new(None) };
+    /// Run with the part file of a FLAC or an AIFF once its WAV is written and pushed, before music2
+    /// first reads that WAV.
+    pub(super) static WRITTEN: RefCell<During> = const { RefCell::new(None) };
+    /// Run with `assets/` each time its files were listed.
+    pub(super) static LISTED: RefCell<During> = const { RefCell::new(None) };
+    /// Run with a part file just before it is given its name, after the last look at every file.
+    pub(super) static NAMING: RefCell<During> = const { RefCell::new(None) };
 }
 
 /// [`super::audio`], with the pieces its check decoded put together (none when nothing was).
@@ -199,8 +211,8 @@ fn extra_channels_are_counted() {
     assert_eq!(decoded.unwrap().channels(), 2);
 }
 
-// D2: a part file is locked from the moment it is made: a render's or another import's sweep of
-// `assets/` never takes it halfway.
+// D2: a part file is locked from the moment it is made: neither a render's sweep of `assets/` nor
+// what another import clears up takes it halfway.
 #[test]
 fn a_part_being_copied_is_never_swept() {
     let song = fixture("examples/resample");
@@ -208,16 +220,18 @@ fn a_part_being_copied_is_never_swept() {
     DURING.with(|d| {
         *d.borrow_mut() = Some(Box::new(move |part: &Path| {
             crate::render::sweep(&folder);
+            crate::copies::clear_up(folder.parent().unwrap());
             assert!(part.exists(), "the sweep left the part being copied");
         }))
     });
     let done = audio(&song.0, bytes("vox.wav", tone(0.5, 7.0)));
     DURING.with(|d| *d.borrow_mut() = None);
     assert_eq!(done.unwrap().0.asset.as_str(), "vox.wav");
-    // A part nobody holds (a killed import's) is swept by the next.
-    std::fs::write(song.0.join("assets/.old.wav.1.part"), b"half").unwrap();
+    // One that isn't on the list may be anybody's: it stays, byte for byte.
+    let old = song.0.join("assets/.old.wav.1.part");
+    std::fs::write(&old, b"half").unwrap();
     audio(&song.0, bytes("next.wav", tone(0.5, 8.0))).unwrap();
-    assert!(!assets(&song).iter().any(|n| n.ends_with(".part")), "{:?}", assets(&song));
+    assert_eq!(std::fs::read(&old).unwrap(), b"half");
 }
 
 #[test]
@@ -822,6 +836,256 @@ fn a_file_there_that_changes_during_its_import_is_never_taken_for_good() {
     assert_eq!(codes, ["asset.changed"]);
 }
 
+/// What somebody else does to a file the song has.
+type Change = fn(&Path);
+
+/// The same path, another file: written beside and moved over, as most programs save.
+fn move_over(there: &Path, bytes: Vec<u8>) {
+    let next = there.with_extension("next");
+    std::fs::write(&next, bytes).unwrap();
+    std::fs::rename(next, there).unwrap();
+}
+
+/// Two seconds of another tone, moved over it.
+fn replaced(there: &Path) {
+    move_over(there, tone(2.0, 9.0));
+}
+
+/// Four bytes near its beginning written over, where they are.
+fn near_the_start(there: &Path) {
+    use std::io::Seek;
+    let mut f = std::fs::OpenOptions::new().write(true).open(there).unwrap();
+    f.seek(std::io::SeekFrom::Start(1_000)).unwrap();
+    f.write_all(&[1, 2, 3, 4]).unwrap();
+}
+
+/// [`near_the_start`], and its time put back. The time of its last change can't be: this goes on
+/// until the volume's clock has moved past the one before, as it has when somebody writes later. On
+/// a volume with no such time (exFAT and FAT on a Mac) it never moves: that is said, not waited for.
+fn near_the_start_unsaid(there: &Path) {
+    let was = m2_os::fs::Stamp::at(there).unwrap();
+    let when = std::fs::metadata(there).unwrap().modified().unwrap();
+    let began = std::time::Instant::now();
+    while m2_os::fs::Stamp::at(there).unwrap().ctime == was.ctime {
+        assert!(began.elapsed().as_secs() < 30, "this volume keeps no time of a change but the one a program can set");
+        near_the_start(there);
+        at_time(there, when);
+    }
+}
+
+fn at_time(there: &Path, when: std::time::SystemTime) {
+    std::fs::OpenOptions::new().write(true).open(there).unwrap().set_modified(when).unwrap();
+}
+
+/// Its bytes as they were, its time now.
+fn touched(there: &Path) {
+    at_time(there, std::time::SystemTime::now());
+}
+
+/// `bytes` in `song`'s `assets/` as `name`, an hour old: its hash is kept (FMT-16), as any file's
+/// is that was there a while.
+fn there_a_while(song: &Fixture, name: &str, bytes: &[u8]) -> PathBuf {
+    song.write(&format!("assets/{name}"), bytes);
+    let there = song.0.join("assets").join(name);
+    at_time(&there, std::time::SystemTime::now() - std::time::Duration::from_secs(3_600));
+    there
+}
+
+/// `files` brought in with `while_late` run as `late.wav`, the last of them, is copied, when every
+/// file before it was read, and found in the song.
+fn bring_while(song: &Fixture, files: Vec<Source>, while_late: impl Fn() + 'static) -> Result<Vec<Imported>, EditError> {
+    DURING.with(|d| {
+        *d.borrow_mut() = Some(Box::new(move |p: &Path| {
+            if p.to_string_lossy().contains("late.wav") {
+                while_late()
+            }
+        }))
+    });
+    let r = bring(&song.0, files, &mut |_| {});
+    DURING.with(|d| *d.borrow_mut() = None);
+    r
+}
+
+// AGENT-53: the last look at a file the song has already takes as long as reading it does, when
+// somebody touched it. One that somebody changes during that reading, behind where it has come to,
+// is refused as well: what was read is no file any more, or another than the one that is there.
+#[test]
+fn a_file_there_that_changes_while_it_is_checked_refuses_the_import() {
+    let whole = tone(3.0, 1.0);
+    let changes: [(&str, Change); 5] = [
+        ("replaced", replaced),
+        ("written over near its start", near_the_start),
+        ("written over near its start, its time put back", near_the_start_unsaid),
+        ("cut short", |p| std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(150_000).unwrap()),
+        ("gone", |p| std::fs::remove_file(p).unwrap()),
+    ];
+    let from = json!({"folder": true});
+    for (what, change) in changes {
+        // Several files; one, as a Sampler's is set; and one with a sample's note (LIB-7).
+        for how in ["several", "one", "noted"] {
+            let song = fixture("examples/first-song");
+            let old = there_a_while(&song, "old.wav", &whole);
+            let changed = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let (at, left) = (old.clone(), changed.clone());
+            let checked = move || {
+                touched(&at);
+                let (at, left) = (at.clone(), left.clone());
+                m2_song::WhileHashed::new(&at.clone(), move |read| {
+                    let mut left = left.lock().unwrap();
+                    if read > 100_000 && left.is_none() {
+                        change(&at);
+                        *left = Some(std::fs::read(&at).ok());
+                    }
+                })
+            };
+            let take = bytes("take.wav", whole.clone());
+            let r = match how {
+                "several" => {
+                    let kept = std::cell::RefCell::new(None);
+                    bring_while(&song, vec![take, bytes("late.wav", tone(0.25, 2.0))], move || *kept.borrow_mut() = Some(checked()))
+                }
+                _ => {
+                    let staged = stage(&song.0, take, &mut |_| {}).unwrap();
+                    let _checked = checked();
+                    staged.name_noted((how == "noted").then_some(&from)).map(|(file, _)| vec![file])
+                }
+            };
+            let left = changed.lock().unwrap().take().expect("it was read again, and changed");
+            let why = match r {
+                Err(e) => e.to_string(),
+                Ok(done) => panic!("{what}, {how}: came in as {done:?}"),
+            };
+            assert!(why.contains("take.wav") && why.contains("assets/old.wav") && why.contains("changed"), "{what}, {how}: {why}");
+            let kept: &[&str] = if left.is_some() { &["old.wav"] } else { &[] };
+            assert_eq!(assets(&song), kept, "{what}, {how}: nothing of the import, no part, no note");
+            assert_ne!(left.as_ref(), Some(&whole), "{what}, {how}: it did change");
+            assert_eq!(std::fs::read(&old).ok(), left, "{what}, {how}: somebody else's, never touched");
+        }
+    }
+}
+
+// AGENT-53: the files the song has already are looked at together. One that changes while another of
+// them is read, before it or after, refuses the import.
+#[test]
+fn a_file_there_that_changes_while_another_is_checked_refuses_the_import() {
+    let (one, two) = (tone(3.0, 1.0), tone(3.0, 2.0));
+    let changes: [(&str, Change); 3] =
+        [("replaced", replaced), ("written over near its start", near_the_start), ("gone", |p| std::fs::remove_file(p).unwrap())];
+    for (what, change) in changes {
+        // The one that changes, and the one that is read: the first of the import, or the second.
+        for (changes, read) in [("one.wav", "two.wav"), ("two.wav", "one.wav")] {
+            // Whether the one that changes was read again too, or known by its stamp.
+            for both in [false, true] {
+                let song = fixture("examples/first-song");
+                there_a_while(&song, "one.wav", &one);
+                there_a_while(&song, "two.wav", &two);
+                let of = |n: &str| song.0.join("assets").join(n);
+                let (at, by, done) = (of(changes), of(read), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+                let (kept, was) = (std::cell::RefCell::new(None), done.clone());
+                let r = bring_while(
+                    &song,
+                    vec![bytes("first.wav", one.clone()), bytes("second.wav", two.clone()), bytes("late.wav", tone(0.25, 3.0))],
+                    move || {
+                        touched(&by);
+                        if both {
+                            touched(&at);
+                        }
+                        let (at, was) = (at.clone(), was.clone());
+                        *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&by, move |read| {
+                            if read > 100_000 && !was.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                                change(&at);
+                            }
+                        }));
+                    },
+                );
+                let case = format!("{changes} {what} while {read} is read, both touched: {both}");
+                assert!(done.load(std::sync::atomic::Ordering::SeqCst), "{case}: it was read again");
+                let why = match r {
+                    Err(e) => e.to_string(),
+                    Ok(done) => panic!("{case}: came in as {done:?}"),
+                };
+                let said = if changes == "one.wav" { "first.wav" } else { "second.wav" };
+                assert!(why.contains(said) && why.contains(&format!("assets/{changes}")) && why.contains("changed"), "{case}: {why}");
+                let kept: Vec<&str> = ["one.wav", "two.wav"].into_iter().filter(|n| *n != changes || what != "gone").collect();
+                assert_eq!(assets(&song), kept, "{case}");
+                assert_eq!(std::fs::read(of(read)).unwrap(), if read == "one.wav" { &one[..] } else { &two[..] }, "{case}");
+            }
+        }
+    }
+}
+
+// AGENT-53: a file the song has already whose bytes are what they were is that file still, whatever
+// became of its time, before it is looked at again or while it is. It is read again only as often as
+// it changed under the reading.
+#[test]
+fn a_file_there_that_is_only_touched_comes_in_still() {
+    let whole = tone(3.0, 1.0);
+    type Meanwhile = fn(&Path, &[u8]);
+    let cases: [(&str, Option<Meanwhile>, bool, usize); 4] = [
+        // This new, it may have changed in the tick it was made in.
+        ("nobody touched it", None, false, 1),
+        ("touched before", None, true, 1),
+        ("touched before, and as it is read", Some(|p, _| touched(p)), true, 2),
+        ("saved again as it is read, the same bytes", Some(|p, b| move_over(p, b.to_vec())), true, 2),
+    ];
+    for (what, meanwhile, before, reads) in cases {
+        let song = fixture("examples/first-song");
+        let old = there_a_while(&song, "old.wav", &whole);
+        let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (kept, count, at, b) = (std::cell::RefCell::new(None), read.clone(), old.clone(), whole.clone());
+        let files = vec![bytes("take.wav", whole.clone()), bytes("late.wav", tone(0.25, 2.0))];
+        let done = bring_while(&song, files, move || {
+            if before {
+                touched(&at);
+            }
+            let (at, b, count) = (at.clone(), b.clone(), count.clone());
+            *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&at.clone(), move |read| {
+                let nth = count.load(std::sync::atomic::Ordering::SeqCst);
+                if read == 0 {
+                    count.store(nth + 1, std::sync::atomic::Ordering::SeqCst);
+                }
+                if let (131_072, 1, Some(meanwhile)) = (read, nth, meanwhile) {
+                    meanwhile(&at, &b);
+                }
+            }));
+        });
+        let done = done.unwrap_or_else(|e| panic!("{what}: {e}"));
+        let said: Vec<_> = done.iter().map(|f| (f.asset.as_str(), f.reused, f.seconds, f.hash)).collect();
+        let late = m2_song::Sha::of(&tone(0.25, 2.0));
+        assert_eq!(said, [("old.wav", true, 3.0, m2_song::Sha::of(&whole)), ("late.wav", false, 0.25, late)], "{what}");
+        assert_eq!(assets(&song), ["late.wav", "old.wav"], "{what}");
+        assert_eq!(std::fs::read(&old).unwrap(), whole, "{what}");
+        assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), reads, "{what}: how often it was read again");
+    }
+}
+
+// AGENT-53: a file somebody writes to all the time never stands still to be looked at. The import
+// doesn't go on reading it for ever, nor take a hash that is of no moment of it.
+#[test]
+fn a_file_there_that_never_stands_still_refuses_the_import() {
+    let whole = tone(3.0, 1.0);
+    let song = fixture("examples/first-song");
+    let old = there_a_while(&song, "old.wav", &whole);
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (kept, count, at) = (std::cell::RefCell::new(None), read.clone(), old.clone());
+    let files = vec![bytes("take.wav", whole.clone()), bytes("late.wav", tone(0.25, 2.0))];
+    let r = bring_while(&song, files, move || {
+        touched(&at);
+        let (at, count) = (at.clone(), count.clone());
+        *kept.borrow_mut() = Some(m2_song::WhileHashed::new(&at.clone(), move |read| {
+            if read == 131_072 {
+                touched(&at);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }));
+    });
+    let why = r.expect_err("it never stood still").to_string();
+    assert!(why.contains("take.wav") && why.contains("assets/old.wav") && why.contains("kept changing"), "{why}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 3, "read so often, and no more");
+    assert_eq!(assets(&song), ["old.wav"]);
+    assert_eq!(std::fs::read(&old).unwrap(), whole);
+}
+
 // AGENT-53: a file the song has already must still be that file when the import goes into the
 // song. One that changes while a later file is copied refuses them all: nothing of the import is
 // left, and the file there stays as somebody made it. The same import again brings it in anew.
@@ -890,6 +1154,991 @@ fn a_file_there_that_changes_while_another_comes_in_refuses_the_import() {
     }
 }
 
+/// The hidden part file the song in `dir` keeps its new recording `name` in, until it is named.
+fn part_of(dir: &Path, name: &str) -> PathBuf {
+    let names = std::fs::read_dir(dir.join("assets")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()));
+    let mut parts = names.filter(|(n, _)| n.starts_with(&format!(".{name}.")) && n.ends_with(".part"));
+    let (_, part) = parts.next().unwrap_or_else(|| panic!("no part of {name}"));
+    assert!(parts.next().is_none(), "one part of {name}");
+    part
+}
+
+/// What somebody else does to a new recording's part file, and whether what is there then is theirs.
+const TO_A_PART: [(&str, Change, bool); 9] = [
+    ("replaced", replaced, true),
+    ("replaced by a file of the same bytes", |p| move_over(p, std::fs::read(p).unwrap()), true),
+    ("cut short", |p| std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(400).unwrap(), false),
+    ("written over near its start", near_the_start, false),
+    ("written over near its start, its time put back", near_the_start_unsaid, false),
+    ("made longer", |p| std::fs::OpenOptions::new().append(true).open(p).unwrap().write_all(&[0; 4]).unwrap(), false),
+    ("gone", |p| std::fs::remove_file(p).unwrap(), false),
+    ("gone, and another file made there", |p| (std::fs::remove_file(p).unwrap(), std::fs::write(p, tone(2.0, 9.0)).unwrap()).0, true),
+    ("a folder", |p| (std::fs::remove_file(p).unwrap(), std::fs::create_dir(p).unwrap()).0, true),
+];
+
+/// `r` refused all of an import because of `name`, whose part changed.
+#[track_caller]
+fn refused_for(r: Result<Vec<Imported>, EditError>, name: &str, case: &str) {
+    let why = refusal(r.map(|done| panic!("{case}: came in as {done:?}")));
+    assert!(why.starts_with(name) && why.contains("changed") && why.contains("nothing came in"), "{case}: {why}");
+}
+
+/// The recordings an import makes a new file of: a WAV as it is, a FLAC and an AIFF as a WAV.
+fn kinds() -> [(&'static str, Vec<u8>); 3] {
+    [("take.wav", tone(0.5, 1.0)), ("take.flac", flac("16bit-mono.flac")), ("take.aiff", aiff("16bit-stereo.aiff"))]
+}
+
+// AGENT-53: a new recording waits in a hidden part file until every other one is copied. It comes in
+// only if that very file is there still, with the bytes that were checked: one that somebody changed
+// meanwhile refuses them all before the first is named, and what is somebody else's stays.
+#[test]
+fn a_recording_that_changes_before_it_is_named_refuses_the_import() {
+    let from = json!({"folder": true});
+    for (name, file) in kinds() {
+        for (what, change, theirs) in TO_A_PART {
+            // Before the next is copied; after it, the last of them; beside one that the song has
+            // already; alone, as a Sampler's is; and alone with a sample's note (LIB-7).
+            for how in ["first", "last", "beside", "one", "noted"] {
+                let case = format!("{name}, {what}, {how}");
+                let song = fixture("examples/first-song");
+                let staged = |n: &str, b: Vec<u8>| stage(&song.0, bytes(n, b), &mut |_| {}).unwrap();
+                let mut kept = vec![];
+                let mut files = vec![];
+                match how {
+                    "last" => files.push(staged("early.wav", tone(0.25, 2.0))),
+                    "beside" => {
+                        there_a_while(&song, "old.wav", &tone(0.25, 3.0));
+                        kept.push("old.wav".to_string());
+                        files.push(staged("again.wav", tone(0.25, 3.0)));
+                    }
+                    _ => {}
+                }
+                files.push(staged(name, file.clone()));
+                let part = part_of(&song.0, "take.wav");
+                change(&part);
+                let left = std::fs::read(&part).ok();
+                if how == "first" {
+                    files.push(staged("late.wav", tone(0.25, 2.0)));
+                }
+                let r = match how {
+                    "one" | "noted" => files.remove(0).name_noted((how == "noted").then_some(&from)).map(|(f, _)| vec![f]),
+                    _ => name_all(files),
+                };
+                refused_for(r, name, &case);
+                if theirs {
+                    kept.insert(0, part.file_name().unwrap().to_string_lossy().into_owned());
+                }
+                assert_eq!(assets(&song), kept, "{case}: nothing of the import, and what is somebody else's");
+                if theirs {
+                    assert_eq!(std::fs::read(&part).ok(), left, "{case}: as they left it");
+                }
+            }
+        }
+    }
+}
+
+// AGENT-53: the same as one import does it, from the first file read to the last: the first is
+// changed while the last is copied.
+#[test]
+fn a_recording_that_changes_while_another_is_copied_refuses_the_import() {
+    for (name, file) in kinds() {
+        for (what, change, theirs) in TO_A_PART {
+            let case = format!("{name}, {what}");
+            let song = fixture("examples/first-song");
+            let (dir, left) = (song.0.clone(), std::rc::Rc::new(std::cell::RefCell::new(None)));
+            let seen = left.clone();
+            let r = bring_while(&song, vec![bytes(name, file.clone()), bytes("late.wav", tone(0.25, 2.0))], move || {
+                let part = part_of(&dir, "take.wav");
+                change(&part);
+                *seen.borrow_mut() = Some((part.clone(), std::fs::read(&part).ok()));
+            });
+            let (part, left) = left.borrow_mut().take().expect("it changed");
+            refused_for(r, name, &case);
+            let there = theirs.then(|| part.file_name().unwrap().to_string_lossy().into_owned());
+            // No `assets/` at all, as before it, when nothing is in it.
+            let is: Vec<String> = if theirs { assets(&song) } else { vec![] };
+            assert_eq!(is, there.into_iter().collect::<Vec<_>>(), "{case}");
+            assert_eq!(song.0.join("assets").exists(), theirs, "{case}");
+            if theirs {
+                assert_eq!(std::fs::read(&part).ok(), left, "{case}: as they left it");
+            }
+            let done = bring(&song.0, vec![bytes(name, file.clone())], &mut |_| {}).unwrap();
+            assert_eq!(done[0].asset.as_str(), "take.wav", "{case}: the same import again brings it in");
+            if theirs {
+                assert_eq!(std::fs::read(&part).ok(), left, "{case}: nor does the next import take it");
+            }
+        }
+    }
+}
+
+// AGENT-53: a part file that somebody moved elsewhere and left a link to is not at its place any
+// more: a link is never named into the song, nor is the file it leads to taken away.
+#[cfg(unix)]
+#[test]
+fn a_recording_moved_away_with_a_link_left_refuses_the_import() {
+    let song = fixture("examples/first-song");
+    let whole = tone(0.5, 1.0);
+    let files = vec![stage(&song.0, bytes("take.wav", whole.clone()), &mut |_| {}).unwrap()];
+    let (part, moved) = (part_of(&song.0, "take.wav"), song.0.join("moved.wav"));
+    std::fs::rename(&part, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &part).unwrap();
+    refused_for(name_all(files), "take.wav", "moved");
+    assert_eq!(assets(&song), [part.file_name().unwrap().to_string_lossy().into_owned()]);
+    assert_eq!(std::fs::read(&moved).unwrap(), whole);
+}
+
+// AGENT-53: whatever ends an import, only the part files it made go. One that somebody else put
+// where a part was stays, with its bytes; the others' parts go.
+#[test]
+fn a_refused_import_leaves_somebody_elses_file_where_a_part_was() {
+    let theirs = tone(2.0, 9.0);
+    for (name, file) in kinds() {
+        for ends in ["a file there changed", "a later file doesn't read", "a later file is damaged", "dropped"] {
+            let case = format!("{name}, {ends}");
+            let song = fixture("examples/first-song");
+            let old = there_a_while(&song, "old.wav", &tone(0.25, 3.0));
+            let staged = |n: &str, b: Vec<u8>| stage(&song.0, bytes(n, b), &mut |_| {});
+            let files = vec![
+                staged("again.wav", tone(0.25, 3.0)).unwrap(),
+                staged(name, file.clone()).unwrap(),
+                staged("late.wav", tone(0.25, 2.0)).unwrap(),
+            ];
+            let part = part_of(&song.0, "take.wav");
+            replaced(&part);
+            match ends {
+                "a file there changed" => {
+                    std::fs::OpenOptions::new().write(true).open(&old).unwrap().set_len(400).unwrap();
+                    let why = name_all(files).expect_err(&case).to_string();
+                    assert!(why.contains("assets/old.wav") && why.contains("changed"), "{case}: {why}");
+                }
+                "a later file doesn't read" => {
+                    assert!(staged("notes.txt", b"no sound".to_vec()).is_err());
+                    drop(files);
+                }
+                "a later file is damaged" => {
+                    assert!(staged("cut.wav", cut(tone(0.5, 4.0))).is_err());
+                    drop(files);
+                }
+                _ => drop(files),
+            }
+            assert_eq!(assets(&song), [part.file_name().unwrap().to_string_lossy().into_owned(), "old.wav".into()], "{case}");
+            assert_eq!(std::fs::read(&part).unwrap(), theirs, "{case}: as they left it");
+        }
+    }
+}
+
+// AGENT-53: files with the same bytes in one import are one asset, and the later one's part goes: only
+// if it is still the file the import made.
+#[test]
+fn a_recording_given_twice_never_takes_somebody_elses_file() {
+    for (name, file) in kinds() {
+        let song = fixture("examples/first-song");
+        let staged = |n: &str| stage(&song.0, bytes(n, file.clone()), &mut |_| {}).unwrap();
+        let ext = name.rsplit_once('.').unwrap().1;
+        let twin = format!("twin.{ext}");
+        let files = vec![staged(name), staged(&twin)];
+        let part = part_of(&song.0, "twin.wav");
+        replaced(&part);
+        refused_for(name_all(files), &twin, name);
+        assert_eq!(assets(&song), [part.file_name().unwrap().to_string_lossy().into_owned()], "{name}");
+        assert_eq!(std::fs::read(&part).unwrap(), tone(2.0, 9.0), "{name}: as they left it");
+    }
+}
+
+// AGENT-53: what an import says of its files is so of the files that are there: some the song had
+// already, some new, some made from a FLAC or an AIFF, two of one name, two of the same bytes.
+#[test]
+fn what_an_import_says_is_so_of_the_files_that_are_there() {
+    let song = fixture("examples/first-song");
+    there_a_while(&song, "old.wav", &tone(0.75, 3.0));
+    let stereo = wav_bytes(2, 44_100, 0.5, |i, c| 0.3 * (i as f32 * 0.02 + c as f32).sin());
+    let done = bring(
+        &song.0,
+        vec![
+            bytes("again.wav", tone(0.75, 3.0)),
+            bytes("take.wav", tone(1.5, 1.0)),
+            bytes("take.flac", flac("16bit-mono.flac")),
+            bytes("choir.aiff", aiff("16bit-stereo.aiff")),
+            bytes("take.wav", stereo.clone()),
+            bytes("twin.wav", stereo),
+        ],
+        &mut |_| {},
+    )
+    .unwrap();
+    let named: Vec<_> = done.iter().map(|f| (f.asset.as_str(), f.reused)).collect();
+    let whole =
+        [("old.wav", true), ("take.wav", false), ("take 2.wav", false), ("choir.wav", false), ("take 3.wav", false), ("take 3.wav", true)];
+    assert_eq!(named, whole);
+    for f in &done {
+        let there = song.0.join("assets").join(f.asset.as_str());
+        let wav = hound::WavReader::open(&there).unwrap();
+        let seconds = wav.duration() as f64 / wav.spec().sample_rate as f64;
+        assert_eq!((f.hash, f.rate, f.seconds), (m2_song::Sha::of_file(&there).unwrap(), wav.spec().sample_rate, seconds), "{f:?}");
+    }
+    let mut names = assets(&song);
+    names.retain(|n| !n.ends_with(".json"));
+    assert_eq!(names, ["choir.wav", "old.wav", "take 2.wav", "take 3.wav", "take.wav"], "and no part");
+}
+
+// AGENT-53: a new recording whose time alone changes (a backup, an indexer) comes in still, before the
+// last look at it or during it.
+#[test]
+fn a_recording_that_is_only_touched_comes_in_still() {
+    for (name, file) in kinds() {
+        let song = fixture("examples/first-song");
+        let files = vec![
+            stage(&song.0, bytes(name, file.clone()), &mut |_| {}).unwrap(),
+            stage(&song.0, bytes("late.wav", tone(0.25, 2.0)), &mut |_| {}).unwrap(),
+        ];
+        let part = part_of(&song.0, "take.wav");
+        let whole = std::fs::read(&part).unwrap();
+        touched(&part);
+        let once = std::sync::atomic::AtomicBool::new(false);
+        let at = part.clone();
+        let _during = m2_song::WhileHashed::new(&part, move |read| {
+            if read > 0 && !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                touched(&at);
+            }
+        });
+        let done = name_all(files).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!((done[0].asset.as_str(), done[0].hash), ("take.wav", m2_song::Sha::of(&whole)), "{name}");
+        assert_eq!(std::fs::read(song.0.join("assets/take.wav")).unwrap(), whole, "{name}");
+        assert!(!assets(&song).iter().any(|n| n.ends_with(".part")), "{name}: {:?}", assets(&song));
+    }
+}
+
+// AGENT-53: a new recording somebody changes while it is read once more, behind where the reading has
+// come to, is refused as well.
+#[test]
+fn a_recording_that_changes_while_it_is_checked_refuses_the_import() {
+    for (what, change, theirs) in TO_A_PART {
+        let song = fixture("examples/first-song");
+        let staged = |n: &str, b: Vec<u8>| stage(&song.0, bytes(n, b), &mut |_| {}).unwrap();
+        let files = vec![staged("take.wav", tone(3.0, 1.0)), staged("late.wav", tone(3.0, 2.0))];
+        let (take, late) = (part_of(&song.0, "take.wav"), part_of(&song.0, "late.wav"));
+        let once = std::sync::atomic::AtomicBool::new(false);
+        let at = take.clone();
+        // As the one after it is read: the first was read already.
+        let _during = m2_song::WhileHashed::new(&late, move |read| {
+            if read > 100_000 && !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                change(&at);
+            }
+        });
+        // Touched, so it is read again however long the staging took.
+        touched(&late);
+        refused_for(name_all(files), "take.wav", what);
+        let kept: Vec<String> = theirs.then(|| take.file_name().unwrap().to_string_lossy().into_owned()).into_iter().collect();
+        assert_eq!(assets(&song), kept, "{what}");
+    }
+}
+
+// AGENT-53: a new recording somebody writes to all the time is not read for ever.
+#[test]
+fn a_recording_that_never_stands_still_refuses_the_import() {
+    let song = fixture("examples/first-song");
+    let files = vec![stage(&song.0, bytes("take.wav", tone(3.0, 1.0)), &mut |_| {}).unwrap()];
+    let part = part_of(&song.0, "take.wav");
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (at, count) = (part.clone(), read.clone());
+    let _during = m2_song::WhileHashed::new(&part, move |read| {
+        if read == 131_072 {
+            touched(&at);
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    touched(&part);
+    let why = refusal(name_all(files).map(|done| panic!("it never stood still: {done:?}")));
+    assert!(why.starts_with("take.wav") && why.contains("kept changing") && why.contains("nothing came in"), "{why}");
+    assert_eq!(read.load(std::sync::atomic::Ordering::SeqCst), 3, "read so often, and no more");
+    assert!(assets(&song).is_empty(), "{:?}", assets(&song));
+}
+
+// AGENT-53: the same while the recording itself is still being copied, written as a WAV or decoded: a
+// good file in its place is not named for it, and a damaged one is not taken for it, nor away.
+#[test]
+fn a_recording_replaced_while_it_is_staged_refuses_the_import() {
+    for (name, file) in kinds() {
+        for (what, other) in [("a good file", tone(2.0, 9.0)), ("a damaged file", cut(tone(2.0, 9.0))), ("no recording", b"notes".to_vec())]
+        {
+            let case = format!("{name}, {what}");
+            let song = fixture("examples/first-song");
+            let theirs = other.clone();
+            DURING.with(|d| *d.borrow_mut() = Some(Box::new(move |part: &Path| move_over(part, theirs.clone()))));
+            // By the staging itself: the app keeps what it drew of the audio, by its hash, from then on.
+            let r = stage(&song.0, bytes(name, file.clone()), &mut |_| {}).map(|f| vec![f.file().clone()]);
+            DURING.with(|d| *d.borrow_mut() = None);
+            refused_for(r, name, &case);
+            assert_eq!(assets(&song).len(), 1, "{case}: {:?}", assets(&song));
+            assert_eq!(std::fs::read(part_of(&song.0, "take.wav")).unwrap(), other, "{case}: as they left it");
+        }
+    }
+}
+
+// AGENT-53: a pipe put where a copy is being made is not opened, which would wait for ever for
+// somebody to write to it: the import is refused.
+#[cfg(unix)]
+#[test]
+fn a_pipe_where_a_recording_is_staged_refuses_the_import() {
+    for (name, file) in kinds() {
+        let song = fixture("examples/first-song");
+        let (dir, (done, ended)) = (song.0.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            DURING.with(|d| {
+                *d.borrow_mut() = Some(Box::new(|part: &Path| {
+                    std::fs::remove_file(part).unwrap();
+                    assert!(std::process::Command::new("mkfifo").arg(part).status().unwrap().success());
+                }))
+            });
+            done.send(bring(&dir, vec![bytes(name, file)], &mut |_| {})).unwrap();
+        });
+        let r = ended.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{name}: it waits for the pipe ({e})"));
+        refused_for(r, name, name);
+        assert_eq!(assets(&song).len(), 1, "{name}: the pipe is as they left it");
+    }
+}
+
+// AGENT-53: listing the names that are taken takes a while in a folder of thousands, so it comes
+// before the last look, not after it: a file that changes while they are listed, one the song has or
+// a new one's copy, refuses them all.
+#[test]
+fn a_file_that_changes_while_the_names_are_listed_refuses_the_import() {
+    for (what, is_new) in [("a file there", false), ("a copy", true)] {
+        let song = fixture("examples/first-song");
+        let old = there_a_while(&song, "old.wav", &tone(0.5, 1.0));
+        let files = vec![
+            stage(&song.0, bytes("late.wav", tone(0.25, 3.0)), &mut |_| {}).unwrap(),
+            stage(&song.0, bytes("take.wav", tone(0.5, if is_new { 2.0 } else { 1.0 })), &mut |_| {}).unwrap(),
+        ];
+        let at = if is_new { part_of(&song.0, "take.wav") } else { old };
+        let (changed, once) = (at.clone(), std::cell::Cell::new(true));
+        LISTED.with(|l| {
+            *l.borrow_mut() = Some(Box::new(move |_: &Path| {
+                if once.take() {
+                    replaced(&changed)
+                }
+            }))
+        });
+        let r = name_all(files);
+        LISTED.with(|l| *l.borrow_mut() = None);
+        refused_for(r, "take.wav", what);
+        assert_eq!(std::fs::read(&at).unwrap(), tone(2.0, 9.0), "{what}: as they left it");
+        assert!(!song.0.join("assets/late.wav").exists() && !song.0.join("assets/take.wav").exists(), "{what}: {:?}", assets(&song));
+    }
+}
+
+// AGENT-53, D2: the part a killed import left is swept by the next; a file somebody put at its name
+// isn't, though nobody holds it either, not even one with the number of the file that went (ext4
+// gives a number away again at once).
+#[test]
+fn a_dead_imports_part_is_swept_and_not_somebody_elses_file_there() {
+    for (what, theirs) in [("its own", false), ("another's", true), ("another's, with its number", true)] {
+        let song = fixture("examples/first-song");
+        let part = dead(&song.0, "take.wav", &tone(0.5, 1.0));
+        assert_eq!(part_of(&song.0, "take.wav"), part, "{what}: called as an import's is");
+        let mut held = BTreeMap::from([("next.wav".to_string(), tone(0.25, 2.0))]);
+        if theirs {
+            match what {
+                "another's" => move_over(&part, tone(2.0, 9.0)),
+                _ => {
+                    std::fs::write(&part, tone(2.0, 9.0)).unwrap();
+                    // The file that went was made some other time.
+                    let (entry, mut says) = listed(&song.0).remove(0);
+                    assert_eq!(
+                        (says["file"].as_u64(), says["made"].as_u64()),
+                        (Some(number_and_time(&part).0), Some(number_and_time(&part).1))
+                    );
+                    says["made"] = (number_and_time(&part).1 - 1).into();
+                    song.write(&format!(".music2/imports/{entry}"), says.to_string().as_bytes());
+                }
+            }
+            held.insert(part.file_name().unwrap().to_string_lossy().into_owned(), tone(2.0, 9.0));
+        }
+        let next = bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
+        assert_eq!(next[0].asset.as_str(), "next.wav");
+        assert_eq!(all_of(&song), held, "{what}");
+        assert!(listed(&song.0).is_empty(), "{what}");
+    }
+}
+
+// AGENT-53: the entry of an import's copy says that very file while the import holds it, so a copy it
+// leaves when it is killed is found; it goes when the import lands, is refused or is let go.
+#[test]
+fn a_copy_is_on_the_list_until_its_import_is_done() {
+    for (kind, from) in kinds() {
+        let song = fixture("examples/first-song");
+        let both = || vec![bytes("one.wav", tone(0.5, 1.0)), bytes(kind, from.clone())];
+        let on_it = move |song: &Path| {
+            let mut says: Vec<_> = listed(song);
+            says.sort_by_key(|(_, says)| says["copy"].to_string());
+            let mut copies: Vec<PathBuf> = std::fs::read_dir(song.join("assets")).unwrap().map(|e| e.unwrap().path()).collect();
+            copies.retain(|p| p.file_name().unwrap().to_string_lossy().starts_with('.'));
+            copies.sort();
+            assert_eq!(says.len(), copies.len(), "{kind}");
+            for ((entry, says), copy) in says.iter().zip(&copies) {
+                let name = copy.file_name().unwrap().to_str().unwrap();
+                let (file, made) = number_and_time(copy);
+                assert_eq!(*says, serde_json::json!({"copy": name, "file": file, "made": made}), "{kind}");
+                assert!(name.ends_with(&entry.replace(".json", ".part")), "{kind}: {name} {entry}");
+            }
+            copies.len()
+        };
+        // Held: the second is being copied, and another import's look leaves both.
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (song_at, most) = (song.0.clone(), seen.clone());
+        DURING.with(|d| {
+            *d.borrow_mut() = Some(Box::new(move |_: &Path| {
+                crate::copies::clear_up(&song_at);
+                most.set(most.get().max(on_it(&song_at)));
+            }))
+        });
+        let r = bring(&song.0, both(), &mut |_| {});
+        DURING.with(|d| *d.borrow_mut() = None);
+        r.unwrap();
+        assert_eq!(seen.get(), 2, "{kind}");
+        assert!(listed(&song.0).is_empty(), "{kind}: landed");
+        // Refused, and staged but not wanted.
+        bring(&song.0, vec![bytes("two.wav", tone(0.5, 2.0)), bytes(kind, b"no sound".to_vec())], &mut |_| {}).unwrap_err();
+        assert!(listed(&song.0).is_empty(), "{kind}: refused");
+        let staged = stage(&song.0, bytes("three.wav", tone(0.5, 3.0)), &mut |_| {}).unwrap();
+        assert_eq!(listed(&song.0).len(), 1, "{kind}");
+        drop(staged);
+        assert!(listed(&song.0).is_empty(), "{kind}: let go");
+        assert!(assets(&song).iter().all(|n| !n.starts_with('.')), "{kind}: {:?}", assets(&song));
+    }
+}
+
+// AGENT-53: a copy that can't be taken away just then stays on the list for a later import: an
+// import's own, and one that a killed import left.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_cant_be_taken_away_stays_on_the_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |song: &Fixture, m| std::fs::set_permissions(song.0.join("assets"), std::fs::Permissions::from_mode(m)).unwrap();
+    for killed in [false, true] {
+        let song = fixture("examples/first-song");
+        if killed {
+            dead(&song.0, "take.wav", &tone(0.5, 1.0));
+            mode(&song, 0o555);
+            clear_up(&song.0);
+        } else {
+            let staged = stage(&song.0, bytes("take.wav", tone(0.5, 1.0)), &mut |_| {}).unwrap();
+            mode(&song, 0o555);
+            drop(staged);
+        }
+        mode(&song, 0o755);
+        let (all, copy) = (listed(&song.0), part_of(&song.0, "take.wav"));
+        assert_eq!(all.len(), 1, "killed: {killed}");
+        assert_eq!(
+            (all[0].1["file"].as_u64(), all[0].1["made"].as_u64()),
+            (Some(number_and_time(&copy).0), Some(number_and_time(&copy).1))
+        );
+    }
+}
+
+// AGENT-53: an import whose copies can't be put on the list comes in all the same; only, such a copy
+// stays if that import is killed.
+#[test]
+fn an_import_that_cant_list_its_copies_comes_in_still() {
+    let song = fixture("examples/first-song");
+    song.write(".music2/imports", b"a file where the list goes");
+    let done = bring(&song.0, vec![bytes("take.wav", tone(0.5, 1.0))], &mut |_| {}).unwrap();
+    assert_eq!(done[0].asset.as_str(), "take.wav");
+    assert_eq!(all_of(&song), BTreeMap::from([("take.wav".to_string(), tone(0.5, 1.0))]));
+    assert_eq!(std::fs::read(song.0.join(".music2/imports")).unwrap(), b"a file where the list goes");
+}
+
+/// Every file in `assets/`, dot files too, with its bytes.
+fn all_of(song: &Fixture) -> BTreeMap<String, Vec<u8>> {
+    assets(song).into_iter().map(|n| (n.clone(), std::fs::read(song.0.join("assets").join(n)).unwrap())).collect()
+}
+
+/// Files of somebody else's in `song`'s `assets/` that are called as a hidden copy is, or was by an
+/// older music2, or nearly so; nobody holds them. All there now, with its bytes.
+fn like_parts(song: &Fixture) -> BTreeMap<String, Vec<u8>> {
+    let pid = std::process::id();
+    let mut names = [
+        ".draft.2026.part",
+        ".new.0.12345.part",
+        ".take.wav.12345.part",
+        ".take.wav.1.12345.part",
+        ".take.wav.1.12345.f123.part",
+        ".take.wav.1.12345.f123-456.part",
+        ".notes.part",
+    ]
+    .map(String::from)
+    .to_vec();
+    names.extend([format!(".new.9.{pid}.part"), format!(".take.wav.9.{pid}.part")]);
+    for n in &names {
+        song.write(&format!("assets/{n}"), format!("{n}, somebody else's").as_bytes());
+    }
+    // One whose name tells its own number, as anybody can read it, and no time, another, or the very
+    // nanosecond it was made: all that a file can say of itself.
+    for of in [".first.wav.1.12345", ".x.2"] {
+        for (what, time) in [("no time", None), ("none known", Some(0)), ("its own", Some(1)), ("one later", Some(2))] {
+            let at = song.0.join("assets/numbered");
+            std::fs::write(&at, format!("{of}, {what}, somebody else's")).unwrap();
+            let (number, made) = number_and_time(&at);
+            let time = time.map_or(String::new(), |t| format!("-{}", if t == 0 { 0 } else { made + t - 1 }));
+            std::fs::rename(&at, song.0.join(format!("assets/{of}.f{number}{time}.part"))).unwrap();
+        }
+    }
+    let all = all_of(song);
+    assert_eq!(all.len(), names.len() + 8);
+    all
+}
+
+// AGENT-53: an import takes away its own hidden copies and no other file, whatever it is called:
+// one that comes in, one that uses a file there, and one that is refused, of every kind of file.
+#[test]
+fn an_import_never_takes_away_a_file_that_is_called_like_a_part() {
+    let good = || bytes("good.wav", tone(0.25, 3.0));
+    let whole = |b: Vec<u8>| b;
+    let half = |b: Vec<u8>| b[..b.len() - 200].to_vec();
+    for (kind, from) in kinds() {
+        for (what, edit, there) in
+            [("comes in", &whole as &dyn Fn(Vec<u8>) -> Vec<u8>, false), ("is there already", &whole, true), ("is damaged", &half, false)]
+        {
+            let case = format!("{kind} {what}");
+            let song = fixture("examples/first-song");
+            let mut held = like_parts(&song);
+            if there {
+                let made = fixture("examples/first-song");
+                bring(&made.0, vec![bytes(kind, from.clone())], &mut |_| {}).unwrap();
+                for (name, bytes) in all_of(&made) {
+                    song.write(&format!("assets/{}", name.replace("take", "old")), &bytes);
+                    held.insert(name.replace("take", "old"), bytes);
+                }
+            }
+            let r = bring(&song.0, vec![good(), bytes(kind, edit(from.clone())), good()], &mut |_| {});
+            let came: Vec<String> = match (what, r) {
+                ("is damaged", Err(e)) => {
+                    assert!(e.to_string().contains(&format!("{kind} doesn't read as")), "{case}: {e}");
+                    vec![]
+                }
+                ("is damaged", Ok(done)) => panic!("{case}: came in as {done:?}"),
+                (_, done) => done.unwrap().iter().flat_map(|i| [i.asset.to_string(), format!("{}.json", i.asset)]).collect(),
+            };
+            let mut now = all_of(&song);
+            now.retain(|n, _| held.contains_key(n) || !came.contains(n));
+            assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>(), "{case}");
+            assert!(now == held, "{case}: byte for byte");
+        }
+    }
+    // Staged, and then not wanted.
+    let song = fixture("examples/first-song");
+    let held = like_parts(&song);
+    drop(stage(&song.0, good(), &mut |_| {}).unwrap());
+    assert!(all_of(&song) == held, "{:?}", assets(&song));
+}
+
+// AGENT-53: what an import leaves alone may have the very name it would give its own copy next (a
+// process id comes back, and its count starts again): it takes the one after.
+#[test]
+fn an_import_passes_over_names_that_are_taken() {
+    let song = fixture("examples/first-song");
+    let count = || {
+        let part = part_path(&song.0.join("new")).unwrap();
+        part.to_string_lossy().rsplit('.').nth(2).unwrap().parse::<u64>().unwrap()
+    };
+    let (next, pid) = (count() + 1, std::process::id());
+    for n in next..next + 20 {
+        song.write(&format!("assets/.new.{n}.{pid}.part"), format!("{n}, somebody else's").as_bytes());
+    }
+    let mut held = all_of(&song);
+    for (name, from) in kinds() {
+        assert_eq!(audio(&song.0, bytes(name, from)).unwrap().0.name, name);
+    }
+    let now = all_of(&song);
+    held.extend(now.iter().filter(|(n, _)| !n.starts_with('.')).map(|(n, b)| (n.clone(), b.clone())));
+    assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>());
+    assert!(now == held, "byte for byte");
+    assert_eq!(now.keys().filter(|n| n.starts_with('.')).count(), 20);
+}
+
+/// `files` brought into `song` while somebody else does `making` with each path a part is about to be
+/// made at; and how many there were.
+fn brought_while(song: &Fixture, files: Vec<Source>, making: impl Fn(usize, &Path) + 'static) -> (Result<Vec<Imported>, EditError>, usize) {
+    let tries = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = tries.clone();
+    MAKING.with(|m| {
+        *m.borrow_mut() = Some(Box::new(move |p: &Path| {
+            count.set(count.get() + 1);
+            making(count.get(), p);
+        }))
+    });
+    let r = bring(&song.0, files, &mut |_| {});
+    MAKING.with(|m| *m.borrow_mut() = None);
+    (r, tries.get())
+}
+
+/// Somebody else's file made at `p`, where nothing is.
+fn theirs_at(p: &Path) {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).unwrap();
+    f.write_all(p.file_name().unwrap().as_encoded_bytes()).unwrap();
+}
+
+/// What is in `assets/` is `held`, byte for byte, and the assets of `done`.
+#[track_caller]
+fn only_added(song: &Fixture, mut held: BTreeMap<String, Vec<u8>>, done: &[Imported], case: &str) {
+    let now = all_of(song);
+    for i in done {
+        assert_eq!(m2_song::Sha::of(&now[i.asset.as_str()]), i.hash, "{case}");
+        held.extend([i.asset.to_string(), format!("{}.json", i.asset)].into_iter().filter_map(|n| now.get(&n).map(|b| (n, b.clone()))));
+    }
+    assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>(), "{case}");
+    assert!(now == held, "{case}: byte for byte");
+}
+
+// AGENT-53: however many of the names an older music2 gave its hidden copies are taken, an import
+// comes in: 99, 100 and more, from the next one it would have given.
+#[test]
+fn any_number_of_taken_names_leaves_an_import_one() {
+    for taken in [99, 100, 101, 300] {
+        for (name, from) in kinds() {
+            let song = fixture("examples/first-song");
+            let part = part_path(&song.0.join("new")).unwrap();
+            let next = part.to_string_lossy().rsplit('.').nth(2).unwrap().parse::<u64>().unwrap() + 1;
+            for n in next..next + taken {
+                for of in ["new", name] {
+                    song.write(&format!("assets/.{of}.{n}.{}.part", std::process::id()), format!("{n}, somebody else's").as_bytes());
+                }
+            }
+            let held = all_of(&song);
+            let case = format!("{name}, {taken} taken");
+            let done = bring(&song.0, vec![bytes(name, from)], &mut |_| {}).unwrap_or_else(|e| panic!("{case}: {e}"));
+            only_added(&song, held, &done, &case);
+        }
+    }
+}
+
+// AGENT-53: a name somebody else takes as an import is about to make its copy there is theirs, and
+// the copy gets another, however often that happens.
+#[test]
+fn a_name_taken_as_a_part_is_made_is_passed_over() {
+    for taken in [1, 100, 250] {
+        for (name, from) in kinds() {
+            let song = fixture("examples/first-song");
+            std::fs::create_dir(song.0.join("assets")).unwrap();
+            for n in 1..taken {
+                song.write(&format!("assets/{n}.txt"), b"theirs");
+            }
+            let mut held = all_of(&song);
+            let at = std::rc::Rc::new(RefCell::new(vec![]));
+            let made = at.clone();
+            let (r, tries) = brought_while(&song, vec![bytes(name, from)], move |n, p| {
+                if n <= taken {
+                    theirs_at(p);
+                    made.borrow_mut().push(p.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            });
+            let case = format!("{name}, {taken} times");
+            let done = r.unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(tries, taken + 1, "{case}");
+            held.extend(at.borrow().iter().map(|n| (n.clone(), n.clone().into_bytes())));
+            assert_eq!(held.len(), 2 * taken - 1, "{case}: each another name");
+            only_added(&song, held, &done, &case);
+        }
+    }
+}
+
+// AGENT-53: a disk that calls every name taken, more than it has files, is not asked for ever: the
+// import says so, and leaves nothing.
+#[test]
+fn a_disk_that_has_every_name_taken_ends_an_import() {
+    let song = fixture("examples/first-song");
+    for n in 0..3 {
+        song.write(&format!("assets/{n}.txt"), b"theirs");
+    }
+    let (r, tries) = brought_while(&song, vec![bytes("take.wav", tone(0.5, 1.0))], |_, p| theirs_at(p));
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("couldn't bring take.wav in") && why.contains("exists"), "{why}");
+    // The first, and one for each of the four files there were then.
+    assert_eq!(tries, 5);
+    let now = all_of(&song);
+    assert_eq!(now.len(), 3 + tries, "{:?}", now.keys());
+    assert!(now.iter().all(|(n, b)| if n.ends_with(".txt") { b == b"theirs" } else { b == n.as_bytes() }), "each as it was made");
+}
+
+// AGENT-53: what isn't a name that is taken is no reason to try another: it is said at once.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_takes_no_file_says_so_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, from) in kinds() {
+        let song = fixture("examples/first-song");
+        song.write("assets/there.txt", b"theirs");
+        let folder = song.0.join("assets");
+        let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let (r, tries) = brought_while(&song, vec![bytes(name, from)], |_, _| {});
+        mode(0o755);
+        let why = r.unwrap_err().to_string();
+        assert!(why.contains(&format!("couldn't bring {name} in")) && why.contains("denied"), "{why}");
+        assert_eq!(tries, 1, "{name}");
+        assert_eq!(all_of(&song), BTreeMap::from([("there.txt".to_string(), b"theirs".to_vec())]), "{name}");
+    }
+}
+
+// AGENT-53, D2: files of one name brought in at once each come in, under names of their own, and
+// every file there stays as it is.
+#[test]
+fn imports_of_one_name_at_once_each_come_in() {
+    let song = fixture("examples/first-song");
+    let mut held = like_parts(&song);
+    song.write("assets/take.wav", b"there first");
+    held.insert("take.wav".into(), b"there first".to_vec());
+    let start = std::sync::Barrier::new(8);
+    let done: Vec<Imported> = std::thread::scope(|s| {
+        let each = |n: usize| {
+            let (song, start) = (&song.0, &start);
+            s.spawn(move || {
+                let files = (0..4).map(|i| bytes("take.wav", tone(0.1, (n * 4 + i) as f32))).collect();
+                start.wait();
+                bring(song, files, &mut |_| {}).unwrap()
+            })
+        };
+        let all: Vec<_> = (0..8).map(each).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let mut names: Vec<&str> = done.iter().map(|i| i.asset.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 32, "{names:?}");
+    only_added(&song, held, &done, "at once");
+}
+
+// AGENT-53: past the last look, a file that is no longer the import's own is still not given an
+// asset's name, nor taken away: the import ends there, and says so.
+#[test]
+fn somebody_elses_file_where_a_part_was_is_never_named() {
+    let theirs = tone(2.0, 9.0);
+    for (name, file) in kinds() {
+        let song = fixture("examples/first-song");
+        let files = vec![
+            stage(&song.0, bytes("early.wav", tone(0.25, 2.0)), &mut |_| {}).unwrap(),
+            stage(&song.0, bytes(name, file), &mut |_| {}).unwrap(),
+            stage(&song.0, bytes("late.wav", tone(0.25, 3.0)), &mut |_| {}).unwrap(),
+        ];
+        let part = part_of(&song.0, "take.wav");
+        let at = part.clone();
+        NAMING.with(|n| {
+            *n.borrow_mut() = Some(Box::new(move |p: &Path| {
+                if p == at {
+                    replaced(p);
+                }
+            }))
+        });
+        let r = name_all(files);
+        NAMING.with(|n| *n.borrow_mut() = None);
+        let why = r.expect_err(name).to_string();
+        assert!(why.contains(&format!("couldn't bring {name} in")), "{why}");
+        assert!(why.contains("; one file came in before it, as assets/early.wav"), "{why}");
+        let mut there = [part.file_name().unwrap().to_string_lossy().into_owned(), "early.wav".into()];
+        there.sort();
+        assert_eq!(assets(&song), there, "{name}");
+        assert_eq!(std::fs::read(&part).unwrap(), theirs, "{name}: as they left it");
+    }
+}
+
+/// The rate a WAV's header says and the frames it holds, by its bytes alone, and by every sample read.
+fn heard(wav: &[u8]) -> (u32, u64) {
+    let of = |at: usize, n: usize| wav[at..at + n].iter().rev().fold(0u64, |sum, b| sum << 8 | *b as u64);
+    let mut at = 12;
+    while &wav[at..at + 4] != b"data" {
+        at += 8 + of(at + 4, 4) as usize;
+    }
+    let (channels, rate, bits, data) = (of(22, 2), of(24, 4) as u32, of(34, 2), of(at + 4, 4));
+    let mut read = hound::WavReader::new(wav).unwrap();
+    assert_eq!((read.spec().channels as u64, read.spec().sample_rate, read.spec().bits_per_sample as u64), (channels, rate, bits));
+    let samples = read.samples::<i32>().map(Result::unwrap).count() as u64;
+    assert_eq!(samples * bits / 8, data);
+    (rate, samples / channels)
+}
+
+/// Write over a WAV where it is: `bytes` from `at` on.
+fn write_at(wav: &Path, at: u64, bytes: &[u8]) {
+    let mut f = std::fs::OpenOptions::new().write(true).open(wav).unwrap();
+    f.seek(std::io::SeekFrom::Start(at)).unwrap();
+    f.write_all(bytes).unwrap();
+}
+
+/// The rate a WAV's header says made what `to` makes of it, and its bytes a second with it.
+fn set_rate(wav: &Path, to: fn(u32) -> u32) {
+    let now = std::fs::read(wav).unwrap();
+    let rate = to(u32::from_le_bytes(now[24..28].try_into().unwrap()));
+    let frame = u16::from_le_bytes(now[32..34].try_into().unwrap()) as u32;
+    write_at(wav, 24, &[rate.to_le_bytes(), (rate * frame).to_le_bytes()].concat());
+}
+
+/// What another program does to the WAV music2 made of a FLAC or an AIFF before music2 first reads
+/// it, and what the import says then (`None`: it comes in).
+const TO_A_WAV: [(&str, Change, Option<&str>); 5] = [
+    ("nothing", |_| {}, None),
+    ("half its rate", |p| set_rate(p, |hz| hz / 2), None),
+    ("no RIFF", |p| write_at(p, 0, b"BAD!"), Some("doesn't read as")),
+    ("cut short", |p| std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(400).unwrap(), Some("doesn't read as")),
+    ("a rate of 100 Hz", |p| set_rate(p, |_| 100), Some("plays at 100 Hz")),
+];
+
+/// The FLACs and AIFFs an import makes a WAV of, and how many of their channels it leaves out.
+fn converted() -> [(&'static str, Vec<u8>, Format, u16); 4] {
+    [
+        ("take.flac", flac("16bit-stereo.flac"), Format::Flac, 0),
+        ("take.aiff", aiff("16bit-stereo.aiff"), Format::Aiff, 0),
+        ("take.flac", flac("16bit-3ch.flac"), Format::Flac, 1),
+        ("take.aiff", aiff("16bit-3ch.aiff"), Format::Aiff, 1),
+    ]
+}
+
+/// `run` with `change` done to the WAV made of a `take`, once it is written and before music2 first
+/// reads it; and the bytes it had then.
+fn written_while<T>(change: Change, run: impl FnOnce() -> T) -> (T, Vec<u8>) {
+    let then = std::rc::Rc::new(RefCell::new(vec![]));
+    let kept = then.clone();
+    WRITTEN.with(|w| {
+        *w.borrow_mut() = Some(Box::new(move |p: &Path| {
+            if p.to_string_lossy().contains(".take.wav.") {
+                change(p);
+                *kept.borrow_mut() = std::fs::read(p).unwrap();
+            }
+        }))
+    });
+    let r = run();
+    WRITTEN.with(|w| *w.borrow_mut() = None);
+    let then = then.borrow().clone();
+    assert!(!then.is_empty(), "its WAV was written");
+    (r, then)
+}
+
+// AGENT-53, FMT-24: the WAV made of a FLAC or an AIFF is read whole and checked, whether a file of
+// its bytes is in the song already or not, and what is said of it is of that WAV: its rate, its
+// seconds and its hash, against the file there. The file it was made from is said as it was. One
+// that doesn't read is refused in the same words either way, and leaves nothing.
+#[test]
+fn a_wav_made_of_a_flac_or_an_aiff_is_checked_the_same_when_its_bytes_are_there() {
+    for (name, from, format, dropped) in converted() {
+        for (what, change, refused) in TO_A_WAV {
+            let mut said = vec![];
+            let mut wav = vec![];
+            for there in [false, true] {
+                let case = format!("{name} less {dropped}, {what}, there already: {there}");
+                let song = fixture("examples/first-song");
+                let mut held = BTreeMap::new();
+                if there {
+                    // Its bytes as the first import's were just before they were first read.
+                    song.write("assets/old.wav", &wav);
+                    held.insert("old.wav".to_string(), wav.clone());
+                }
+                let mut pieces = 0;
+                let (r, then) =
+                    written_while(change, || bring(&song.0, vec![bytes(name, from.clone())], &mut |piece| pieces += piece[0].len() as u64));
+                assert!(!there || then == wav, "{case}: the same bytes");
+                wav = then;
+                if let Some(words) = refused {
+                    let why = refusal(r.map(|done| panic!("{case}: came in as {done:?}")));
+                    assert!(why.starts_with(name) && why.contains(words), "{case}: {why}");
+                    assert_eq!(song.0.join("assets").exists(), there, "{case}");
+                    assert!(!there || all_of(&song) == held, "{case}: {:?}", assets(&song));
+                    // The hidden copy's own name is another each time.
+                    let words = why.split(' ').map(|w| if w.contains("/.take.wav.") { "…" } else { w });
+                    said.push(words.collect::<Vec<_>>().join(" "));
+                    continue;
+                }
+                let done = r.unwrap_or_else(|e| panic!("{case}: {e}"));
+                let asset = if there { "old.wav" } else { "take.wav" };
+                let file = std::fs::read(song.0.join("assets").join(asset)).unwrap();
+                let (rate, frames) = heard(&file);
+                assert_eq!(rate, if what == "nothing" { 48_000 } else { 24_000 }, "{case}");
+                assert_eq!(
+                    done,
+                    [Imported {
+                        asset: AssetName::new(asset).unwrap(),
+                        name: name.into(),
+                        hash: Sha::of(&file),
+                        seconds: frames as f64 / rate as f64,
+                        rate,
+                        dropped_channels: dropped,
+                        reused: there,
+                        made_from: Some(MadeFrom { file: name.into(), format, hash: Sha::of(&from) }),
+                    }],
+                    "{case}"
+                );
+                assert!(file == wav, "{case}: what was read is what came in");
+                // The peaks of one there are kept by its hash: none are made of it again.
+                assert_eq!(pieces, if there { 0 } else { frames }, "{case}");
+                assert_eq!(assets(&song), [asset.to_string(), format!("{asset}.json")], "{case}");
+            }
+            assert!(said.is_empty() || said[0] == said[1], "{name}, {what}: {said:?}");
+        }
+    }
+}
+
+// AGENT-53: the clip a FLAC or an AIFF whose WAV is there already makes is as long as that WAV
+// plays; and one that is damaged leaves nothing of the others of its import, and the song as it was.
+#[test]
+fn a_flac_or_an_aiff_that_is_there_already_is_placed_as_its_wav_plays_or_not_at_all() {
+    for (name, from, ..) in converted() {
+        for (what, change, refused) in TO_A_WAV {
+            let first = fixture("examples/resample");
+            let (_, wav) = written_while(change, || bring(&first.0, vec![bytes(name, from.clone())], &mut |_| {}));
+            let song = fixture("examples/resample");
+            song.write("assets/old.wav", &wav);
+            let (held, mut s) = (all_of(&song), song.open());
+            let (before, lane) = (chops(&s), song.read("data/chops/clips.json"));
+            let files = vec![bytes("early.wav", tone(0.25, 2.0)), bytes(name, from.clone()), bytes("late.wav", tone(0.25, 3.0))];
+            let (r, _) =
+                written_while(change, || bring(&song.0, files, &mut |_| {}).and_then(|files| place(&mut s, &files, &lane_target(16.0))));
+            if refused.is_some() {
+                assert!(r.is_err(), "{name}, {what}");
+                assert!(all_of(&song) == held, "{name}, {what}: {:?}", assets(&song));
+                assert_eq!((chops(&s), song.read("data/chops/clips.json")), (before, lane), "{name}, {what}");
+                assert!(crate::undo(&mut s).is_err(), "{name}, {what}: no undo step");
+                continue;
+            }
+            r.unwrap_or_else(|e| panic!("{name}, {what}: {e}"));
+            let (rate, frames) = heard(&wav);
+            // 120 BPM: two beats a second.
+            let beats = frames as f64 / rate as f64 * 2.0;
+            let made: Vec<_> = chops(&s).into_iter().filter(|c| c.start >= 16.0).map(|c| (c.asset, c.start, c.length)).collect();
+            let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{name}, {what}: {made:?}");
+            assert_eq!(made.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["early.wav", "old.wav", "late.wav"], "{name}, {what}");
+            near(made[1].2, beats);
+            near(made[2].1, 16.5 + beats);
+        }
+    }
+}
+
+// AGENT-53: a file another takes the place of while it is imported comes in as one of them, whole:
+// its seconds and its rate are of the bytes its hash is of. It is a pipe as it is first opened, so
+// the other one is there from the second time on.
+#[cfg(unix)]
+#[test]
+fn what_is_said_of_a_file_is_of_the_bytes_that_came_in() {
+    let (long, short) = (tone(3.0, 1.0), tone(0.25, 2.0));
+    for there in [None, Some(&short), Some(&long)] {
+        let song = fixture("examples/first-song");
+        if let Some(there) = there {
+            song.write("assets/old.wav", there);
+        }
+        let (take, next) = (song.0.join("take.wav"), song.0.join("next.wav"));
+        assert!(std::process::Command::new("mkfifo").arg(&take).status().unwrap().success());
+        std::fs::write(&next, &short).unwrap();
+        let done = std::thread::scope(|t| {
+            t.spawn(|| {
+                // Opened no sooner than the import opens it.
+                let mut to = std::fs::OpenOptions::new().write(true).open(&take).unwrap();
+                std::fs::rename(&next, &take).unwrap();
+                // Its reader may have all it wants, and close, before the end.
+                let _ = std::io::Write::write_all(&mut to, &long);
+            });
+            bring(&song.0, vec![Source::Path(take.clone())], &mut |_| {}).unwrap().remove(0)
+        });
+        let came = std::fs::read(song.0.join("assets").join(done.asset.as_str())).unwrap();
+        let seconds = if came == long { 3.0 } else { 0.25 };
+        assert_eq!((done.hash, done.seconds), (m2_song::Sha::of(&came), seconds), "{done:?}");
+    }
+}
+
 // AGENT-53: the disk failing between two names says which file, and what came in before it; what
 // didn't is gone.
 #[test]
@@ -900,8 +2149,18 @@ fn a_name_the_disk_refuses_says_what_came_in_before_it() {
         .zip(1..)
         .map(|(n, i)| stage(&song.0, bytes(n, tone(0.25, i as f32)), &mut |_| {}).unwrap())
         .collect();
-    std::fs::remove_file(&staged[1].part.as_ref().unwrap().0).unwrap();
-    let why = name_all(staged).unwrap_err().to_string();
+    // Past the last look, which would find it gone before one is named.
+    let b = part_of(&song.0, "b.wav");
+    NAMING.with(|n| {
+        *n.borrow_mut() = Some(Box::new(move |part: &Path| {
+            if part == b {
+                std::fs::remove_file(part).unwrap()
+            }
+        }))
+    });
+    let named = name_all(staged);
+    NAMING.with(|n| *n.borrow_mut() = None);
+    let why = named.unwrap_err().to_string();
     assert!(why.contains("couldn't bring b.wav in"), "{why}");
     assert!(why.contains("; one file came in before it, as assets/a.wav"), "{why}");
     assert_eq!(assets(&song), ["a.wav"], "c.wav's part is gone");

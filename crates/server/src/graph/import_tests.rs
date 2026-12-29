@@ -249,6 +249,191 @@ fn a_file_there_that_changes_before_its_import_lands_refuses_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// AGENT-53: a new recording waits in a hidden part file until the import's job names it. One that
+// somebody changes meanwhile refuses the import, wherever it was to go: no clip, no track, no undo
+// step, nothing of the import's own beside it. A file somebody put in its place stays. The actor is
+// held here, so the change falls between the copies and the job.
+#[test]
+fn a_new_file_that_changes_before_its_import_lands_refuses_it() {
+    fn moved_over(p: &Path) {
+        std::fs::write(p.with_extension("next"), float_wav(2_400).0).unwrap();
+        std::fs::rename(p.with_extension("next"), p).unwrap();
+    }
+    fn cut(p: &Path) {
+        std::fs::OpenOptions::new().write(true).open(p).unwrap().set_len(400).unwrap();
+    }
+    fn written(p: &Path) {
+        let mut f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(100)).unwrap();
+        std::io::Write::write_all(&mut f, b"new!").unwrap();
+    }
+    fn gone(p: &Path) {
+        std::fs::remove_file(p).unwrap();
+    }
+    type Change = fn(&Path);
+    let changes: [(&str, Change, bool); 4] =
+        [("another moved over it", moved_over, true), ("cut short", cut, false), ("written over", written, false), ("gone", gone, false)];
+    let dir = project("new-changed");
+    let (good, take) = (float_wav(4_801).0, float_wav(48_000).0);
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    let (graph, session) = opened(&dir);
+    let undo = graph.state().unwrap()["undo_name"].clone();
+    let song = || (clips(&dir), std::fs::read_to_string(dir.join("song.ts")).unwrap(), dir.join("tracks").exists());
+    let assets = || {
+        let mut v: Vec<_> =
+            std::fs::read_dir(dir.join("assets")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    };
+    let part_of = |name: &str| assets().into_iter().find(|n| n.starts_with(&format!(".{name}.")) && n.ends_with(".part"));
+    let (was, limit) = (song(), std::time::Duration::from_secs(60));
+    for (what, change, theirs) in changes {
+        for target in [None, Some(onto_vox(0.0)), Some(Target::Below { beat: 0.0 })] {
+            let (held, is_held) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (done, part) = std::thread::scope(|t| {
+                let actor = t.spawn(|| {
+                    graph.call(move |_| {
+                        held.send(()).unwrap();
+                        wait.recv_timeout(limit).map_err(anyhow::Error::from)
+                    })
+                });
+                is_held.recv_timeout(limit).unwrap();
+                let import =
+                    t.spawn(|| graph.import_audio(session, vec![bytes("take.wav", &take), bytes("good.wav", &good)], target.clone()));
+                // good.wav's part is there: take.wav's was written and checked.
+                let end = std::time::Instant::now() + limit;
+                while part_of("good.wav").is_none() {
+                    assert!(std::time::Instant::now() < end && !import.is_finished(), "{what}, {target:?}: no part");
+                    std::thread::yield_now();
+                }
+                let part = part_of("take.wav").unwrap();
+                change(&dir.join("assets").join(&part));
+                go.send(()).unwrap();
+                actor.join().unwrap().unwrap();
+                (import.join().unwrap(), part)
+            });
+            match done {
+                Err(why) => {
+                    assert!(why.to_string().contains("take.wav") && why.to_string().contains("changed"), "{what}, {target:?}: {why}")
+                }
+                Ok(done) => panic!("{what}, {target:?} came in: {done:#}"),
+            }
+            let kept: Vec<String> = theirs.then(|| part.clone()).into_iter().collect();
+            assert_eq!(assets(), kept, "{what}, {target:?}: nothing of the import");
+            if theirs {
+                assert_eq!(std::fs::read(dir.join("assets").join(&part)).unwrap(), float_wav(2_400).0, "{what}, {target:?}: never touched");
+                std::fs::remove_file(dir.join("assets").join(&part)).unwrap();
+            }
+            assert_eq!((song(), &graph.state().unwrap()["undo_name"]), (was.clone(), &undo), "{what}, {target:?}");
+        }
+    }
+    let done = graph.import_audio(session, vec![bytes("take.wav", &take)], Some(onto_vox(0.0))).unwrap();
+    assert_eq!((&done["assets"], &done["reused"]), (&json!(["take.wav"]), &json!([false])), "{done:#}");
+    assert_eq!(std::fs::read(dir.join("assets/take.wav")).unwrap(), take);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AGENT-53: the last look at a file the song has already takes a while, when it has to be read
+// again, and the file can change under it. Then it refuses the import too, wherever it was to go. One
+// whose time alone changed comes in.
+#[test]
+fn a_file_there_that_changes_while_it_is_checked_refuses_its_import() {
+    fn moved_over(p: &Path) {
+        std::fs::write(p.with_extension("next"), float_wav(2_400).0).unwrap();
+        std::fs::rename(p.with_extension("next"), p).unwrap();
+    }
+    fn written(p: &Path) {
+        let mut f = std::fs::OpenOptions::new().write(true).open(p).unwrap();
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(100)).unwrap();
+        std::io::Write::write_all(&mut f, b"new!").unwrap();
+    }
+    type Change = fn(&Path);
+    let changes: [(&str, Option<Change>); 3] =
+        [("another moved over it", Some(moved_over)), ("written over behind the reading", Some(written)), ("touched", None)];
+    let (good, take) = (float_wav(4_801).0, float_wav(48_000).0);
+    let limit = std::time::Duration::from_secs(60);
+    for (what, change) in changes {
+        // This song takes no new track, so a file that may come in has two ways in, and one that may
+        // not is refused before that is asked.
+        let below = change.map(|_| Some(Target::Below { beat: 0.0 }));
+        for target in [None, Some(onto_vox(0.0))].into_iter().chain(below) {
+            let dir = project("while-checked");
+            let old = dir.join("assets/old.wav");
+            std::fs::create_dir_all(dir.join("assets")).unwrap();
+            std::fs::write(&old, &take).unwrap();
+            let (graph, session) = opened(&dir);
+            let undo = graph.state().unwrap()["undo_name"].clone();
+            let song = || (clips(&dir), std::fs::read_to_string(dir.join("song.ts")).unwrap(), dir.join("tracks").exists());
+            let assets = || {
+                let mut v: Vec<_> = std::fs::read_dir(dir.join("assets"))
+                    .unwrap()
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect();
+                v.sort();
+                v
+            };
+            let was = song();
+            let (held, is_held) = std::sync::mpsc::channel();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (done, during) = std::thread::scope(|t| {
+                let actor = t.spawn(|| {
+                    graph.call(move |_| {
+                        held.send(()).unwrap();
+                        wait.recv_timeout(limit).map_err(anyhow::Error::from)
+                    })
+                });
+                is_held.recv_timeout(limit).unwrap();
+                let import =
+                    t.spawn(|| graph.import_audio(session, vec![bytes("take.wav", &take), bytes("good.wav", &good)], target.clone()));
+                let end = std::time::Instant::now() + limit;
+                while !assets().iter().any(|n| n.ends_with(".part")) {
+                    assert!(std::time::Instant::now() < end && !import.is_finished(), "{what}, {target:?}: no part");
+                    std::thread::yield_now();
+                }
+                // Touched, so the import's job reads it once more; and then what changes it half way.
+                std::fs::OpenOptions::new().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+                let during = std::sync::Arc::new(std::sync::Mutex::new(None::<Vec<u8>>));
+                let (at, left) = (old.clone(), during.clone());
+                let _changing = m2_song::WhileHashed::new(&old, move |read| {
+                    let mut left = left.lock().unwrap();
+                    if let (131_072, None, Some(change)) = (read, &*left, change) {
+                        change(&at);
+                        *left = Some(std::fs::read(&at).unwrap());
+                    }
+                });
+                go.send(()).unwrap();
+                actor.join().unwrap().unwrap();
+                let done = import.join().unwrap();
+                (done, during.lock().unwrap().take())
+            });
+            if change.is_none() {
+                let done = done.unwrap_or_else(|why| panic!("{what}, {target:?}: {why}"));
+                assert_eq!(
+                    (&done["assets"], &done["reused"]),
+                    (&json!(["old.wav", "good.wav"]), &json!([true, false])),
+                    "{target:?}: {done:#}"
+                );
+                assert_eq!(std::fs::read(&old).unwrap(), take, "{what}, {target:?}");
+            } else {
+                let theirs = during.expect("it was read again, and changed");
+                match done {
+                    Err(why) => {
+                        assert!(why.to_string().contains("take.wav") && why.to_string().contains("changed"), "{what}, {target:?}: {why}")
+                    }
+                    Ok(done) => panic!("{what}, {target:?} came in: {done:#}"),
+                }
+                assert_eq!(assets(), ["old.wav"], "{what}, {target:?}: nothing of good.wav, no part");
+                assert!(std::fs::read(&old).unwrap() == theirs && theirs != take, "{what}, {target:?}: somebody else's, never touched");
+                assert_eq!((song(), &graph.state().unwrap()["undo_name"]), (was, &undo), "{what}, {target:?}");
+            }
+            drop(graph);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
 // D31: the peaks come from the import's own decode, ready when it answers.
 #[test]
 fn the_peaks_are_ready_when_it_answers() {

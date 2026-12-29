@@ -20,6 +20,7 @@ pub mod clips;
 pub mod comp;
 pub mod compare;
 pub mod controls;
+mod copies;
 pub mod data;
 pub mod drums;
 pub mod effect;
