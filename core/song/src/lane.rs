@@ -982,7 +982,7 @@ fn sung_order(a: &Sung, b: &Sung) -> Ordering {
 
 /// Notes by start, then pitch, then length, velocity and bend: a total order, so no two notes'
 /// order is left to the file.
-fn note_order(a: &Note, b: &Note) -> Ordering {
+pub fn note_order(a: &Note, b: &Note) -> Ordering {
     number_order(a.start, b.start)
         .then(number_order(a.pitch, b.pitch))
         .then(number_order(a.length, b.length))

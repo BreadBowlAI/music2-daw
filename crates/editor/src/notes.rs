@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use m2_ir::Kind;
 use m2_session::Session;
-use m2_song::lane::{number, number_order, pitch_name};
+use m2_song::lane::{note_order, number, number_order, pitch_name};
 use m2_song::tx::{Base, Confined, Expect, Op, Payload, TxPath};
 use m2_song::{Arrangement, ClipId, DataPath, LaneAddr, LaneData, LaneKind, Note, NoteClip, canonical};
 
@@ -296,27 +296,33 @@ pub fn describe(before: &[NoteClip], after: &[NoteClip], arrangement: &Arrangeme
         cs.sort_by(by_span);
         cs
     };
-    let (before, mut after) = (sorted(before), sorted(after));
+    let (before, after) = (sorted(before), sorted(after));
     if !before.iter().map(span).eq(after.iter().map(span)) {
         let only = |a: &[NoteClip], b: &[NoteClip]| -> Vec<(f64, f64)> {
             a.iter().filter(|c| !b.iter().any(|d| span(d) == span(c))).map(span).collect()
         };
         return clips_said(before.len(), after.len(), &only(&before, &after), &only(&after, &before), arrangement);
     }
-    // The same clips: each beside its own, then the notes only one side has, where they play.
-    let mut rest = after.as_mut_slice();
+    // The same clips: the notes only one side has, where they play.
+    let (mut gone, mut new, mut rest) = (vec![], vec![], after.as_slice());
     for was in before.chunk_by(|a, b| by_span(a, b).is_eq()) {
-        let (is, more) = rest.split_at_mut(was.len());
-        beside(was, is);
+        let (is, more) = rest.split_at(was.len());
+        let placed = |ns: Vec<Note>| ns.into_iter().map(|n| (was[0].start, n));
+        let (only_was, only_is) = only_notes(was, is);
+        gone.extend(placed(only_was));
+        new.extend(placed(only_is));
         rest = more;
     }
-    let only = |a: &[NoteClip], b: &[NoteClip]| -> Vec<(f64, Note)> {
-        a.iter().zip(b).flat_map(|(x, y)| x.notes.iter().filter(|n| !y.notes.contains(n)).map(|n| (x.start, n.clone()))).collect()
-    };
+    if gone.is_empty() && new.is_empty() {
+        // What the lane plays is what it played: only its clips may have changed.
+        let text = |cs: &[NoteClip]| canonical(&LaneData::Notes(cs.to_vec()));
+        if text(&before) != text(&after) {
+            return clips_said(before.len(), after.len(), &[], &[], arrangement);
+        }
+    }
     let at = |(start, n): &(f64, Note)| {
         format!("{} at {}", pitch_name(n.pitch).unwrap_or_else(|| number(n.pitch)), place(arrangement, start + n.start))
     };
-    let (gone, new) = (only(&before, &after), only(&after, &before));
     // Notes that changed among others the clips keep are said as so many of all: "8 of 9 notes",
     // never as if the clips held 8 (the dogfood test's request 6).
     let replaced = !gone.is_empty() && !new.is_empty();
@@ -354,56 +360,46 @@ pub fn describe(before: &[NoteClip], after: &[NoteClip], arrangement: &Arrangeme
         was += &x;
         is += &y;
     }
-    if was == is && before != after {
+    if was == is && !gone.is_empty() {
         is += ", changed";
     }
     (was, is)
 }
 
-/// Put `after` in the order of `before`, clips of one start and one length, so that each is where the
-/// one it was is (AGENT-27). That is the one of its id; else, as a write gives a clip without an id one
-/// of its own, one with the same in it, as often as that is there; else the one with the fewest notes
-/// that aren't in both. Neither the order they came in nor that of what is in them decides it: a note
-/// made louder than the next clip's is still its own clip's.
-fn beside(before: &[NoteClip], after: &mut [NoteClip]) {
-    if after.len() < 2 {
-        return;
+/// The notes only `before` has and those only `after` has, of clips of one start and one length, each
+/// as often as it is there (AGENT-27). A clip is compared with the one of its id. The clips no id
+/// tells apart, as a write gives one without an id its own, are compared as one clip with all their
+/// notes: they play together, so what is there more or less is what changed, and nothing has to guess
+/// which clip was which.
+fn only_notes(before: &[NoteClip], after: &[NoteClip]) -> (Vec<Note>, Vec<Note>) {
+    let mut clips_of: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
+    for (side, cs) in [before, after].into_iter().enumerate() {
+        cs.iter().filter_map(|c| c.id.as_deref()).for_each(|id| clips_of.entry(id).or_default()[side] += 1);
     }
-    let by_text = |cs: &[NoteClip]| {
-        let text = |c: &NoteClip| canonical(&LaneData::Notes(vec![NoteClip { id: None, ..c.clone() }]));
-        let mut texts: Vec<_> = cs.iter().map(text).enumerate().collect();
-        texts.sort_by(|a, b| a.1.cmp(&b.1));
-        texts
-    };
-    let (mut was, mut is) = (by_text(before), by_text(after));
-    let mut own: Vec<Option<NoteClip>> = vec![None; before.len()];
-    let same_id = |b: usize, a: usize| before[b].id.is_some() && before[b].id == after[a].id;
-    for (by_id, by_text) in [(true, true), (true, false), (false, true)] {
-        was.retain(|(b, text)| {
-            let mine = is.iter().position(|(a, t)| (!by_id || same_id(*b, *a)) && (!by_text || t == text));
-            own[*b] = mine.map(|i| after[is.remove(i).0].clone());
-            own[*b].is_none()
-        });
-    }
-    // Those that changed, the least changed first; of as many notes, the first by what is in them.
-    let differ = |a: &NoteClip, b: &NoteClip| {
-        let only = |a: &NoteClip, b: &NoteClip| a.notes.iter().filter(|n| !b.notes.contains(n)).count();
-        only(a, b) + only(b, a)
-    };
-    let mut pairs: Vec<_> = match (was.as_slice(), is.as_slice()) {
-        ([(b, _)], [(a, _)]) => vec![(0, *b, *a)],
-        _ => was.iter().flat_map(|(b, _)| is.iter().map(|(a, _)| (differ(&before[*b], &after[*a]), *b, *a))).collect(),
-    };
-    pairs.sort_by_key(|(notes, ..)| *notes);
-    let mut taken = BTreeSet::new();
-    for (_, b, a) in pairs {
-        if own[b].is_none() && taken.insert(a) {
-            own[b] = Some(after[a].clone());
+    let mut groups: BTreeMap<Option<&str>, [Vec<&Note>; 2]> = BTreeMap::new();
+    for (side, cs) in [before, after].into_iter().enumerate() {
+        for c in cs {
+            let id = c.id.as_deref().filter(|id| clips_of[id] == [1, 1]);
+            groups.entry(id).or_default()[side].extend(&c.notes);
         }
     }
-    for (slot, clip) in after.iter_mut().zip(own.into_iter().flatten()) {
-        *slot = clip;
+    // Both in order, so each note of `a` finds its like in `b`, if one is left for it, in one pass.
+    let only = |a: &[&Note], b: &[&Note]| -> Vec<Note> {
+        let mut b = b.iter().peekable();
+        let mut has = |n: &Note| {
+            while b.next_if(|m| note_order(m, n).is_lt()).is_some() {}
+            b.next_if(|m| note_order(m, n).is_eq()).is_some()
+        };
+        a.iter().filter(|n| !has(n)).map(|n| (*n).clone()).collect()
+    };
+    let (mut gone, mut new) = (vec![], vec![]);
+    for [mut was, mut is] in groups.into_values() {
+        was.sort_by(|a, b| note_order(a, b));
+        is.sort_by(|a, b| note_order(a, b));
+        gone.extend(only(&was, &is));
+        new.extend(only(&is, &was));
     }
+    (gone, new)
 }
 
 /// A note and where its clip starts.
@@ -1191,6 +1187,251 @@ mod tests {
                     assert_eq!(said(b, &a), expected, "{b:?} to {a:?}");
                 }
             }
+        }
+    }
+
+    /// Clips of 4 beats at beat 0, one of each id and its notes: `C4@50 A4@85`, each a quarter of a
+    /// beat long with its velocity in percent, or `-` for none. C4 is on the first beat, any other
+    /// pitch on the second.
+    fn pile(clips: &[(Option<&str>, &str)]) -> Vec<NoteClip> {
+        let one = |w: &str| {
+            let (pitch, velocity) = w.split_once('@').unwrap();
+            let start = if pitch == "C4" { 0.0 } else { 1.0 };
+            note(m2_song::parse_pitch(pitch).unwrap(), start, 0.25, velocity.parse::<f64>().unwrap() / 100.0)
+        };
+        let clip = |&(id, text): &(Option<&str>, &str)| NoteClip {
+            notes: text.split(' ').filter(|w| *w != "-").map(one).collect(),
+            ..stacked(&[(id, 0.0, 0.5)]).remove(0)
+        };
+        clips.iter().map(clip).collect()
+    }
+
+    // AGENT-27, as Codex's review found it: two clips with no ids share a C4, and one note in each is
+    // made louder at once. That is two notes, whichever clip looks most like which: with a third clip
+    // beside them, at `-0` or 0, in any order, and as with ids of their own. So is its undo.
+    #[test]
+    fn two_clips_that_share_notes_and_are_edited_at_once_say_two_notes() {
+        let (had, has) = (["C4@50 A4@50", "C4@50 G4@50", "E4@50"], ["C4@85 A4@50", "C4@50 G4@85", "E4@50"]);
+        let (a, b, c) = (Some("a"), Some("b"), Some("c"));
+        for (clips, of) in [(2, 4), (3, 5)] {
+            let (soft, loud) = (format!("2 of {of} notes, velocity 50%"), format!("2 of {of} notes, velocity 85%"));
+            for (old, new) in [
+                // None, and the ones a write gives them.
+                ([None; 3], [None; 3]),
+                ([None; 3], [a, b, c]),
+                ([None; 3], [b, a, c]),
+                // Their own, kept.
+                ([a, b, c], [a, b, c]),
+                ([b, a, c], [b, a, c]),
+                // One has its own.
+                ([a, None, None], [a, b, c]),
+                ([None, a, None], [b, a, c]),
+            ] {
+                let side = |ids: [Option<&'static str>; 3], notes: [&'static str; 3]| {
+                    pile(&ids.into_iter().zip(notes).take(clips).collect::<Vec<_>>())
+                };
+                let (before, after) = (side(old, had), side(new, has));
+                for (b, a) in orders(&before).iter().flat_map(|b| orders(&after).into_iter().map(move |a| (b, a))) {
+                    for zeros in 0..1 << clips {
+                        let mut b = b.clone();
+                        for (_, c) in b.iter_mut().enumerate().filter(|(i, _)| zeros >> i & 1 == 1) {
+                            c.start = -0.0;
+                        }
+                        assert_eq!(said(&b, &a), format!("{soft} → {loud}"), "{b:?} to {a:?}");
+                        assert_eq!(said(&a, &b), format!("{loud} → {soft}"), "undone: {a:?} to {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    // AGENT-27: whichever notes of three clips with much in common are made louder at once, they are
+    // said as that many, with ids and with none: which clip looks most like which has many ties here.
+    #[test]
+    fn notes_made_louder_at_once_are_said_as_that_many() {
+        for clips in [["C4 A4", "C4 G4", "C4 E4"], ["C4 A4", "C4 A4", "C4 G4"], ["C4 C4", "C4 A4", "C4 A4"], ["C4", "C4 A4", "C4 A4 G4"]] {
+            let all = clips.concat().matches('4').count();
+            for louder in 1..1_u32 << all {
+                let mut nth = 0..all;
+                let edited = clips.map(|c| {
+                    let one = |w| format!("{w}@{}", if louder >> nth.next().unwrap() & 1 == 1 { 85 } else { 50 });
+                    c.split(' ').map(one).collect::<Vec<_>>().join(" ")
+                });
+                let had = clips.map(|c| c.split(' ').map(|w| format!("{w}@50")).collect::<Vec<_>>().join(" "));
+                for ids in [[None; 3], [Some("c"), Some("a"), Some("b")]] {
+                    let side = |notes: &[String; 3]| pile(&ids.into_iter().zip(notes.iter().map(String::as_str)).collect::<Vec<_>>());
+                    let (was, is) = describe(&side(&had), &side(&edited), &Arrangement::default());
+                    let case = format!("{had:?} to {edited:?}, ids {ids:?}: {was} → {is}");
+                    let (was, is) = (was.strip_suffix(", velocity 50%").expect(&case), is.strip_suffix(", velocity 85%").expect(&case));
+                    assert_eq!(was, is, "{case}");
+                    match louder.count_ones() as usize {
+                        1 => assert!(was.contains(" at bar 1 beat "), "{case}"),
+                        n if n == all => assert_eq!(was, format!("{all} notes"), "{case}"),
+                        n => assert_eq!(was, format!("{n} of {all} notes"), "{case}"),
+                    }
+                }
+            }
+        }
+    }
+
+    // AGENT-27: a note counts as often as it is there, in one clip and in clips that are alike.
+    #[test]
+    fn a_note_that_is_there_twice_counts_as_two() {
+        for (had, has, expected) in [
+            (["C4@50 C4@50", "-"], ["C4@50 C4@85", "-"], "C4 at bar 1 beat 1, velocity 50% → C4 at bar 1 beat 1, velocity 85%"),
+            (["C4@50 C4@50", "-"], ["C4@50", "-"], "C4 at bar 1 beat 1 → no note"),
+            (["C4@50", "-"], ["C4@50 C4@50 C4@50", "-"], "no note → 2 notes"),
+            (["C4@50 C4@50 A4@50", "-"], ["C4@85 C4@85 A4@50", "-"], "2 of 3 notes, velocity 50% → 2 of 3 notes, velocity 85%"),
+            (["C4@50 C4@50"; 2], ["C4@50 C4@85"; 2], "2 of 4 notes, velocity 50% → 2 of 4 notes, velocity 85%"),
+            (["C4@50 A4@50"; 2], ["C4@50 A4@50", "C4@50"], "A4 at bar 1 beat 2 → no note"),
+        ] {
+            for ids in [[None; 2], [Some("a"), Some("b")]] {
+                let side = |notes: [&'static str; 2]| pile(&ids.into_iter().zip(notes).collect::<Vec<_>>());
+                assert_eq!(said(&side(had), &side(has)), expected, "{had:?} to {has:?}, ids {ids:?}");
+            }
+        }
+    }
+
+    // AGENT-27: a clip that has an id is that clip still, so notes that change places between two are
+    // said. Clips with none in one place play as one, whichever of them holds a note: there the clips
+    // changed, and no note did. The ids a write gives, and one that two clips have (FMT-12), tell
+    // nothing of which clip was which.
+    #[test]
+    fn notes_that_change_clips_are_said_of_clips_with_ids() {
+        let had = ["C4@50 A4@50", "C4@85 G4@50"];
+        let side = |ids: [Option<&'static str>; 2], notes: [&'static str; 2]| pile(&ids.into_iter().zip(notes).collect::<Vec<_>>());
+        let (a, b, z) = (Some("a"), Some("b"), Some("z"));
+        let changed_places = ["C4@85 A4@50", "C4@50 G4@50"];
+        for (old, new, expected) in [
+            ([a, b], [a, b], "2 of 4 notes → 2 of 4 notes, changed"),
+            ([None; 2], [None; 2], "2 clips → 2 clips, changed"),
+            ([None; 2], [z, a], "2 clips → 2 clips, changed"),
+        ] {
+            assert_eq!(said(&side(old, had), &side(new, changed_places)), expected, "ids {old:?} to {new:?}");
+        }
+        for (old, new) in [([a, a], [a, z]), ([a, a], [z, a]), ([a, b], [a, b]), ([None; 2], [z, a])] {
+            let g = "G4 at bar 1 beat 2, velocity 50% → G4 at bar 1 beat 2, velocity 85%";
+            assert_eq!(said(&side(old, had), &side(new, ["C4@50 A4@50", "C4@85 G4@85"])), g, "ids {old:?} to {new:?}");
+        }
+        // The same clips the other way round: nothing changed.
+        assert_eq!(said(&side([None; 2], had), &side([None; 2], [had[1], had[0]])), "no note → no note");
+    }
+
+    /// The most of `a` that can each be beside a note just like it in `b`, one for one: every way tried.
+    fn alike(a: &[Note], b: &[Note]) -> usize {
+        let Some((one, rest)) = a.split_first() else { return 0 };
+        let beside = |j: usize| {
+            let mut b = b.to_vec();
+            b.remove(j);
+            1 + alike(rest, &b)
+        };
+        (0..b.len()).filter(|&j| b[j] == *one).map(beside).chain([alike(rest, b)]).max().unwrap()
+    }
+
+    // AGENT-27: of every way small clips in one place can be before and after, the words say as many
+    // notes as had to change, never more, worked out here by trying every note beside every other: of
+    // clips with no ids, over them all; of clips with ids, each in its own. An undo says as many.
+    #[test]
+    fn as_many_notes_are_said_as_had_to_change() {
+        let four = ["C4@50", "C4@85", "A4@50", "A4@85"];
+        let ones: Vec<String> = ["-"].into_iter().chain(four).map(String::from).collect();
+        let pairs = (0..4).flat_map(|i| (i..4).map(move |j| format!("{} {}", four[i], four[j])));
+        let twos: Vec<String> = ones.iter().cloned().chain(pairs).collect();
+        // Each pile of two clips of up to two notes, and of three of up to one, once: the order they
+        // come in is the other tests'.
+        let of_two = (0..15).flat_map(|i| (i..15).map(move |j| vec![i, j]));
+        let of_three = (0..5).flat_map(|i| (i..5).flat_map(move |j| (j..5).map(move |k| vec![i, j, k])));
+        // How many notes one side's words say.
+        let count = |words: &str| {
+            let mut words = words.split([' ', ',']);
+            match (words.next().unwrap(), words.next().unwrap()) {
+                ("no", _) | (_, "clips") => 0,
+                (n, _) => n.parse().unwrap_or(1),
+            }
+        };
+        let notes = |cs: &[NoteClip]| cs.iter().flat_map(|c| c.notes.clone()).collect::<Vec<_>>();
+        let mut tried = 0;
+        for piles in [of_two.collect::<Vec<_>>(), of_three.collect()] {
+            for (p, q) in piles.iter().flat_map(|p| piles.iter().map(move |q| (p, q))) {
+                for ids in [[None; 3], [Some("a"), Some("b"), Some("c")]] {
+                    let side = |p: &[usize]| pile(&ids.into_iter().zip(p).map(|(id, &i)| (id, twos[i].as_str())).collect::<Vec<_>>());
+                    let (b, a) = (side(p), side(q));
+                    let same = match ids[0] {
+                        None => alike(&notes(&b), &notes(&a)),
+                        Some(_) => b.iter().zip(&a).map(|(b, a)| alike(&b.notes, &a.notes)).sum(),
+                    };
+                    let (was, is) = describe(&b, &a, &Arrangement::default());
+                    let case = format!("{p:?} to {q:?}, ids {ids:?}: {was} → {is}");
+                    assert_eq!((count(&was), count(&is)), (notes(&b).len() - same, notes(&a).len() - same), "{case}");
+                    assert_eq!(was == is, p == q, "{case}");
+                    let undone = describe(&a, &b, &Arrangement::default());
+                    assert_eq!((count(&undone.0), count(&undone.1)), (count(&is), count(&was)), "{case}, undone {undone:?}");
+                    tried += 1;
+                }
+            }
+        }
+        assert_eq!(tried, 2 * (120 * 120 + 35 * 35));
+    }
+
+    // AGENT-27, WRITE-21: Codex's case through the session, as a page sends the lane: a note in each of
+    // two bass clips with no ids made louder in one write. The write, its undo and its redo say two
+    // notes, and what plays goes there and back with them, sample for sample.
+    #[test]
+    fn two_clips_edited_at_once_are_said_and_undone_as_two_notes() {
+        let file = "data/bass/notes.json";
+        let heard = |s: &Session| {
+            let rev = s.accepted();
+            m2_runtime::Renderer::new(&rev.compiled.flat, &rev.compiled.data, &s.packages, 48_000).unwrap().render(1.0).unwrap()
+        };
+        let text = |clips: &[(&str, &str)]| {
+            let clip = |&(start, notes): &(&str, &str)| {
+                let data = LaneData::Notes(pile(&[(None, notes)]));
+                canonical(&data).replace("\"start\": 0, \"length\": 4,", &format!("\"start\": {start}, \"length\": 4,"))
+            };
+            let clips: Vec<String> = clips.iter().map(clip).collect();
+            let inside = |t: &String| t.split_once("[\n").unwrap().1.rsplit_once("\n]").unwrap().0.trim().to_string();
+            format!("{{\"clips\": [\n  {}\n]}}\n", clips.iter().map(inside).collect::<Vec<_>>().join(",\n  "))
+        };
+        let (had, has) = (["C4@50 A4@50", "C4@50 G4@50", "E4@50"], ["C4@85 A4@50", "C4@50 G4@85", "E4@50"]);
+        for (n, zeros, turned) in
+            [2, 3].iter().flat_map(|n| ["0", "-0.0"].iter().flat_map(move |z| [false, true].map(move |turned| (*n, *z, turned))))
+        {
+            let lane = |notes: [&'static str; 3]| {
+                let mut clips: Vec<_> = [zeros, "0", "0"].into_iter().zip(notes).take(n).collect();
+                if turned {
+                    clips.reverse();
+                }
+                text(&clips)
+            };
+            let case = format!("{n} clips, the first at {zeros}{}", if turned { ", turned" } else { "" });
+            let of = if n == 2 { 4 } else { 5 };
+            let (soft, loud) = (format!("2 of {of} notes, velocity 50%"), format!("2 of {of} notes, velocity 85%"));
+            let fixture = Fixture::first_song();
+            fixture.write(file, &lane(has));
+            let as_edited = heard(&fixture.open());
+            fixture.write(file, &lane(had));
+            let mut s = fixture.open();
+            let was = heard(&s);
+
+            let mut sent = clips(&s, "bass", "notes");
+            assert!(sent.len() == n && sent.iter().all(|c| c.id.is_none() && c.start == 0.0), "{case}: {sent:?}");
+            let louder = |sent: &mut [NoteClip], pitch: f64, beside: f64| {
+                let clip = sent.iter_mut().find(|c| c.notes.iter().any(|n| n.pitch == beside)).unwrap();
+                clip.notes.iter_mut().find(|n| n.pitch == pitch).unwrap().velocity = 0.85;
+            };
+            louder(&mut sent, 60.0, 69.0);
+            louder(&mut sent, 67.0, 67.0);
+            let done = s.write_notes(s.accepted().number, "bass", "notes", &sent).unwrap();
+            assert_eq!((&done.before, &done.after), (&soft, &loud), "{case}");
+            let now = heard(&s);
+            assert!(now != was && now == as_edited, "{case}: it plays as a file with those notes does");
+
+            let undone = s.undo().unwrap();
+            assert_eq!((&undone.before, &undone.after), (&loud, &soft), "{case}: undone");
+            assert!(heard(&s) == was, "{case}: undone, it plays as it did");
+            let redone = s.redo().unwrap();
+            assert_eq!((&redone.before, &redone.after), (&soft, &loud), "{case}: redone");
+            assert!(heard(&s) == now, "{case}: redone, it plays as edited again");
         }
     }
 
