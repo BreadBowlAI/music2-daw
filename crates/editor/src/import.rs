@@ -343,8 +343,8 @@ struct Part {
 }
 
 impl Part {
-    /// An empty one in `song`'s `folder` (its `assets/`) for `wanted`, made create-only, locked, and
-    /// put on the song's list of copies: what a stopped import left is known by that alone.
+    /// One in `song`'s `folder` (its `assets/`) for `wanted`, made create-only, locked, and put on the
+    /// song's list of copies: what a stopped import left is known by that alone.
     fn new(song: &Path, folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
         let (id, path, file) = past_taken(folder, |id| {
             let path = folder.join(copies::copy_name(wanted.as_str(), id));
@@ -353,9 +353,12 @@ impl Part {
             let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
             Ok((id.to_string(), path, file))
         })?;
-        let locked = m2_os::fs::try_lock(&file).is_ok_and(|taken| taken);
-        let listed = locked.then(|| copies::list(song, &id, copies::copy_name(wanted.as_str(), &id), &file)).flatten();
-        Ok(Part { path, file, hashes: HashCache::new(), listed })
+        let mut part = Part { path, file, hashes: HashCache::new(), listed: None };
+        if m2_os::fs::try_lock(&part.file).is_ok_and(|taken| taken) {
+            copies::settle(&part.file)?;
+            part.listed = copies::list(song, &id, copies::copy_name(wanted.as_str(), &id), &part.file);
+        }
+        Ok(part)
     }
 
     /// Whether its path is still its file's.
@@ -377,9 +380,13 @@ impl Part {
             Source::Bytes { bytes, .. } => Box::new(&bytes[..]),
         });
         let mut to = std::io::BufWriter::with_capacity(1 << 16, &self.file);
-        std::io::copy(&mut read, &mut to)?;
+        let written = std::io::copy(&mut read, &mut to)?;
         to.flush()?;
         drop(to);
+        if written == 0 {
+            // Emptied meanwhile: nothing went over the byte it was settled with.
+            self.file.set_len(0)?;
+        }
         m2_os::fs::push(&self.file)?;
         Ok(read.sha())
     }

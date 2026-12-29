@@ -9,10 +9,53 @@ use crate::testing::fixture;
 /// What a test runs as a copy is cleared up.
 type During = Option<Box<dyn Fn(&Path)>>;
 
+/// The number a test's volume gives a file, whose own is given with it.
+type Numbered = Option<Box<dyn Fn(&File, u64) -> u64>>;
+
 thread_local! {
     /// Run once a copy is found to be one to take away, before its path is asked again: what another
     /// program does meanwhile.
     pub(crate) static CLEARING: RefCell<During> = const { RefCell::new(None) };
+    /// Asked for a copy's number each time music2 asks which file it is: another kind of volume than
+    /// the one the tests run on.
+    pub(super) static NUMBERED: RefCell<Numbered> = const { RefCell::new(None) };
+    /// The files whose bytes are on the disk by now, by the numbers they have here: those pushed, and
+    /// those a killed import had open.
+    pub(crate) static PUSHED: RefCell<Vec<u64>> = const { RefCell::new(vec![]) };
+    /// Run as a new copy's first byte is pushed, just before music2 asks which file it is.
+    pub(crate) static PUSHING: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// `file` is being pushed.
+pub(super) fn pushing(file: &File) {
+    PUSHED.with(|p| p.borrow_mut().push(m2_os::fs::file_id_of(file).unwrap().index()));
+    PUSHING.with(|p| p.borrow().as_ref().map(|pushing| pushing()));
+}
+
+/// `run` on a volume that numbers its files by `numbered`.
+pub(crate) fn on_volume<T>(numbered: impl Fn(&File, u64) -> u64 + 'static, run: impl FnOnce() -> T) -> T {
+    PUSHED.with(|p| p.borrow_mut().clear());
+    NUMBERED.with(|n| *n.borrow_mut() = Some(Box::new(numbered)));
+    let r = run();
+    NUMBERED.with(|n| *n.borrow_mut() = None);
+    r
+}
+
+/// As APFS, ext4 and NTFS number a file: once, as it is made.
+pub(crate) fn as_made(_: &File, number: u64) -> u64 {
+    number
+}
+
+/// As FAT32 on macOS 15 numbers one: by where its bytes are. An empty file has none yet, and gets a
+/// number from the other end until it does.
+pub(crate) fn by_its_bytes(file: &File, number: u64) -> u64 {
+    if file.metadata().unwrap().len() == 0 { u64::MAX - number } else { number }
+}
+
+/// As exFAT and FAT32 on macOS 26 number one: by where its bytes are on the disk, so one that isn't
+/// pushed or closed yet still has a number from the other end.
+pub(crate) fn by_its_bytes_on_the_disk(file: &File, number: u64) -> u64 {
+    if PUSHED.with(|p| p.borrow().contains(&number)) { by_its_bytes(file, number) } else { u64::MAX - number }
 }
 
 /// A number and a nanosecond, asked apart from the code: what anybody can read of the file at `p`.
