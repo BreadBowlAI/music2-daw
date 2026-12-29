@@ -8,9 +8,8 @@ use m2_session::Session;
 use m2_song::lane::ControlLane;
 use m2_song::{ClipId, LaneAddr, LaneData};
 
-use super::EPS;
 use crate::EditError;
-use crate::clips::{ClipRef, ClipsEdited, Gesture, edit, edit_since};
+use crate::clips::{ClipRef, ClipsEdited, Gesture, before, edit, edit_since, same_place};
 use crate::import::{self, Source, Target};
 use crate::testing::{Fixture, MANIFEST, files_under, fixture};
 
@@ -41,6 +40,9 @@ const HATS: &str = r##"{"clips": [
   ]}
 ]}
 "##;
+
+/// Less than a millionth of a beat, and more than a sum of beats misses by.
+const EPS: f64 = 1e-9;
 
 const LANES: [&str; 3] = ["bass/notes", "bass/cutoff", "hats/hits"];
 
@@ -552,7 +554,7 @@ fn an_edge_is_a_place_too() {
 
 /// Hairs that leave a place where it is, and hairs that don't, in beats (KIT-11).
 const ON: [f64; 6] = [0.0, 4e-7, -4e-7, 9e-7, 1e-6, -1e-6];
-const OFF: [f64; 6] = [1.1e-6, -1.1e-6, 1.4e-6, -1.4e-6, -1.6e-6, 3e-6];
+const OFF: [f64; 10] = [1.1e-6, -1.1e-6, 1.4e-6, -1.4e-6, -1.6e-6, 3e-6, 1.0004e-6, -1.0004e-6, 1.00001e-6, -1.00001e-6];
 /// Beats to try them at, some of which are sums that miss what is meant.
 const PLACES: [f64; 4] = [4.0, 13.0 / 3.0, 0.1 + 0.7 + 4.0, 1000.3];
 
@@ -626,6 +628,147 @@ fn a_note_is_on_an_edge_to_a_millionth() {
                     s.undo().unwrap();
                 }
             }
+        }
+    }
+}
+
+// KIT-11, ARR-10 (#316): to the last digit, as Codex's second review found it: four tenths of a
+// billionth of a beat more than a millionth is more than a millionth, moved and copied, at both edges.
+#[test]
+fn a_note_is_on_an_edge_to_the_last_digit() {
+    let (f, mut s) = song();
+    for (at, before) in [
+        ("3.9999986", true),
+        ("3.9999989994", true),
+        ("3.9999989996", true),
+        ("3.9999989999999", true),
+        ("3.999999", false),
+        ("3.9999990001", false),
+        ("4.0", false),
+        ("4.000001", false),
+        ("4.0000010004", false),
+    ] {
+        let one = format!(
+            r#"{{"clips": [{{"id": "b0000001", "start": 0, "length": 8, "notes": [{{"pitch": 38, "start": 0.5, "length": 0.5}}, {{"pitch": 40, "start": {at}, "length": 0.5}}, {{"pitch": 41, "start": 5, "length": 0.5}}]}}]}}"#
+        );
+        saved(&f, &mut s, "bass/notes", one);
+        let at: f64 = at.parse().unwrap();
+        for (start, end, goes) in [(0.0, 4.0, before), (4.0, 8.0, !before)] {
+            for copy in [false, true] {
+                let lanes = &["bass/notes"];
+                there_back_there(&f, &mut s, if copy { copied(lanes, start, end, 8.0) } else { phrase(lanes, start, end, 8.0) });
+                let now: Vec<f64> = sounding(&s, "bass/notes").iter().filter(|n| n.0 == 40.0).map(|n| n.1).collect();
+                // One on the edge to a hair starts with the clip that is cut there.
+                let near = |x: &f64, y: f64| (x - y).abs() <= if before { 1e-9 } else { 1.001e-6 };
+                let (stays, went) = (now.iter().any(|x| near(x, at)), now.iter().any(|x| near(x, at + 8.0)));
+                assert_eq!((stays, went), (copy || !goes, goes), "the note at {at}, {start} to {end}, copied: {copy}: {now:?}");
+                s.undo().unwrap();
+            }
+        }
+    }
+}
+
+// KIT-11, ARR-10 (#316): a phrase that starts with a rest starts where it was asked to, not where
+// its first clip does: by a millionth before the song it starts with it, and by a hair more it can't.
+#[test]
+fn a_rest_starts_with_the_song_to_the_last_digit() {
+    let (f, mut s) = song();
+    curves(&f, &mut s, &[("c0000001", 4.5, 0.25, "[0, 300]")]);
+    let no = "can't start before the song starts";
+    for (start, by, fits) in [
+        (4.0, -4.0, true),
+        (4.0, -4.0000009, true),
+        (4.0, -4.000001, true),
+        (4.0, -4.0000010000001, false),
+        (4.0, -4.0000010004, false),
+        (0.5, -0.500001, true),
+        (0.5, -0.5000010004, false),
+        (0.3, -0.300001, true),
+        (0.3, -0.3000010004, false),
+        (-0.000001, 1.0, true),
+        (-0.0000010004, 1.0, false),
+        (-0.0000010004, -1.0, false),
+    ] {
+        for copy in [false, true] {
+            let lanes = &["bass/cutoff"];
+            let g = if copy { copied(lanes, start, 5.0, by) } else { phrase(lanes, start, 5.0, by) };
+            if fits {
+                there_back_there(&f, &mut s, g);
+                s.undo().unwrap();
+            } else {
+                assert!(refused(&f, &mut s, g).contains(no), "{start} by {by}, copied: {copy}");
+            }
+        }
+    }
+}
+
+/// `n` ten-billionths of a beat, as a file or a command writes it: the nearest number to it.
+fn beats(n: i64) -> f64 {
+    format!("{}{}.{:010}", if n < 0 { "-" } else { "" }, n.abs() / 10_000_000_000, n.abs() % 10_000_000_000).parse().unwrap()
+}
+
+// KIT-11 (#316): a sum of beats misses what it means by a few of its last bits, and is that place
+// all the same: a millionth from it is on it, and a ten-billionth more isn't, before it and after
+// it. Past beat 20,000 (over an hour, at 300 beats a minute) that is four ten-billionths.
+#[test]
+fn a_sum_of_beats_is_the_place_it_means() {
+    let (tenth, millionth) = (1_000_000_000, 10_000);
+    let mut missed = 0;
+    for a in [0, 1, 2, 3, 7, 11, 13, 999, 10_003, 77_777, 987_654] {
+        for b in (0..60).chain([123, 4_567, 12_345]) {
+            // The same place as a clip's start and a note's, and as three steps of a third of it.
+            let place = (a + b) * tenth;
+            let third = beats(b * tenth) / 3.0;
+            for sum in [beats(a * tenth) + beats(b * tenth), beats(a * tenth) + 3.0 * third] {
+                missed += usize::from(sum != beats(place));
+                for off in [0, millionth / 2, millionth] {
+                    for y in [beats(place + off), beats(place - off)] {
+                        assert!(same_place(sum, y) && !before(sum, y) && !before(y, sum), "{sum:?} and {y:?}");
+                    }
+                }
+                let more = millionth + if place > 20_000 * 10 * tenth { 4 } else { 1 };
+                let (y, z) = (beats(place + more), beats(place - more));
+                assert!(before(sum, y) && !before(y, sum) && !same_place(sum, y), "{sum:?} and {y:?}");
+                assert!(before(z, sum) && !before(sum, z) && !same_place(sum, z), "{sum:?} and {z:?}");
+            }
+        }
+    }
+    assert!(missed > 100, "sums that miss are among them: {missed}");
+    for (x, y) in [(0.1 + 0.7, 0.8), (4.0, 3.999999), (0.8, 0.800001), (0.1 + 0.7, 0.800001), (0.1 + 0.7, 0.799999)] {
+        assert!(same_place(x, y) && same_place(y, x), "{x} and {y}");
+    }
+}
+
+// KIT-11, ARR-10 (#316): the same for the sums a move makes: where a note is in the song is its
+// clip's start and its own, and where a clip lands is its start and how far it goes, also from far
+// into a long song back to its first beats.
+#[test]
+fn a_sum_of_beats_is_on_an_edge_and_on_a_landing() {
+    let (f, mut s) = song();
+    for (clip, note) in [(1_000_000_000, 7_000_000_000), (10_003_000_000_000, 7_000_000_000), (999_999_000_000_000, 2_000_000_000)] {
+        let edge = clip + note;
+        for (off, goes) in [(0, false), (-10_000, false), (-10_004, true), (10_000, false), (10_004, false)] {
+            let one = format!(
+                r#"{{"clips": [{{"id": "b0000001", "start": {}, "length": 8, "notes": [{{"pitch": 38, "start": 0, "length": 0.1}}, {{"pitch": 40, "start": {}, "length": 0.5}}]}}]}}"#,
+                beats(clip),
+                beats(note + off)
+            );
+            saved(&f, &mut s, "bass/notes", one);
+            go(&mut s, phrase(&["bass/notes"], beats(clip), beats(edge), 64.0));
+            let at = sounding(&s, "bass/notes").iter().find(|n| n.0 == 40.0).unwrap().1;
+            assert_eq!(at > beats(edge) + 32.0, goes, "{off} off {}: {at}", beats(edge));
+            s.undo().unwrap();
+        }
+    }
+    let far = 10_003_000_000_000;
+    for to in [8_000_000_000, 3_000_000_000, 13_000_000_000] {
+        for (off, one) in [(0, true), (10_000, true), (-10_000, true), (10_004, false), (-10_004, false)] {
+            let stays = beats(to + off);
+            curves(&f, &mut s, &[("c0000001", stays, 4.0, "[0, 1500]"), ("c0000002", beats(far), 0.5, "[0, 300]")]);
+            go(&mut s, phrase(&["bass/cutoff"], beats(far), beats(far) + 1.0, beats(to - far)));
+            let there = placed(&s).iter().find(|c| c.2 == 300.0).unwrap().1;
+            assert_eq!(there, if one { stays } else { beats(to) }, "{off} off {}: {:?}", beats(to), placed(&s));
+            s.undo().unwrap();
         }
     }
 }
