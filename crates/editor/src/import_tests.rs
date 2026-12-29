@@ -16,6 +16,8 @@ use crate::testing::{Fixture, fixture};
 type During = Option<Box<dyn Fn(&Path)>>;
 
 thread_local! {
+    /// Run with the path a part is about to be made at, each time one is tried.
+    pub(super) static MAKING: RefCell<During> = const { RefCell::new(None) };
     /// Run with the part file, after it is filled and pushed and before it is decoded and named; or
     /// with the asset whose bytes are the same, before it is decoded.
     pub(super) static DURING: RefCell<During> = const { RefCell::new(None) };
@@ -1649,6 +1651,158 @@ fn an_import_passes_over_names_that_are_taken() {
     assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>());
     assert!(now == held, "byte for byte");
     assert_eq!(now.keys().filter(|n| n.starts_with('.')).count(), 20);
+}
+
+/// `files` brought into `song` while somebody else does `making` with each path a part is about to be
+/// made at; and how many there were.
+fn brought_while(song: &Fixture, files: Vec<Source>, making: impl Fn(usize, &Path) + 'static) -> (Result<Vec<Imported>, EditError>, usize) {
+    let tries = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = tries.clone();
+    MAKING.with(|m| {
+        *m.borrow_mut() = Some(Box::new(move |p: &Path| {
+            count.set(count.get() + 1);
+            making(count.get(), p);
+        }))
+    });
+    let r = bring(&song.0, files, &mut |_| {});
+    MAKING.with(|m| *m.borrow_mut() = None);
+    (r, tries.get())
+}
+
+/// Somebody else's file made at `p`, where nothing is.
+fn theirs_at(p: &Path) {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(p).unwrap();
+    f.write_all(p.file_name().unwrap().as_encoded_bytes()).unwrap();
+}
+
+/// What is in `assets/` is `held`, byte for byte, and the assets of `done`.
+#[track_caller]
+fn only_added(song: &Fixture, mut held: BTreeMap<String, Vec<u8>>, done: &[Imported], case: &str) {
+    let now = all_of(song);
+    for i in done {
+        assert_eq!(m2_song::Sha::of(&now[i.asset.as_str()]), i.hash, "{case}");
+        held.extend([i.asset.to_string(), format!("{}.json", i.asset)].into_iter().filter_map(|n| now.get(&n).map(|b| (n, b.clone()))));
+    }
+    assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>(), "{case}");
+    assert!(now == held, "{case}: byte for byte");
+}
+
+// AGENT-53: however many of the names an older music2 gave its hidden copies are taken, an import
+// comes in: 99, 100 and more, from the next one it would have given.
+#[test]
+fn any_number_of_taken_names_leaves_an_import_one() {
+    for taken in [99, 100, 101, 300] {
+        for (name, from) in kinds() {
+            let song = fixture("examples/first-song");
+            let part = part_path(&song.0.join("new")).unwrap();
+            let next = part.to_string_lossy().rsplit('.').nth(2).unwrap().parse::<u64>().unwrap() + 1;
+            for n in next..next + taken {
+                for of in ["new", name] {
+                    song.write(&format!("assets/.{of}.{n}.{}.part", std::process::id()), format!("{n}, somebody else's").as_bytes());
+                }
+            }
+            let held = all_of(&song);
+            let case = format!("{name}, {taken} taken");
+            let done = bring(&song.0, vec![bytes(name, from)], &mut |_| {}).unwrap_or_else(|e| panic!("{case}: {e}"));
+            only_added(&song, held, &done, &case);
+        }
+    }
+}
+
+// AGENT-53: a name somebody else takes as an import is about to make its copy there is theirs, and
+// the copy gets another, however often that happens.
+#[test]
+fn a_name_taken_as_a_part_is_made_is_passed_over() {
+    for taken in [1, 100, 250] {
+        for (name, from) in kinds() {
+            let song = fixture("examples/first-song");
+            std::fs::create_dir(song.0.join("assets")).unwrap();
+            for n in 1..taken {
+                song.write(&format!("assets/{n}.txt"), b"theirs");
+            }
+            let mut held = all_of(&song);
+            let at = std::rc::Rc::new(RefCell::new(vec![]));
+            let made = at.clone();
+            let (r, tries) = brought_while(&song, vec![bytes(name, from)], move |n, p| {
+                if n <= taken {
+                    theirs_at(p);
+                    made.borrow_mut().push(p.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            });
+            let case = format!("{name}, {taken} times");
+            let done = r.unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(tries, taken + 1, "{case}");
+            held.extend(at.borrow().iter().map(|n| (n.clone(), n.clone().into_bytes())));
+            assert_eq!(held.len(), 2 * taken - 1, "{case}: each another name");
+            only_added(&song, held, &done, &case);
+        }
+    }
+}
+
+// AGENT-53: a disk that calls every name taken, more than it has files, is not asked for ever: the
+// import says so, and leaves nothing.
+#[test]
+fn a_disk_that_has_every_name_taken_ends_an_import() {
+    let song = fixture("examples/first-song");
+    for n in 0..3 {
+        song.write(&format!("assets/{n}.txt"), b"theirs");
+    }
+    let (r, tries) = brought_while(&song, vec![bytes("take.wav", tone(0.5, 1.0))], |_, p| theirs_at(p));
+    let why = r.unwrap_err().to_string();
+    assert!(why.contains("couldn't bring take.wav in") && why.contains("exists"), "{why}");
+    // The first, and one for each of the four files there were then.
+    assert_eq!(tries, 5);
+    let now = all_of(&song);
+    assert_eq!(now.len(), 3 + tries, "{:?}", now.keys());
+    assert!(now.iter().all(|(n, b)| if n.ends_with(".txt") { b == b"theirs" } else { b == n.as_bytes() }), "each as it was made");
+}
+
+// AGENT-53: what isn't a name that is taken is no reason to try another: it is said at once.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_takes_no_file_says_so_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, from) in kinds() {
+        let song = fixture("examples/first-song");
+        song.write("assets/there.txt", b"theirs");
+        let folder = song.0.join("assets");
+        let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let (r, tries) = brought_while(&song, vec![bytes(name, from)], |_, _| {});
+        mode(0o755);
+        let why = r.unwrap_err().to_string();
+        assert!(why.contains(&format!("couldn't bring {name} in")) && why.contains("denied"), "{why}");
+        assert_eq!(tries, 1, "{name}");
+        assert_eq!(all_of(&song), BTreeMap::from([("there.txt".to_string(), b"theirs".to_vec())]), "{name}");
+    }
+}
+
+// AGENT-53, D2: files of one name brought in at once each come in, under names of their own, and
+// every file there stays as it is.
+#[test]
+fn imports_of_one_name_at_once_each_come_in() {
+    let song = fixture("examples/first-song");
+    let mut held = like_parts(&song);
+    song.write("assets/take.wav", b"there first");
+    held.insert("take.wav".into(), b"there first".to_vec());
+    let start = std::sync::Barrier::new(8);
+    let done: Vec<Imported> = std::thread::scope(|s| {
+        let each = |n: usize| {
+            let (song, start) = (&song.0, &start);
+            s.spawn(move || {
+                let files = (0..4).map(|i| bytes("take.wav", tone(0.1, (n * 4 + i) as f32))).collect();
+                start.wait();
+                bring(song, files, &mut |_| {}).unwrap()
+            })
+        };
+        let all: Vec<_> = (0..8).map(each).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let mut names: Vec<&str> = done.iter().map(|i| i.asset.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 32, "{names:?}");
+    only_added(&song, held, &done, "at once");
 }
 
 // AGENT-53: past the last look, a file that is no longer the import's own is still not given an

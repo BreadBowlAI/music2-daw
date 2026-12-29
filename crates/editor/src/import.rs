@@ -340,16 +340,18 @@ impl Part {
     /// later sweep tells it from another file as well; that is known once the file is there, so it
     /// is made as `.new` first. No sweep of an import's takes one called so.
     fn new(folder: &Path, wanted: &AssetName) -> std::io::Result<Part> {
-        let name = |of: &str| part_path(&folder.join(of)).map_err(std::io::Error::other);
-        let (path, file) = past_taken(|| {
-            let path = name("new")?;
+        let name = |of: &str, drawn: &str| part_path(&folder.join(format!("{of}.{drawn}"))).map_err(std::io::Error::other);
+        let (path, file) = past_taken(folder, |drawn| {
+            let path = name("new", drawn)?;
+            #[cfg(test)]
+            tests::MAKING.with(|m| m.borrow().as_ref().map(|making| making(&path)));
             let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
             Ok((path, file))
         })?;
         let _ = m2_os::fs::try_lock(&file);
         let mut part = Part { path, file, hashes: HashCache::new() };
-        part.path = past_taken(|| {
-            let numbered = numbered_part(&name(wanted.as_str())?, &part.file)?;
+        part.path = past_taken(folder, |drawn| {
+            let numbered = numbered_part(&name(wanted.as_str(), drawn)?, &part.file)?;
             name_new(&part.path, &numbered)?;
             Ok(numbered)
         })?;
@@ -399,16 +401,31 @@ impl Drop for Part {
     }
 }
 
-/// What `make` gives, each time with a new name, once that name is free: what a killed import or
-/// somebody else left may have the names this one would take next (a process id comes back).
-fn past_taken<T>(mut make: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    for _ in 1..100 {
-        match make() {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+/// What `make` gives with a name in `folder` that nothing has (AGENT-53). Each try's has 128 new
+/// random bits in it, so the files there, whatever they are called and however many, don't have it
+/// but by a chance that never comes. Each one found taken is then another file in `folder`: a disk
+/// that calls more of them taken than it had files there, when the first was, is told of.
+fn past_taken<T>(folder: &Path, mut make: impl FnMut(&str) -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut files = None;
+    loop {
+        match make(&drawn()) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let left = files.get_or_insert_with(|| std::fs::read_dir(folder).map_or(0, Iterator::count));
+                if *left == 0 {
+                    return Err(e);
+                }
+                *left -= 1;
+            }
             made => return made,
         }
     }
-    make()
+}
+
+/// 128 random bits as hex, after a letter: no part's name ends in it as in a process id.
+fn drawn() -> String {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    let half = || RandomState::new().build_hasher().finish();
+    format!("c{:016x}{:016x}", half(), half())
 }
 
 /// A file on its way into a song's `assets/` (AGENT-3): copied to a hidden part file there, pushed
