@@ -4,7 +4,7 @@
 //! writes it, and what a stopped import left is found by it, never by the names in `assets/`.
 
 use std::fs::File;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use m2_song::path::{ASSETS, LOCAL};
@@ -38,7 +38,23 @@ pub(crate) fn copy_name(asset: &str, id: &str) -> String {
     format!(".{asset}.{id}.part")
 }
 
-/// Put `copy` ([`copy_name`]) of `id`, which is `file`, on `song`'s list. Its lock is held by now,
+/// Have the volume give `file`, a new one, the number it keeps. exFAT and FAT32 on a Mac number a file
+/// by where its bytes are, so an empty one has a passing number until its first byte is on the disk.
+/// What is written next goes over that byte: cut to nothing, the file would lose its number again.
+pub(crate) fn settle(mut file: &File) -> std::io::Result<()> {
+    file.write_all(&[0])?;
+    push(file)?;
+    file.rewind()
+}
+
+/// [`m2_os::fs::push`], which a test's volume hears of.
+fn push(file: &File) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::pushing(file);
+    m2_os::fs::push(file)
+}
+
+/// Put `copy` ([`copy_name`]) of `id`, which is `file` ([`settle`]d), on `song`'s list. Its lock is held by now,
 /// so nobody clears it up. None if it can't be told from another file, or the list can't be
 /// written: then it is never cleared up, only left.
 pub(crate) fn list(song: &Path, id: &str, copy: String, file: &File) -> Option<Listed> {
@@ -103,7 +119,10 @@ fn is_gone(path: &Path, entry: &Entry) -> bool {
 fn which(file: &File) -> Option<(u64, u64)> {
     let made = file.metadata().ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     let made = u64::try_from(made.as_nanos()).ok().filter(|made| *made != 0)?;
-    Some((m2_os::fs::file_id_of(file).ok()?.index(), made))
+    let number = m2_os::fs::file_id_of(file).ok()?.index();
+    #[cfg(test)]
+    let number = tests::NUMBERED.with(|n| n.borrow().as_ref().map_or(number, |numbered| numbered(file, number)));
+    Some((number, made))
 }
 
 #[cfg(test)]

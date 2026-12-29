@@ -10,7 +10,7 @@ use m2_song::{LaneData, Stored};
 
 use super::*;
 use crate::Gestures;
-use crate::copies::tests::{dead, listed, number_and_time};
+use crate::copies::tests::{PUSHED, PUSHING, as_made, by_its_bytes, by_its_bytes_on_the_disk, dead, listed, number_and_time, on_volume};
 use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
 
@@ -1584,6 +1584,174 @@ fn a_copy_is_on_the_list_until_its_import_is_done() {
         assert!(listed(&song.0).is_empty(), "{kind}: let go");
         assert!(assets(&song).iter().all(|n| !n.starts_with('.')), "{kind}: {:?}", assets(&song));
     }
+}
+
+/// What a killed import leaves: `part` in `assets/` and on the list, held by nobody. (Let go of, not
+/// closed: a program another test starts has it open too, until it runs.)
+fn killed(part: Part) -> PathBuf {
+    let path = part.path.clone();
+    PUSHED.with(|p| p.borrow_mut().push(number_and_time(&path).0));
+    part.file.unlock().unwrap();
+    std::mem::forget(part);
+    path
+}
+
+/// How far an import of a file of each kind was when it was killed: its copy made, half of it
+/// written, or all of it.
+const KILLED: [&str; 3] = ["made", "half written", "written"];
+
+/// The copy of `from`, called `kind`, that an import leaves in `song` when it is killed `when`.
+/// Another import begins at every step meanwhile, and clears up.
+fn killed_when(song: &Fixture, kind: &str, from: &[u8], when: &str) -> PathBuf {
+    for during in [&DURING, &WRITTEN] {
+        let song = song.0.clone();
+        during.with(|d| *d.borrow_mut() = Some(Box::new(move |_: &Path| clear_up(&song))));
+    }
+    let part = if when == "written" {
+        stage(&song.0, bytes(kind, from.to_vec()), &mut |_| {}).unwrap().part.take().unwrap()
+    } else {
+        let folder = song.0.join("assets");
+        std::fs::create_dir_all(&folder).unwrap();
+        let part = Part::new(&song.0, &folder, &AssetName::for_import(&as_wav(kind))).unwrap();
+        clear_up(&song.0);
+        let half = &from[..from.len() / 2];
+        match (when, kind) {
+            ("made", _) => {}
+            (_, "take.wav") => drop(part.fill(&bytes(kind, half.to_vec())).unwrap()),
+            (_, "take.flac") => assert!(as_wav_in(kind, Format::Flac, half, &part).is_err()),
+            _ => assert!(as_wav_in(kind, Format::Aiff, half, &part).is_err()),
+        }
+        part
+    };
+    for during in [&DURING, &WRITTEN] {
+        during.with(|d| *d.borrow_mut() = None);
+    }
+    let copy = killed(part);
+    if when != "made" {
+        assert!(copy.metadata().unwrap().len() > 1, "{kind}, {when}");
+    }
+    copy
+}
+
+/// On a volume that numbers its files by `numbered`: a killed import's copy goes with the next
+/// import, and a file somebody put in its place stays.
+fn next_import_clears_up_on(numbered: fn(&File, u64) -> u64) {
+    /// What somebody does to a dead copy, and whether what is there then is theirs.
+    const TO_A_DEAD_COPY: [(&str, Change, bool); 4] = [
+        ("left as it is", |_| {}, false),
+        ("replaced by one as long", |p| move_over(p, vec![9; p.metadata().unwrap().len() as usize]), true),
+        ("replaced by one of the same bytes", |p| move_over(p, std::fs::read(p).unwrap()), true),
+        ("replaced by an empty one", |p| move_over(p, vec![]), true),
+    ];
+    for (kind, from) in kinds() {
+        for when in KILLED {
+            for (what, change, theirs) in TO_A_DEAD_COPY {
+                let song = fixture("examples/first-song");
+                on_volume(numbered, || {
+                    let copy = killed_when(&song, kind, &from, when);
+                    assert_eq!(listed(&song.0).len(), 1, "{kind}, {when}: on the list");
+                    change(&copy);
+                    let mut held = BTreeMap::from([("next.wav".to_string(), tone(0.25, 2.0))]);
+                    if theirs {
+                        held.insert(copy.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&copy).unwrap());
+                    }
+                    bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
+                    assert!(all_of(&song) == held, "{kind}, {when}, {what}: {:?}, not {:?}", assets(&song), held.keys());
+                    assert!(listed(&song.0).is_empty(), "{kind}, {when}, {what}");
+                });
+            }
+        }
+    }
+}
+
+// AGENT-53: a killed import's copy goes with the next import, however far it was, of every kind of
+// file, and one that another import's clearing up came across while it was held too.
+#[test]
+fn a_killed_imports_copy_goes_where_a_file_keeps_its_number() {
+    next_import_clears_up_on(as_made);
+}
+
+// AGENT-53: and so it does where a file gets the number it keeps only with its first bytes, or once
+// they are on the disk: exFAT and FAT32 on a Mac.
+#[test]
+fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes() {
+    next_import_clears_up_on(by_its_bytes);
+}
+
+#[test]
+fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes_on_the_disk() {
+    next_import_clears_up_on(by_its_bytes_on_the_disk);
+}
+
+// AGENT-53: which file a copy is gets asked of the file music2 made and holds, never of its path: one
+// that somebody puts there just before that, or as it is asked, is never taken for it, nor written to.
+#[test]
+fn a_file_put_where_a_copy_is_as_it_is_listed_stays() {
+    for (kind, from) in kinds() {
+        for before in [true, false] {
+            let song = fixture("examples/first-song");
+            let (dir, there) = (song.0.clone(), std::cell::Cell::new(false));
+            let put_there = std::rc::Rc::new(move || {
+                if !there.replace(true) {
+                    let copy = part_of(&dir, &as_wav(kind));
+                    std::fs::rename(&copy, copy.with_file_name("aside")).unwrap();
+                    std::fs::write(&copy, "theirs").unwrap();
+                }
+            });
+            let put = put_there.clone();
+            PUSHING.with(|p| *p.borrow_mut() = before.then(|| Box::new(move || put()) as Box<dyn Fn()>));
+            let numbered = move |file: &File, number| {
+                put_there();
+                by_its_bytes_on_the_disk(file, number)
+            };
+            on_volume(numbered, || {
+                let copy = killed_when(&song, kind, &from, "half written");
+                PUSHING.with(|p| *p.borrow_mut() = None);
+                let ours = std::fs::read(copy.with_file_name("aside")).unwrap();
+                bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
+                let name = copy.file_name().unwrap().to_string_lossy().into_owned();
+                let held = [("next.wav".to_string(), tone(0.25, 2.0)), ("aside".into(), ours), (name, b"theirs".to_vec())];
+                assert!(all_of(&song) == BTreeMap::from(held), "{kind}, before {before}: {:?}", assets(&song));
+            });
+        }
+    }
+}
+
+// AGENT-53: a volume may number all its files anew when it is put back, as exFAT does on a Mac: then
+// none there is a listed one any more, so a dead copy stays, and so does every other file.
+#[test]
+fn a_volume_that_numbers_its_files_anew_loses_none() {
+    let song = fixture("examples/first-song");
+    let back = std::rc::Rc::new(std::cell::Cell::new(false));
+    let was = back.clone();
+    on_volume(
+        move |_, number| if was.get() { !number } else { number },
+        || {
+            like_parts(&song);
+            dead(&song.0, "take.wav", &tone(0.5, 1.0));
+            move_over(&dead(&song.0, "other.wav", &tone(0.5, 1.0)), tone(0.5, 9.0));
+            let mut held = all_of(&song);
+            back.set(true);
+            bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
+            held.insert("next.wav".into(), tone(0.25, 2.0));
+            assert!(all_of(&song) == held, "{:?}, not {:?}", assets(&song), held.keys());
+        },
+    );
+}
+
+// AGENT-53: a recording that somebody empties as its copy is made is refused as one that holds
+// nothing, and nothing of it is left.
+#[test]
+fn a_recording_emptied_as_its_copy_is_made_is_refused() {
+    let song = fixture("examples/first-song");
+    let (_out, take) = outside("take.wav", &tone(0.5, 1.0));
+    let from = take.clone();
+    MAKING.with(|m| *m.borrow_mut() = Some(Box::new(move |_: &Path| std::fs::write(&from, "").unwrap())));
+    let r = bring(&song.0, vec![Source::Path(take)], &mut |_| {});
+    MAKING.with(|m| *m.borrow_mut() = None);
+    let why = refusal(r.map(|done| panic!("came in as {done:?}")));
+    assert!(why.starts_with("take.wav doesn't read as a WAV file"), "{why}");
+    assert!(!song.0.join("assets").exists() && listed(&song.0).is_empty(), "nothing left");
 }
 
 // AGENT-53: a copy that can't be taken away just then stays on the list for a later import: an
