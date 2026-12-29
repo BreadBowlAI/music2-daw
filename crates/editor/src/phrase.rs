@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
+use m2_song::lane::number_order;
 use m2_song::{ClipId, NoteClip, TempoMap};
 
 use crate::EditError;
@@ -166,14 +167,14 @@ fn notes(c: &NoteClip, start: Option<Edge>, end: Option<Edge>) -> Option<Cut> {
 }
 
 /// The order automation clips play in, the last over the others (FMT-8a): by start, and by id where
-/// they start together. A start of -0 is 0, as the file has it once it is saved.
+/// they start together.
 pub(crate) fn plays(a: &Clip, b: &Clip) -> Ordering {
     by_start(a, b).then_with(|| a.id().cmp(&b.id()))
 }
 
-/// Clips by where they start, -0 as 0 (which adding 0 makes it).
+/// Clips by where they start.
 fn by_start(a: &Clip, b: &Clip) -> Ordering {
-    (a.start() + 0.0).total_cmp(&(b.start() + 0.0))
+    number_order(a.start(), b.start())
 }
 
 /// An automation clip on the lane a phrase is put on: `made` says whether the gesture made it, and is
