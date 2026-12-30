@@ -939,8 +939,9 @@ fn telling_name(name: &str, at: &Path) -> String {
 }
 
 // AGENT-53: an import that was killed leaves its hidden copy, and the next import takes that away,
-// with the app open as with it closed. What somebody else put at its name stays, byte for byte, and
-// so does every file that is only called like one.
+// with the app open as with it closed, on a volume whose files have marks; on any other it stays, as
+// nobody can tell it from a file made there since. What somebody else put at its name stays, byte for
+// byte, on every one, and so does every file that is only called like one.
 #[cfg(unix)]
 #[test]
 fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
@@ -960,15 +961,34 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
     wav(&at("first.wav"), 1.5);
     wav(&at("late.wav"), 0.25);
     let (first, late, home) = (std::fs::read(at("first.wav")).unwrap(), std::fs::read(at("late.wav")).unwrap(), at("home"));
+    let marks = m2_os::fs::mark(&std::fs::File::open(at("first.wav")).unwrap()).is_ok();
     type Change = fn(&Path);
-    let changes: [(&str, Change, bool); 3] = [
+    let changes: [(&str, Change, bool); 5] = [
         ("left as it is", |_| {}, false),
-        // ext4 gives the new one the number of the old one.
+        // ext4 gives the new one the number of the old one, FAT32 on a Mac its time too.
         (
             "taken away, and another made there",
             |p| {
                 std::fs::remove_file(p).unwrap();
                 std::fs::write(p, "somebody else's").unwrap();
+            },
+            true,
+        ),
+        (
+            "taken away, and the same bytes made there",
+            |p| {
+                let same = std::fs::read(p).unwrap();
+                std::fs::remove_file(p).unwrap();
+                std::fs::write(p, same).unwrap();
+            },
+            true,
+        ),
+        (
+            "taken away, and as many others made there",
+            |p| {
+                let others = vec![9; p.metadata().unwrap().len() as usize];
+                std::fs::remove_file(p).unwrap();
+                std::fs::write(p, others).unwrap();
             },
             true,
         ),
@@ -1031,9 +1051,11 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
                 at
             });
             let part = held.keys().find(|n| !theirs.contains(&n.as_str()) && !told.contains(n)).unwrap().clone();
-            assert_eq!(held[&part] == b"somebody else's", stays, "{case}");
+            assert_eq!(held[&part] == first, !stays || what.contains("the same bytes"), "{case}");
             assert_eq!(held.len(), theirs.len() + telling.len() + 1, "{case}");
-            if !stays {
+            let listed = || std::fs::read_dir(song.join(".music2/imports")).map_or(0, Iterator::count);
+            assert_eq!(listed(), usize::from(marks), "{case}: on the list");
+            if !stays && marks {
                 held.remove(&part);
             }
             held.insert("late.wav".into(), late.clone());
@@ -1044,6 +1066,7 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
             let now = all_of(song);
             assert_eq!(now.keys().collect::<Vec<_>>(), held.keys().collect::<Vec<_>>(), "{case}");
             assert!(now == held, "{case}: byte for byte");
+            assert_eq!(listed(), 0, "{case}: the entry goes with it, or as the copy isn't there any more");
         }
     }
 }

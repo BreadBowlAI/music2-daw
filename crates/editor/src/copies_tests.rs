@@ -9,16 +9,24 @@ use crate::testing::fixture;
 /// What a test runs as a copy is cleared up.
 type During = Option<Box<dyn Fn(&Path)>>;
 
-/// The number a test's volume gives a file, whose own is given with it.
-type Numbered = Option<Box<dyn Fn(&File, u64) -> u64>>;
+/// All that a volume says of which file one is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Said {
+    pub(crate) number: u64,
+    pub(crate) made: u64,
+    pub(crate) mark: Option<String>,
+}
+
+/// What a test's volume says of a file, given with what its own volume does.
+type Says = Option<Box<dyn Fn(&File, Said) -> Said>>;
 
 thread_local! {
     /// Run once a copy is found to be one to take away, before its path is asked again: what another
     /// program does meanwhile.
     pub(crate) static CLEARING: RefCell<During> = const { RefCell::new(None) };
-    /// Asked for a copy's number each time music2 asks which file it is: another kind of volume than
-    /// the one the tests run on.
-    pub(super) static NUMBERED: RefCell<Numbered> = const { RefCell::new(None) };
+    /// Asked each time music2 asks which file one is: another kind of volume than the one the tests run
+    /// on.
+    static VOLUME: RefCell<Says> = const { RefCell::new(None) };
     /// The files whose bytes are on the disk by now, by the numbers they have here: those pushed, and
     /// those a killed import had open.
     pub(crate) static PUSHED: RefCell<Vec<u64>> = const { RefCell::new(vec![]) };
@@ -42,15 +50,30 @@ pub(super) fn pushed(file: &File) {
     ASKING.with(|a| a.borrow().as_ref().map(|asking| asking()));
 }
 
-/// `run` on a volume that numbers its files by `numbered`.
-pub(crate) fn on_volume<T>(numbered: impl Fn(&File, u64) -> u64 + 'static, run: impl FnOnce() -> T) -> T {
+/// What the volume says of `file`, `own` being what the one it is on does. Where the tests run on a
+/// volume that has no marks (a container's, a USB stick), they are given one that does.
+pub(super) fn said(file: &File, own: Said) -> Said {
+    let own = Said { mark: own.mark.or_else(|| Some(stand_in(own.number, own.made))), ..own };
+    VOLUME.with(|v| match v.borrow().as_ref() {
+        Some(says) => says(file, own),
+        None => own,
+    })
+}
+
+/// `run` on a volume that says `says` of its files.
+pub(crate) fn on_one_that_says<T>(says: impl Fn(&File, Said) -> Said + 'static, run: impl FnOnce() -> T) -> T {
     for known in [&PUSHED, &ROOM] {
         known.with(|k| k.borrow_mut().clear());
     }
-    NUMBERED.with(|n| *n.borrow_mut() = Some(Box::new(numbered)));
+    VOLUME.with(|v| *v.borrow_mut() = Some(Box::new(says)));
     let r = run();
-    NUMBERED.with(|n| *n.borrow_mut() = None);
+    VOLUME.with(|v| *v.borrow_mut() = None);
     r
+}
+
+/// `run` on a volume that numbers its files by `numbered`.
+pub(crate) fn on_volume<T>(numbered: impl Fn(&File, u64) -> u64 + 'static, run: impl FnOnce() -> T) -> T {
+    on_one_that_says(move |file, own| Said { number: numbered(file, own.number), ..own }, run)
 }
 
 /// As APFS, ext4 and NTFS number a file: once, as it is made.
@@ -74,6 +97,17 @@ pub(crate) fn by_its_bytes_on_the_disk(file: &File, number: u64) -> u64 {
 /// is open, only making it longer does.
 pub(crate) fn by_its_room(file: &File, number: u64) -> u64 {
     if ROOM.with(|r| r.borrow().contains(&number)) { by_its_bytes(file, number) } else { u64::MAX - number }
+}
+
+/// A mark for a file that has none, good enough while no test deletes it and makes another there.
+fn stand_in(number: u64, made: u64) -> String {
+    format!("no mark, {number}, {made}")
+}
+
+/// The mark of the file at `p`, as the tests' volume has it.
+pub(crate) fn mark_of(p: &Path) -> String {
+    let (number, made) = number_and_time(p);
+    m2_os::fs::mark(&File::open(p).unwrap()).unwrap_or_else(|_| stand_in(number, made))
 }
 
 /// A number and a nanosecond, asked apart from the code: what anybody can read of the file at `p`.
@@ -116,8 +150,8 @@ fn text(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap()
 }
 
-// A copy on the list is taken away while it is the very file that was listed, by its number and the
-// time it was made, whatever the asset is called. Any other file under its name stays, and so does
+// A copy on the list is taken away while it is the very file that was listed, by its number, the time it
+// was made and its mark, whatever the asset is called. Any other file under its name stays, and so does
 // the copy under any other name. A render's sweep takes none of them.
 #[test]
 fn a_part_with_its_files_number_is_swept_only_while_it_is_that_file() {
@@ -134,12 +168,16 @@ fn a_part_with_its_files_number_is_swept_only_while_it_is_that_file() {
         clear_up(song);
         assert_eq!((text(&own), text(&aside)), ("theirs".into(), "ours".into()), "{asset}");
         assert!(listed(song).is_empty(), "{asset}: that copy isn't there any more");
-        // Its number, made some other time; its time, and another number.
-        for other in ["file", "made"] {
+        // Its number and mark, made some other time; its time and mark, and another number; its number and
+        // time, and another mark.
+        for other in ["file", "made", "mark"] {
             let own = dead(song, asset, b"ours");
             let at = entry_of(song, &own);
             let mut entry: serde_json::Value = serde_json::from_str(&text(&at)).unwrap();
-            entry[other] = (entry[other].as_u64().unwrap() + 1).into();
+            entry[other] = match entry[other].as_u64() {
+                Some(n) => (n + 1).into(),
+                None => format!("{}0", entry[other].as_str().unwrap()).into(),
+            };
             std::fs::write(&at, entry.to_string()).unwrap();
             clear_up(song);
             assert_eq!(text(&own), "ours", "{asset}: another {other}");
@@ -193,16 +231,22 @@ fn an_entry_that_is_no_copys_takes_nothing_away() {
     let song = fixture("examples/first-song");
     let whole = |copy: &Path, name: &str| {
         let (file, made) = number_and_time(copy);
-        serde_json::json!({"copy": name, "file": file, "made": made}).to_string()
+        serde_json::json!({"copy": name, "file": file, "made": made, "mark": mark_of(copy)}).to_string()
+    };
+    let without = move |copy: &Path, name: &str, what: &str| {
+        let mut entry: serde_json::Value = serde_json::from_str(&whole(copy, name)).unwrap();
+        entry.as_object_mut().unwrap().remove(what).expect("it was there");
+        entry.to_string()
     };
     let out = song.0.join("tracks/kick.ts");
     let was = text(&out);
     type Say = Box<dyn Fn(&Path, &str) -> String>;
-    let says: [(&str, Say); 9] = [
+    let says: [(&str, Say); 10] = [
         ("nothing", Box::new(|_, _| String::new())),
         ("half", Box::new(move |c, n| whole(c, n)[..40].to_string())),
-        ("no time", Box::new(|c, n| serde_json::json!({"copy": n, "file": number_and_time(c).0}).to_string())),
-        ("no number", Box::new(|c, n| serde_json::json!({"copy": n, "made": number_and_time(c).1}).to_string())),
+        ("no time", Box::new(move |c, n| without(c, n, "made"))),
+        ("no number", Box::new(move |c, n| without(c, n, "file"))),
+        ("no mark", Box::new(move |c, n| without(c, n, "mark"))),
         ("another id", Box::new(move |c, n| whole(c, &n.replace(".part", "0.part")))),
         ("no copy's name", Box::new(move |c, _| whole(c, "take.wav"))),
         (

@@ -12,6 +12,7 @@ pub(crate) mod window;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use crate::fs::Rename;
@@ -100,6 +101,34 @@ pub(crate) fn is_local(dir: &Path) -> bool {
     }
     // The kernel's type is a word whose top half is 0 on 64-bit: the low 32 bits are the magic.
     !NOT_LOCAL.contains(&(st.f_type as u32))
+}
+
+/// File systems that have marks, by `statfs`'s type: ext4 (with ext2 and ext3, one number), XFS, Btrfs and tmpfs.
+/// Each one's handle holds the file's number and its generation, another once the number is given again. A type
+/// not on the list may give a handle too (FUSE, an overlay, vfat, NFS): what that is worth isn't known.
+const HAVE_MARKS: [u32; 4] = [0xEF53, 0x5846_5342, 0x9123_683E, 0x0102_1994];
+
+/// The kernel's own handle of the file (`name_to_handle_at`): its type, and its bytes, which say nothing to us.
+pub(crate) fn mark(f: &File) -> io::Result<String> {
+    // SAFETY: fstatfs fills `st`, which outlives the call.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    check(unsafe { libc::fstatfs(f.as_raw_fd(), &mut st) })?;
+    if !HAVE_MARKS.contains(&(st.f_type as u32)) {
+        return Err(crate::unsupported("no marks of files are known on this kind of volume"));
+    }
+    // A `file_handle`, with the room for its bytes after it.
+    #[repr(C)]
+    struct Handle {
+        len: u32,
+        kind: i32,
+        bytes: [u8; libc::MAX_HANDLE_SZ as usize],
+    }
+    let mut handle = Handle { len: libc::MAX_HANDLE_SZ as u32, kind: 0, bytes: [0; libc::MAX_HANDLE_SZ as usize] };
+    let mut mount = 0;
+    // SAFETY: an empty name, for the open file itself, and a handle with the room it says it has.
+    check(unsafe { libc::name_to_handle_at(f.as_raw_fd(), c"".as_ptr(), (&raw mut handle).cast(), &mut mount, libc::AT_EMPTY_PATH) })?;
+    let bytes: String = handle.bytes[..handle.len as usize].iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("{}:{bytes}", handle.kind))
 }
 
 /// ext4 stores names byte for byte, as asked. On a volume that folds capitals (vfat, exFAT, a
@@ -322,6 +351,29 @@ pub(crate) fn no_core_dump() {
 
 #[cfg(test)]
 mod tests {
+    // AGENT-53: only the file systems known to give each file a mark of its own count, by the numbers libc
+    // and linux/magic.h name; one that isn't known doesn't. On those that do, a file here has one.
+    #[test]
+    fn only_file_systems_known_to_have_marks_give_one() {
+        use libc::{BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, TMPFS_MAGIC, XFS_SUPER_MAGIC};
+        use libc::{FUSE_SUPER_MAGIC, MSDOS_SUPER_MAGIC, NFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, SMB_SUPER_MAGIC};
+        for t in [EXT4_SUPER_MAGIC, XFS_SUPER_MAGIC, BTRFS_SUPER_MAGIC, TMPFS_MAGIC] {
+            assert!(super::HAVE_MARKS.contains(&(t as u32)), "{t:#x}");
+        }
+        for t in [MSDOS_SUPER_MAGIC, FUSE_SUPER_MAGIC, NFS_SUPER_MAGIC, SMB_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC] {
+            assert!(!super::HAVE_MARKS.contains(&(t as u32)), "{t:#x}");
+        }
+        // exFAT, NTFS, SMB2, 9p, ZFS, F2FS, and one nobody has.
+        for t in [0x2011_BAB0, 0x7366_746E, 0xFE53_4D42, 0x0102_1997, 0x2FC1_2FC1, 0xF2F5_2010, 0x1234_5678] {
+            assert!(!super::HAVE_MARKS.contains(&t), "{t:#x}");
+        }
+        let f = std::fs::File::open(std::env::temp_dir()).unwrap();
+        // SAFETY: fstatfs fills `st`, which outlives the call.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(&f), &mut st) }, 0);
+        assert_eq!(super::mark(&f).is_ok(), super::HAVE_MARKS.contains(&(st.f_type as u32)), "{:#x}: {:?}", st.f_type, super::mark(&f));
+    }
+
     // OS-15, WRITE-17: the network file systems are not local, by the numbers libc names, and the
     // kernel's own AFS too, whose number libc doesn't name (`AFS_FS_MAGIC` in linux/magic.h; this
     // kernel's kafs.ko holds it, never OpenAFS's `AFS_SUPER_MAGIC`). Local ones stay local.
