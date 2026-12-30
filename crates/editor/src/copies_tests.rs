@@ -22,14 +22,14 @@ thread_local! {
     /// The files whose bytes are on the disk by now, by the numbers they have here: those pushed, and
     /// those a killed import had open.
     pub(crate) static PUSHED: RefCell<Vec<u64>> = const { RefCell::new(vec![]) };
-    /// Run as a new copy's first byte is pushed, just before music2 asks which file it is.
-    pub(crate) static PUSHING: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+    /// Run once a new copy's first byte is pushed, just before music2 asks which file it is.
+    pub(crate) static ASKING: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
 }
 
-/// `file` is being pushed.
-pub(super) fn pushing(file: &File) {
+/// `file` is pushed: by now it has the number it keeps here, whatever volume the test runs on.
+pub(super) fn pushed(file: &File) {
     PUSHED.with(|p| p.borrow_mut().push(m2_os::fs::file_id_of(file).unwrap().index()));
-    PUSHING.with(|p| p.borrow().as_ref().map(|pushing| pushing()));
+    ASKING.with(|a| a.borrow().as_ref().map(|asking| asking()));
 }
 
 /// `run` on a volume that numbers its files by `numbered`.

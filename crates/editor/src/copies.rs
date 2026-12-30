@@ -49,9 +49,10 @@ pub(crate) fn settle(mut file: &File) -> std::io::Result<()> {
 
 /// [`m2_os::fs::push`], which a test's volume hears of.
 fn push(file: &File) -> std::io::Result<()> {
+    m2_os::fs::push(file)?;
     #[cfg(test)]
-    tests::pushing(file);
-    m2_os::fs::push(file)
+    tests::pushed(file);
+    Ok(())
 }
 
 /// Put `copy` ([`copy_name`]) of `id`, which is `file` ([`settle`]d), on `song`'s list. Its lock is held by now,

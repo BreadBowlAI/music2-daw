@@ -10,7 +10,7 @@ use m2_song::{LaneData, Stored};
 
 use super::*;
 use crate::Gestures;
-use crate::copies::tests::{PUSHED, PUSHING, as_made, by_its_bytes, by_its_bytes_on_the_disk, dead, listed, number_and_time, on_volume};
+use crate::copies::tests::{ASKING, PUSHED, as_made, by_its_bytes, by_its_bytes_on_the_disk, dead, listed, number_and_time, on_volume};
 use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
 
@@ -1699,14 +1699,14 @@ fn a_file_put_where_a_copy_is_as_it_is_listed_stays() {
                 }
             });
             let put = put_there.clone();
-            PUSHING.with(|p| *p.borrow_mut() = before.then(|| Box::new(move || put()) as Box<dyn Fn()>));
+            ASKING.with(|a| *a.borrow_mut() = before.then(|| Box::new(move || put()) as Box<dyn Fn()>));
             let numbered = move |file: &File, number| {
                 put_there();
                 by_its_bytes_on_the_disk(file, number)
             };
             on_volume(numbered, || {
                 let copy = killed_when(&song, kind, &from, "half written");
-                PUSHING.with(|p| *p.borrow_mut() = None);
+                ASKING.with(|a| *a.borrow_mut() = None);
                 let ours = std::fs::read(copy.with_file_name("aside")).unwrap();
                 bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
                 let name = copy.file_name().unwrap().to_string_lossy().into_owned();
