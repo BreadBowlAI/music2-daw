@@ -109,6 +109,35 @@ pub(crate) fn is_local(dir: &Path) -> bool {
     st.f_flags & libc::MNT_LOCAL as u32 != 0
 }
 
+/// File systems that have marks, by `statfs`'s name. APFS numbers its files with 64 bits, always the next one, and
+/// keeps on the disk which that is. HFS+ (`hfs`) has 32 bits, and starts over when they run out; FAT (`msdos`) and
+/// exFAT (`exfat`) number a file by where its bytes are; and a server's (`smbfs`, `nfs`) are as it likes.
+const HAVE_MARKS: [&CStr; 1] = [c"apfs"];
+
+/// The volume's own id (its UUID) and the file's number: every new volume starts with the same low numbers.
+pub(crate) fn mark(f: &File) -> io::Result<String> {
+    // SAFETY: fstatfs fills `st`, which outlives the call, and ends each of its names with a NUL.
+    let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+    check(unsafe { libc::fstatfs(f.as_raw_fd(), &mut st) })?;
+    if !HAVE_MARKS.contains(&unsafe { CStr::from_ptr(st.f_fstypename.as_ptr()) }) {
+        return Err(crate::unsupported("no marks of files are known on this kind of volume"));
+    }
+    // Asked where the volume is mounted: by the manual, only its top folder tells of it.
+    // SAFETY: an attrlist for its id alone, and a buffer for the length and the id's 16 bytes.
+    let mut list: libc::attrlist = unsafe { std::mem::zeroed() };
+    list.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    list.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID;
+    #[repr(C, align(4))]
+    struct Buf([u8; 20]);
+    let mut buf = Buf([0; 20]);
+    check(unsafe { libc::getattrlist(st.f_mntonname.as_ptr(), (&raw mut list).cast(), buf.0.as_mut_ptr().cast(), buf.0.len(), 0) })?;
+    let id: String = buf.0[4..].iter().map(|b| format!("{b:02x}")).collect();
+    if buf.0[..4] != 20u32.to_ne_bytes() || buf.0[4..] == [0; 16] {
+        return Err(crate::unsupported("this volume says no id of its own"));
+    }
+    Ok(format!("{id}:{}", file_id_of(f)?.index()))
+}
+
 /// `getattrlist`'s name: how APFS or HFS+ stores it, whatever capitals or Unicode form `p` asks
 /// with.
 pub(crate) fn stored_name(p: &Path) -> Option<OsString> {
@@ -284,6 +313,21 @@ pub(crate) fn no_core_dump() {
 
 #[cfg(test)]
 mod tests {
+    // AGENT-53: APFS alone has marks here, by the names `mount` gives; on it, a file has one, with the volume's id.
+    #[test]
+    fn only_file_systems_known_to_have_marks_give_one() {
+        assert!(super::HAVE_MARKS.contains(&c"apfs"));
+        for name in [c"msdos", c"exfat", c"hfs", c"smbfs", c"nfs", c"afpfs", c"webdav", c"ntfs", c"macfuse", c"lifs", c"", c"apfs2"] {
+            assert!(!super::HAVE_MARKS.contains(&name), "{name:?}");
+        }
+        let f = std::fs::File::open(std::env::temp_dir()).unwrap();
+        // SAFETY: fstatfs fills `st`, which outlives the call, and ends each of its names with a NUL.
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(&f), &mut st) }, 0);
+        let kind = unsafe { std::ffi::CStr::from_ptr(st.f_fstypename.as_ptr()) };
+        assert_eq!(super::mark(&f).is_ok(), super::HAVE_MARKS.contains(&kind), "{kind:?}: {:?}", super::mark(&f));
+    }
+
     // §2.2 of the platform design: the barrier falls back to fsync only when F_FULLFSYNC is
     // refused; a failed flush (EIO) is returned. The rename and lock lists are tested in fs.rs.
     #[test]

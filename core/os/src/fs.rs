@@ -195,6 +195,14 @@ pub fn file_id_of(f: &File) -> io::Result<FileId> {
     os::file_id_of(f)
 }
 
+/// `f`'s mark: what its volume knows it by and gives to no other file, not even once `f` is gone, nor when the
+/// disk is ejected and put back (AGENT-53). A [`FileId`] is no such thing: a gone file's goes to the next one on
+/// many volumes. To compare, not to read. `Unsupported` on a volume that isn't known to have marks: only APFS
+/// (macOS) and ext4, XFS, Btrfs and tmpfs (Linux) are.
+pub fn mark(f: &File) -> io::Result<String> {
+    os::mark(f)
+}
+
 /// What is at a path itself, a link not followed (AGENT-47): what a program about to write there
 /// checks, so a link or a second name never leads it to another file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -404,6 +412,33 @@ mod tests {
         std::fs::write(&a, "yy").unwrap();
         assert_ne!(Stamp::at(&a), Some(before), "a rewrite");
         assert_eq!(Stamp::at(&t.0.join("none")), None);
+    }
+
+    // AGENT-53: a mark is one file's alone, for good: 2,000 files made one after another at one path, each once the
+    // one before is gone, all have another (ext4 gives them all one number). A file keeps its own while it is
+    // written, renamed, closed and opened again. Which volumes have none is each OS's own test.
+    #[test]
+    fn a_mark_is_never_given_to_another_file() {
+        let t = Temp::new("mark");
+        let p = t.0.join("copy");
+        let make = || std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p).unwrap();
+        let mut marks = std::collections::HashSet::new();
+        for n in 0..2000 {
+            match mark(&make()) {
+                Ok(mark) => assert!(marks.insert(mark), "file {n} has the mark of one that is gone"),
+                Err(e) => return assert_eq!(e.kind(), ErrorKind::Unsupported, "{e}"),
+            }
+            std::fs::remove_file(&p).unwrap();
+        }
+        let f = make();
+        let own = mark(&f).unwrap();
+        std::io::Write::write_all(&mut &f, &[1; 100_000]).unwrap();
+        push(&f).unwrap();
+        assert_eq!(mark(&f).unwrap(), own, "once written");
+        std::fs::rename(&p, t.0.join("named")).unwrap();
+        drop(f);
+        assert_eq!(mark(&File::open(t.0.join("named")).unwrap()).unwrap(), own, "renamed, closed and opened again");
+        assert_ne!(mark(&make()).unwrap(), own, "another one where it was");
     }
 
     // WRITE-15: what a commit calls works on a plain file and folder; a clone is made, or the OS
