@@ -10,7 +10,9 @@ use m2_song::{LaneData, Stored};
 
 use super::*;
 use crate::Gestures;
-use crate::copies::tests::{PUSHED, PUSHING, as_made, by_its_bytes, by_its_bytes_on_the_disk, dead, listed, number_and_time, on_volume};
+use crate::copies::tests::{
+    ASKING, PUSHED, ROOM, as_made, by_its_bytes, by_its_bytes_on_the_disk, by_its_room, dead, listed, number_and_time, on_volume,
+};
 use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
 
@@ -1611,7 +1613,9 @@ fn a_copy_is_on_the_list_until_its_import_is_done() {
 /// closed: a program another test starts has it open too, until it runs.)
 fn killed(part: Part) -> PathBuf {
     let path = part.path.clone();
-    PUSHED.with(|p| p.borrow_mut().push(number_and_time(&path).0));
+    for known in [&PUSHED, &ROOM] {
+        known.with(|k| k.borrow_mut().push(number_and_time(&path).0));
+    }
     part.file.unlock().unwrap();
     std::mem::forget(part);
     path
@@ -1692,8 +1696,8 @@ fn a_killed_imports_copy_goes_where_a_file_keeps_its_number() {
     next_import_clears_up_on(as_made);
 }
 
-// AGENT-53: and so it does where a file gets the number it keeps only with its first bytes, or once
-// they are on the disk: exFAT and FAT32 on a Mac.
+// AGENT-53: and so it does where a file gets the number it keeps only with its first bytes, once they are
+// on the disk, or when it is made longer: exFAT and FAT32 on a Mac, each macOS in its own way.
 #[test]
 fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes() {
     next_import_clears_up_on(by_its_bytes);
@@ -1702,6 +1706,11 @@ fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes() {
 #[test]
 fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes_on_the_disk() {
     next_import_clears_up_on(by_its_bytes_on_the_disk);
+}
+
+#[test]
+fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_room() {
+    next_import_clears_up_on(by_its_room);
 }
 
 // AGENT-53: which file a copy is gets asked of the file music2 made and holds, never of its path: one
@@ -1720,14 +1729,14 @@ fn a_file_put_where_a_copy_is_as_it_is_listed_stays() {
                 }
             });
             let put = put_there.clone();
-            PUSHING.with(|p| *p.borrow_mut() = before.then(|| Box::new(move || put()) as Box<dyn Fn()>));
+            ASKING.with(|a| *a.borrow_mut() = before.then(|| Box::new(move || put()) as Box<dyn Fn()>));
             let numbered = move |file: &File, number| {
                 put_there();
                 by_its_bytes_on_the_disk(file, number)
             };
             on_volume(numbered, || {
                 let copy = killed_when(&song, kind, &from, "half written");
-                PUSHING.with(|p| *p.borrow_mut() = None);
+                ASKING.with(|a| *a.borrow_mut() = None);
                 let ours = std::fs::read(copy.with_file_name("aside")).unwrap();
                 bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
                 let name = copy.file_name().unwrap().to_string_lossy().into_owned();

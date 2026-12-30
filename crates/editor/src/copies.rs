@@ -39,9 +39,13 @@ pub(crate) fn copy_name(asset: &str, id: &str) -> String {
 }
 
 /// Have the volume give `file`, a new one, the number it keeps. exFAT and FAT32 on a Mac number a file
-/// by where its bytes are, so an empty one has a passing number until its first byte is on the disk.
-/// What is written next goes over that byte: cut to nothing, the file would lose its number again.
+/// by where its bytes are, so an empty one has a passing number until it has room on the disk: macOS 26
+/// gives it that when a byte of it is pushed, macOS 15 not before it is closed, both when it is made
+/// longer. What is written next goes over that byte: cut to nothing, the file would lose its number again.
 pub(crate) fn settle(mut file: &File) -> std::io::Result<()> {
+    file.set_len(1)?;
+    #[cfg(test)]
+    tests::made_longer(file);
     file.write_all(&[0])?;
     push(file)?;
     file.rewind()
@@ -49,9 +53,10 @@ pub(crate) fn settle(mut file: &File) -> std::io::Result<()> {
 
 /// [`m2_os::fs::push`], which a test's volume hears of.
 fn push(file: &File) -> std::io::Result<()> {
+    m2_os::fs::push(file)?;
     #[cfg(test)]
-    tests::pushing(file);
-    m2_os::fs::push(file)
+    tests::pushed(file);
+    Ok(())
 }
 
 /// Put `copy` ([`copy_name`]) of `id`, which is `file` ([`settle`]d), on `song`'s list. Its lock is held by now,
