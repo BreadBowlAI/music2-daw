@@ -962,46 +962,25 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
     wav(&at("late.wav"), 0.25);
     let (first, late, home) = (std::fs::read(at("first.wav")).unwrap(), std::fs::read(at("late.wav")).unwrap(), at("home"));
     let marks = m2_os::fs::mark(&std::fs::File::open(at("first.wav")).unwrap()).is_ok();
-    type Change = fn(&Path);
-    let changes: [(&str, Change, bool); 5] = [
-        ("left as it is", |_| {}, false),
+    type Change = fn(&Path, &[u8]);
+    let made: Change = |p, bytes| {
+        std::fs::remove_file(p).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    };
+    let moved: Change = |p, bytes| {
+        std::fs::write(p.with_extension("next"), bytes).unwrap();
+        std::fs::rename(p.with_extension("next"), p).unwrap();
+    };
+    // What is done to the copy, the bytes at its name from then on, and whether they are somebody else's.
+    let changes: [(&str, Change, Vec<u8>, bool); 5] = [
+        ("left as it is", |_, _| {}, first.clone(), false),
         // ext4 gives the new one the number of the old one, FAT32 on a Mac its time too.
-        (
-            "taken away, and another made there",
-            |p| {
-                std::fs::remove_file(p).unwrap();
-                std::fs::write(p, "somebody else's").unwrap();
-            },
-            true,
-        ),
-        (
-            "taken away, and the same bytes made there",
-            |p| {
-                let same = std::fs::read(p).unwrap();
-                std::fs::remove_file(p).unwrap();
-                std::fs::write(p, same).unwrap();
-            },
-            true,
-        ),
-        (
-            "taken away, and as many others made there",
-            |p| {
-                let others = vec![9; p.metadata().unwrap().len() as usize];
-                std::fs::remove_file(p).unwrap();
-                std::fs::write(p, others).unwrap();
-            },
-            true,
-        ),
-        (
-            "another moved over it",
-            |p| {
-                std::fs::write(p.with_extension("next"), "somebody else's").unwrap();
-                std::fs::rename(p.with_extension("next"), p).unwrap();
-            },
-            true,
-        ),
+        ("taken away, and another made there", made, b"somebody else's".to_vec(), true),
+        ("taken away, and the same bytes made there", made, first.clone(), true),
+        ("taken away, and as many others made there", made, vec![9; first.len()], true),
+        ("another moved over it", moved, b"somebody else's".to_vec(), true),
     ];
-    for (what, change, stays) in changes {
+    for (what, change, bytes, stays) in changes {
         // Killed while it reads its last file, a pipe: the one before it is copied, and not yet named.
         let killed = |song: &Path| {
             std::fs::create_dir_all(song.join("assets")).unwrap();
@@ -1031,7 +1010,7 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
             import.wait().unwrap();
             drop(to);
             assert_eq!(std::fs::read(&part).unwrap(), first, "{what}: a killed import leaves its copy");
-            change(&part);
+            change(&part, &bytes);
         };
         let shut = at("song");
         let _ = std::fs::remove_dir_all(&shut);
@@ -1051,7 +1030,7 @@ fn m2_import_clears_up_after_a_killed_one_and_takes_nobody_elses_file() {
                 at
             });
             let part = held.keys().find(|n| !theirs.contains(&n.as_str()) && !told.contains(n)).unwrap().clone();
-            assert_eq!(held[&part] == first, !stays || what.contains("the same bytes"), "{case}");
+            assert!(held[&part] == bytes, "{case}: byte for byte before the next import");
             assert_eq!(held.len(), theirs.len() + telling.len() + 1, "{case}");
             let listed = || std::fs::read_dir(song.join(".music2/imports")).map_or(0, Iterator::count);
             assert_eq!(listed(), usize::from(marks), "{case}: on the list");
