@@ -15,12 +15,22 @@ use crate::render::is_at;
 /// Where the list is, in [`LOCAL`].
 const LIST: &str = "imports";
 
-/// One copy: its name in `assets/`, and which file it is ([`which`]).
+/// One copy: its name in `assets/`, and which file it is.
 #[derive(Serialize, Deserialize)]
 struct Entry {
     copy: String,
+    #[serde(flatten)]
+    which: Which,
+}
+
+/// Which file one is: its number on the disk, the nanosecond it was made, and its mark
+/// ([`m2_os::fs::mark`]). The mark alone is never another file's: FAT32 on a Mac gives a file made where
+/// one was just deleted that one's number, and the same time for two seconds.
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Which {
     file: u64,
     made: u64,
+    mark: String,
 }
 
 /// A copy on the list, until this goes.
@@ -63,8 +73,7 @@ fn push(file: &File) -> std::io::Result<()> {
 /// so nobody clears it up. None if it can't be told from another file, or the list can't be
 /// written: then it is never cleared up, only left.
 pub(crate) fn list(song: &Path, id: &str, copy: String, file: &File) -> Option<Listed> {
-    let (number, made) = which(file)?;
-    let entry = serde_json::to_vec(&Entry { copy, file: number, made }).ok()?;
+    let entry = serde_json::to_vec(&Entry { copy, which: which(file)? }).ok()?;
     let folder = song.join(LOCAL).join(LIST);
     std::fs::create_dir_all(&folder).ok()?;
     let at = folder.join(format!("{id}.json"));
@@ -107,7 +116,7 @@ fn is_gone(path: &Path, entry: &Entry) -> bool {
     }
     let Ok(f) = File::open(path) else { return false };
     let Some(now) = which(&f) else { return false };
-    if now != (entry.file, entry.made) {
+    if now != entry.which {
         return true;
     }
     if !m2_os::fs::try_lock(&f).is_ok_and(|taken| taken) {
@@ -119,15 +128,16 @@ fn is_gone(path: &Path, entry: &Entry) -> bool {
     !is_at(&f, path) || std::fs::remove_file(path).is_ok()
 }
 
-/// Which file `file` is: its number on the disk and the nanosecond it was made, as a volume may give
-/// a gone file's number to the next one (ext4 does). None when the volume doesn't say when.
-fn which(file: &File) -> Option<(u64, u64)> {
+/// Which file `file` is. None on a volume that has no marks, or doesn't say when a file was made: there
+/// nothing tells a dead copy from a file somebody made in its place, so none is listed or taken away.
+fn which(file: &File) -> Option<Which> {
     let made = file.metadata().ok()?.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     let made = u64::try_from(made.as_nanos()).ok().filter(|made| *made != 0)?;
     let number = m2_os::fs::file_id_of(file).ok()?.index();
+    let mark = m2_os::fs::mark(file).ok();
     #[cfg(test)]
-    let number = tests::NUMBERED.with(|n| n.borrow().as_ref().map_or(number, |numbered| numbered(file, number)));
-    Some((number, made))
+    let tests::Said { number, made, mark } = tests::said(file, tests::Said { number, made, mark });
+    Some(Which { file: number, made, mark: mark? })
 }
 
 #[cfg(test)]

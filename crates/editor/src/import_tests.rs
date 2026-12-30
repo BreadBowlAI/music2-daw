@@ -11,7 +11,8 @@ use m2_song::{LaneData, Stored};
 use super::*;
 use crate::Gestures;
 use crate::copies::tests::{
-    ASKING, PUSHED, ROOM, as_made, by_its_bytes, by_its_bytes_on_the_disk, by_its_room, dead, listed, number_and_time, on_volume,
+    ASKING, PUSHED, ROOM, Said, as_made, by_its_bytes, by_its_bytes_on_the_disk, by_its_room, dead, listed, mark_of, number_and_time,
+    on_one_that_says, on_volume,
 };
 use crate::render::part_path;
 use crate::testing::{Fixture, fixture};
@@ -1558,7 +1559,7 @@ fn a_copy_is_on_the_list_until_its_import_is_done() {
             for ((entry, says), copy) in says.iter().zip(&copies) {
                 let name = copy.file_name().unwrap().to_str().unwrap();
                 let (file, made) = number_and_time(copy);
-                assert_eq!(*says, serde_json::json!({"copy": name, "file": file, "made": made}), "{kind}");
+                assert_eq!(*says, serde_json::json!({"copy": name, "file": file, "made": made, "mark": mark_of(copy)}), "{kind}");
                 assert!(name.ends_with(&entry.replace(".json", ".part")), "{kind}: {name} {entry}");
             }
             copies.len()
@@ -1690,6 +1691,160 @@ fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_bytes_on_the_disk(
 #[test]
 fn a_killed_imports_copy_goes_where_a_file_is_numbered_by_its_room() {
     next_import_clears_up_on(by_its_room);
+}
+
+/// The same path, another file: the one there goes first, so its place on the disk is free when the
+/// next is written.
+fn make_again(there: &Path, bytes: Vec<u8>) {
+    std::fs::remove_file(there).unwrap();
+    std::fs::write(there, bytes).unwrap();
+}
+
+/// The number and the time of a killed import's copy, and those of the file somebody put in its place:
+/// the volume says the first of both.
+type Again = std::rc::Rc<std::cell::Cell<Option<[(u64, u64); 2]>>>;
+
+/// A volume that says of the file made in a copy's place all that it said of the copy, but for the mark:
+/// FAT32 on a Mac numbers a file by where its first bytes are, which the next one gets once it is gone,
+/// and its clock ticks every two seconds. `marks`: whether its files have any. `asked` counts how often
+/// it said so.
+fn gives_all_again(
+    again: &Again,
+    marks: &std::rc::Rc<std::cell::Cell<bool>>,
+    asked: &std::rc::Rc<std::cell::Cell<u32>>,
+) -> impl Fn(&File, Said) -> Said + 'static {
+    let (again, marks, asked) = (again.clone(), marks.clone(), asked.clone());
+    move |_, own| {
+        let said = match again.get() {
+            Some([(number, made), next]) if next == (own.number, own.made) => {
+                asked.set(asked.get() + 1);
+                Said { number, made, mark: Some("another's".into()) }
+            }
+            _ => own,
+        };
+        Said { mark: said.mark.filter(|_| marks.get()), ..said }
+    }
+}
+
+// AGENT-53: where a volume says of somebody's file the number and the time that it said of a killed
+// import's copy, the file stays as it is, however it came to be there and whatever is in it: on a volume
+// whose files have marks, on one where they have none (FAT32, exFAT), and in a song that was listed on
+// the first and is on the second now.
+#[test]
+fn a_file_with_all_that_a_dead_copy_had_stays() {
+    type With = fn(&[u8]) -> Vec<u8>;
+    type Put = fn(&Path, Vec<u8>);
+    const WITH: [(&str, With); 4] = [
+        ("a shorter one", |was| vec![9; was.len() / 2]),
+        ("one as long", |was| vec![9; was.len()]),
+        ("one of the same bytes", |was| was.to_vec()),
+        ("an empty one", |_| vec![]),
+    ];
+    const PUT: [(&str, Put); 2] = [("made again", make_again), ("moved over it", move_over)];
+    // Whether the volume has marks as the copy is made, and as the next import comes.
+    const MARKS: [(&str, bool, bool); 3] = [("no marks", false, false), ("marks", true, true), ("no marks any more", true, false)];
+    // The files that are gone, and what else isn't as it should be.
+    let (mut lost, mut wrong) = (vec![], vec![]);
+    for (kind, from) in kinds() {
+        for when in KILLED {
+            for (what, with) in WITH {
+                for (how, put) in PUT {
+                    for (volume, at_first, then) in MARKS {
+                        let case = format!("{kind}, {when}: {what}, {how}; {volume}");
+                        let song = fixture("examples/first-song");
+                        let (again, marks, asked) =
+                            (Again::default(), std::rc::Rc::new(std::cell::Cell::new(at_first)), std::rc::Rc::default());
+                        on_one_that_says(gives_all_again(&again, &marks, &asked), || {
+                            let copy = killed_when(&song, kind, &from, when);
+                            let listed_then = listed(&song.0).len();
+                            let (gone, theirs) = (number_and_time(&copy), with(&std::fs::read(&copy).unwrap()));
+                            put(&copy, theirs.clone());
+                            again.set(Some([gone, number_and_time(&copy)]));
+                            marks.set(then);
+                            bring(&song.0, vec![bytes("next.wav", tone(0.25, 2.0))], &mut |_| {}).unwrap();
+                            assert_eq!(std::fs::read(song.0.join("assets/next.wav")).unwrap(), tone(0.25, 2.0), "{case}");
+                            match std::fs::read(&copy) {
+                                Ok(there) => assert!(there == theirs, "{case}: changed"),
+                                Err(_) => lost.push(case.clone()),
+                            }
+                            // On the list where there are marks; asked of the file there, which had the copy's number and
+                            // time; and an entry nobody can go by any more stays.
+                            let is = (listed_then, asked.get() > 0, listed(&song.0).len());
+                            if is != (usize::from(at_first), at_first, usize::from(at_first && !then)) {
+                                wrong.push(format!("{case}: {is:?}"));
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{} of 216 files of somebody else's are gone:\n{}", lost.len(), lost.join("\n"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A volume whose files have no marks, as FAT32 and exFAT, a network's or a container's.
+fn without_marks(_: &File, own: Said) -> Said {
+    Said { mark: None, ..own }
+}
+
+// AGENT-53: where files have no marks nobody can tell a killed import's copy from a file that was made in
+// its place, so it stays, however far it was, and none is listed. The next imports come in beside it.
+#[test]
+fn a_killed_imports_copy_stays_where_files_have_no_marks() {
+    for (kind, from) in kinds() {
+        for when in KILLED {
+            let song = fixture("examples/first-song");
+            on_one_that_says(without_marks, || {
+                killed_when(&song, kind, &from, when);
+                let mut held = all_of(&song);
+                assert_eq!((held.len(), listed(&song.0).len()), (1, 0), "{kind}, {when}");
+                for (n, name) in ["next.wav", "last.wav"].into_iter().enumerate() {
+                    let sound = tone(0.25, 2.0 + n as f32);
+                    bring(&song.0, vec![bytes(name, sound.clone())], &mut |_| {}).unwrap();
+                    held.insert(name.into(), sound);
+                    assert!(all_of(&song) == held, "{kind}, {when}: {:?}, not {:?}", assets(&song), held.keys());
+                }
+                assert!(listed(&song.0).is_empty(), "{kind}, {when}");
+            });
+        }
+    }
+}
+
+// AGENT-53: an import that isn't killed is the same where files have no marks: what it brings in, and that
+// nothing hidden is left of it, landed, refused or let go. It takes its own copies away itself, by the
+// files it holds open, and another import's look leaves them while it does.
+#[test]
+fn an_import_leaves_nothing_hidden_where_files_have_no_marks() {
+    for (kind, from) in kinds() {
+        let brought = |song: &Fixture| {
+            let (at, most) = (song.0.clone(), std::rc::Rc::new(std::cell::Cell::new(0)));
+            let seen = most.clone();
+            DURING.with(|d| {
+                *d.borrow_mut() = Some(Box::new(move |_: &Path| {
+                    clear_up(&at);
+                    let hidden = std::fs::read_dir(at.join("assets")).unwrap().flatten();
+                    let hidden = hidden.filter(|e| e.file_name().to_string_lossy().starts_with('.')).count();
+                    seen.set(seen.get().max(hidden));
+                }))
+            });
+            let r = bring(&song.0, vec![bytes("one.wav", tone(0.5, 1.0)), bytes(kind, from.clone())], &mut |_| {});
+            DURING.with(|d| *d.borrow_mut() = None);
+            r.unwrap();
+            assert_eq!(most.get(), 2, "{kind}: both held");
+            all_of(song)
+        };
+        let (song, other) = (fixture("examples/first-song"), fixture("examples/first-song"));
+        let held = brought(&other);
+        on_one_that_says(without_marks, || {
+            assert!(brought(&song) == held, "{kind}: {:?}, not {:?}", assets(&song), held.keys());
+            bring(&song.0, vec![bytes("two.wav", tone(0.5, 2.0)), bytes(kind, b"no sound".to_vec())], &mut |_| {}).unwrap_err();
+            assert!(all_of(&song) == held, "{kind}, refused: {:?}", assets(&song));
+            drop(stage(&song.0, bytes("three.wav", tone(0.5, 3.0)), &mut |_| {}).unwrap());
+            assert!(all_of(&song) == held, "{kind}, let go: {:?}", assets(&song));
+            assert!(listed(&song.0).is_empty(), "{kind}");
+        });
+    }
 }
 
 // AGENT-53: which file a copy is gets asked of the file music2 made and holds, never of its path: one
