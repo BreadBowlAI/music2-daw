@@ -22,8 +22,18 @@ thread_local! {
     /// The files whose bytes are on the disk by now, by the numbers they have here: those pushed, and
     /// those a killed import had open.
     pub(crate) static PUSHED: RefCell<Vec<u64>> = const { RefCell::new(vec![]) };
+    /// The files that got room on the disk by being made longer while they were empty, and those a killed
+    /// import had open, by the same numbers.
+    pub(crate) static ROOM: RefCell<Vec<u64>> = const { RefCell::new(vec![]) };
     /// Run once a new copy's first byte is pushed, just before music2 asks which file it is.
     pub(crate) static ASKING: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// `file` is empty but for being made longer, if it was.
+pub(super) fn made_longer(file: &File) {
+    if file.metadata().unwrap().len() > 0 {
+        ROOM.with(|r| r.borrow_mut().push(m2_os::fs::file_id_of(file).unwrap().index()));
+    }
 }
 
 /// `file` is pushed: by now it has the number it keeps here, whatever volume the test runs on.
@@ -34,7 +44,9 @@ pub(super) fn pushed(file: &File) {
 
 /// `run` on a volume that numbers its files by `numbered`.
 pub(crate) fn on_volume<T>(numbered: impl Fn(&File, u64) -> u64 + 'static, run: impl FnOnce() -> T) -> T {
-    PUSHED.with(|p| p.borrow_mut().clear());
+    for known in [&PUSHED, &ROOM] {
+        known.with(|k| k.borrow_mut().clear());
+    }
     NUMBERED.with(|n| *n.borrow_mut() = Some(Box::new(numbered)));
     let r = run();
     NUMBERED.with(|n| *n.borrow_mut() = None);
@@ -46,16 +58,22 @@ pub(crate) fn as_made(_: &File, number: u64) -> u64 {
     number
 }
 
-/// As FAT32 on macOS 15 numbers one: by where its bytes are. An empty file has none yet, and gets a
-/// number from the other end until it does.
+/// By where its bytes are, as soon as it has some: an empty file has none yet, and gets a number from
+/// the other end until it does.
 pub(crate) fn by_its_bytes(file: &File, number: u64) -> u64 {
     if file.metadata().unwrap().len() == 0 { u64::MAX - number } else { number }
 }
 
-/// As exFAT and FAT32 on macOS 26 number one: by where its bytes are on the disk, so one that isn't
-/// pushed or closed yet still has a number from the other end.
+/// As exFAT and FAT32 on macOS 26 number one that is written to: by where its bytes are on the disk, so
+/// one that isn't pushed or closed yet still has a number from the other end.
 pub(crate) fn by_its_bytes_on_the_disk(file: &File, number: u64) -> u64 {
     if PUSHED.with(|p| p.borrow().contains(&number)) { by_its_bytes(file, number) } else { u64::MAX - number }
+}
+
+/// As FAT32 on macOS 15 numbers one: writing to it and pushing it gives it no number of its own while it
+/// is open, only making it longer does.
+pub(crate) fn by_its_room(file: &File, number: u64) -> u64 {
+    if ROOM.with(|r| r.borrow().contains(&number)) { by_its_bytes(file, number) } else { u64::MAX - number }
 }
 
 /// A number and a nanosecond, asked apart from the code: what anybody can read of the file at `p`.
