@@ -35,7 +35,7 @@ Each is one undo step, but a sound, which is two: the track, then the sound load
 
 It is added to the song you got it for. If you open another song before it is here, the pack is installed, but nothing is added to the song open then: the toast says so, and ⌘F finds it among what you have.
 
-One Get runs at a time. If a Get fails, the foot says why in plain words: no internet, the server didn't answer, or the file wasn't what the library said.
+One Get runs at a time, and takes several of the pack's files at once. If your connection drops for a moment, music2 waits a little and asks again for the files it broke off, up to three times each: what already came is kept. If a Get fails, the foot says why in plain words: no internet, the server didn't answer, or the file wasn't what the library said.
 
 ## A song that needs a pack you don't have
 
