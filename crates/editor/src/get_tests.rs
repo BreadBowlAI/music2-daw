@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use m2_song::pack::{Listing, Lock, PackName, Store};
 use m2_song::registry::{Catalog, POINTER, Pointer, blob_path, catalog_path};
@@ -24,13 +24,55 @@ fn built(tag: &str) -> (World, PathBuf) {
     (w, out)
 }
 
+/// How [`Serve`] answers a request.
+#[derive(Clone, Copy)]
+enum How {
+    /// The file.
+    Whole,
+    /// Half of it, then the connection is closed.
+    Cut,
+    /// Half of it, then nothing until the client goes.
+    Hold,
+    /// This status, and no file.
+    Status(u16),
+}
+
+/// How a path is answered, given how many times it was asked for before: once so many such
+/// requests are here at the same time (404 when they aren't within 20 s), and how then.
+type Told = Box<dyn Fn(&str, usize) -> (usize, How) + Send>;
+
+/// The requests held until more are here: how many came, how many are here now, and the most
+/// that were here at once.
+#[derive(Default)]
+struct Here {
+    at: Mutex<(usize, usize, usize)>,
+    more: Condvar,
+}
+
+impl Here {
+    /// Wait until `n` are here, then let them all go. Whether they came.
+    fn together(&self, n: usize) -> bool {
+        let mut at = self.at.lock().unwrap();
+        at.0 += 1;
+        at.1 += 1;
+        at.2 = at.2.max(at.1);
+        let round = at.0.div_ceil(n) * n;
+        self.more.notify_all();
+        let (mut at, late) = self.more.wait_timeout_while(at, Duration::from_secs(20), |at| at.0 < round).unwrap();
+        at.1 -= 1;
+        !late.timed_out()
+    }
+}
+
 /// A folder served over http on 127.0.0.1, each request on a connection of its own; the paths
-/// asked for are kept. A path starting with `hold` is answered with half its bytes, then nothing
-/// until the client goes.
+/// asked for are kept. A path starting with `hold` is held ([`How::Hold`]); any other is answered
+/// as `told` says, whole when it says nothing.
 struct Serve {
     url: String,
     asked: Arc<Mutex<Vec<String>>>,
     hold: Arc<Mutex<Option<String>>>,
+    told: Arc<Mutex<Option<Told>>>,
+    here: Arc<Here>,
 }
 
 impl Serve {
@@ -39,11 +81,13 @@ impl Serve {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(vec![]));
         let hold: Arc<Mutex<Option<String>>> = Arc::default();
-        let (dir, kept, held) = (dir.to_path_buf(), asked.clone(), hold.clone());
+        let told: Arc<Mutex<Option<Told>>> = Arc::default();
+        let here = Arc::new(Here::default());
+        let (dir, kept, held, how, all) = (dir.to_path_buf(), asked.clone(), hold.clone(), told.clone(), here.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { return };
-                let (dir, kept, held) = (dir.clone(), kept.clone(), held.clone());
+                let (dir, kept, held, how, all) = (dir.clone(), kept.clone(), held.clone(), how.clone(), all.clone());
                 std::thread::spawn(move || {
                     s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
                     let mut head = vec![];
@@ -53,24 +97,41 @@ impl Serve {
                     }
                     let head = String::from_utf8_lossy(&head).to_string();
                     let path = head.split(' ').nth(1).unwrap_or("/").trim_start_matches('/').to_string();
-                    kept.lock().unwrap().push(path.clone());
-                    let Ok(body) = std::fs::read(dir.join(&path)) else {
-                        let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let before = {
+                        let mut kept = kept.lock().unwrap();
+                        kept.push(path.clone());
+                        kept.iter().filter(|p| **p == path).count() - 1
+                    };
+                    let (with, how) = how.lock().unwrap().as_ref().map_or((1, How::Whole), |told| told(&path, before));
+                    let status = match how {
+                        _ if with > 1 && !all.together(with) => Some(404),
+                        How::Status(code) => Some(code),
+                        _ => None,
+                    };
+                    let body = std::fs::read(dir.join(&path)).ok().filter(|_| status.is_none());
+                    let Some(body) = body else {
+                        let code = status.unwrap_or(404);
+                        let _ = s.write_all(format!("HTTP/1.1 {code} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
                         return;
                     };
                     let _ =
                         s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
-                    if held.lock().unwrap().as_ref().is_some_and(|h| path.starts_with(h.as_str())) {
+                    if matches!(how, How::Hold) || held.lock().unwrap().as_ref().is_some_and(|h| path.starts_with(h.as_str())) {
                         let _ = s.write_all(&body[..body.len() / 2]);
                         let _ = s.flush();
                         let _ = s.read(&mut [0u8; 1]);
                         return;
                     }
-                    let _ = s.write_all(&body);
+                    let _ = s.write_all(if matches!(how, How::Cut) { &body[..body.len() / 2] } else { &body });
                 });
             }
         });
-        Serve { url, asked, hold }
+        Serve { url, asked, hold, told, here }
+    }
+
+    /// Answer each request as `told` says.
+    fn tell(&self, told: impl Fn(&str, usize) -> (usize, How) + Send + 'static) {
+        *self.told.lock().unwrap() = Some(Box::new(told));
     }
 
     /// The paths asked for since the last call.
@@ -393,6 +454,149 @@ fn by_hand(dir: &Path, files: &[(&str, &[u8])], listed: &[&str]) -> m2_song::reg
 }
 
 const TINY: &[u8] = b"[package]\nname = \"@alice/tiny\"\nversion = \"0.1.0\"\nlicense = \"CC0-1.0\"\n";
+
+/// `@alice/tiny` in `<dir>/bucket`, served: its m2pkg.toml and `n` short sounds. The server, the
+/// registry, the version, and each sound's path in the bucket.
+fn many(dir: &Path, n: usize) -> (Serve, Remote, m2_song::registry::CatalogVersion, Vec<String>) {
+    let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let sound = |i: usize| {
+        let mut out = std::io::Cursor::new(vec![]);
+        let mut w = hound::WavWriter::new(&mut out, spec).unwrap();
+        (0..4_800).for_each(|k| w.write_sample(((k as f32 / (i + 5) as f32).sin() * 8_000.0) as i16).unwrap());
+        w.finalize().unwrap();
+        out.into_inner()
+    };
+    let sounds: Vec<_> = (0..n).map(|i| (format!("samples/kicks/{i:02}.wav"), sound(i))).collect();
+    let mut all = vec![("m2pkg.toml", TINY), ("samples.toml", b"[folder.\"kicks\"]\ninstrument = \"kick\"\n".as_slice())];
+    all.extend(sounds.iter().map(|(path, wav)| (path.as_str(), wav.as_slice())));
+    let bucket = dir.join("bucket");
+    let v = by_hand(&bucket, &all, &all.iter().map(|(path, _)| *path).collect::<Vec<_>>());
+    let serve = Serve::folder(&bucket);
+    let remote = Remote::new(&serve.url, &dir.join("cache")).unwrap();
+    let blobs = sounds.iter().map(|(_, wav)| blob_path(&Sha::of(wav))).collect();
+    (serve, remote, v, blobs)
+}
+
+/// How many times each of `paths` is in `asked`.
+fn times(asked: &[String], paths: &[String]) -> Vec<usize> {
+    paths.iter().map(|p| asked.iter().filter(|a| *a == p).count()).collect()
+}
+
+// REG-15: a pack's files come eight at once, and never more: the server answers none of them until
+// eight are asked for (two rounds of eight here). Its m2pkg.toml still comes before them, alone.
+#[test]
+fn a_packs_files_come_eight_at_once() {
+    let t = Temp::new("get-at-once");
+    let (serve, remote, v, sounds) = many(&t.0, 16);
+    let store = Store::at(t.0.join("Packs"));
+    let held = sounds.clone();
+    serve.tell(move |path, _| (if held.iter().any(|n| n == path) { 8 } else { 1 }, How::Whole));
+    pack(&remote, &name("@alice/tiny"), &v, &store, &std_dir(), &mut |_| {}, &Cancel::default()).unwrap();
+    assert_eq!(serve.here.at.lock().unwrap().2, 8, "the most at once");
+    let asked = serve.asked();
+    assert_eq!(asked[..2], [blob_path(&v.hash), blob_path(&Sha::of(TINY))], "its m2pack.json, then its m2pkg.toml");
+    assert_eq!(asked.len(), 19, "each file once");
+}
+
+// REG-15: a file whose connection breaks off, or whose server can't answer just then, is asked for
+// again, and no other is: the pack comes whole. How far it is never goes back, though what came of
+// the broken file is thrown away.
+#[test]
+fn a_file_that_breaks_off_is_asked_for_again() {
+    let t = Temp::new("get-again");
+    let (serve, remote, v, sounds) = many(&t.0, 12);
+    let store = Store::at(t.0.join("Packs"));
+    let (cut, busy) = (sounds[4].clone(), sounds[9].clone());
+    serve.tell(move |path, before| match before {
+        0 if path == cut => (1, How::Cut),
+        0 if path == busy => (1, How::Status(503)),
+        _ => (1, How::Whole),
+    });
+    let mut seen = vec![];
+    let got = pack(&remote, &name("@alice/tiny"), &v, &store, &std_dir(), &mut |p| seen.push(p), &Cancel::default()).unwrap();
+    assert!(matches!(got, Install::Installed { hash, .. } if hash == v.hash), "{got:?}");
+    assert_eq!(times(&serve.asked(), &sounds), [1, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1]);
+    assert!(seen.windows(2).all(|p| p[0].done <= p[1].done), "never back: {seen:?}");
+    assert_eq!(seen.last().unwrap().done, v.size.unwrap());
+    assert!(getting(&store).is_empty());
+}
+
+// REG-15: a file that breaks off every time fails the Get after three more tries, in NET-6's words
+// naming the file, and nothing is left.
+#[test]
+fn a_file_that_always_breaks_off_fails_the_get() {
+    let t = Temp::new("get-always");
+    let (serve, remote, v, sounds) = many(&t.0, 3);
+    let store = Store::at(t.0.join("Packs"));
+    let cut = sounds[1].clone();
+    serve.tell(move |path, _| (1, if path == cut { How::Cut } else { How::Whole }));
+    let why = pack(&remote, &name("@alice/tiny"), &v, &store, &std_dir(), &mut |_| {}, &Cancel::default()).unwrap_err();
+    assert!(why.contains("kicks/01.wav") && why.contains("broke off before its end"), "{why}");
+    assert_eq!(times(&serve.asked(), &sounds), [1, 4, 1]);
+    assert!(store.versions(&name("@alice/tiny")).is_empty() && files(&store.dir).is_empty() && getting(&store).is_empty());
+}
+
+// REG-15: a cancel is taken while the Get waits to ask for a file again, too: it doesn't wait on.
+#[test]
+fn a_cancel_while_waiting_to_ask_again_stops_the_get() {
+    let t = Temp::new("get-cancel-again");
+    let (serve, remote, v, sounds) = many(&t.0, 3);
+    let store = Store::at(t.0.join("Packs"));
+    let cut = sounds[1].clone();
+    serve.tell(move |path, _| (1, if path == cut { How::Cut } else { How::Whole }));
+    let cancel = Arc::new(Cancel::default());
+    let (later, asked, cut) = (cancel.clone(), serve.asked.clone(), sounds[1..2].to_vec());
+    let at = std::thread::spawn(move || {
+        // It broke off three times: the next wait is of 4 s.
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        while times(&asked.lock().unwrap(), &cut) != [3] && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        later.cancel();
+        std::time::Instant::now()
+    });
+    let why = pack(&remote, &name("@alice/tiny"), &v, &store, &std_dir(), &mut |_| {}, &cancel).unwrap_err();
+    let took = at.join().unwrap().elapsed();
+    assert!(why.contains("cancelled") && took < Duration::from_secs(3), "{why} in {took:?}");
+    assert_eq!(times(&serve.asked(), &sounds), [1, 3, 1]);
+    assert!(files(&store.dir).is_empty() && getting(&store).is_empty());
+}
+
+// REG-15: eight files share the connection. The slowest one that gets a big file alone (NET-6's
+// deadline: 256 KiB a second) gets it beside seven others too.
+#[test]
+fn a_big_file_beside_seven_others_has_the_time_it_takes() {
+    let (big, a_second) = (100 << 20, 256 << 10);
+    assert!(deadline(big) >= Duration::from_secs(big / a_second));
+    assert!(shared_deadline(big) >= Duration::from_secs(8 * big / a_second));
+}
+
+// REG-15: a file that isn't there, or isn't the one listed, is never asked for again, and is the
+// one named. It stops those still coming: held here with half of each, they would go quiet after
+// 30 s and be asked for again.
+#[test]
+fn a_file_that_fails_for_good_is_asked_for_once_and_stops_the_rest() {
+    for (tag, other) in [("get-gone", None), ("get-other", Some("not the sound that was listed"))] {
+        let t = Temp::new(tag);
+        let (serve, remote, v, sounds) = many(&t.0, 8);
+        let store = Store::at(t.0.join("Packs"));
+        let (bad, held) = (sounds[5].clone(), sounds.clone());
+        match other {
+            Some(text) => std::fs::write(t.0.join("bucket").join(&bad), text).unwrap(),
+            None => std::fs::remove_file(t.0.join("bucket").join(&bad)).unwrap(),
+        }
+        // Every sound's answer waits until all eight are asked for.
+        serve.tell(move |path, _| match held.iter().any(|n| n == path) {
+            true => (8, if path == bad { How::Whole } else { How::Hold }),
+            false => (1, How::Whole),
+        });
+        let why = pack(&remote, &name("@alice/tiny"), &v, &store, &std_dir(), &mut |_| {}, &Cancel::default()).unwrap_err();
+        assert!(why.contains("kicks/05.wav") && !why.contains("cancelled"), "{why}");
+        assert_eq!(times(&serve.asked(), &sounds), [1; 8]);
+        assert!(files(&store.dir).is_empty() && getting(&store).is_empty());
+    }
+}
 
 // REG-15: a listing whose path leaves the Get's folder (or is no plain path) is refused before
 // any file is fetched, and nothing is written anywhere.
