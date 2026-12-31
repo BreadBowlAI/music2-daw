@@ -163,9 +163,10 @@ pub fn lock_now(s: &Session, moving: pack::Move) -> Result<Lock, EditError> {
 }
 
 /// Write `music2.lock` (`m2 pack lock`, `m2 pack update`, PACK-8) as [`lock_now`] makes it; nothing
-/// when it says that already. While the song builds, one Tx, one undo step. While it doesn't (a
-/// new requirement its old lock doesn't meet), saved as `m2 edit` saves (AGENT-1): written only
-/// when the song then builds, as one undo step; otherwise refused with why, and nothing written.
+/// when it says that already. While the song builds, one Tx, one undo step, whatever the versions
+/// it names change in what plays. While it doesn't (a new requirement its old lock doesn't meet, a
+/// version that isn't on this computer), saved as `m2 edit` saves (AGENT-1): written only when the
+/// song then builds, as one undo step; otherwise refused with why, and nothing written.
 pub fn write_lock(s: &mut Session, moving: pack::Move) -> Result<Option<crate::Edited>, EditError> {
     let lock = lock_now(s, moving)?;
     let text = lock.canonical();
@@ -179,7 +180,12 @@ pub fn write_lock(s: &mut Session, moving: pack::Move) -> Result<Option<crate::E
     let revision = match s.draft_errors.is_empty() {
         true => {
             let ops = vec![Op::Write { file, bytes: Payload::Text(text.into()) }];
-            let tx = plan::planned(s, label.clone(), ops, m2_song::Expect::Identical);
+            let planned = |s: &Session, expect| plan::planned(s, label.clone(), ops.clone(), expect);
+            // R26: a check on `Seen` never refuses on its expectation. What another version of a
+            // pack changes is the pack's to say, so it lands as checked.
+            let probe = planned(s, m2_song::Expect::Seen(m2_song::Sha::of(b"probe")));
+            let checked = s.check(&probe).map_err(|r| crate::refused(s, r))?;
+            let tx = planned(s, m2_song::Expect::Seen(checked.hash));
             plan::run(s, tx, |_, _| Ok(()))?.number
         }
         false => {

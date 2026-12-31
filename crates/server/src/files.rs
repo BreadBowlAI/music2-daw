@@ -99,17 +99,28 @@ impl Default for Problem {
 /// The file a request names: a path relative to the project that `DataPath` classes as Code
 /// (FMT-5), and which stays inside the project once links are followed. Returns where to write.
 pub fn resolve(dir: &Path, path: &str) -> Result<PathBuf> {
-    let rel = Path::new(path);
-    let bad = || anyhow!("`{path}` is not one of the project's TypeScript files");
-    if path.contains('\\') || !matches!(DataPath::parse(rel), DataPath::Code(_)) {
-        return Err(bad());
+    match DataPath::parse(Path::new(path)) {
+        DataPath::Code(_) => inside(dir, path),
+        _ => Err(not_ours(path)),
     }
+}
+
+/// Where the project's file `path` is, links followed: inside the project, else refused.
+fn inside(dir: &Path, path: &str) -> Result<PathBuf> {
+    if path.contains('\\') {
+        return Err(not_ours(path));
+    }
+    let rel = Path::new(path);
     let dir = dir.canonicalize().with_context(|| format!("opening {}", dir.display()))?;
     let file = dir.join(rel).canonicalize().map_err(|_| anyhow!("there is no {path} in the project"))?;
-    if !file.starts_with(&dir) || !file.is_file() || file.extension().is_none_or(|x| x != "ts") {
-        return Err(bad());
+    if !file.starts_with(&dir) || !file.is_file() || file.extension() != rel.extension() {
+        return Err(not_ours(path));
     }
     Ok(file)
+}
+
+fn not_ours(path: &str) -> anyhow::Error {
+    anyhow!("`{path}` is not one of the project's TypeScript files")
 }
 
 /// Save `text` to the project's file `path` if it still says `base`, through the session's
@@ -118,12 +129,14 @@ pub fn resolve(dir: &Path, path: &str) -> Result<PathBuf> {
 /// saves the file it leads to, so the link stays. A file that isn't UTF-8 is shown as its lossy
 /// text, which stands for its bytes here, so saving it as UTF-8 is how it is fixed (WRITE-2).
 /// `built`: an agent's save, written only when the song takes it in as written, else [`Unbuilt`]
-/// (AGENT-1).
+/// (AGENT-1). It takes `music2.lock` too: `m2 pack lock`, while the song doesn't build with the
+/// versions that file names (PACK-8).
 pub fn save(session: &mut Session, path: &str, base: &str, text: &str, built: bool) -> Result<m2_session::take::Saved> {
     let dir = session.accepted().project.dir.clone();
-    let file = resolve(&dir, path)?;
+    let lock = built && path == m2_song::path::LOCK;
+    let file = if lock { inside(&dir, path)? } else { resolve(&dir, path)? };
     let root = dir.canonicalize().with_context(|| format!("opening {}", dir.display()))?;
-    let rel = file.strip_prefix(&root).map_err(|_| anyhow!("`{path}` is not one of the project's TypeScript files"))?.to_path_buf();
+    let rel = file.strip_prefix(&root).map_err(|_| not_ours(path))?.to_path_buf();
     let read = || std::fs::read(&file).with_context(|| format!("reading {path}"));
     let bytes = read()?;
     let current = String::from_utf8_lossy(&bytes);
@@ -476,6 +489,27 @@ mod tests {
         let absolute = outside.0.join("secret.ts");
         assert!(resolve(&p.0, absolute.to_str().unwrap()).is_err(), "an absolute path resolves");
         assert!(resolve(&p.0, p.0.join("song.ts").to_str().unwrap()).is_err(), "an absolute path into the project resolves");
+    }
+
+    // AGENT-1, PACK-8: an agent's save takes `music2.lock` too (`m2 pack lock`), over the text it
+    // has. The code editor's takes the TypeScript files only, and nothing else is saved so.
+    #[test]
+    fn only_an_agents_save_takes_the_lock() {
+        let p = lead();
+        let was = "# made by hand\n";
+        p.write("music2.lock", was);
+        p.write("notes.json", "{}");
+        let mut s = p.session();
+        let lock = m2_song::pack::Lock::default().canonical();
+        for (file, base, built) in [("music2.lock", was, false), ("notes.json", "{}", true), ("music2.toml", "", true)] {
+            let e = save(&mut s, file, base, &lock, built).unwrap_err();
+            assert!(e.to_string().contains("TypeScript"), "{file}: {e}");
+        }
+        let e = save(&mut s, "music2.lock", "# older\n", &lock, true).unwrap_err();
+        assert_eq!(e.downcast_ref::<Conflict>().expect("a conflict").current, was);
+        assert_eq!((p.read("music2.lock").as_str(), p.read("notes.json").as_str()), (was, "{}"));
+        save(&mut s, "music2.lock", was, &lock, true).unwrap();
+        assert_eq!(p.read("music2.lock"), lock);
     }
 
     #[cfg(unix)]
