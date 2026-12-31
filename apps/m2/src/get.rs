@@ -115,12 +115,28 @@ pub fn pack_get(arg: Option<&str>) -> Result<()> {
             ),
             None => (named.to_string(), None),
         };
-        let name = PackName::new(&name).map_err(|e| anyhow!(e))?;
-        let version = get::chosen(&catalog, &name, version).map_err(|e| anyhow!(shown(&e)))?;
+        let name = PackName::new(&name).map_err(|e| anyhow!("{e}{}", gets("Did you mean", &near(&catalog, &name))))?;
+        let version = get::chosen(&catalog, &name, version).map_err(|e| match catalog.get(&name) {
+            Some(_) => anyhow!(shown(&e)),
+            None => anyhow!("{}{}", shown(&e), gets("Did you mean", &near(&catalog, name.as_str()))),
+        })?;
         get_one(&remote, &store, &name, version)?;
         return tell_app();
     }
     let song = arg.map_or_else(|| PathBuf::from("."), PathBuf::from);
+    if !song.join(m2_song::path::MANIFEST).is_file() {
+        match arg {
+            None => bail!(
+                "this folder isn't a song's: name a pack (m2 pack get @owner/name), or run it in a song's folder{}",
+                gets("The library has", &near(&catalog, ""))
+            ),
+            Some(named) if !song.exists() => bail!(
+                "`{named}` is neither a pack's whole name (@owner/name) nor a song's folder: m2 search lists what the library has{}",
+                gets("Did you mean", &near(&catalog, named))
+            ),
+            Some(_) => {}
+        }
+    }
     let lock = read_lock(&song)?;
     let missing = get::missing(&lock, &store, Some(&catalog));
     if missing.is_empty() {
@@ -149,6 +165,28 @@ pub fn pack_get(arg: Option<&str>) -> Result<()> {
         bail!("{failed} of the song's {} missing pack{} couldn't be got", missing.len(), if missing.len() == 1 { "" } else { "s" });
     }
     Ok(())
+}
+
+/// The library's packs that have a version to get and whose name holds the last part of `named`
+/// (`piano`, of `@m2/piano`), or whose owner it is: only the one `named` says whole, but for its
+/// `@`, when there is one.
+fn near<'a>(catalog: &'a Catalog, named: &str) -> Vec<&'a PackName> {
+    let named = named.trim_start_matches('@').to_lowercase();
+    let part = named.rsplit('/').next().unwrap_or_default();
+    let all = || catalog.packs.iter().filter(|p| p.latest.is_some()).map(|p| &p.name);
+    let whole: Vec<_> = all().filter(|n| n.as_str()[1..] == named).collect();
+    if !whole.is_empty() {
+        return whole;
+    }
+    all().filter(|n| n.as_str()[1..].split_once('/').is_some_and(|(owner, name)| name.contains(part) || owner == named)).collect()
+}
+
+/// `. <what>:`, then the command that gets each of `packs`, a line each; nothing when there are none.
+fn gets(what: &str, packs: &[&PackName]) -> String {
+    if packs.is_empty() {
+        return String::new();
+    }
+    packs.iter().fold(format!(". {what}:"), |out, name| format!("{out}\n  m2 pack get {name}"))
 }
 
 /// Tell the open app, if one is, that the store changed (REG-17): its songs then use what came.
