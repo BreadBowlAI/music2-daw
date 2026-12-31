@@ -65,6 +65,8 @@ It gets every pack the song's `music2.lock` names that isn't installed, and says
 | `m2 pack get` | in a song's folder: get every pack the song needs and doesn't have |
 | `m2 search felt piano` | find things, the library's too (marked `library`) |
 
+Write a pack's whole name, `@` and all. With part of a name (`m2 pack get piano`), or none outside a song's folder, nothing is got: `m2` lists the packs you may mean, each as the command that gets it.
+
 ## Where the library is
 
 music2 reads the library at one address. With nothing set, it is music2's own library, `https://music2-packs.suite2.app`: it works with no setting.

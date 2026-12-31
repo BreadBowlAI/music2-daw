@@ -76,6 +76,25 @@ pub fn read(args: &[String]) -> Read {
     }
 }
 
+/// The commands meant by `args`, whose first word is no command but the second of a command's form
+/// (`get`, of `m2 pack get`): each as it is typed, with the words after it when that command takes
+/// them (AGENT-12). The command's own name among them, as in `m2 get pack`, is left out.
+pub fn meant(args: &[String]) -> Vec<String> {
+    let second = |c: &Command| c.usage.lines().any(|form| form.split_whitespace().nth(2) == Some(args[0].as_str()));
+    commands::COMMANDS
+        .iter()
+        .filter(|c| second(c))
+        .map(|c| {
+            let rest = &args[if args.get(1).is_some_and(|w| w == c.name) { 2 } else { 1 }..];
+            let typed = [&[c.name.to_string(), args[0].clone()], rest].concat();
+            // A word a terminal would read as more than one, or not print, isn't said again.
+            let plain = rest.iter().all(|w| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "@/._-+:~".contains(c)));
+            let takes = plain && matches!(read(&typed), Read::Run(_));
+            format!("m2 {}", if takes { typed.join(" ") } else { typed[..2].join(" ") })
+        })
+        .collect()
+}
+
 /// Whether `word` is a flag: it starts with `-`, and isn't `-` alone, a number (`-6`, `-.5`) or
 /// text with a space in it (`- check the kick`).
 pub fn is_flag(word: &str) -> bool {

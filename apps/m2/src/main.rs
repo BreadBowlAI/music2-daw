@@ -67,7 +67,9 @@ fn main() -> ExitCode {
         Some(word) if word == m2_plugins::HOST_FLAG => {}
         // --as or --why put first isn't a command m2 doesn't know: app::take_who says where they go.
         Some(word) if commands::find(word).is_none() && !["--as", "--why"].contains(&word) => {
-            eprintln!("error: m2 has no command `{word}`: m2 alone lists them, and m2 docs commands says what each does");
+            let meant: Vec<String> = words::meant(&args).iter().map(|m| format!("`{m}`")).collect();
+            let meant = if meant.is_empty() { String::new() } else { format!("did you mean {}? ", meant.join(" or ")) };
+            eprintln!("error: m2 has no command `{word}`: {meant}m2 alone lists them, and m2 docs commands says what each does");
             return ExitCode::from(2);
         }
         // The guide needs nothing started (AGENT-12), nor does music2's block (AGENT-15).
@@ -1694,7 +1696,11 @@ fn pack(args: &[String]) -> Result<()> {
             println!("wrote {} ({} files): {hash}", dir.join(m2_song::pack::LISTING).display(), listing.files.len());
         }
         "install" => {
-            let dir = PathBuf::from(arg(2)?);
+            let named = arg(2)?;
+            let dir = PathBuf::from(&named);
+            if named.starts_with('@') && !dir.exists() {
+                bail!("{named} isn't a folder, and m2 pack install takes a pack's folder: m2 pack get {named} gets it from the library");
+            }
             match packs::install_from_folder(&dir, &store()?, &std).map_err(failed)? {
                 packs::Install::Installed { name, version, dir, hash } => {
                     println!("installed {name} {version} in {} ({hash})", dir.display())

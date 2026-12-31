@@ -547,6 +547,34 @@ fn unknown_pages_and_commands_are_refused_and_nothing_is_written() {
     }
 }
 
+// AGENT-12: a word that is a command's second word is refused still, and the refusal says the
+// command meant, with the words after it when that command takes them.
+#[test]
+fn a_commands_second_word_says_the_command() {
+    let home = Home::new("second-word");
+    for (args, meant) in [
+        (&["get", "@m2/grand-piano"][..], "m2 pack get @m2/grand-piano"),
+        (&["get", "pack", "@m2/grand-piano@1.0.0"], "m2 pack get @m2/grand-piano@1.0.0"),
+        (&["get", "pack"], "m2 pack get"),
+        (&["install", "my packs/keys"], "m2 pack install"),
+        (&["remove", "@m2/drums"], "m2 pack remove"),
+        (&["get", "one", "two"], "m2 pack get"),
+        (&["pending"], "m2 registry pending"),
+    ] {
+        let out = m2_in(&home.0, args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {said}");
+        let line = format!("error: m2 has no command `{}`: did you mean `{meant}`? m2 alone lists them", args[0]);
+        assert!(said.starts_with(&line), "{args:?}: {said}");
+        assert!(out.stdout.is_empty(), "{args:?} ran");
+    }
+    // A word that is no command's says nothing it might have meant.
+    let out = m2_in(&home.0, &["nosuch", "@m2/drums"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("did you mean"), "{out:?}");
+    let left: Vec<_> = std::fs::read_dir(&home.0).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(left.is_empty(), "written into HOME: {left:?}");
+}
+
 // PLAT-8: `m2 --version` (or `-V`) says which m2 this is, as a release's check asks it, and needs
 // no song, no app and nothing in HOME.
 #[test]
