@@ -336,7 +336,8 @@ The numbers are the next free ones when each lands; another design may take them
 | Id | Draft |
 |---|---|
 | FMT-26 | A note MAY hold `bend`: up to 256 `[beat, semitones]` points from its start, −48 to 48, read as automation points are. Only 0 to `length` is heard; points outside are kept. One that is always 0 MUST NOT be written |
-| RENDER-43 | A bend MUST be added to its own note's pitch only, by the count of samples since its segment began, so any split into blocks gives the same bits. It stops at the note's Off. A lane without bends MUST render the same bits as without this rule |
+| RENDER-43 | Pull request 1a's, in the contract with it: `note.bend` is what is added to a note's written pitch, and what picks a recording or a drum picks by the written pitch |
+| RENDER-44 | A bend MUST be added to its own note's pitch only, by the count of samples since its segment began, so any split into blocks gives the same bits. It stops at the note's Off. A lane without bends MUST render the same bits as without this rule |
 | ABI-8 and RENDER-14, edited | Kind 2's third value is the length in samples to reach its value; 0 is at once. At one frame: controllers, Offs, Ons, then kind 2. None comes before its note's On or at or after its Off. The room counts them. (Phase 1: the host sends it to readers of a lane) |
 | PKG-16 and KIT-20, edited | The key that picks a region or a drum is the note's written pitch, rounded: what `note.pitch` is without `note.bend` |
 | WEB-55, edited | A recording's reach counts the highest point of the notes' bends |

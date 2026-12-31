@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, other_music2};
 use crate::hash::{HashCache, Sha};
 use crate::manifest::{Dependency, Manifest, Requirement, SDK, Version};
 use crate::path::{LOCK, MANIFEST};
@@ -594,7 +594,8 @@ impl Lock {
     /// Read strictly; a problem is `manifest.invalid`, naming the lock.
     pub fn read(text: &str) -> Result<Lock, Diagnostic> {
         let invalid = |m: String| Diagnostic::error("manifest.invalid", format!("{LOCK} can't be read: {m}")).file(LOCK);
-        let raw: RawLock = toml::from_str(text).map_err(|e| invalid(e.message().to_string()))?;
+        let raw: RawLock =
+            toml::from_str(text).map_err(|e| invalid(other_music2(e.message()).unwrap_or_else(|| e.message().to_string())))?;
         let mut packs: Vec<Locked> = vec![];
         for p in raw.pack {
             let version =

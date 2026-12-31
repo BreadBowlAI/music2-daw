@@ -117,7 +117,7 @@ fn clip(id: &str) -> ClipRef {
 }
 
 fn note(pitch: f64, start: f64, length: f64) -> Note {
-    Note { pitch, start, length, velocity: 0.8 }
+    Note { pitch, start, length, velocity: 0.8, bend: vec![] }
 }
 
 /// Clip `a`'s notes with the E2 at `e` (beats into the clip).

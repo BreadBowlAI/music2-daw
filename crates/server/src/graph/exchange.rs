@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
-use m2_editor::midifile::{ClipAt, TempoChoice};
+use m2_editor::midifile::{ClipAt, TempoChoice, Written};
 use m2_editor::render::{Length, Parts, Render, Threads};
 use m2_ir::FOp;
 use m2_session::Revision;
@@ -18,7 +18,7 @@ use super::Graph;
 impl Graph {
     /// The open song as a MIDI file, or `clip` alone, and the name its file takes: the song's
     /// ("first-song"), or the song's and the clip's track's ("first-song Bass"). Reads only.
-    pub fn midi_file(&self, token: u64, clip: Option<ClipAt>) -> Result<(Vec<u8>, String)> {
+    pub fn midi_file(&self, token: u64, clip: Option<ClipAt>) -> Result<(Written, String)> {
         self.call(move |a| {
             let o = a.open.as_ref().ok_or_else(|| anyhow!("no project is open"))?;
             if o.token != token {
@@ -28,8 +28,8 @@ impl Graph {
             let plain = |e: m2_editor::EditError| anyhow!("{}", e.to_string().trim_start_matches("edit rejected: "));
             match clip {
                 Some(c) => {
-                    let (bytes, track) = m2_editor::midifile::export_clip(&o.session, &c.module, &c.lane, &c.id).map_err(plain)?;
-                    Ok((bytes, format!("{song} {track}")))
+                    let (file, track) = m2_editor::midifile::export_clip(&o.session, &c.module, &c.lane, &c.id).map_err(plain)?;
+                    Ok((file, format!("{song} {track}")))
                 }
                 None => Ok((m2_editor::midifile::export_song(&o.session).map_err(plain)?, song)),
             }

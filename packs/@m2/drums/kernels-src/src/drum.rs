@@ -4,6 +4,10 @@
 //! choice, read when a hit starts, its place read by [`SOUNDS`]) where the kit has `model`, cut by
 //! any hit on its lane when its drum chokes. Port order must match the pack's `m2pkg.toml`.
 //!
+//! Both play the note as written (RENDER-43, KIT-20): `bend`, the last input of each, is how much of
+//! `pitch` is bent, and a hit takes it off before it reads which drum, how it is tuned and how it is
+//! seeded. A drum struck with the pitch wheel up is the same drum. Left out, it is silence (ABI-12).
+//!
 //! Every drum is a one-shot: it reads its settings on its first sample, starts from exactly
 //! 0, and ends in exact silence at -90 dB. A hit in its choke group (from `drumhit`) fades
 //! it out in a few milliseconds instead. Each hit's noise, and the metal's phases, are
@@ -12,7 +16,7 @@
 //! every render is, and so is live playback from 0, however long the engine sat stopped.
 
 use m2_dsp::kit::{Kind, kind_of};
-use m2_dsp::voice::{Clip, DcBlock, Decay, Drive, Noise, Square, Steps, Svf, T60, clampf, hash, pitch_of, sin2pi, soft};
+use m2_dsp::voice::{Clip, DcBlock, Decay, Drive, Noise, Square, Steps, Svf, T60, clampf, hash, pitch_of, sin2pi, soft, written};
 use m2_kernel::{Cfg, Io, Kernel, db_to_gain, export};
 
 // Inputs, in manifest order.
@@ -49,11 +53,12 @@ const PERC_LEVEL: usize = 27;
 const TUNE: usize = 28;
 const DECAY: usize = 29;
 const PUSH: usize = 30;
-const INPUTS: usize = 31;
+const INPUTS: usize = 32;
 // One drum's one more: another track's hits (KIT-27), any of which cuts the drum, whatever it is.
 // Left unconnected it is silence (ABI-12), which cuts nothing.
 const CUT: usize = 31;
-const ONE_INPUTS: usize = 32;
+const ONE_INPUTS: usize = 33;
+// `bend`, the note's (RENDER-43), is each one's last input: after `push`, and after `cut`.
 
 /// What a place of the Drum's menu plays (KIT-20): one of the drum voice's own models (0 to 8),
 /// or the drum the drum machine plays at a General MIDI note, at any note.
@@ -637,15 +642,16 @@ impl Kernel for Drum {
 }
 
 impl Drum {
-    /// Play a block, with `N` inputs: the drum's, and `cut`'s one more ([`CUT`]) when it has it.
+    /// Play a block, with `N` inputs: the drum's, `cut` before the last ([`CUT`]) when it is One
+    /// drum's, and `bend` the last.
     fn run<const N: usize>(&mut self, io: &mut Io) {
         let (ins, [out]) = io.ports(std::array::from_fn::<_, N, _>(|p| (p, 0)), [(0, 0)]);
         for i in 0..out.len() {
             if self.t == 0 {
-                self.start(&|p: usize| ins[p][i]);
+                self.start(&|p: usize| if p == PITCH { written(ins[PITCH][i], ins[N - 1][i]) } else { ins[p][i] });
             } else if !self.done
                 && self.fade_step == 0.0
-                && (ins.get(CUT).is_some_and(|c| cut_hit(c[i]))
+                && (self.one && cut_hit(ins[CUT][i])
                     || if self.one { any_hit(self.kind, ins[HITS][i]) } else { choked(self.kind, ins[HITS][i]) })
             {
                 self.fade_step = 1.0 / (self.choke_len * self.sr);

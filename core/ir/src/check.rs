@@ -35,10 +35,13 @@ pub enum NoteField {
     /// How many notes have started on the note's key in its lane, itself included (RENDER-39):
     /// `audio<1>`, as std's counts are.
     KeyCount,
+    /// The semitones now added to the note's written pitch (RENDER-43), in [`NoteField::Pitch`]
+    /// already: `audio<1>`, so a kernel's input that is silent when left out (ABI-12) takes it.
+    Bend,
 }
 
 impl NoteField {
-    pub const ALL: [(&'static str, NoteField); 7] = [
+    pub const ALL: [(&'static str, NoteField); 8] = [
         ("pitch", NoteField::Pitch),
         ("gate", NoteField::Gate),
         ("velocity", NoteField::Velocity),
@@ -46,12 +49,13 @@ impl NoteField {
         ("timbre", NoteField::Timbre),
         ("modWheel", NoteField::ModWheel),
         ("keyCount", NoteField::KeyCount),
+        ("bend", NoteField::Bend),
     ];
 
     pub fn kind(self) -> Kind {
         match self {
             NoteField::Pitch => Kind::Control(Some(Unit::Semitones)),
-            NoteField::KeyCount => Kind::Audio(1),
+            NoteField::KeyCount | NoteField::Bend => Kind::Audio(1),
             _ => Kind::Control(Some(Unit::Unit01)),
         }
     }
@@ -329,7 +333,7 @@ impl<'a> Scope<'a> for VoiceScope<'a, '_> {
 
     fn lane(&self, _: &'a Module, lane: &str) -> Result<(FOp, Kind), String> {
         let (_, f) = NoteField::ALL.iter().find(|(n, _)| *n == lane).ok_or_else(|| {
-            format!("inside poly, lanes are note fields (pitch, gate, velocity, pressure, timbre, modWheel, keyCount), not `{lane}`")
+            format!("inside poly, lanes are note fields (pitch, gate, velocity, pressure, timbre, modWheel, keyCount, bend), not `{lane}`")
         })?;
         Ok((FOp::NoteField(*f), f.kind()))
     }

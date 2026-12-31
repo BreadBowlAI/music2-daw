@@ -269,7 +269,7 @@ pub enum Event {
     On { frame: usize, id: u32, pitch: f32, velocity: f32, from_pitch: Option<f32> },
     /// A note ends: its release velocity.
     Off { frame: usize, id: u32, velocity: f32 },
-    /// A note's pitch, pressure or timbre changes (reserved: not sent yet).
+    /// A note's pitch (its bend, in semitones), pressure or timbre changes (only pitch is sent so far).
     Expression { frame: usize, id: u32, kind: Expression, value: f32 },
     /// A parameter changes at a frame (reserved: not sent yet).
     Param { frame: usize, id: u32, value: f32 },

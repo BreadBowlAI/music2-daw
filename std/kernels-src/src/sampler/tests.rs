@@ -4,15 +4,16 @@
 //!
 //! Then `std:regions` (PKG-16): regions by key and velocity, layers summed, turns from the count,
 //! release regions, loops held then played out, tune, volume, pan and offset, any block split, and
-//! no value or control that breaks it.
+//! no value or control that breaks it. And both, and `std:regionmark`, on a bent note (RENDER-43).
 
 use m2_kernel::native;
 
 use super::*;
 use crate::testkit::*;
 
-const NAMES: [&str; 9] = ["pitch", "gate", "velocity", "tune", "level", "attack", "release", "mode", "veltrack"];
-const REGION_NAMES: [&str; 11] = ["pitch", "gate", "velocity", "tune", "level", "attack", "release", "mode", "veltrack", "count", "marks"];
+const NAMES: [&str; 10] = ["pitch", "gate", "velocity", "tune", "level", "attack", "release", "mode", "veltrack", "bend"];
+const REGION_NAMES: [&str; 12] =
+    ["pitch", "gate", "velocity", "tune", "level", "attack", "release", "mode", "veltrack", "count", "marks", "bend"];
 
 /// A file of `n` frames that changes at every sample, so a sample played twice or skipped shows.
 fn file(n: usize, seed: u32) -> Vec<f32> {
@@ -133,6 +134,84 @@ fn no_control_breaks_it() {
     }
 }
 
+// ---------------------------------------------------------------- a bent note (RENDER-43)
+
+/// The sizes of bend the tests give a note: whole and broken, down and up, the wheel's ends and past.
+const BENDS: [f32; 9] = [-12.0, -2.0, -0.7, -0.1, 0.001, 0.3, 1.1, 2.0, 7.35];
+
+// RENDER-43, PKG-16 rule 1: a note picks its recording by its written pitch, its pitch less its
+// bend, and plays it bent: struck with the wheel at +2, the recording it plays at rest, 2 semitones
+// up. A quarter tone, halfway between two keys, goes to the same key at every bend. A note with no
+// bend is not rounded first: a hair under a quarter tone is still the key below.
+#[test]
+fn a_bent_note_plays_the_zone_of_its_written_pitch() {
+    let zones = [native::asset(SR, vec![file(900, 41)]), native::asset(SR, vec![file(900, 42)])];
+    // The first from 0 to 37, the second from 38 up, both at root 36.
+    let values = [36.0, 0.0, 37.0, 36.0, 38.0, 127.0];
+    let plays = |pitch: f32, bend: f32| play_note(&zones, &values, pitch, 500, 500, &[(ZONE_BEND, bend)]).left();
+    // Each file alone, on every note, at `pitch`.
+    let alone = |which: usize, pitch: f32| play_note(&zones[which..=which], &[36.0, 0.0, 127.0], pitch, 500, 500, &[]).left();
+    for (written, which) in [(36.0, 0), (37.0, 0), (38.0, 1), (36.5, 0), (37.5, 1)] {
+        assert!(plays(written, 0.0) == alone(which, written), "{written}, not bent");
+        for bend in BENDS {
+            assert!(plays(written + bend, bend) == alone(which, written + bend), "{written} bent {bend}: file {which}, at its bent pitch");
+        }
+    }
+    assert!(plays(37.4999, 0.0) == alone(0, 37.4999), "no bend, no rounding to a thousandth");
+    // Bends that aren't numbers are no bend.
+    for bend in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(plays(38.0, bend) == alone(1, 38.0), "a bend of {bend}");
+    }
+}
+
+// RENDER-43, PKG-16 rules 1 and 4: the same with regions, and the release regions of a note are its
+// written key's, wherever the wheel is by the time it ends.
+#[test]
+fn a_bent_note_plays_the_regions_of_its_written_pitch() {
+    let (_, assets) = files(900, 4);
+    let low = |file: usize| R { keys: [0.0, 60.0], ..R::of(file) };
+    let high = |file: usize| R { keys: [61.0, 127.0], ..R::of(file) };
+    let regions = [low(0), high(1), R { release: true, ..low(2) }, R { release: true, ..high(3) }];
+    let part = |note: Note, regions: &[R]| play_regions(&assets, regions, Note { held: 200, ..note }, 700, 37, &[]).left();
+    for (written, mine) in [(60.0, 0), (61.0, 1), (59.5, 0), (60.5, 1)] {
+        for bend in BENDS {
+            let note = bent(written, bend);
+            // Its two regions on every key, at its bent pitch, with no bend said.
+            let want = part(Note { bend: 0.0, ..note }, &[R::of(mine), R { release: true, ..R::of(mine + 2) }]);
+            assert!(part(note, &regions) == want, "{written} bent {bend}: file {mine}, then file {}", mine + 2);
+        }
+    }
+    // The wheel comes back to rest while the note is held: its end is still its key's.
+    let values = layout(&regions);
+    let cfg = Cfg { values: Vec::leak(values), assets: Vec::leak(assets.clone()), ..Cfg::new(SR, BLOCK, 2) };
+    let mut patch = defaults("regions", &REGION_NAMES);
+    (patch[VELOCITY], patch[VELTRACK]) = (1.0, 0.0);
+    let got = play_cfg::<Sampler<true>>(cfg, 700, 37, &|p, _, t| match p {
+        PITCH => 60.0 + if t < 100 { 2.0 } else { 0.0 },
+        BEND => {
+            if t < 100 {
+                2.0
+            } else {
+                0.0
+            }
+        }
+        GATE => (t < 200) as u8 as f32,
+        _ => patch[p],
+    });
+    let release = part(NOTE, &[R { release: true, ..R::of(2) }]);
+    let attack = play_cfg::<Sampler<true>>(
+        Cfg { values: Vec::leak(layout(&[R::of(0)])), assets: Vec::leak(assets.clone()), ..Cfg::new(SR, BLOCK, 2) },
+        700,
+        37,
+        &|p, _, t| match p {
+            PITCH => 60.0 + if t < 100 { 2.0 } else { 0.0 },
+            GATE => (t < 200) as u8 as f32,
+            _ => patch[p],
+        },
+    );
+    assert!(got.left().iter().zip(attack.left().iter().zip(&release)).all(|(&x, (a, r))| x == a + r), "60's attack, then 60's release");
+}
+
 // ---------------------------------------------------------------- velocity, both kernels
 
 #[test]
@@ -206,17 +285,23 @@ fn layout(regions: &[R]) -> Vec<f64> {
     std::iter::once(FIELDS as f64).chain(regions.iter().flat_map(|r| r.values())).collect()
 }
 
-/// A note `std:regions` plays: its pitch, its velocity (0..1), the samples its gate is held, and
-/// the count it starts with.
+/// A note `std:regions` plays: its pitch, its velocity (0..1), the samples its gate is held,
+/// the count it starts with, and how much of its pitch is a bend.
 #[derive(Clone, Copy)]
 struct Note {
     pitch: f32,
     velocity: f32,
     held: usize,
     count: f32,
+    bend: f32,
 }
 
-const NOTE: Note = Note { pitch: 60.0, velocity: 1.0, held: 100_000, count: 1.0 };
+const NOTE: Note = Note { pitch: 60.0, velocity: 1.0, held: 100_000, count: 1.0, bend: 0.0 };
+
+/// A note written at `key`, bent `bend` semitones: what a voice hears of it.
+fn bent(key: f32, bend: f32) -> Note {
+    Note { pitch: key + bend, bend, ..NOTE }
+}
 
 /// `std:regions` with `assets` and `regions`, playing `note` over `frames` in blocks of `split`, at
 /// the manifest's defaults but `changes`. Velocity moves no level (`veltrack` 0) unless a change
@@ -230,6 +315,7 @@ fn play_layout(assets: &[Asset], values: &[f64], note: Note, frames: usize, spli
     patch[VELOCITY] = note.velocity;
     patch[VELTRACK] = 0.0;
     patch[COUNT] = note.count;
+    patch[BEND] = note.bend;
     for &(port, v) in changes {
         patch[port] = v;
     }
@@ -490,7 +576,9 @@ fn instrument() -> (Vec<Asset>, Vec<R>) {
 #[test]
 fn any_block_split_plays_the_same() {
     let (assets, regions) = instrument();
-    for note in [Note { pitch: 62.3, velocity: 0.4, held: 4_000, count: 2.0 }, Note { pitch: 55.0, velocity: 0.9, held: 900, count: 1.0 }] {
+    for note in
+        [Note { pitch: 62.3, velocity: 0.4, held: 4_000, count: 2.0, ..NOTE }, Note { pitch: 55.0, velocity: 0.9, held: 900, ..NOTE }]
+    {
         let at = |split: usize| play_regions(&assets, &regions, note, 9_000, split, &[(VELTRACK, 1.0), (ATTACK, 0.003), (MODE, 1.0)]).out;
         let whole = at(BLOCK);
         assert!(whole[0].iter().any(|f| f[0] != 0.0));
@@ -558,7 +646,7 @@ fn no_control_or_value_breaks_regions() {
 
 // ---------------------------------------------------------------- choke groups (PKG-16, rule 8)
 
-const MARK_NAMES: [&str; 3] = ["pitch", "velocity", "count"];
+const MARK_NAMES: [&str; 4] = ["pitch", "velocity", "count", "bend"];
 
 #[test]
 fn the_choke_kernels_ports_match_the_manifest() {
@@ -572,7 +660,8 @@ fn marks(assets: &[Asset], regions: &[R], note: Note, frames: usize) -> Played {
     play_cfg::<RegionMark>(cfg, frames, 37, &|p, _, _| match p {
         0 => note.pitch,
         1 => note.velocity,
-        _ => note.count,
+        2 => note.count,
+        _ => note.bend,
     })
 }
 
@@ -596,6 +685,19 @@ fn a_notes_marks_are_the_groups_its_regions_start() {
     assert_eq!(first(&at(44.0, 2.0)), (64.0, true), "on its turn, its group; never its release's");
     assert_eq!(first(&at(60.0, 1.0)), (0.0, true), "no region, no mark");
     assert!(!at(46.0, 1.0).active[1], "it is done after its first sample");
+}
+
+// RENDER-43, PKG-16 rule 8: a bent note marks the groups its own key's regions start, as its voice
+// plays them.
+#[test]
+fn a_bent_note_marks_the_groups_of_its_written_pitch() {
+    let (_, assets) = files(400, 2);
+    let regions = [R { keys: [46.0, 46.0], group: 0.0, ..R::of(0) }, R { keys: [47.0, 47.0], group: 1.0, ..R::of(1) }];
+    for (written, mark) in [(46.0, 1.0), (47.0, 8.0), (46.5, 8.0), (48.0, 0.0)] {
+        for bend in BENDS {
+            assert_eq!(marks(&assets, &regions, bent(written, bend), 100).left()[0], mark, "{written} bent {bend}");
+        }
+    }
 }
 
 /// `std:regions` with `assets` and `regions`, playing `note`, with `marks` on its marks input.

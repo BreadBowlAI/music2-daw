@@ -131,12 +131,17 @@ pub struct App {
 
 impl App {
     pub fn open(name: &str, prepare: impl FnOnce(&Path)) -> App {
-        quiet();
         let temp = Temp::new(&format!("app-{name}"));
         let song = temp.0.join("song");
         copy(&example(name), &song);
         prepare(&song);
         let home = temp.0.join("home");
+        App::at(temp, song, home)
+    }
+
+    /// The app with the song in the folder `song` open. `temp` goes with it.
+    pub fn at(temp: Temp, song: PathBuf, home: PathBuf) -> App {
+        quiet();
         let options = m2_server::ServeOptions { port: 0, web_dir: temp.0.join("no-web"), token: "tools".into(), page_token: "page".into() };
         let running = m2_server::start(options).unwrap();
         // A store of the packs this tree bundles: the test's server never installs into the store

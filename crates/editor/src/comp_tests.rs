@@ -181,6 +181,30 @@ fn a_comp_is_the_clips_of_one_file_in_a_row() {
     assert_eq!((c[0].start, c[0].offset), (16.0, 4.0), "Take 2 from the comp's start");
 }
 
+// FMT-8a: a clip at -0 starts with one at 0. Which of the two the piece at beat 2 goes on from is what it is
+// once the lane is saved and both are at 0.
+#[test]
+fn a_comp_from_minus_0_is_the_one_saved() {
+    let two = |zeros: [&str; 2]| {
+        let clip = |id: &str, start: &str, length: f64, fade: f64| {
+            format!(
+                "{{\"id\": \"{id}\", \"start\": {start}, \"length\": {length}, \"asset\": \"vox take.wav\", \"offset\": 0, \"fade_out\": {fade}}}"
+            )
+        };
+        let next = "{\"id\": \"c\", \"start\": 2, \"length\": 6, \"asset\": \"vox take.wav\", \"offset\": 5}";
+        let f = song(&format!("{}, {}, {next}", clip("a", zeros[0], 2.0, 0.1), clip("z", zeros[1], 2.0, 0.2)), levels);
+        let mut s = f.open();
+        go(&mut s, comp("c", 2, 1.0, 4.0));
+        // Of the clips it makes, the ids are new each time.
+        let id = |c: AudioClip| c.id.filter(|id| ["a", "z", "c"].contains(&id.as_str()));
+        clips(&s).into_iter().map(id).zip(spans(&s)).collect::<Vec<_>>()
+    };
+    let want = two(["0", "0"]);
+    for zeros in [["0", "-0.0"], ["-0.0", "0"], ["-0.0", "-0.0"]] {
+        assert_eq!(two(zeros), want, "a and z at {zeros:?}");
+    }
+}
+
 // VOX-6: a clip that plays backwards, or whose pitch is changed, isn't comped; nor is a range that
 // isn't two beats in order, or a take its file doesn't have.
 #[test]

@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use m2_session::{Committed, Refusal, Session};
 use m2_song::DataPath;
-use m2_song::tx::{Base, Confined, Edit, Expect, Op, Payload, Pos, Tx, TxPath};
+use m2_song::tx::{Base, Confined, Declared, Edit, Expect, Op, Payload, Pos, Tx, TxPath};
 
 const EDIT: &str = "m2 edit <song> <file> --old <text> --new <text> [--all]";
 const WRITE: &str = "m2 write <song> <file> [<from> | -]";
@@ -30,13 +30,15 @@ fn text_file(dir: &Path, file: &str, verb: &str) -> Result<TxPath> {
     Ok(path)
 }
 
-/// Commit `tx`, which writes text file `path`: a lane's data confined to that lane, so undoing it
-/// is judged and heard at once (PLANE-5); anything else on the delta its check shows (WRITE-11),
-/// as `m2 tx --seen` does, since an edit of code may change anything it reaches.
+/// Commit `tx`, which writes text file `path`: a lane's data confined to that lane (anywhere in its
+/// file, which holds nothing else), so undoing it is judged and heard at once (PLANE-5); anything
+/// else on the delta its check shows (WRITE-11), as `m2 tx --seen` does, since an edit of code may
+/// change anything it reaches.
 fn commit(s: &mut Session, path: &TxPath, mut tx: Tx) -> Result<Committed, Refusal> {
     if let DataPath::Lane { module, lane } = path.data() {
         let lane = m2_song::LaneAddr { module: module.clone(), lane: lane.clone() };
-        tx.expect = Expect::Confined(Confined { lanes: vec![lane], ..Confined::default() });
+        let ranges = [(path.clone(), Declared::Whole)].into();
+        tx.expect = Expect::Confined(Confined { ranges, lanes: vec![lane], ..Confined::default() });
         return s.commit(tx);
     }
     // A check on `Seen` never refuses for its expectation: it says the delta's hash.
@@ -51,7 +53,6 @@ fn commit(s: &mut Session, path: &TxPath, mut tx: Tx) -> Result<Committed, Refus
 fn session(dir: &Path, path: &TxPath, verb: &str) -> Result<(super::Writing, bool)> {
     let s = super::locked(dir, "")?;
     if s.accepted().has_code() {
-        super::attention(dir, s.problems());
         return Ok((s, false));
     }
     if !matches!(path.data(), DataPath::Code(_)) {
@@ -68,9 +69,13 @@ fn save(s: &mut Session, path: &TxPath, base: Base, text: &str) -> Result<u64, R
     Ok(s.landed().filter(|l| l.number > 0).map_or(s.accepted().number, |l| l.number))
 }
 
-/// Why a change wasn't made, in words: a conflict or a rejection changed nothing; the app's and the
-/// disk's own words say what happened, which may be otherwise.
-fn refused(r: Refusal, dir: &Path, path: &TxPath, fixing: bool) -> anyhow::Error {
+/// Why a change wasn't made, in words, after the problems the song has as it is: a conflict or a
+/// rejection changed nothing; the app's and the disk's own words say what happened, which may be
+/// otherwise.
+fn refused(r: Refusal, s: &Session, dir: &Path, path: &TxPath, fixing: bool) -> anyhow::Error {
+    if !fixing {
+        super::attention(dir, s.problems());
+    }
     match r {
         Refusal::Io { message } => anyhow!("{message}"),
         Refusal::Rejected { diagnostics, .. } if fixing => {
@@ -130,13 +135,14 @@ pub fn edit(args: &[String]) -> Result<()> {
                 let n = at.len();
                 let builds = if fixing { "; the song builds again" } else { "" };
                 println!("{path}: replaced {n} place{} (revision {number}){builds}", if n == 1 { "" } else { "s" });
+                super::attention(dir, s.problems());
                 return Ok(());
             }
             // "Replace this text" means the same on the file as it is now.
             Err(Refusal::Conflict { .. }) if !again => {
                 s.refresh();
             }
-            Err(r) => return Err(refused(r, dir, &path, fixing)),
+            Err(r) => return Err(refused(r, &s, dir, &path, fixing)),
         }
     }
     unreachable!("the second try returns")
@@ -182,8 +188,9 @@ pub fn write(args: &[String]) -> Result<()> {
             commit(&mut s, &path, tx).map(|c| c.number)
         }
     }
-    .map_err(|r| refused(r, dir, &path, fixing))?;
+    .map_err(|r| refused(r, &s, dir, &path, fixing))?;
     let builds = if fixing { "; the song builds again" } else { "" };
     println!("{path}: {} {} bytes (revision {number}){builds}", if made { "made, with" } else { "written," }, text.len());
+    super::attention(dir, s.problems());
     Ok(())
 }

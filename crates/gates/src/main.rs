@@ -56,6 +56,11 @@ GATES (default: all):
                   S measured in the same run (S: 8aa301e, the commit before step 7), and the
                   callback that takes in each of ten activations (step 7). Needs S's runner:
                   $M2_GATES_S, from crates/gates/s/build.sh
+  compare     G14 (named only) what V's measurement costs, alone: a channel of first-song, p16 and p50
+                  made 3 dB louder, and both sides measured as V does it, at background priority:
+                  its 8 bars three times, then the longest stretch V takes (by the 8 bars' time,
+                  when that is over 2 minutes): seconds, processor time and memory, recorded.
+                  Judged: each ends with a match
   store       G7f part 1 (named only) what one wasmtime Store per kernel instance costs: build,
                   memory, address space, block time and drop; the block time (by the mean) and the
                   build against S measured in the same run (RENDER-32). Needs $M2_GATES_S too
@@ -75,6 +80,9 @@ GATES (default: all):
                   listens and edits landed, each listen and its plugin host
                   at background priority; its timings are recorded, on a Mac too until its first
                   runs there are. Needs the m2 beside m2-gates (cargo build --release -p m2)
+                  --beside compare: G14 live, the same run alone, then again with V's measurement
+                  of 8 bars back to back beside it: its timings are recorded, and how many more
+                  late blocks there were. Judged: one is at work all through it, and none fails
                   --offline: a song rendered on more threads, on the runtime alone: each count of
                   --sweep twice, back to back, against one thread (mean, p99, speed-up); the same
                   bits on every count and the pure fixtures matching e2e/renders.sha256 (judged);
@@ -111,7 +119,7 @@ OPTIONS:
   --audible        realtime live: play it aloud (default: rendered, and zeros to the device)
   --song DIR       realtime live: another song than the reference project (one with plugins
                    renders on the device's thread alone, HOST-2)
-  --beside agents  realtime live: G13, agents listening and editing beside it
+  --beside W       realtime live: agents (G13) or compare (G14 live) at work beside it
   --work DIR       where projects are generated (default: a new folder under the temp dir)
   --keep           keep the work folder afterwards
 ";
@@ -252,6 +260,7 @@ fn run() -> Result<bool> {
             (true, "export") => server::export(&mut lab, &o),
             (false, "store") => m2_gates::store::store(&mut lab, &o),
             (false, "arena") => m2_gates::arena::arena(&mut lab, &o),
+            (false, "compare") => m2_gates::compare::compare(&mut lab, &o),
             (false, "realtime") => {
                 let o = if reference_given { o.clone() } else { Opts { reference: Reference::P50, ..o.clone() } };
                 match offline {
@@ -350,7 +359,27 @@ mod tests {
         for says in ["--beside agents", "G13", "m2 listen", "m2 set", "background priority", "recorded"] {
             assert!(realtime.contains(says), "realtime's help says {says}: {realtime}");
         }
-        assert!(USAGE.contains("  --beside agents"));
-        assert!(super::live::beside("agents").unwrap() && super::live::beside("musicians").is_err());
+        assert_eq!(super::live::beside("agents").unwrap(), super::live::Beside::Agents);
+        assert!(super::live::beside("musicians").is_err());
+    }
+
+    // G14 (the fair comparison's step 4): --help says what V's measurement is timed on, alone and
+    // beside playback, and that nothing but its match is judged.
+    #[test]
+    fn the_help_says_what_g14_measures() {
+        for (gate, says) in [
+            ("compare", &["G14", "(named only)", "8 bars", "first-song, p16 and p50", "processor time", "memory", "recorded"][..]),
+            ("realtime", &["--beside compare", "G14 live", "alone, then again", "recorded"][..]),
+        ] {
+            let mut lines = USAGE.lines().skip_while(|l| !l.starts_with(&format!("  {gate} ")));
+            let first = lines.next().unwrap_or_else(|| panic!("--help names {gate}"));
+            let rest = lines.take_while(|l| l.starts_with(&" ".repeat(18)));
+            let entry = std::iter::once(first).chain(rest).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ");
+            for words in says {
+                assert!(entry.contains(words), "{gate}'s help says {words}: {entry}");
+            }
+        }
+        assert!(USAGE.contains("  --beside W       realtime live: agents (G13) or compare (G14 live)"));
+        assert_eq!(super::live::beside("compare").unwrap(), super::live::Beside::Compare);
     }
 }

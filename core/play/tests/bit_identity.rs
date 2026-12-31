@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use common::*;
 use m2_play::Player;
-use m2_runtime::{BLOCK, Cmd, Continues, Copying, LaneSwap, METERS, PlanInfo, Pool, RINGS, Renderer, Runner, Stats, TapAt, notes_data};
+use m2_runtime::{
+    BLOCK, Cmd, Continues, Copying, LaneSwap, LiveEv, METERS, PlanInfo, Pool, RINGS, Renderer, Runner, Stats, TapAt, notes_data,
+};
 use m2_song::{DataSet, Project};
 use serde_json::{Value, json};
 
@@ -428,6 +430,121 @@ fn a_turn_for_each_key() {
     assert!(note(second, 2) == note(&export, 2), "the kick's fourth note: its second take");
 }
 
+/// `song` live from 0 for `frames`, with the pitch wheel held at its top on every one of its lanes, 2
+/// semitones up, from before the first note.
+fn live_wheel_up(song: &Song, frames: usize) -> Vec<[f32; 2]> {
+    let r = song.renderer();
+    let (generation, lanes) = (r.generation(), r.info().lanes.len() as u32);
+    let (player, mut d) = Player::driven(song.rate);
+    player.open(r).unwrap();
+    let seq = player.transport(Cmd::Play).unwrap();
+    for slot in 0..lanes {
+        player.live(generation, slot, LiveEv::Midi { source: 1, bytes: [0xE0, 0x7F, 0x7F] }).unwrap();
+    }
+    let heard = hear(&mut d, frames + BLOCK, &mut |_, _| {});
+    let at = player.applied(seq).expect("the play applied").clock as usize;
+    heard[at..at + frames].to_vec()
+}
+
+// PKG-16 rule 1, RENDER-43, RENDER-44: a note struck with the pitch wheel held up, or that starts
+// bent up by itself, plays the recording of the key that was struck, 2 semitones up: never the
+// recording of the key 2 semitones above. A C4 on a Sampler with a file of its own on C4 and another
+// on D4 is, bit for bit, a D4 on a Sampler with C4's file alone. Its files by zones, by regions, and
+// by regions whose choke groups are marked.
+#[test]
+fn a_note_struck_with_the_wheel_up_plays_its_own_recording() {
+    let song = |settings: &str, pitch: u32, bend: Value| {
+        let keys = format!(
+            "import {{ track }} from \"@m2/core\";\nimport {{ sampler }} from \"std/sampler\";\n\
+             export default track(\"keys\", {{ name: \"Keys\" }}, ({{ lane }}) => sampler(lane.notes(\"notes\"), {{ {settings} }}));\n"
+        );
+        let note = json!({"pitch": pitch, "start": 0.25, "length": 0.5, "bend": bend});
+        let notes = json!({"clips": [{"id": "wheelup1", "start": 0, "length": 1, "notes": [note]}]});
+        fixture_with(
+            "core/session/tests/fixtures/sampler-regions",
+            &[("tracks/keys.ts", &keys), ("data/keys/notes.json", &notes.to_string())],
+        )
+    };
+    for (what, two, one) in [
+        ("zones", "zones: { 60: \"soft-1.wav\", 62: \"hard.wav\" }", "zones: { 60: \"soft-1.wav\" }"),
+        (
+            "regions",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 61] }, { file: \"hard.wav\", root: 62, keys: [62, 63] }]",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 63] }]",
+        ),
+        // C4's own region starts group 1, which cuts D4's: marked as D4, group 2 would cut C4's.
+        (
+            "regions in choke groups",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 61], group: 1, off_by: 2 }, { file: \"hard.wav\", root: 62, keys: [62, 63], group: 2, off_by: 1 }]",
+            "regions: [{ file: \"soft-1.wav\", root: 60, keys: [60, 63], group: 1, off_by: 2 }, { file: \"hard.wav\", root: 20, keys: [20, 20], group: 2, off_by: 1 }]",
+        ),
+    ] {
+        let struck = song(two, 60, json!([]));
+        let frames = (struck.seconds() * struck.rate as f64) as usize;
+        let higher = offline(&song(one, 62, json!([])), frames);
+        assert!(peak(&higher) > 0.05, "{what}: the note sounds");
+        assert!(first_diff(&offline(&struck, frames), &higher).is_some(), "{what}: unbent, C4 is not D4");
+        assert_eq!(first_diff(&live_wheel_up(&struck, frames), &higher), None, "{what}: C4's own file, 2 semitones up");
+        let bent = song(two, 60, json!([[0, 2]]));
+        assert_eq!(first_diff(&offline(&bent, frames), &higher), None, "{what}: C4's own file, for a note that starts bent");
+        assert_eq!(first_diff(&live(&bent, frames, None), &higher), None, "{what}: and live");
+    }
+}
+
+// Information only (PLAT-1): what bends cost std's Sampler, whose reading of its file is what costs. 32
+// voices sound for 8 seconds, on one thread: unbent, each bent by the same amount all along, and each
+// moving all along, a point every sixteenth of a beat. `cargo test --release -p m2-play --test
+// bit_identity bent_sampler_voices_report -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints a measurement; run with --ignored --nocapture"]
+fn bent_sampler_voices_report() {
+    let keys = "import { track } from \"@m2/core\";\nimport { sampler } from \"std/sampler\";\n\
+                export default track(\"keys\", { name: \"Keys\" }, ({ lane }) => sampler(lane.notes(\"notes\"), { sample: \"long.wav\", mode: \"gate\", voices: 32 }));\n";
+    let tone: Vec<f32> = (0..60 * 44_100).map(|i| (i as f32 * 0.037).sin() * 0.02).collect();
+    let song = |bend: &dyn Fn(usize) -> Value| {
+        let notes: Vec<Value> = (0..32).map(|k| json!({"pitch": 44 + k, "start": 0, "length": 16, "bend": bend(k)})).collect();
+        let notes = json!({"clips": [{"id": "bentcost", "start": 0, "length": 16, "notes": notes}]}).to_string();
+        let dir = temp("bent-cost");
+        copy(&repo().join("core/session/tests/fixtures/sampler-regions"), &dir);
+        m2_runtime::audio::write_wav(&dir.join("assets/long.wav"), &[tone.clone(), tone.clone()], 44_100).unwrap();
+        std::fs::write(dir.join("tracks/keys.ts"), keys).unwrap();
+        std::fs::write(dir.join("data/keys/notes.json"), notes).unwrap();
+        compile(dir)
+    };
+    let moving = |k: usize| (0..=255).map(|i| json!([i as f64 / 16.0, 0.3 * ((i + k) as f64 * 0.8).sin()])).collect::<Value>();
+    let songs = [("unbent", song(&|_| json!([]))), ("held", song(&|_| json!([[0, 0.25]]))), ("moving", song(&moving))];
+    let frames = (8.0 * songs[0].1.rate as f64) as usize;
+    let mut quickest = [f64::MAX; 3];
+    // Turn about, so that a busy machine slows them alike; the quickest of each is what it costs.
+    for _ in 0..15 {
+        for ((_, song), best) in songs.iter().zip(&mut quickest) {
+            let (mut r, mut out) = (song.renderer(), vec![[0.0; 2]; frames]);
+            let t = std::time::Instant::now();
+            r.process(&mut out).unwrap();
+            *best = best.min(t.elapsed().as_secs_f64());
+            assert!(peak(&out[frames - 4_800..]) > 0.05, "they sound to the end");
+        }
+    }
+    let blocks = frames as f64 / BLOCK as f64;
+    for ((name, song), s) in songs.iter().zip(quickest) {
+        println!("32 Sampler voices, {name}: {:.1} us a block, {:.1} times real time", s * 1e6 / blocks, 8.0 / s);
+        let needs = m2_runtime::notes_data(&song.data, "keys", "notes", song.rate as f64).needs();
+        assert_eq!(needs.sounding, 32);
+        println!("  its lane needs room for {needs:?}");
+    }
+}
+
+// KIT-20, RENDER-43: a drum is the one its note was written as, tuned as written, wherever the wheel
+// is: the kit's every drum, a snare roll and the hats, all with the wheel held up, are the export.
+#[test]
+fn drums_struck_with_the_wheel_up_are_the_export() {
+    let song = drum_beat();
+    let frames = (song.seconds() * song.rate as f64) as usize;
+    let export = offline(&song, frames);
+    assert!(peak(&export) > 0.1, "the beat sounds");
+    assert_eq!(first_diff(&live_wheel_up(&song, frames), &export), None, "a drum moved with the wheel");
+}
+
 // PKG-16.4, RENDER-16: a release region plays when its note ends, wherever on the block grid. A
 // poly frees a voice whose note's Off lands on a block line before the voice runs that block, when
 // its last block was silent and its kernels say they aren't active; std:regions says it is active
@@ -570,6 +687,29 @@ fn an_identity_arrangement_activation_changes_no_bit() {
     let reread = song.with_data(Project::open(&song.dir).unwrap().data(&decls, None).0);
     let heard = activated(&song, frames, &points(&song), &|info| reread.against(&song, info, &Continues::identity(&song.flat)));
     assert_eq!(first_diff(&heard, &export), None, "an arrangement read again changed the output");
+}
+
+// RENDER-44, RENDER-33, RENDER-26, RENDER-25: songs whose every note bends, played by std's synths, its
+// Sampler and regions, live in odd buffers, are the export; a swap of the same data and three
+// activations of the same plan, in the middle of their bends, change no bit; and nor do more threads.
+#[test]
+fn bent_notes_are_the_same_bits_live_swapped_and_on_threads() {
+    for name in
+        ["examples/first-song", "examples/sounds", "examples/sampler", "templates/starter", "core/session/tests/fixtures/sampler-regions"]
+    {
+        let song = bent(name);
+        let frames = (song.seconds().min(9.0) * song.rate as f64) as usize;
+        let export = offline(&song, frames);
+        assert!(first_diff(&export, &offline(&fixture(name), frames)).is_some(), "{name}: its bends are heard");
+        for swap in [None, Some(frames / 3), Some(frames / 2 + 777)] {
+            check(&format!("{name}, bent, a swap at {swap:?}"), &song, frames, swap);
+        }
+        let heard = activated(&song, frames, &points(&song), &|info| song.against(&song, info, &Continues::identity(&song.flat)));
+        assert_eq!(first_diff(&heard, &export), None, "{name}: a no-op activation moved a bend");
+        for (n, diff, ..) in on_threads(&song, frames, &[2, 4], &export) {
+            assert_eq!(diff, None, "{name}, bent, on {n} threads");
+        }
+    }
 }
 
 // RENDER-33 (G7c) on all of p50 (4:02), recorded: `cargo test -p m2-play --release --test

@@ -1,4 +1,4 @@
-// A recording on a card (CARD-5; track ab's Sampler first): a WAV or FLAC dropped on it plays there.
+// A recording on a card (CARD-5; track ab's Sampler first): a WAV, FLAC or AIFF dropped on it plays there.
 // The server copies the file into the song's `assets/` (create-only), as Import Audio does, and
 // writes its name into the call (`sample: "kick.wav"`), as one undo step ("Undo setting Sampler to
 // kick.wav"). In the app the file goes as a path; in a browser, as bytes. The drop itself is the
@@ -37,7 +37,7 @@ export function recordingHint(files: DropFile[], t: RecordingTarget): string {
 export async function dropOnRecording(files: DropFile[], t: RecordingTarget) {
   const { graph, connected, toast } = useStore.getState();
   if (!graph) return;
-  if (files.length !== 1) return void toast(`${t.title} plays one WAV or FLAC file: drop one at a time.`);
+  if (files.length !== 1) return void toast(`${t.title} plays one WAV, FLAC or AIFF file: drop one at a time.`);
   const why = lockReason(graph, connected);
   if (why) return void toast(`${why}.`);
   const [f] = files;

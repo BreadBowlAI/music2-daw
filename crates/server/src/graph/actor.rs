@@ -22,6 +22,7 @@ use m2_ir::{FOp, Flat, Kind, Origin};
 use m2_plugins::{Handle, HostEvent, HostEvents};
 use m2_runtime::cells::{CellAt, CellId, CellTarget};
 use m2_runtime::fault::{Code, Fault, Reporter, Subject};
+use m2_runtime::monitor::Turn;
 use m2_runtime::{Basis, CellMap, Continues, Keep, LaneSwap, PackageSet, PlanInfo, Renderer, audio, notes_data};
 use m2_session::{Revision, Session};
 use m2_song::Snapshot;
@@ -286,6 +287,10 @@ pub(crate) struct Open {
     /// What the engine plays, to tell lane data from structure. None until the project is loaded
     /// into the player.
     pub(crate) plays: Option<Plays>,
+    /// How far down it plays, in dB, as last sent (MON-16): 0 but for Compare's louder side.
+    pub(crate) turned: f64,
+    /// What Compare measured of this song (AGENT-51).
+    pub(super) matches: super::matching::Kept,
     /// Decoded assets and clip renders, shared by every renderer built for this project, so an
     /// activation never decodes or warps them again (RENDER-27). The live kind: a warped clip's new
     /// stretch is made in the background, and plays as it is made (the sx plan's D10).
@@ -1066,6 +1071,10 @@ impl Actor {
         // memory and never written, while it says Before (D2).
         let hear = super::compare::hearing(&inner, o);
         let target = hear.clone().unwrap_or_else(|| o.session.accepted_arc());
+        // How far down (MON-16): in the message that brings that side's sound, so neither is ever
+        // heard at the other's level.
+        let down = super::matching::turned_to(&inner, o, hear.as_ref());
+        let turns = down != 0.0 || o.turned != 0.0;
 
         // A tempo drag (RENDER-27a): the arrangement it plays and its value, unless a lane plays
         // audio (Q23's fallback: heard on release).
@@ -1256,6 +1265,9 @@ impl Actor {
             // Its overlays where the plan before had them: no glide at entry (MON-1, A7).
             if let Some(p) = cp.open.as_ref().filter(|p| p.engine.token == token) {
                 r.set_overlays(&super::overlay::plan_values(&r.info(), &p.overlays.set, &target));
+                if turns {
+                    r.turn = Some(Turn::flip(down));
+                }
                 // The part lines, and the game values set listening only (GAME-61, GAME-64).
                 p.game.ready(r, &lines, &o.controls);
             }
@@ -1276,10 +1288,19 @@ impl Actor {
                     let p = o.plays.as_ref().expect("what plays is reached");
                     // Muted or unmuted in the song: the overlay cells glide, no rebuild (MON-5).
                     let (was, now) = (&p.revision.compiled.flat.muted, &target.compiled.flat.muted);
-                    if was != now
-                        && let Some(set) = cp.open.as_ref().filter(|q| q.engine.token == token).map(|q| &q.overlays.set)
-                    {
-                        let song = (&super::overlay::tracks(&p.revision)[..], &p.revision.compiled.flat.routes[..]);
+                    let set = cp.open.as_ref().filter(|q| q.engine.token == token && was != now).map(|q| &q.overlays.set);
+                    let song = (&super::overlay::tracks(&p.revision)[..], &p.revision.compiled.flat.routes[..]);
+                    // Turned down, or back from it, all of it goes in one message with its gain
+                    // (MON-16).
+                    if turns {
+                        let written = reach.cells.iter().map(|(cell, _)| *cell).collect();
+                        let mut values = set.map_or(vec![], |set| super::overlay::changed_cells(&p.info, song, (set, was), (set, now)));
+                        values.extend(reach.cells);
+                        o.sent = Some(d.player.flip(generation, &p.info.cell_slots, &values, reach.swaps, Turn::flip(down))?);
+                        o.adopt(target.clone());
+                        return Ok(Sent::Reached(written));
+                    }
+                    if let Some(set) = set {
                         super::overlay::write_cells(&p.info, p.epoch, d, song, (set, was), (set, now));
                     }
                     let mut written = vec![];
@@ -1337,6 +1358,18 @@ impl Actor {
             Err(e) => Some(format!("{e:#}")),
             Ok(_) => None,
         };
+        // What plays on is turned on its own, slowly. When its side didn't play, only back to 0 dB:
+        // the gain meant for it is for no other sound.
+        let brought = matches!(sent, Ok(Sent::Renderer | Sent::Reached(_)));
+        if brought {
+            o.turned = down;
+        } else if down != o.turned
+            && (down == 0.0 || matches!(sent, Ok(Sent::Nothing)))
+            && let (Ok(d), Some(_)) = (&device, &o.plays)
+            && d.player.turn(Turn::glide(down)).is_ok()
+        {
+            o.turned = down;
+        }
         match &sent {
             Ok(Sent::Deferred) => {}
             Ok(_) => {
@@ -1527,6 +1560,8 @@ impl Actor {
             session,
             playing: Some(number),
             plays: None,
+            turned: 0.0,
+            matches: Default::default(),
             audio: audio::Cache::live(self.inner.faults.clone()),
             sent: None,
             code_rev,

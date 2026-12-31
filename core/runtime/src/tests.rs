@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod aiff;
 mod audition;
 mod cell;
 mod decode;
@@ -17,6 +18,7 @@ mod latency;
 mod limits;
 mod live;
 mod mixing;
+mod monitor;
 mod notes;
 mod overlay;
 mod parts;

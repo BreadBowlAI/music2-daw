@@ -25,6 +25,69 @@ fn m2_edit_replaces_text_found_once_as_one_named_step() {
     assert!(a.read("tracks/kick.ts").contains("release: ms(150)"), "the agent takes it back");
 }
 
+// AGENT-1 (#290): a lane's data is a text file of the song too, so its text is replaced as code's is,
+// with the app open or closed, and undone. Only that lane may change: every test before edited code.
+#[test]
+fn m2_edit_changes_a_lanes_data() {
+    const FILE: &str = "data/keys/chords.json";
+    const OLD: &str = r#"{"pitch": "A3", "start": 0, "length": 0.5, "velocity": 0.75}"#;
+    const NEW: &str = r#"{"pitch": "A3", "start": 0, "length": 1.25, "velocity": 0.4}"#;
+    let mut before = String::new();
+    let a = App::open("first-song", |song| {
+        before = std::fs::read_to_string(song.join(FILE)).unwrap();
+        let home = song.parent().unwrap().join("m2-home");
+        let dir = song.to_str().unwrap();
+        let read = || std::fs::read_to_string(song.join(FILE)).unwrap();
+        let o = m2_in(&home, &["edit", dir, FILE, "--old", OLD, "--new", NEW, "--as", "Claude"], &[]);
+        assert!(o.status.success(), "closed: {}", said(&o));
+        assert_eq!(read(), before.replace(OLD, NEW), "closed: that text and no other");
+        let o =
+            m2_in(&home, &["edit", dir, FILE, "--old", "\"velocity\": 0.75", "--new", "\"velocity\": 0.7", "--all", "--as", "Claude"], &[]);
+        assert!(o.status.success(), "closed, every time: {}", said(&o));
+        assert!(!read().contains("\"velocity\": 0.75"), "closed: every time");
+        for _ in 0..2 {
+            let o = m2_in(&home, &["undo", dir, "--as", "Claude"], &[]);
+            assert!(o.status.success(), "closed: {}", said(&o));
+        }
+        assert_eq!(read(), before, "closed: undone, byte for byte");
+    });
+    let o = a.m2(&["edit", a.dir(), FILE, "--old", OLD, "--new", NEW, "--as", "Claude", "--why", "a longer first chord"]);
+    assert!(o.status.success(), "open: {}", said(&o));
+    assert!(said(&o).contains("in the open app: one undo step, Claude: a longer first chord"), "{}", said(&o));
+    assert_eq!(a.read(FILE), before.replace(OLD, NEW), "open: that text and no other");
+    let o = a.m2(&["undo", a.dir(), "--as", "Claude"]);
+    assert!(o.status.success(), "open: {}", said(&o));
+    assert_eq!(a.read(FILE), before, "open: undone, byte for byte");
+}
+
+// #290: a write says the song's problems as they stand once it is made: the one it fixes is gone,
+// and was what a fresh agent read as its write having failed; the one it brings is said.
+#[test]
+fn m2_write_and_edit_say_the_problems_after_the_change() {
+    const FILE: &str = "data/keys/chords.json";
+    let temp = Temp::new("edit-problems");
+    let song = temp.0.join("song");
+    copy(&example("first-song"), &song);
+    let (dir, home) = (song.to_str().unwrap(), temp.0.join("home"));
+    let good = std::fs::read_to_string(song.join(FILE)).unwrap();
+    let bad = good.replacen("\"A3\"", "\"H3\"", 1);
+    assert_ne!(bad, good);
+    let from = temp.0.join("good.json");
+    std::fs::write(&from, &good).unwrap();
+
+    std::fs::write(song.join(FILE), &bad).unwrap();
+    let o = m2_in(&home, &["write", dir, FILE, from.to_str().unwrap()], &[]);
+    assert!(o.status.success() && !said(&o).contains("H3"), "the problem it fixed isn't said: {}", said(&o));
+
+    let o = m2_in(&home, &["edit", dir, FILE, "--old", "\"clips\"", "--new", "\"clips\" "], &[]);
+    assert!(o.status.success() && !said(&o).contains("error:"), "none, so none is said: {}", said(&o));
+
+    // A problem that is still there afterwards is said, after what was done.
+    std::fs::write(song.join(FILE), &bad).unwrap();
+    let o = m2_in(&home, &["edit", dir, "tracks/kick.ts", "--old", "ms(150)", "--new", "ms(120)"], &[]);
+    assert!(o.status.success() && said(&o).contains("H3"), "{}", said(&o));
+}
+
 // 5.3: text found more than once is refused, saying how many times, unless `--all`; text not found
 // is refused too. Nothing changes.
 #[test]

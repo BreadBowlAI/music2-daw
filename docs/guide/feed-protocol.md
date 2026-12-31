@@ -50,6 +50,7 @@ Each note is a lane file's note, with `start` in **song beats**:
 | `start` | the beat it starts on, inside `[from, to)` |
 | `length` | in beats, above 0 |
 | `velocity` | how hard, 0 to 1. Left out: 0.8 |
+| `bend` | how its pitch slides while it sounds: up to 256 points, each `[beat, semitones]`, the beats counted from the note's start ([Bend a note](code.md#bend-a-note)). Left out: none. The app plays it; a page plays the note without it |
 
 In the app, each POST body also carries `session`, the open song's number from `GET /api/graph`. That is the app's envelope. A page's song is its own session, so a page's relay takes the body without it.
 
@@ -88,7 +89,7 @@ In the app, each POST body also carries `session`, the open song's number from `
 | `empties` | how many times the playhead reached written to while playing |
 | `late` | how many notes, in all, came after the lock and were left out |
 | `heard` | whether its notes reach the sound now |
-| `silent` | only when `heard` is false because the notes are too dense for the tempo: why, in words (below) |
+| `silent` | only when `heard` is false because the notes, or their bends, are too dense for the tempo: why, in words (below) |
 
 In the app each state also carries `session`, the envelope.
 
@@ -134,10 +135,11 @@ The player looks at its feeds every 50 ms, so `low`, `empty` and `jump` come wit
 | Stopped | a put is taken whole |
 | How far ahead | `to` may be at most 64 bars past the playhead |
 | How many | a feed holds at most 4,096 notes, plays at most 128 at once, and at most 64 starting within 128 samples (about 3 ms) |
+| How many bends | a feed has room for 32 at once: each bent note that sounds takes two, and each point of a bend within the same 128 samples takes one. So about 15 bent notes can sound together |
 | Behind | notes that ended more than 16 bars behind the playhead leave the feed, 4 bars at a time, except inside a loop that is on |
 | Nothing half done | a refused put, open or close changes nothing |
 
-A faster tempo can squeeze a feed's notes together past what it can play. Then it plays nothing, says `"heard": false` and `silent`, until a put makes it fit.
+A faster tempo can squeeze a feed's notes, or their bends, together past what it can play. Then it plays nothing, says `"heard": false` and `silent`, until a put makes it fit.
 
 ## The loop an agent runs
 
@@ -172,8 +174,9 @@ A refusal is answered `{"error": "<words>"}`, in the app with the status 400. No
 | `put` | a velocity outside 0 to 1 | `A note's velocity is 0 to 1: the note at <start> is <velocity>.` |
 | `put` | the feed would hold more than 4,096 notes | `A feed holds at most 4,096 notes: this put would make it <count>. Write fewer, or let the bars behind play out first.` |
 | `put` | too many at once | `That's more notes at once than a feed plays: at most 128 sounding together, and 64 starting within 128 samples. Write fewer.` |
+| `put` | the notes fit, but not their bends | `That's more bends at once than a feed plays: it has room for 32, two for each bent note that sounds and one for each point of a bend within 128 samples. Write fewer bent notes, or fewer points.` |
 | `close` | no feed is open on it | `<feed> has no feed open.` |
-| any | the body doesn't read: a field missing, of the wrong type, or a pitch with no name | `The body doesn't read: <what>.`, such as ``The body doesn't read: missing field `to` at line 1 column 47.`` (`<what>` is the app's JSON reader's; a relay may say it in its own words) |
+| any | the body doesn't read: a field missing, of the wrong type, a pitch with no name, or a bend past its limits | `The body doesn't read: <what>.`, such as ``The body doesn't read: missing field `to` at line 1 column 47.`` (`<what>` is the app's JSON reader's; a relay may say it in its own words) |
 | any | no song is open | `no project is open` |
 
 The app's envelope adds one: a `session` that isn't the open song's is refused with `the open song changed: read the state again (session <session> isn't open)`.
@@ -186,6 +189,6 @@ A page's relay adds three, as `{"error"}` too:
 | any other act | ``feed/1 has no act `<act>`: its acts are open, put, status and close.`` |
 | the song is closed | `This song is closed.` |
 
-When a feed is too dense for the tempo, `silent` says: `too many notes at once at this tempo: a feed plays at most 128 sounding together and 64 starting within 128 samples. Write them again, fewer.`
+When a feed is too dense for the tempo, `silent` says: `too many notes at once at this tempo: a feed plays at most 128 sounding together and 64 starting within 128 samples. Write them again, fewer.` When only its bends are, it says: `too many bends at once at this tempo: a feed has room for 32, two for each bent note that sounds and one for each point of a bend within 128 samples. Write them again, fewer.`
 
 Numbers in the words are written as the app writes them: `4` not `4.0`, `0.5`, `-1`.

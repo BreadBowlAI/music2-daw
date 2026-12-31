@@ -90,16 +90,17 @@ const timeWords = (s: number) => (s < 1 ? `${Math.round(s * 1000)} ms` : `${Math
  * pitch, so the next hit of its group fades it out (One drum's voice: any hit, when its drum
  * chokes). Outside the voices, `hitcount` counts the hits, and each hit takes its seed from that
  * count: how many hits the lane has played, never how long the engine has run, so live playback
- * from 0 is the export.
+ * from 0 is the export. A drum is the one its note was written as, wherever the pitch wheel is (KIT-20):
+ * each voice tells its kernel what is added to its note's pitch, `bend`.
  */
 function machine(notes: Events, voice: "@m2/drums:drum" | "@m2/drums:one", voices: number, patch: Record<string, Value | Choice>, cutBy?: Events): Audio {
-  const hits = poly(notes, (n) => kernel("std:drumhit", { pitch: n.pitch, model: -1 }), { voices: 8 });
+  const hits = poly(notes, (n) => kernel("std:drumhit", { pitch: n.pitch, model: -1, bend: n.bend }), { voices: 8 });
   const count = kernel("std:hitcount", { hits });
   // Another track's hits (KIT-27), marked as a tom's are (a start, in no choke group): every voice
   // hears them at its `cut`, and fades out at each, whatever it plays. Left out, `cut` is silence
   // (ABI-12), no node is made, and the Drum is what it was.
   const cut = cutBy === undefined ? {} : { cut: poly(cutBy, (n) => kernel("std:drumhit", { pitch: n.pitch, model: 4 }), { voices: 8 }) };
-  return poly(notes, (n) => kernel(voice, { pitch: n.pitch, velocity: n.velocity, hits, count, ...patch, ...cut }), { voices });
+  return poly(notes, (n) => kernel(voice, { pitch: n.pitch, velocity: n.velocity, hits, count, ...patch, ...cut, bend: n.bend }), { voices });
 }
 
 const KICK_TUNE = control.hz(48).range(30, 120).log();

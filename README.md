@@ -36,7 +36,7 @@ What works today:
 | Mix: faders, pans, mute, solo, meters, loudness, buses and sends | **Mix** (⌥3) |
 | Play a MIDI keyboard or the computer's keys; record notes or audio, with takes and comping | ⌘K, or plug a keyboard in; R records |
 | Tune a voice, change it, or make a synth talk with it; fix its notes one by one | **+** on a wire in the **Graph** ▸ **Tune**, **Voice changer** or **Vocoder**; **Find notes** on its clip |
-| Bring in WAV, FLAC and MIDI files | drag them onto the window |
+| Bring in WAV, FLAC, AIFF and MIDI files | drag them onto the window |
 | Play CLAP plugins, and open their own windows | the browser's **Plugins** |
 | Export the song, its stems, or the notes as MIDI | **Export** (⇧⌘E) |
 | Hear a song as a game plays it: move between its parts, fire its stingers and sound effects, set its game values | **View ▸ Game Preview** |

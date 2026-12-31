@@ -1,6 +1,6 @@
 // A call's settings on its card (taste.md DV-8), with its knobs, in its descriptor's order: a menu for a
 // choice, a switch for on or off, a number box for a number (it commits on Enter or when it loses
-// the focus, never on each key), a recording's waveform (a WAV or FLAC dropped on it replaces it), a
+// the focus, never on each key), a recording's waveform (a WAV, FLAC or AIFF dropped on it replaces it), a
 // menu of the song's tracks, and a sentence for regions and a keymap. A setting decides what is
 // built, so a change rebuilds the sound: pointing at one says so. One the code works out shows what
 // it is, with "edit in code" and why. Each change is one edit of the call, one undo step (CARD-4).
@@ -300,7 +300,7 @@ function NumberBox({ x, label, off, onCommit }: { x: Setting; label: string; off
   );
 }
 
-/** A recording: its file's waveform and name, or where to drop one. A WAV or FLAC dropped on it plays there instead (CARD-5). */
+/** A recording: its file's waveform and name, or where to drop one. A WAV, FLAC or AIFF dropped on it plays there instead (CARD-5). */
 function RecordingRow({ x, label, tip, call, card }: Props & { label: string; tip: string }) {
   const name = typeof x.value === "string" ? x.value : null;
   return (
@@ -315,7 +315,7 @@ function RecordingRow({ x, label, tip, call, card }: Props & { label: string; ti
           "flex-1 min-w-0 h-6 px-1.5 flex items-center gap-1.5 rounded-sm",
           name ? "bg-chrome text-fg" : "border border-dashed border-line-strong text-fg-muted",
         )}
-        title={name ? `Plays ${name}. Drop another WAV or FLAC on it to play that instead.\n${REBUILDS}` : "Drop a WAV or FLAC file from your computer here to play it"}
+        title={name ? `Plays ${name}. Drop another WAV, FLAC or AIFF on it to play that instead.\n${REBUILDS}` : "Drop a WAV, FLAC or AIFF file from your computer here to play it"}
       >
         {name ? <Waveform asset={name} /> : <FileAudio size={12} className="shrink-0" />}
         <span className="truncate">{name ?? "Drop a WAV or FLAC here"}</span>

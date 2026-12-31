@@ -83,6 +83,10 @@ pub(crate) fn file_id_of(_f: &File) -> io::Result<FileId> {
     Err(crate::unsupported(NO_FILES))
 }
 
+pub(crate) fn mark(_f: &File) -> io::Result<String> {
+    Err(crate::unsupported(NO_FILES))
+}
+
 pub(crate) fn entry(_p: &Path) -> io::Result<crate::fs::Entry> {
     Err(crate::unsupported(NO_FILES))
 }
@@ -203,6 +207,10 @@ pub(crate) fn cpu_time() -> Duration {
     Duration::ZERO
 }
 
+pub(crate) fn process_cpu_time() -> Duration {
+    Duration::ZERO
+}
+
 pub(crate) fn one_cpu() -> io::Result<()> {
     Err(crate::unsupported(NO_SCHEDULING))
 }
@@ -254,6 +262,7 @@ mod tests {
         says_web(clone_file(p, p), "clone_file");
         says_web(file_id(p), "file_id");
         says_web(file_id_of(&f), "file_id_of");
+        says_web(mark(&f), "mark");
         says_web(make_writable(p), "make_writable");
         assert!(is_local(p) && stored_name(p).is_none());
         assert!(!rename_unsupported(95) && !lock_unsupported(95), "no OS numbers its errors here");

@@ -201,6 +201,7 @@ impl AppState {
         project::set_songs_dir(kept.songs.as_deref().and_then(|d| project::songs_folder(d).ok()));
         // Lane B: the MIDI keyboards turned off play nothing.
         self.graph.set_midi_off(&kept.midi.off);
+        self.graph.set_match(kept.compare.matched);
         let _ = self.settings.set(s);
     }
 

@@ -4,7 +4,9 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{AudioClip, ControlClip, LaneData, LaneError, LaneKind, Note, NoteClip, at, note_order, noun, number, shape_hint, string};
+use super::{
+    AudioClip, ControlClip, LaneData, LaneError, LaneKind, Note, NoteClip, at, note_order, noun, number, number_order, shape_hint, string,
+};
 
 /// [`Note`] with the pitch read through the untagged enum it had.
 #[derive(Deserialize)]
@@ -16,6 +18,9 @@ struct OldNote {
     length: f64,
     #[serde(default = "super::default_velocity")]
     velocity: f64,
+    /// Newer than the oracle (FMT-26), as versions are: the lane's own.
+    #[serde(default, deserialize_with = "super::bend")]
+    bend: Vec<(f64, f64)>,
 }
 
 /// [`NoteClip`] made of [`OldNote`]s.
@@ -55,7 +60,8 @@ trait Old: Sized {
 impl Old for NoteClip {
     fn parse(v: Value) -> Result<NoteClip, serde_json::Error> {
         let c = serde_json::from_value::<OldNoteClip>(v)?;
-        let notes = c.notes.into_iter().map(|n| Note { pitch: n.pitch, start: n.start, length: n.length, velocity: n.velocity }).collect();
+        let note = |n: OldNote| Note { pitch: n.pitch, start: n.start, length: n.length, velocity: n.velocity, bend: n.bend };
+        let notes = c.notes.into_iter().map(note).collect();
         Ok(NoteClip { id: c.id, other_id: None, versions: c.versions, start: c.start, length: c.length, notes })
     }
 
@@ -137,6 +143,11 @@ fn id_field(id: &Option<String>, other: &Option<Value>) -> String {
 }
 
 fn note(n: &Note) -> String {
+    if !n.bend.is_empty() {
+        let mut out = String::new();
+        super::note(&mut out, n);
+        return out;
+    }
     let pitch = super::pitch_name(n.pitch).map_or_else(|| number(n.pitch), |p| string(&p));
     format!(
         "{{\"pitch\": {pitch}, \"start\": {}, \"length\": {}, \"velocity\": {}}}",
@@ -150,7 +161,7 @@ fn sorted<T: Old>(clips: Vec<T>, key: impl Fn(&T) -> (f64, Option<&str>)) -> Vec
     let mut keyed: Vec<(String, T)> = clips.into_iter().map(|c| (c.line(), c)).collect();
     keyed.sort_by(|(la, a), (lb, b)| {
         let ((sa, ia), (sb, ib)) = (key(a), key(b));
-        sa.total_cmp(&sb).then(ia.cmp(&ib)).then(la.cmp(lb))
+        number_order(sa, sb).then(ia.cmp(&ib)).then(la.cmp(lb))
     });
     keyed.into_iter().map(|(_, c)| c).collect()
 }
@@ -228,7 +239,7 @@ pub fn read(text: &str, kind: &LaneKind) -> Result<LaneData, LaneError> {
             }
             let mut clips = each::<ControlClip>(clips, kind)?;
             for c in &mut clips {
-                c.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+                c.points.sort_by(|a, b| number_order(a.0, b.0));
             }
             Ok(LaneData::Control { unit, clips: sorted(clips, |c| (c.start, c.id.as_deref())) })
         }

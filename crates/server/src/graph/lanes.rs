@@ -168,6 +168,7 @@ fn named(g: &Gesture) -> Vec<LaneAddr> {
             into.iter().for_each(|c| add(&c.lane));
         }
         Gesture::Hits { lane, .. } | Gesture::Set { lane, .. } => add(lane),
+        Gesture::MovePhrase { lanes, .. } => lanes.iter().for_each(&mut add),
         Gesture::Record { takes } => takes.iter().for_each(|t| add(&t.lane)),
     }
     out

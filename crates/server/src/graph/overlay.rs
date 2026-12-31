@@ -110,6 +110,13 @@ pub fn plan_values(info: &PlanInfo, o: &Overlays, rev: &m2_session::Revision) ->
     values(&sites_of(info), &rev.compiled.flat.routes, o, &rev.compiled.flat.muted, &tracks(rev))
 }
 
+/// The values for every site of `rev` in a render of its own, with `o` muted and soloed.
+pub fn rev_values(rev: &m2_session::Revision, o: &Overlays) -> Vec<f32> {
+    let flat = &rev.compiled.flat;
+    let sites: Vec<Site> = flat.overlays.iter().map(|s| (s.module.clone(), s.into.clone())).collect();
+    values(&sites, &flat.routes, o, &flat.muted, &tracks(rev))
+}
+
 /// The track keys of `rev`.
 pub fn tracks(rev: &m2_session::Revision) -> Vec<String> {
     rev.compiled.ir.modules.iter().filter(|m| m.track).map(|m| m.key.clone()).collect()
@@ -129,15 +136,25 @@ pub(super) fn write_cells(
     if epoch != device.epoch {
         return;
     }
-    let sites = sites_of(info);
-    let (was, now) = (values(&sites, routes, before.0, before.1, tracks), values(&sites, routes, after.0, after.1, tracks));
+    let changed = changed_cells(info, (tracks, routes), before, after);
     for target in [0.0, 1.0] {
-        let cells: Vec<CellId> =
-            info.overlays.iter().zip(was.iter().zip(&now)).filter(|(_, (a, b))| a != b && **b == target).map(|(o, _)| o.2).collect();
+        let cells: Vec<CellId> = changed.iter().filter(|(_, to)| *to == target).map(|(cell, _)| *cell).collect();
         if !cells.is_empty() {
-            device.player.set_cells(&CellTarget { slots: info.cell_slots.clone(), cells: cells.into() }, target as f64);
+            device.player.set_cells(&CellTarget { slots: info.cell_slots.clone(), cells: cells.into() }, target);
         }
     }
+}
+
+/// The cells [`write_cells`] writes, and what to.
+pub(super) fn changed_cells(
+    info: &PlanInfo,
+    (tracks, routes): (&[String], &[Site]),
+    before: (&Overlays, &[String]),
+    after: (&Overlays, &[String]),
+) -> Vec<(CellId, f64)> {
+    let sites = sites_of(info);
+    let (was, now) = (values(&sites, routes, before.0, before.1, tracks), values(&sites, routes, after.0, after.1, tracks));
+    info.overlays.iter().zip(was.into_iter().zip(now)).filter(|(_, (was, now))| was != now).map(|(o, (_, now))| (o.2, now as f64)).collect()
 }
 
 /// [`write_cells`] into what plays.
@@ -357,7 +374,10 @@ impl Graph {
         if let (Some(plays), Some(d)) = (&p.engine.plays, &device) {
             write_plays(plays, d, &before, &p.overlays.set);
         }
-        Ok(p.overlays.state())
+        let state = p.overlays.state();
+        drop(cp);
+        self.compared_anew();
+        Ok(state)
     }
 
     /// Mute `modules` in the song, or unmute them (MON-5): one `Confined` Tx on their `track()`
@@ -382,6 +402,8 @@ impl Graph {
         if let (Some(plays), Some(d)) = (&p.engine.plays, &device) {
             write_plays(plays, d, &before, &p.overlays.set);
         }
+        drop(cp);
+        self.compared_anew();
     }
 
     /// Write the overlays to `.music2/overlays.json` if they changed since they were last written

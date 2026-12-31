@@ -42,7 +42,8 @@ pub use engines::{BETWEEN, Between, EngineThreads, Handover, LiveThreads, live_c
 pub use inputs::{Channels, Input, InputChoice, InputDriver, Listen, NO_INPUT, NO_MICROPHONE, inputs};
 use m2_runtime::engine::{APPLIED, Msg as EngineMsg};
 pub use m2_runtime::engine::{Applied, CallbackStamp, Engine, Envelope, Heard, Retired};
-use m2_runtime::{CellTarget, Cmd, LaneSwap, LiveEv, Renderer, Runner, Transport, fpenv};
+use m2_runtime::monitor::{Flip, Turn};
+use m2_runtime::{CellId, CellSlots, CellTarget, Cmd, LaneSwap, LiveEv, Renderer, Runner, Transport, fpenv};
 pub use outputs::{Choice, Freed, Output, default_output, output_ready, outputs};
 // The rate converter at the device boundary is the runtime's, so the web's Worker runs the same code
 // (RENDER-31, WEB-17).
@@ -269,6 +270,9 @@ struct Shared {
     loop_end: AtomicU64,
     /// Takes playing over the output (GAME-63), outside the seqlock.
     takes: AtomicU32,
+    /// Where the monitor gain is, as a factor's bits (MON-16), outside the seqlock: 0 before the
+    /// first callback, which no gain ever is.
+    monitor: AtomicU32,
     applied: [AppliedSlot; APPLIED],
     applied_n: AtomicU64,
     heard: [HeardSlot; APPLIED],
@@ -327,7 +331,7 @@ struct Shared {
     /// Where a load not yet taken starts: its beat (f64 bits), and whether it plays.
     load_beat: AtomicU64,
     load_playing: AtomicBool,
-    /// The seq of the last activation or lane swap sent to this engine, 0 for none: what
+    /// The seq of the last activation, lane swap or flip sent to this engine, 0 for none: what
     /// [`Player::caught_up`] waits for the stamp of.
     renderer_sent: AtomicU64,
     /// Its engine threads, as made and as the callback found them (8a's live half).
@@ -651,13 +655,15 @@ impl Callback {
                         EngineMsg::Hear { input: None, .. } => {}
                         EngineMsg::Take { frames } => self.retire(Gone::Engine(Retired::Take(frames))),
                         EngineMsg::PartLines { lines, .. } => self.retire(Gone::Engine(Retired::Lines(lines))),
+                        EngineMsg::Flip { flip, .. } => self.retire(Gone::Engine(Retired::Flip(flip))),
                         EngineMsg::Transport(Cmd::Seek(_)) => self.seeks += 1,
                         EngineMsg::Transport(Cmd::Play | Cmd::Stop) => self.plays += 1,
                         EngineMsg::Transport(_)
                         | EngineMsg::Panic
                         | EngineMsg::Hold(_)
                         | EngineMsg::Live { .. }
-                        | EngineMsg::Stinger { .. } => {}
+                        | EngineMsg::Stinger { .. }
+                        | EngineMsg::Turn(_) => {}
                         // Nothing plays, so nothing counts in (lane B).
                         EngineMsg::CountIn { .. } => {}
                     }
@@ -748,6 +754,7 @@ impl Callback {
             Msg::Engine(Envelope { msg: EngineMsg::Hear { input: Some(i), .. }, .. }) => Some(Gone::Engine(Retired::Input(i))),
             Msg::Engine(Envelope { msg: EngineMsg::Take { frames }, .. }) => Some(Gone::Engine(Retired::Take(frames))),
             Msg::Engine(Envelope { msg: EngineMsg::PartLines { lines, .. }, .. }) => Some(Gone::Engine(Retired::Lines(lines))),
+            Msg::Engine(Envelope { msg: EngineMsg::Flip { flip, .. }, .. }) => Some(Gone::Engine(Retired::Flip(flip))),
             Msg::Threads(h) => Some(Gone::Runner(h)),
             Msg::Input(i) => i.map(Gone::Input),
             Msg::Engine(_) | Msg::Unload => None,
@@ -785,6 +792,7 @@ impl Callback {
         s.loop_start.store(a.to_bits(), Ordering::Relaxed);
         s.loop_end.store(b.to_bits(), Ordering::Relaxed);
         s.takes.store(st.takes, Ordering::Relaxed);
+        s.monitor.store(self.live.as_ref().map_or(1.0, |l| l.engine.monitor()).to_bits(), Ordering::Relaxed);
         s.latency.store(self.live.as_ref().and_then(|l| l.engine.current()).map_or(0, |r| r.latency()), Ordering::Relaxed);
         s.pair_ns.store(ns, Ordering::Relaxed);
         s.pair_clock.store(self.live.as_ref().map_or(0, |l| l.engine.clock()), Ordering::Relaxed);
@@ -1337,6 +1345,38 @@ impl Player {
         Ok(seq)
     }
 
+    /// Go to a side of V that needs no new plan (MON-16): `values`, which wait in `slots` (those of
+    /// the renderer `generation`), `swaps` as [`Self::swap_lane`] takes them, and its gain, all in one
+    /// message, so all heard from one block line. For a renderer that is gone, nothing of it is.
+    pub fn flip(
+        &self,
+        generation: u64,
+        slots: &CellSlots,
+        values: &[(CellId, f64)],
+        swaps: Vec<(u32, LaneSwap)>,
+        turn: Turn,
+    ) -> Result<u64> {
+        self.cells.arm(slots, values);
+        let flip =
+            Flip { cells: values.iter().map(|v| v.0).collect(), swaps: swaps.into_iter().map(|(slot, d)| (slot, Some(d))).collect() };
+        let seq = self.envelope(EngineMsg::Flip { generation, flip, turn })?;
+        self.shared.renderer_sent.fetch_max(seq, Ordering::Release);
+        Ok(seq)
+    }
+
+    /// The monitor gain alone (MON-16), for the plan sent last: it waits its turn behind it.
+    pub fn turn(&self, turn: Turn) -> Result<u64> {
+        self.envelope(EngineMsg::Turn(turn))
+    }
+
+    /// Where the monitor gain is, as a factor, as of the last callback: 1 is 0 dB (MON-16).
+    pub fn monitor(&self) -> f32 {
+        match self.shared.monitor.load(Ordering::Relaxed) {
+            0 => 1.0,
+            bits => f32::from_bits(bits),
+        }
+    }
+
     /// A transport command, applied at the next block line (RENDER-9). Never waits for an edit.
     /// Until the audio thread takes it, [`Self::status`] reports a seek, a play or a stop as done.
     pub fn transport(&self, cmd: Cmd) -> Result<u64> {
@@ -1560,7 +1600,7 @@ impl Player {
     }
 
     /// Whether the engine took every renderer sent, so [`Status::generation`] is the one that
-    /// plays from now on: no load or seek is pending, and the last activation or lane swap sent
+    /// plays from now on: no load or seek is pending, and the last activation, lane swap or flip sent
     /// is stamped, applied or refused. Structural messages apply in order, so every one sent
     /// before it was taken too. Cell writes and transport commands change no generation, and it
     /// never waits for them. It reads the stamp while it is among the last few applied: 16 other

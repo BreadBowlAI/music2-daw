@@ -56,8 +56,8 @@ fn poly_options_reach_the_ir() {
     assert_eq!((voices, alloc), (1, Alloc { mode: Mode::Mono, retrigger: true, steal: Steal::None }));
     assert!(matches!(glide, Some(Op::Const { value: 0.05, unit: None })), "{glide:?}");
     assert_eq!(
-        SDK_VERSION, "2.6.0",
-        "additions to @m2/core (FMT-2): the poly op's options in 1.4.0, buses in 1.5.0, regions in 1.6.0, file() in 1.7.0, kinds in 1.8.0, keyCount in 1.9.0, editor.unlisted in 1.10.0; a filter view's resonance, and the pack contract frozen (PACK-22), in 2.0.0; a setting's label in 2.1.0; an instrument's kits in 2.2.0; an input a call may leave out in 2.3.0; the song's key as time.key, and a card's face, in 2.4.0; note effects, the song's tempo as time.tempo, a quiet click for a measured curve (p.response's level) and the song's rate in a picture (p.rate) in 2.5.0; game values, value(), in 2.6.0"
+        SDK_VERSION, "2.7.0",
+        "additions to @m2/core (FMT-2): the poly op's options in 1.4.0, buses in 1.5.0, regions in 1.6.0, file() in 1.7.0, kinds in 1.8.0, keyCount in 1.9.0, editor.unlisted in 1.10.0; a filter view's resonance, and the pack contract frozen (PACK-22), in 2.0.0; a setting's label in 2.1.0; an instrument's kits in 2.2.0; an input a call may leave out in 2.3.0; the song's key as time.key, and a card's face, in 2.4.0; note effects, the song's tempo as time.tempo, a quiet click for a measured curve (p.response's level) and the song's rate in a picture (p.rate) in 2.5.0; game values, value(), in 2.6.0; a note's bend in 2.7.0"
     );
 }
 
@@ -132,4 +132,17 @@ fn the_key_count_is_a_node_only_when_read() {
     assert_eq!(voice_lanes(&read), ["pitch", "gate", "velocity", "pressure", "timbre", "keyCount"]);
     let late = voiced(sine, "kept.keyCount").expect_err("read after its voice");
     assert!(late.iter().any(|d| d.message.contains("a note's keyCount is read inside its poly's voice, not after it")), "{late:?}");
+}
+
+// RENDER-43: `note.bend` is a note field, `audio<1>`: a `lane` node named `bend` in the voice, made
+// once and only when the voice reads it, so a voice that doesn't has the IR it had. Read after its
+// voice returned, it is an error in words.
+#[test]
+fn a_notes_bend_is_a_node_only_when_read() {
+    let sine = "kernel(\"std:sine\", { freq: 440 })";
+    let by = "kernel(\"std:add\", { a: n.bend, b: n.bend })";
+    let read = voiced(by, "").unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(voice_lanes(&read), ["pitch", "gate", "velocity", "pressure", "timbre", "bend"]);
+    let late = voiced(sine, "kept.bend").expect_err("read after its voice");
+    assert!(late.iter().any(|d| d.message.contains("a note's bend is read inside its poly's voice, not after it")), "{late:?}");
 }

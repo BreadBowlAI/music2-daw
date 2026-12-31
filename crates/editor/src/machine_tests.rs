@@ -344,14 +344,14 @@ fn a_kits_toms_go_round_as_the_drum_machines() {
     let mut s = f.open();
     make_kit(&mut s, "beat").unwrap();
     let keys = |s: &m2_session::Session, name: &str| -> Vec<u8> {
-        let smf = crate::smf::read(&crate::midifile::export_song(s).unwrap()).unwrap();
+        let smf = crate::smf::read(&crate::midifile::export_song(s).unwrap().bytes).unwrap();
         let track = smf.tracks.iter().find(|t| t.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name}"));
         let mut notes = track.notes();
         notes.sort_by_key(|n| n.start);
         notes.iter().map(|n| n.key).collect()
     };
     assert_eq!(keys(&s, "Toms"), [50, 48, 47, 45, 43, 41], "the toms as the drum machine's");
-    let smf = crate::smf::read(&crate::midifile::export_song(&s).unwrap()).unwrap();
+    let smf = crate::smf::read(&crate::midifile::export_song(&s).unwrap().bytes).unwrap();
     let g = crate::testing::fixture("templates/empty");
     let mut back = g.open();
     crate::midifile::import_tracks(&mut back, &smf, "fill.mid", &crate::midifile::Place { after: None, at: 0.0 }, None).unwrap();

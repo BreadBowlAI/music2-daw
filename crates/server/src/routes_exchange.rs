@@ -30,7 +30,7 @@ crate::api::routes! {
         "Where a MIDI file of the song, or of a clip, would go: a new name in the songs folder's Exports",
         r#"{"session": 7}"#;
     POST "/api/graph/midifile/export" => midifile_export; reads, agents,
-        "Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports",
+        "Write the song, or a clip, as a MIDI file: to the path given, else to a new file in Exports. It answers the path, and how many bends the file leaves out (`bends`)",
         r#"{"session": 7, "clip": {"module": "keys", "lane": "chords", "id": "k3f9q2zt"}}"#;
     POST "/api/graph/midifile/import" => midifile_import up to m2_editor::smf::MAX_BYTES + 1024; writes, agents,
         "Bring a MIDI file on this computer in: into a lane, on new tracks after one, or on new tracks below (tempo: keep or use the file's)",
@@ -164,12 +164,13 @@ struct ExportReq {
 }
 
 /// Write the song (or `clip`) as a MIDI file (Q37, Q38): `{session, path?, clip?: {module, lane,
-/// id}}`. Answers `{path}`, the file written. Writes no part of the project, so a read-only window
-/// may: a file in the song's folder is refused, with nothing written.
+/// id}}`. Answers `{path, bends}`: the file written, and how many notes' bends it leaves out, for a
+/// MIDI file holds none (FMT-26). Writes no part of the project, so a read-only window may: a file
+/// in the song's folder is refused, with nothing written.
 async fn midifile_export(State(s): S, Json(r): Json<ExportReq>) -> ApiResult {
     let state = s.clone();
-    let path = blocking(move || {
-        let (bytes, base) = state.graph.midi_file(r.session, r.clip)?;
+    let (path, bends) = blocking(move || {
+        let (file, base) = state.graph.midi_file(r.session, r.clip)?;
         let (to, fresh) = match r.path {
             Some(p) => (picked(p)?, None),
             None => (free_path(&base)?, Some(base.as_str())),
@@ -180,10 +181,10 @@ async fn midifile_export(State(s): S, Json(r): Json<ExportReq>) -> ApiResult {
                 song.display()
             );
         }
-        write_file(&to, &bytes, fresh)
+        Ok((write_file(&to, &file.bytes, fresh)?, file.bends))
     })
     .await?;
-    Ok(Json(json!({"path": path})))
+    Ok(Json(json!({"path": path, "bends": bends})))
 }
 
 #[derive(Deserialize)]

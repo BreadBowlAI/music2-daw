@@ -7,6 +7,8 @@
 use super::live::{Rig, at_bpm, with_notes};
 use super::*;
 
+mod bends;
+
 /// Frames in a beat at 120 bpm.
 const BEAT: usize = 24_000;
 
@@ -372,18 +374,49 @@ fn bend_and_wheel_reset_with_the_pool() {
 /// A poly over the notes lane, its options `opts`, whose voice plays its note's `keyCount` while its
 /// gate is open (mono: one voice plays the sum of its notes').
 fn counted(opts: Value) -> Flat {
+    gated(opts, "keyCount")
+}
+
+/// [`counted`], of the note's `field`, an `audio<1>`; its glide, if any, the cell `gl` of 10 ms.
+fn gated(opts: Value, field: &str) -> Flat {
     let mut v = json!({"id": "v", "op": "poly", "events": "n", "voices": 1, "body": {"out": "o", "nodes": [
-        {"id": "k", "op": "lane", "lane": "keyCount"},
+        {"id": "k", "op": "lane", "lane": field},
         {"id": "g", "op": "lane", "lane": "gate"},
         {"id": "o", "op": "kernel", "kernel": "std:scale", "inputs": {"in": "k", "by": "g"}}]}});
     v.as_object_mut().unwrap().extend(opts.as_object().unwrap().clone());
-    let ir = song(json!([{"id": "n", "op": "lane", "lane": "notes"}, v]), "v", json!([{"key": "notes", "kind": "events<note>"}]));
+    let gl = json!({"id": "gl", "op": "const", "value": 0.01, "unit": "seconds"});
+    let ir = song(json!([{"id": "n", "op": "lane", "lane": "notes"}, gl, v]), "v", json!([{"key": "notes", "kind": "events<note>"}]));
     check(&ir, &packages()).unwrap_or_else(|e| panic!("{e:?}"))
 }
 
 /// What plays in the middle of each beat `beats` names.
 fn mids(out: &[[f32; 2]], beats: &[f64]) -> Vec<f32> {
     beats.iter().map(|&b| out[at(b)][0]).collect()
+}
+
+// RENDER-43: a note's `bend` is how many semitones are added to its written pitch now: the live pitch
+// wheel's, on every voice its lane plays, from the next block line. At rest it is 0, and so in every
+// export. A one-note pool's slide is no bend: through one, `bend` is the wheel's 2 alone.
+#[test]
+fn a_notes_bend_is_what_the_wheel_adds() {
+    let held = notes(&[(60.0, 0.0, 4.0, 0.8), (64.0, 0.0, 4.0, 0.8)]);
+    let two = gated(json!({"voices": 2}), "bend");
+    assert!(all(&play(&two, &held, 4.0), 0.0), "an export has no wheel");
+    let (mut rig, g) = live_rig(&two, &held);
+    assert!(all(&rig.run(8 * BLOCK), 0.0), "the wheel at rest");
+    rig.send(wheel(g, [0xE0, 0x7F, 0x7F]));
+    assert!(all(&rig.run(8 * BLOCK), 4.0), "two voices, each 2 semitones up, from the block line");
+    rig.send(wheel(g, [0xE5, 0, 0]));
+    assert!(all(&rig.run(8 * BLOCK), -4.0), "and down");
+    rig.send(wheel(g, [0xE0, 0, 0x40]));
+    assert!(all(&rig.run(8 * BLOCK), 0.0), "centred");
+    let slide = gated(json!({"alloc": {"mode": "legato", "retrigger": false}, "glide": "gl"}), "bend");
+    let data = notes(&[(60.0, 0.0, 1.0, 0.8), (64.0, 0.5, 1.0, 0.8)]);
+    assert!(all(&play(&slide, &data, 2.0), 0.0), "a slide is no bend");
+    let (mut rig, g) = live_rig(&slide, &data);
+    rig.send(wheel(g, [0xE0, 0x7F, 0x7F]));
+    let out = rig.run(at(2.0));
+    assert!(all(&out[..at(1.5)], 2.0) && all(&out[at(1.5)..], 0.0), "the wheel's, and not the slide's");
 }
 
 // RENDER-39: a note's `keyCount` is how many notes have started on its key in the lane, itself
@@ -590,7 +623,7 @@ fn the_pedal_gives_up_its_own_notes_first() {
 // hasn't ended before (a release at an activation), so its gate never opens again.
 #[test]
 fn a_lift_never_reopens_an_ended_note() {
-    let mut n = VoiceNote { id: 7, pitch: 60.0, velocity: 0.8, on: 0, off: 1_000, count: 1, held: true };
+    let mut n = VoiceNote { id: 7, pitch: 60.0, velocity: 0.8, on: 0, off: 1_000, count: 1, held: true, bend: crate::bend::Own::NONE };
     let lift = [Event::Midi { frame: 0, bytes: [0xB0, 64, 127] }, Event::Midi { frame: 10, bytes: [0xB0, 64, 0] }];
     crate::poly::hold(&lift, true, 5_000, &mut |f: &mut dyn FnMut(&mut VoiceNote)| f(&mut n));
     assert_eq!((n.off, n.held), (1_000, false));

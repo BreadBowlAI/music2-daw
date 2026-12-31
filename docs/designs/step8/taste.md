@@ -735,6 +735,7 @@ Keep these rules that already follow the block in `index.css`, with these change
 | right − 544 | MIDI keyboard | A 14 px `Keyboard` mark in `fg-muted`, only while a MIDI keyboard is plugged in (`next`, B3). Its tooltip: "MIDI keyboard: Keystation 49 · plays Bass", or "Select a track with notes to play it". |
 | right − 520 | Status pill | One pill, and only when something needs saying (§4 ST-1). "No sound output" (`warn`, `VolumeX`) has **Settings…** in its popover; **Heavy load** has **Audio settings…**. |
 | | Overlay pill | "2 muted · 1 solo", while any monitoring overlay or latch is on. `accent-soft` fill, `accent-strong` text. A click opens its popover: each muted or soloed track with its own ×, and Clear all at the foot. The pill has no × of its own, since overlays aren't undoable and one stray click mustn't wipe a mute and solo set. Lands with 8b's mixer. |
+| | Compare pill | "Before: Claude: brighter hats" and, beside it, how the two sides are matched in loudness ("Matched −1.1 dB", "Same loudness", "Not matched: this song uses plugins"), then V's key. Only while V compares. `accent-soft` fill, `accent-strong` text, 380 px wide whatever it says, so nothing beside it moves; in a bar too full for it, it alone is narrower (down to 248 px). A click flips it, a click on the match's words switches the match, whose words turn `fg` while it is off. The words in full, and which bars, are in their tooltip. No × (Esc closes it). Built by `compare-v`. |
 | right − 300 | DSP | "DSP 23%" in `text-xs` plus a 24×4 px bar. It shows the highest callback load in the last second. It turns `warn` at 70% or more (gate 8's budget) and shows a `danger` dot for 3 s after a dropout. Clicking opens Audio settings (gaps #31). Lands with 8a. |
 | right − 228 | Master meter | 64×12 px stereo peak bars plus a clip dot. Lands with 8b's meters (design-8b §10, the `out` tap). |
 | right − 156 | Divider | |
@@ -1632,6 +1633,7 @@ new says "(new)".
 | TB-12 | KEEP | Undo and Redo buttons | Their tooltips name the change once editor messages are words (gaps #29). | `f05` | S |
 | TB-13 | CHANGE (new) | Master meter | 64 px stereo peak with a clip dot. | — | 8b:meters |
 | TB-14 | KEEP | The song name centred, with the folder and rate in its tooltip | Restyled `text-base` 600. | `f05` | T |
+| TB-15 | CHANGE (new) | Compare pill | As in §3.3: the side that plays, and how the two are matched in loudness (AGENT-50), which a click there switches. The words are the server's. | — | `compare-v` |
 
 ### DK: The dock (`b01`, `b02-*`, `c18`, `f02`)
 

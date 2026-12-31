@@ -7,7 +7,7 @@ use super::*;
 
 /// Notes a step of `every` beats apart from 0, `n` of them, each a step long, at velocity 0.8.
 fn run(every: f64, n: usize) -> Vec<Note> {
-    (0..n).map(|k| Note { pitch: 60.0, start: k as f64 * every, length: every, velocity: 0.8 }).collect()
+    (0..n).map(|k| Note { pitch: 60.0, start: k as f64 * every, length: every, velocity: 0.8, bend: vec![] }).collect()
 }
 
 /// `notes` after `g`, every note picked, in a clip that starts at `start`, in 4/4.
@@ -69,7 +69,7 @@ fn each_groove_moves_notes_to_exact_places() {
     // A clip that starts on an off-beat has its first note swung: steps are the song's.
     assert_eq!(starts(&grooved(&run(0.5, 2), 0.5, swing(0.6, Step::Eighths))), [0.1, 0.5]);
     // A note a little off a step is moved.
-    let off = [Note { pitch: 62.0, start: 0.27, length: 0.23, velocity: 0.5 }];
+    let off = [Note { pitch: 62.0, start: 0.27, length: 0.23, velocity: 0.5, bend: vec![] }];
     let g = grooved(&off, 0.0, Groove::LaidBack);
     assert_eq!((starts(&g), lengths(&g)), (vec![0.28125], vec![0.21875]));
     // Only the notes picked.
@@ -90,7 +90,8 @@ fn each_groove_moves_notes_to_exact_places() {
 fn a_groove_leaves_another_subdivision_alone() {
     // Six triplet eighths under a sixteenths' swing: untouched (the second triplet isn't swung
     // early, the third isn't left behind).
-    let triplets: Vec<Note> = (0..6).map(|k| Note { pitch: 64.0, start: k as f64 / 3.0, length: 1.0 / 3.0, velocity: 0.8 }).collect();
+    let triplets: Vec<Note> =
+        (0..6).map(|k| Note { pitch: 64.0, start: k as f64 / 3.0, length: 1.0 / 3.0, velocity: 0.8, bend: vec![] }).collect();
     assert_eq!(grooved(&triplets, 0.0, swing(0.6, Step::Sixteenths)), triplets);
     assert_eq!(grooved(&triplets, 0.0, Groove::Accents), triplets);
     // Sixteenths under an eighths' swing: untouched, so the "and" never runs into the "a".
@@ -101,13 +102,13 @@ fn a_groove_leaves_another_subdivision_alone() {
     // One clip: two beats of sixteenths, then two of triplets (the review's case). The sixteenths
     // are swung; the triplets stay.
     let mut mixed = run(0.25, 8);
-    mixed.extend((0..6).map(|k| Note { pitch: 64.0, start: 2.0 + k as f64 / 3.0, length: 1.0 / 3.0, velocity: 0.8 }));
+    mixed.extend((0..6).map(|k| Note { pitch: 64.0, start: 2.0 + k as f64 / 3.0, length: 1.0 / 3.0, velocity: 0.8, bend: vec![] }));
     let g = grooved(&mixed, 0.0, swing(0.6, Step::Sixteenths));
     assert_eq!(starts(&g)[..8], [0.0, 0.3, 0.5, 0.8, 1.0, 1.3, 1.5, 1.8]);
     assert_eq!(g[8..], mixed[8..]);
     // A 32nd note in a beat leaves that beat alone, not the next.
     let mut fill = run(0.25, 8);
-    fill.push(Note { pitch: 60.0, start: 0.125, length: 0.125, velocity: 0.8 });
+    fill.push(Note { pitch: 60.0, start: 0.125, length: 0.125, velocity: 0.8, bend: vec![] });
     let g = grooved(&fill, 0.0, Groove::LaidBack);
     assert_eq!(starts(&g), [0.0, 0.25, 0.5, 0.75, 1.0, 1.28125, 1.53125, 1.78125, 0.125]);
 }
@@ -125,7 +126,7 @@ fn steps_count_from_each_bar() {
     let g = grooved_in(&run(0.25, 16), 0.0, &seven_eight, Groove::Accents);
     assert_eq!(velocities(&g)[12..], [0.9, 0.6, 0.9, 0.6]);
     // A note pushed early across a bar line is the next bar's downbeat, which no groove times.
-    let early = [Note { pitch: 60.0, start: 3.45, length: 0.3, velocity: 0.8 }];
+    let early = [Note { pitch: 60.0, start: 3.45, length: 0.3, velocity: 0.8, bend: vec![] }];
     assert_eq!(grooved_in(&early, 0.0, &seven_eight, Groove::LaidBack), early);
 }
 

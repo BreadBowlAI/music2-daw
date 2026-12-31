@@ -177,16 +177,19 @@ impl NoteEffect {
         let mut done = if hush { k.reset(&mut []) } else { Ok(()) };
         let fresh = std::mem::take(&mut self.fresh);
         let p = k.ports(&mut []);
-        // Its notes: its source's events of the block, as a kernel's notes input holds them (ABI-8).
+        // Its notes: its source's events of the block, as a kernel's notes input holds them (ABI-8),
+        // less its notes' bends, which it isn't given yet (RENDER-41).
         let events = before.get(self.from).map_or(&[][..], LaneSlot::events);
-        debug_assert!(events.len() <= self.room_in, "a note effect's source gave more than its room");
-        let events = &events[..events.len().min(self.room_in)];
         let head = p.ins[self.notes];
-        for (i, e) in events.iter().enumerate() {
-            let at = head + NOTES_HEAD + i * EVENT_BYTES;
-            p.sb.write(at, bytemuck::cast_slice(&e.words()));
+        let mut n = 0;
+        for e in events.iter().filter(|e| !matches!(e, Event::NoteExpression { .. })) {
+            debug_assert!(n < self.room_in, "a note effect's source gave more than its room");
+            if n < self.room_in {
+                p.sb.write(head + NOTES_HEAD + n * EVENT_BYTES, bytemuck::cast_slice(&e.words()));
+                n += 1;
+            }
         }
-        p.sb.write(head, &(events.len() as u32).to_le_bytes());
+        p.sb.write(head, &(n as u32).to_le_bytes());
         // Its other inputs, as their own nodes would read them. A time or a lane is worked out in
         // a block on the stack, from what its memory holds, and copied in.
         let mut buf = [0.0f32; BLOCK];

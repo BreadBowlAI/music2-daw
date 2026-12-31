@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{LaneData, LaneKind, canonical, oracle};
+use super::{ControlLane, LaneData, LaneKind, canonical, notes_keyed, oracle};
 
 /// A small deterministic generator.
 struct Rng(u64);
@@ -265,4 +265,40 @@ fn the_seed_is_what_a_read_gives() {
         if exact { seeded += 1 } else { not += 1 }
     }
     assert!(seeded > 2000 && not > 300, "{seeded} read back, {not} didn't");
+}
+
+/// What a lane plays, every number to the bit: its notes in their order, each with its clip's place
+/// and its own; its curve all along; its recordings in their order.
+fn plays(d: &LaneData) -> String {
+    match d {
+        LaneData::Notes(c) => format!("{:?}", notes_keyed(c)),
+        LaneData::Control { clips, .. } => {
+            let lane = ControlLane::new(clips.clone());
+            format!("{:?}", (0..160).map(|k| lane.value_at(f64::from(k) * 0.25, 9.0)).collect::<Vec<_>>())
+        }
+        LaneData::Audio(c) => format!("{:?}", c.iter().map(|c| (&c.id, &c.other_id, &c.asset, c.length, c.reverse)).collect::<Vec<_>>()),
+        LaneData::Steps { .. } => unreachable!("the oracle predates lanes of names (CARD-15)"),
+    }
+}
+
+// FMT-8a (#311): saving a lane changes nothing that plays. Whatever its file says, `-0` too, it plays what
+// its canonical text plays, in the same order; and that text, read and written, is the same text.
+#[test]
+fn a_lane_plays_what_its_saved_text_plays() {
+    let minus_0 = |text: &str| {
+        text.split([',', ':', '[', ']', '}', ' ', '\n']).any(|n| n.parse::<f64>().is_ok_and(|x| x == 0.0 && x.is_sign_negative()))
+    };
+    let mut zeros = 0;
+    for case in 0..100_000u64 {
+        let mut rng = Rng(0x311_0000 + case);
+        let kind = kinds()[rng.below(4)].clone();
+        let text = file(&mut rng, &kind);
+        let Ok(data) = LaneData::read(&text, &kind) else { continue };
+        let saved = canonical(&data);
+        let back = LaneData::read(&saved, &kind).unwrap();
+        assert_eq!(canonical(&back), saved, "case {case}\n{text}");
+        assert_eq!(plays(&data), plays(&back), "case {case}\n{text}\n{saved}");
+        zeros += usize::from(minus_0(&text) && data.ids().len() > 1);
+    }
+    assert!(zeros > 2000, "{zeros} lanes of clips with a -0");
 }

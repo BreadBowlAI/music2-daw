@@ -46,6 +46,8 @@ pub struct Asset {
     frames: usize,
     /// Whether a read asked for a frame of it past those held: a miss, told once.
     missed: Missed,
+    /// How many of its samples its decoder read as 0, as they weren't numbers (FMT-24).
+    not_numbers: u64,
 }
 
 /// A recording's samples as they are held (ABI-2), each channel in memory as big as its frames:
@@ -100,7 +102,12 @@ impl Asset {
 
     fn of(samples: Samples, sample_rate: f64) -> Asset {
         let frames = samples.frames();
-        Asset { samples: Arc::new(samples), sample_rate, frames, missed: Missed::default() }
+        Asset { samples: Arc::new(samples), sample_rate, frames, missed: Missed::default(), not_numbers: 0 }
+    }
+
+    /// Said to have held `n` samples that weren't numbers (FMT-24).
+    pub(crate) fn with_not_numbers(self, n: u64) -> Asset {
+        Asset { not_numbers: n, ..self }
     }
 
     /// The first part of a recording whose length is `frames` (a web bundle's cut, WEB-56): a read
@@ -126,6 +133,11 @@ impl Asset {
     /// The frames it holds: all of them, but for a web bundle's cut.
     pub fn held(&self) -> usize {
         self.samples.frames()
+    }
+
+    /// How many of its samples weren't numbers in its file, a float WAV: they are 0 here (FMT-24).
+    pub fn not_numbers(&self) -> u64 {
+        self.not_numbers
     }
 
     /// The bytes its samples take: 2 a sample for a file of 16 bits or fewer, else 4 (WEB-58).

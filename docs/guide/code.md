@@ -169,8 +169,48 @@ export default song(() =>
 - `pitch` is a note name (`"F#2"`, `"Bb3"`) or a number (60 is middle C, so `42` is F#2).
 - A clip's `start` and `length` are in beats from the start of the song. A note's `start` and `length` are in beats from the start of its clip.
 - `velocity` goes from 0 to 1. Without it, a note gets 0.8.
+- `bend` slides the note's pitch while it sounds ([Bend a note](#bend-a-note)).
 - `id` names the clip: 1 to 16 lowercase letters and digits, different from the other clips of the lane. music2 gives every clip it writes one; a clip without one still plays.
 - music2 writes these files in one form, one clip and one note per line, so they diff well. The order of clips and notes in a file never changes what plays.
+
+### Bend a note
+
+In short: a note's `bend` moves its pitch while it sounds, as a guitarist bends a string or a singer slides into a note. Each note has its own, so one note of a chord can fall while the others hold.
+
+```json
+{"pitch": 69, "start": 0, "length": 1, "velocity": 0.8, "bend": [[0.76, 0], [1, -0.7]]}
+```
+
+This A4 holds its pitch for three quarters of a beat, then falls 0.7 of a semitone by its end.
+
+- A `bend` is a list of points, `[beat, semitones]`. The beat counts from the note's start. A semitone is one key of the piano: `1` is a key up, `-12` an octave down, and `0.5` a quarter tone, between two keys. Up to 48 either way, and up to 256 points.
+- Between two points the pitch moves in a straight line. Before the first it is at the first's amount, after the last at the last's. Two points on one beat make a jump.
+- Only what is inside the note's length is heard. The sound left after the note ends keeps the pitch it ended on.
+
+| For | Write |
+|---|---|
+| a slide up into the note, from 2 semitones below | `"bend": [[0, -2], [0.25, 0]]` |
+| a fall off the end of a one-beat note | `"bend": [[0.75, 0], [1, -5]]` |
+| a note a quarter tone up, all along | `"bend": [[0, 0.5]]` |
+
+In the app, [Notes](window.md#the-dock-below-the-timeline) shows a bend as a thin line on its note. It has no tool to draw one yet: write it with `m2 clips . json -` ([Clip gestures as JSON](api.md#clip-gestures-as-json)).
+
+Not everything can play a bend. What can't plays the note at its written pitch.
+
+| The note plays through | Its bend |
+|---|---|
+| the synths, `bass`, `pad`, `pluck`, the FM sounds, the Wavetable, the electric pianos, the clavinet | is heard |
+| the Sampler, and an instrument made of recordings | is heard: it plays the recording of the written pitch, faster or slower. A sampler that plays drums does so too |
+| the organs, the Drum and the drum machine | isn't heard. `m2 check` and the app say so |
+| a note effect (the Arpeggiator, Chord, Note echo, Lock to key) or a CLAP plugin | isn't heard yet. `m2 check` and the app say so |
+| a component of your own | is heard where its `poly` uses the note's `pitch` |
+| a MIDI file made with **Export** | is left out: the message says how many. A MIDI file's own pitch bends don't come in either |
+
+The words are `Hats: 1 note has a bend that Drum can't play. It sounds at its written pitch.`, a warning (`bend.unheard`): the song still plays.
+
+`m2 listen` doesn't read pitch. It can't say if a bend is in tune, or if it is there: listen to a preview (`m2 listen . --bars 1-2 --wav ../bend.wav`), or ask the musician to.
+
+### The other clips
 
 Automation and mask clips hold `points` instead of notes: `[beat, value]` pairs, with straight lines in between, and their file records the lane's unit (`{"unit": "hz", "clips": [...]}`). A lane that feeds a choice holds names instead, and one that feeds a switch `true` and `false`; each point holds until the next (`{"unit": "choice", "clips": [{"start": 0, "length": 8, "points": [[0, "saw"], [4, "square"]]}]}`). A name the choice doesn't have plays the lane's fallback there, with a warning. Audio clips name a file in `assets/`, pin it with `hash` (the first 16 hex digits of its SHA-256), and can have `offset`, `gain_db`, `fade_in`, `fade_out`, `reverse`, `pitch` and `warp`, as `data/chops/clips.json` does in the `resample` example ([Try it on a copy](changes.md#try-it-on-a-copy)).
 
@@ -208,7 +248,7 @@ Every function and type below, and every block of std, with its arguments: [Song
 | `time.beats`, `time.seconds`, `time.playing` | the song's position, and 1 while it plays (0 while stopped). A track gets `time` in its `fn`; a component's body imports it from `@m2/core` |
 | `time.tempo` | the song's tempo where it is, in beats per minute (`bpm`): for a sound that keeps time while the song is stopped. Only an input in `bpm` takes it |
 | `time.key` | the song's key, as a set of notes: for a kernel that follows the key, as a tuner does. It isn't a number, so only a kernel's `control<keyset>` input takes it: bit 0 is C, bit 1 C♯, … bit 11 B, and with no key all twelve are on (4095). Changing the key while the song plays reaches it at once, and rebuilds nothing |
-| `poly(notes, voice, { voices, mode, retrigger, steal, glide })` | plays a voice for each note at once (`voices`, 16); or one note at a time, each starting again (`mode: "mono"`) or sliding from the one held (`"legato"`) over `glide` seconds; `retrigger: false` carries a voice on into its next note; `steal` says which note stops when too many are held: `"oldest"`, `"quietest"` or `"none"`. Inside the voice, its note gives `pitch`, `gate`, `velocity`, `modWheel` and `keyCount` (how many notes its key has played on the lane, this one included: what `turns: "key"` counts) |
+| `poly(notes, voice, { voices, mode, retrigger, steal, glide })` | plays a voice for each note at once (`voices`, 16); or one note at a time, each starting again (`mode: "mono"`) or sliding from the one held (`"legato"`) over `glide` seconds; `retrigger: false` carries a voice on into its next note; `steal` says which note stops when too many are held: `"oldest"`, `"quietest"` or `"none"`. Inside the voice, its note gives `pitch`, `gate`, `velocity`, `modWheel`, `keyCount` (how many notes its key has played on the lane, this one included: what `turns: "key"` counts) and `bend` (the semitones added now to the note's written pitch, by a keyboard's pitch wheel: already in `pitch`) |
 | `feedback(kind)` | a loop with a short delay; give its input later with `.set()` |
 | `kernel(id, inputs)` | one kernel, such as `kernel("std:svf", { … })` |
 | `plugin("clap:<id>", inputs)` | a CLAP plugin; `key` in its inputs names its saved settings (see [CLAP plugins](plugins.md)) |
@@ -261,6 +301,8 @@ The first is a `snare: snare.out` channel in the mix of a song.ts that imports n
 The app shows the same problems in the status pill's popover (click **Code doesn't compile** in the top bar) and in the code editor's list, with the file, the line and what's wrong, but without the part in square brackets.
 
 Problems that don't stop the song (data no lane reads, a lane file that doesn't read, a missing asset or plugin) are printed by every `m2` command that opens the song, each with its code in square brackets, such as `[data.unclaimed]`, and the commands that fix it.
+
+One of those that starts with `error:` leaves its part of the song out: the rest plays, and that part is silent. `m2 check` still exits 0, as the song builds. To have a script or an agent stop there, run `m2 check <project> --strict`: it exits 1 until no error is left, and `--strict --json` prints every problem as data ([its page](commands.md#m2-check)). `m2 listen` and `m2 render` take `--strict` too: nothing is rendered until then ([Listening](listening.md#preview-a-change)).
 
 ## Editing from the app
 
