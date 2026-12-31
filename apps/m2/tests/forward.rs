@@ -187,6 +187,80 @@ fn a_forwarded_write_doesnt_wait_for_the_lock() {
     drop(session);
 }
 
+/// The app with a song that plays the pack `@test/tiny` open: 0.1.0 is installed, which the song
+/// locks, and 0.1.1, whose keys ring shorter. `prepare` changes the song first.
+fn with_two_versions(name: &str, prepare: impl FnOnce(&Path)) -> App {
+    let temp = Temp::new(name);
+    let (song, home) = (temp.0.join("song"), temp.0.join("home"));
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/session/tests/fixtures/packs");
+    copy(&fixtures.join("song-store"), &song);
+    for (version, decay) in [("0.1.0", "decay: 0.45"), ("0.1.1", "decay: 0.2")] {
+        let tiny = temp.0.join(version);
+        copy(&fixtures.join("tiny"), &tiny);
+        for (file, from, to) in
+            [("m2pkg.toml", "version = \"0.1.0\"", format!("version = \"{version}\"")), ("src/index.ts", "decay: 0.45", decay.into())]
+        {
+            let text = std::fs::read_to_string(tiny.join(file)).unwrap();
+            assert!(text.contains(from), "{text}");
+            std::fs::write(tiny.join(file), text.replace(from, &to)).unwrap();
+        }
+        let _ = std::fs::remove_file(tiny.join("m2pack.json"));
+        let o = m2_in(&home, &["pack", "install", tiny.to_str().unwrap()], &[]);
+        assert!(o.status.success(), "{}", said(&o));
+    }
+    prepare(&song);
+    let store = home.join("Music/music2/Packs");
+    App::with_store(temp, song, home, &store)
+}
+
+/// Whether the app plays the song as it is on disk, else what it says is wrong.
+fn plays(a: &App) -> Result<(), String> {
+    let said = a.running.state.graph.state().unwrap()["diagnostics"].clone();
+    if said == json!([]) { Ok(()) } else { Err(said.to_string()) }
+}
+
+// AGENT-1, PACK-8: `m2 pack update` with the app open moves its song to a version that plays
+// otherwise, as one undo step there, the agent's.
+#[test]
+fn m2_pack_update_moves_the_song_the_app_has_open() {
+    let a = with_two_versions("fwd-update", |_| {});
+    let before = a.read("music2.lock");
+    assert!(before.contains("version = \"0.1.0\""), "{before}");
+    let out = ok(&a, &["pack", "update", a.dir(), "--as", "Claude", "--why", "the newer keys"]);
+    assert!(out.contains("in the open app: one undo step, Claude: the newer keys"), "{out}");
+    assert!(a.read("music2.lock").contains("version = \"0.1.1\""), "{}", a.read("music2.lock"));
+    assert_eq!(a.running.state.graph.state().unwrap()["view"]["revision"], json!(2), "the app plays it");
+    ok(&a, &["undo", a.dir(), "--as", "Claude"]);
+    assert_eq!(a.read("music2.lock"), before);
+}
+
+// AGENT-1, PACK-8: the version a song locks isn't installed (a song from another computer), so the
+// app can't build it, and says to run `m2 pack lock`. That works with the app open: the app then
+// plays the song. A lock that doesn't make it build is refused, and nothing is written.
+#[test]
+fn m2_pack_lock_mends_the_song_the_app_cant_build() {
+    let a = with_two_versions("fwd-lock", |song| {
+        let lock = std::fs::read_to_string(song.join("music2.lock")).unwrap();
+        std::fs::write(song.join("music2.lock"), lock.replace("0.1.0", "0.1.7")).unwrap();
+    });
+    let wrong = plays(&a).unwrap_err();
+    assert!(wrong.contains("pkg.missing") && wrong.contains("m2 pack lock"), "{wrong}");
+
+    let keys = a.read("tracks/keys.ts");
+    std::fs::write(a.song.join("tracks/keys.ts"), format!("{keys}(")).unwrap();
+    let o = a.m2(&["pack", "lock", a.dir(), "--as", "Claude"]);
+    assert!(!o.status.success() && said(&o).contains("Expected `)`"), "{}", said(&o));
+    assert!(a.read("music2.lock").contains("0.1.7"), "nothing was written");
+    std::fs::write(a.song.join("tracks/keys.ts"), keys).unwrap();
+
+    let out = ok(&a, &["pack", "lock", a.dir(), "--as", "Claude"]);
+    assert!(out.contains("in the open app: one undo step, Claude"), "{out}");
+    assert!(a.read("music2.lock").contains("version = \"0.1.1\""), "{}", a.read("music2.lock"));
+    assert_eq!(plays(&a), Ok(()));
+    let top = a.top();
+    assert_eq!((&top["source"], &top["by"]), (&json!("agent"), &json!("Claude")), "{top}");
+}
+
 // AGENT-1, WRITE-18: a song music2 holds that `m2` can't reach (no session.json, or one naming
 // another process) fails before changing anything, naming the app and its pid.
 #[test]
