@@ -5,6 +5,18 @@
 - `npx @music2/web agents` updates music2's block in your `AGENTS.md` to the version you installed; then read the part of this file for that version.
 - The whole guide for this version is in `docs/` beside this file: `docs/games.md` first.
 
+## 0.7.0
+
+Nothing in your game's code needs to change. What is new comes with the `m2` and the engine it brings:
+
+- **Notes can bend.** A note's `bend` slides its pitch while it sounds, and a page plays it (`docs/code.md`, "Bend a note").
+- **`npx @music2/web compare <song> --with edit.json --wav try.wav`** writes the song before and after a change, at the same loudness, so louder isn't taken for better.
+- **`--strict`** on `check`, `listen`, `render` and `compare`: exit 1 when a part of the song can't be read. Without it that part is silent.
+- **`npx @music2/web listen <song> --every 4 --wav out.wav`** cuts a preview into files of 4 bars, for an agent that can take only short files.
+- **`npx @music2/web pack get`** takes eight files at once, and asks again for one that broke off.
+- **`@m2/drums` is 2.3.0.** A song that names 2.2.0 plays as it is on a computer that has it. On another, CI's too, run `npx @music2/web pack lock <song>` once and commit `music2.lock`.
+- Run `npx @music2/web agents` to update music2's block in your `AGENTS.md`: it tells agents about `--strict`, `compare` and how to listen.
+
 ## 0.6.2
 
 Nothing in your game's code needs to change, and the package's code didn't change. **Update anyway:** the `m2` it brings has a security fix. It runs each song's code in QuickJS, a small JavaScript engine, and the old one had memory bugs (RUSTSEC-2026-0709). They matter most if you build or check songs other people made. A game that already plays doesn't carry QuickJS: no player of your game needs anything.
