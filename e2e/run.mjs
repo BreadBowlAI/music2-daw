@@ -199,7 +199,7 @@ export const SUITES = [
   ["s8-tracks", "fix", { expect: 76, s: 5, tier: "nightly", why: "speed: within 1.5 s" }],
   ["pl-tracks", "fix", { expect: 20, s: 4 }],
   ["s8-mute", "export", { expect: 152, s: 28, tier: "nightly", why: "speed: overlays.json within 1.5 s; flake: once on the Mac at e7518f4 (HANDOFF.md)" }],
-  ["s8-songbar", "fix", { expect: 84, s: 13 }],
+  ["s8-songbar", "fix", { expect: 85, s: 13 }],
   ["nx-click", "fix", { expect: 20, s: 8, sleeps: "it counts the clicks the capture's clock played in a time" }],
   ["s8-mix", "fix", { expect: 80, s: 23 }],
   ["taps", "fix", { expect: 23, s: 20 }],
