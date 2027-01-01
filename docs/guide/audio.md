@@ -1,7 +1,7 @@
 # Audio, recording and MIDI files
 
 **In short**
-- Bring in WAV, FLAC and MIDI files, edit audio clips, and keep audio in time when the tempo changes.
+- Bring in WAV, FLAC, AIFF and MIDI files, edit audio clips, and keep audio in time when the tempo changes.
 - Record notes from a MIDI keyboard or the computer's keys, or your voice or a guitar.
 - Arm tracks to record several at once, punch in to fix one part, and keep a take for each time round a loop.
 - Comp: build one take from the best parts of several, by swiping across the take you like.
@@ -10,7 +10,7 @@
 - Make a synth talk: the synth plays the notes, and a voice gives them its words (a vocoder).
 - Bounce a track to audio, to chop it, play it backwards or change its pitch: the song sounds the same.
 
-- **Bring in audio:** File → Import Audio… (⇧⌘I), or drag WAV or FLAC files onto the window: onto an audio track (at the bar under the pointer), onto another track (a new audio track right after it), or below the tracks (a new audio track for each file, named after it). An outline and a few words say where they go. + Track → Audio track adds an empty one. Each file is copied into the song's `assets/` folder (the same file twice is kept once). A FLAC (the same sound as a WAV, about half the size) comes in as a WAV of the very same sound, `kick.flac` as `kick.wav`, with a note beside it (`kick.wav.json`) saying which FLAC it was made from: a song's clips play WAV files. Files up to 3 hours long play from the disk, never whole in memory.
+- **Bring in audio:** File → Import Audio… (⇧⌘I), or drag WAV, FLAC or AIFF files onto the window: onto an audio track (at the bar under the pointer), onto another track (a new audio track right after it), or below the tracks (a new audio track for each file, named after it). An outline and a few words say where they go. + Track → Audio track adds an empty one. Each file is copied into the song's `assets/` folder (the same file twice is kept once). A FLAC (the same sound as a WAV, about half the size) comes in as a WAV of the very same sound, `kick.flac` as `kick.wav`, with a note beside it (`kick.wav.json`) saying which FLAC it was made from: a song's clips play WAV files. An AIFF (`.aif`, `.aiff`, `.aifc`: Apple's file of plain sound, which many free recordings of single notes are) comes in the same way: the very same sound, with a note. One whose samples are fractions or packed is refused, and music2 says which it is: save it as a WAV first. Files up to 3 hours long play from the disk, never whole in memory.
 - **Edit an audio clip:** drag its edges to trim it, and the small squares at its top to fade it in or out. Its menu sets its volume, plays it backwards, or removes the fades. Each is one undo step.
 - **Follow tempo:** right-click an audio clip and turn on **Follow tempo**. Change the song's tempo later, and the clip stretches to keep its beats; its pitch stays the same. The stretch is made in the background while the song plays on. Turn it off and the clip plays at its own speed again.
 - **Bring in a MIDI file:** File → Import MIDI…, or drop a `.mid` file. Each part becomes a new track with a fitting sound, its notes in one clip; the drums (channel 10) come in as a [drum kit](sounds.md#drum-kits), a track for each drum. If the file's tempo differs from the song's, it asks: **Keep** the song's (Return) or **Use** the file's. One Undo takes the whole import back.

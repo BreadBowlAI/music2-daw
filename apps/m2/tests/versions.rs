@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 const CLIP: &str = "bass/notes:db9f9t5s";
 const BUSY: &str = r#"[{"pitch": "A2", "start": 4, "length": 0.25}, {"pitch": "A1", "start": 0, "length": 0.25, "velocity": 0.5}]"#;
 
+/// A note that falls a semitone over its second half (FMT-26).
+const BENT: &str = r#"[{"pitch": "A1", "start": 0, "length": 1, "bend": [[0.5, 0], [1, -1]]}]"#;
+
 /// Run `m2 args…` in `home`, with `stdin` as its standard input.
 fn m2(home: &std::path::Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_m2"));
@@ -112,6 +115,23 @@ fn the_acts_with_the_app_closed() {
     ok(&["play", CLIP, "original"], "");
     assert!(ok(&["keep", CLIP], "").contains("no versions"));
     assert_eq!(read(), before, "kept: today's clip");
+}
+
+// VER-5, NOTE-10: a note's bend goes in with `add`, and `list --json` shows it, as the file writes it.
+#[test]
+fn a_versions_notes_keep_their_bends() {
+    let temp = Temp::new("versions-bend");
+    let song = temp.0.join("song");
+    copy(&example("first-song"), &song);
+    let (home, dir) = (m2_song::pack::test_home(), song.to_str().unwrap().to_string());
+    let o = m2(&home, &["versions", &dir, "add", CLIP, "falls", "-"], BENT, &[]);
+    assert!(o.status.success(), "{}", said(&o));
+    assert!(std::fs::read_to_string(song.join("data/bass/notes.json")).unwrap().contains("\"bend\": [[0.5, 0], [1, -1]]"));
+    let o = m2(&home, &["versions", &dir, "list", CLIP, "--json"], "", &[]);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{}: {e}", said(&o)));
+    let bent = json!({"pitch": "A1", "start": 0.0, "length": 1.0, "velocity": 0.8, "bend": [[0.5, 0.0], [1.0, -1.0]]});
+    assert_eq!(v["versions"][1]["notes"], json!([bent]), "{v}");
+    assert!(v["notes"].as_array().unwrap().iter().all(|n| n.get("bend").is_none()), "a note with no bend says none: {v}");
 }
 
 // VER-5, AGENT-1: with the app open, an add is handed to the app and lands as one undo step by

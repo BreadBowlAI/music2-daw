@@ -40,7 +40,9 @@ use std::sync::Arc;
 pub use arrangement::{Arrangement, Meter, Tempo, TempoMap};
 pub use data::{AssetDecl, DataSet, Decls, Sidecar, StateDecl, Unused};
 pub use diag::{Diagnostic, Fix, Severity};
-pub use hash::{HashCache, Hashing, Sha};
+#[cfg(any(test, feature = "testing"))]
+pub use hash::WhileHashed;
+pub use hash::{HashCache, Hashing, Look, Sha};
 pub use key::{ClipId, Key, LaneAddr, ROOT};
 pub use lane::{
     AbsNote, AudioClip, ControlClip, ControlLane, Holds, LaneData, LaneError, LaneKind, Note, NoteClip, StepsOf, Sung, canonical,
@@ -294,6 +296,17 @@ impl Snapshot {
             (None, Some(Stored::Hash(sha))) => Some(*sha),
             _ => None,
         }
+    }
+
+    /// One hash of the song this snapshot read from the disk (AGENT-54): the [`dir_hash`] of its text
+    /// files (the manifest, the lock, the code and the data), its state blobs, the assets a lane
+    /// names, and `played`, the ones its code does ([`DataSet::kernel_assets`]). An asset nothing
+    /// plays isn't in it, nor is what no revision has (`layout.json`, `.music2/`). The lock stands for
+    /// the packs; one tried from a folder isn't locked, so only what `played` names of it counts.
+    pub fn hash(&self, played: &BTreeMap<String, Sha>) -> Sha {
+        let read = self.files.keys().chain(self.binaries.keys()).filter_map(|p| Some((path::slashed(p), self.sha(p)?)));
+        let played = played.iter().map(|(name, sha)| (format!("plays {name}"), *sha));
+        dir_hash(&read.chain(played).collect::<Vec<_>>())
     }
 
     /// The TypeScript files, by absolute path.

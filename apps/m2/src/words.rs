@@ -76,6 +76,25 @@ pub fn read(args: &[String]) -> Read {
     }
 }
 
+/// The commands meant by `args`, whose first word is no command but the second of a command's form
+/// (`get`, of `m2 pack get`): each as it is typed, with the words after it when that command takes
+/// them (AGENT-12). The command's own name among them, as in `m2 get pack`, is left out.
+pub fn meant(args: &[String]) -> Vec<String> {
+    let second = |c: &Command| c.usage.lines().any(|form| form.split_whitespace().nth(2) == Some(args[0].as_str()));
+    commands::COMMANDS
+        .iter()
+        .filter(|c| second(c))
+        .map(|c| {
+            let rest = &args[if args.get(1).is_some_and(|w| w == c.name) { 2 } else { 1 }..];
+            let typed = [&[c.name.to_string(), args[0].clone()], rest].concat();
+            // A word a terminal would read as more than one, or not print, isn't said again.
+            let plain = rest.iter().all(|w| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "@/._-+:~".contains(c)));
+            let takes = plain && matches!(read(&typed), Read::Run(_));
+            format!("m2 {}", if takes { typed.join(" ") } else { typed[..2].join(" ") })
+        })
+        .collect()
+}
+
 /// Whether `word` is a flag: it starts with `-`, and isn't `-` alone, a number (`-6`, `-.5`) or
 /// text with a space in it (`- check the kick`).
 pub fn is_flag(word: &str) -> bool {
@@ -108,6 +127,14 @@ pub fn values(args: &[String], name: &str) -> Vec<String> {
 /// Whether flag `name` was given in `args`, as [`value`] reads it.
 pub fn on(args: &[String], name: &str) -> bool {
     flag_given(args, name).is_some()
+}
+
+/// Whether the form that took `args` is the one that shows flag `name`: how a command with several
+/// forms tells them apart, before it reads what only one of them has.
+pub fn form_with(args: &[String], name: &str) -> bool {
+    let g = Grammar::of_command(&args[0]);
+    let Taken::Run { form, .. } = g.take(&args[0], &args[1..]) else { panic!("m2 handed on words its usage doesn't take: {args:?}") };
+    g.forms[form].flag(name).is_some()
 }
 
 /// Whether flag `name`, whose value may be left out (`--whole [<track>]…`), was given without one
@@ -543,11 +570,24 @@ impl Grammar {
                 Err(m) => misses.push((*f, m)),
             }
         }
-        // The one that got furthest, the first of those; but when it has a word too many, and
-        // another form hasn't got a flag this one has, that flag doesn't go with the word.
-        let furthest = misses.iter().map(|(_, m)| m.stage).max().expect("a form was meant");
-        let (form, m) = misses.iter().find(|(_, m)| m.stage == furthest).expect("the furthest");
-        let flag = misses.iter().find_map(|(_, o)| o.word.filter(|w| o.stage == 0 && form.flag(w).is_some()));
+        // The one that got furthest, the first of those: past every place word, else with room for
+        // most of them. But when it has a word too many, and a form with room for that word hasn't
+        // got a flag this one has, that flag doesn't go with the word.
+        let far = |(f, m): &(&Form, Miss)| match m.stage {
+            2 if m.word.is_none() => (3, 0),
+            2 => (2, f.places.len()),
+            s => (s, 0),
+        };
+        let furthest = misses.iter().map(far).max().expect("a form was meant");
+        let (form, m) = misses.iter().find(|miss| far(miss) == furthest).expect("the furthest");
+        // Two flags, each of another form: which two, not that one isn't the command's.
+        if let (0, Some(flag)) = (m.stage, m.word)
+            && let Some(other) = apart(&forms, &given, flag)
+        {
+            return refuse(format!("`{flag}` doesn't go with `{other}`"), &forms);
+        }
+        let mut longer = misses.iter().filter(|(f, _)| f.places.len() > form.places.len());
+        let flag = longer.find_map(|(_, o)| o.word.filter(|w| o.stage == 0 && form.flag(w).is_some()));
         match (m.stage, m.word, flag) {
             (2, Some(word), Some(flag)) => refuse(format!("`{flag}` doesn't go with `{word}`"), &forms),
             _ => refuse(m.why.clone(), &forms),
@@ -570,6 +610,13 @@ impl Grammar {
         let at = all.iter().filter_map(|f| if let Meant::No(i) = f.meant(places) { Some(i) } else { None }).min().expect("not meant");
         format!("{} takes {} next, not `{}`", prefix(cmd, all[0], places, at), one_of(&all, at), places[at])
     }
+}
+
+/// The flag given that `flag` doesn't go with: one that no form of `forms` with `flag` takes. None
+/// when no two are apart (three that no form takes together).
+fn apart<'a>(forms: &[&Form], given: &Given<'a>, flag: &str) -> Option<&'a str> {
+    let with: Vec<_> = forms.iter().filter(|f| f.flag(flag).is_some()).collect();
+    given.flags.iter().map(|(w, _)| *w).find(|w| !with.is_empty() && with.iter().all(|f| f.flag(w).is_none()))
 }
 
 /// `m2 <cmd>` and the place words of `form` before `at`, those it names by a word as given:
@@ -831,6 +878,24 @@ mod tests {
         assert_eq!(run("listen song --value a=1 --value b=2 --bars 3"), words("listen song --value a=1 --value b=2 --bars 3"));
         assert!(refused(&words("render song out.wav --seconds 1 --seconds 2")).contains("`--seconds` is given twice"));
         assert!(refused(&words("render song out.wav --value")).contains("`--value` needs a value"));
+    }
+
+    // AGENT-13: forms with more place words than others (`m2 compare`: a song, or two files): what is
+    // said is of the form with room for the words given, not of one those words are too many for.
+    #[test]
+    fn what_is_said_is_of_the_form_with_room_for_the_words() {
+        for (line, says) in [
+            ("compare a.wav b.wav --wav x.wav --blind", "m2 compare needs `--key`"),
+            ("compare a.wav b.wav --wav x.wav --key k.json", "m2 compare needs `--blind`"),
+            ("compare a.wav b.wav c.wav --target -15", "`c.wav` is one word too many for m2 compare"),
+            ("compare a.wav b.wav --with t.json", "`--with` doesn't go with `b.wav`"),
+            ("compare a.wav b.wav --with t.json --wav x.wav --blind --key k.json", "`--with` doesn't go with `b.wav`"),
+            ("compare song --wav x.wav --blind --key k.json", "m2 compare needs `--with`"),
+            ("compare song", "m2 compare needs `--with`"),
+        ] {
+            let why = refused(&words(line));
+            assert!(why.starts_with(says), "{line}: {why}");
+        }
     }
 
     // AGENT-13, the review's W1: a command reads only flags its form shows, as `value`, `on` and

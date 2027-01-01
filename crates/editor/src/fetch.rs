@@ -212,7 +212,7 @@ pub fn ask_as_page(url: &str, origin: &str, most: usize, within: Duration, cance
         return Err(Error::Refused("a page's file is on a server: give an https:// address, not a file:// one".into()));
     };
     let origin = HeaderValue::from_str(origin).map_err(|_| Error::Refused(format!("{origin} can't be sent as a page's origin")))?;
-    let ctl = Control::new(within, cancel);
+    let ctl = Control::new(within, std::slice::from_ref(&cancel));
     ctl.check()?;
     let t = &SETUP.timeouts;
     runtime().block_on(async {
@@ -301,7 +301,7 @@ impl Disk for OsDisk {
 /// [`get`] with `setup`.
 pub(crate) fn get_with(setup: &Setup, url: &str, expect: &Expect, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
     let source = source(url)?;
-    let ctl = Control::new(expect.within, cancel);
+    let ctl = Control::new(expect.within, std::slice::from_ref(&cancel));
     ctl.check()?;
     let mut sink = Sink::Memory(vec![]);
     run(setup, &source, &mut sink, expect, &mut |_| {}, &ctl)?;
@@ -320,8 +320,21 @@ pub(crate) fn get_to_file_with(
     progress: &mut dyn FnMut(Progress),
     cancel: &AtomicBool,
 ) -> Result<Got, Error> {
+    get_to_file_until(setup, url, dest, expect, progress, &[cancel])
+}
+
+/// [`get_to_file_with`], cancelled by any of `cancels`: a Get's own, and one that stops its other
+/// files (REG-15).
+pub(crate) fn get_to_file_until(
+    setup: &Setup,
+    url: &str,
+    dest: &Path,
+    expect: &Expect,
+    progress: &mut dyn FnMut(Progress),
+    cancels: &[&AtomicBool],
+) -> Result<Got, Error> {
     let source = source(url)?;
-    let ctl = Control::new(expect.within, cancel);
+    let ctl = Control::new(expect.within, cancels);
     ctl.check()?;
     let (file, path) = open_part(dest)?;
     let mut part = Part { path, landed: false };
@@ -385,22 +398,22 @@ impl Drop for Part {
     }
 }
 
-/// What may end a download early: the caller's cancel and its deadline (NET-6).
+/// What may end a download early: the caller's cancels and its deadline (NET-6).
 struct Control<'a> {
-    cancel: &'a AtomicBool,
+    cancels: &'a [&'a AtomicBool],
     /// None when `within` is beyond what the clock can say.
     deadline: Option<Instant>,
     within: Duration,
 }
 
-impl Control<'_> {
-    fn new(within: Duration, cancel: &AtomicBool) -> Control<'_> {
-        Control { cancel, deadline: Instant::now().checked_add(within), within }
+impl<'a> Control<'a> {
+    fn new(within: Duration, cancels: &'a [&'a AtomicBool]) -> Control<'a> {
+        Control { cancels, deadline: Instant::now().checked_add(within), within }
     }
 
     /// Cancelled, or past the deadline.
     fn check(&self) -> Result<(), Error> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.cancels.iter().any(|c| c.load(Ordering::Relaxed)) {
             return Err(Error::Cancelled);
         }
         match self.deadline {

@@ -361,7 +361,7 @@ fn a_seek_during_a_tempo_lease_lands_on_its_beat() {
 fn e_at(e: f64) -> m2_editor::clips::Gesture {
     let clip =
         m2_editor::clips::ClipRef { lane: m2_song::LaneAddr::new("bass", "notes").unwrap(), id: Some("a".into()), at: None, sha: None };
-    let note = |start: f64| m2_song::Note { pitch: 40.0, start, length: 1.0, velocity: 0.8 };
+    let note = |start: f64| m2_song::Note { pitch: 40.0, start, length: 1.0, velocity: 0.8, bend: vec![] };
     m2_editor::clips::Gesture::Notes { clip, notes: vec![note(e), note(12.0)], length: None }
 }
 

@@ -22,6 +22,8 @@
 //!   true}`: the sound input a take records, by its id (`m2_play::Input::id`; null is the output's
 //!   own device), its name as it was listed, and whether you hear yourself while recording (off by
 //!   default: speakers feed back into the microphone). Left out while all are the defaults.
+//! - `compare` (AGENT-50): `{"match": false}`: V plays both sides as they are, the louder one not
+//!   turned down. Left out while it is on, the default.
 //!
 //! Written whole, through a temporary file renamed over it, one change at a time. A file that
 //! doesn't read is the defaults. The file is given, never found here: tests pass a temporary one,
@@ -58,6 +60,28 @@ pub struct Kept {
     /// The sound input, and hearing yourself while recording (io).
     #[serde(default, skip_serializing_if = "InputKept::is_default")]
     pub input: InputKept,
+    /// The Compare pill's switch.
+    #[serde(default, skip_serializing_if = "CompareKept::is_default")]
+    pub compare: CompareKept,
+}
+
+/// Compare (V): both sides matched in loudness (AGENT-50), on by default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompareKept {
+    #[serde(default = "yes", rename = "match")]
+    pub matched: bool,
+}
+
+impl Default for CompareKept {
+    fn default() -> CompareKept {
+        CompareKept { matched: true }
+    }
+}
+
+impl CompareKept {
+    fn is_default(&self) -> bool {
+        self.matched
+    }
 }
 
 /// The sound input a take records, and whether you hear it while recording (MON-8).
@@ -281,6 +305,23 @@ mod tests {
         // Half a record object reads with the other half's default.
         std::fs::write(&file, r#"{"record": {"quantize": true}}"#).unwrap();
         assert_eq!(s.read().record, RecordKept { count_in: true, quantize: true, ..RecordKept::default() });
+    }
+
+    // AGENT-50: V's match is on, and written only once it is turned off.
+    #[test]
+    fn the_match_is_kept_only_while_it_is_off() {
+        let t = Temp::new("compare");
+        let file = t.0.join("settings.json");
+        let s = Settings::new(file.clone());
+        assert!(s.read().compare.matched, "on by default");
+        let json = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap();
+        s.change(|k| k.compare.matched = false).unwrap();
+        assert_eq!(json()["compare"], serde_json::json!({"match": false}));
+        assert!(!Settings::new(file.clone()).read().compare.matched);
+        s.change(|k| k.compare.matched = true).unwrap();
+        assert_eq!(json().get("compare"), None);
+        std::fs::write(&file, r#"{"compare": {}}"#).unwrap();
+        assert!(s.read().compare.matched);
     }
 
     // REG-11: the registry the settings name is read, and kept through a change of another

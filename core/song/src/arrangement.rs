@@ -15,7 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, other_music2};
 use crate::lane::number;
 use crate::path::DataPath;
 use crate::songkey::{SongKey, Written};
@@ -83,7 +83,8 @@ impl Arrangement {
     pub fn read(text: &str) -> Result<Arrangement, Diagnostic> {
         let file = DataPath::Arrangement;
         let invalid = |m: String| Diagnostic::error("arrangement.invalid", format!("{file}: {m}")).file(&file);
-        let mut a: Arrangement = serde_json::from_str(text).map_err(|e| invalid(e.to_string()))?;
+        let mut a: Arrangement =
+            serde_json::from_str(text).map_err(|e| e.to_string()).map_err(|e| invalid(other_music2(&e).unwrap_or(e)))?;
         a.check().map_err(invalid)?;
         // A key the table knows is kept in its spelling (FMT-13).
         if let Some(k) = a.key() {

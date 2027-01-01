@@ -409,7 +409,7 @@ fn the_drum_machine_plays_each_note_as_the_table_says() {
 // open, the toms' pitches; the notes no sound answers to come back apart, in order.
 #[test]
 fn split_gives_each_sound_its_own_notes() {
-    let n = |pitch: f64, start: f64, velocity: f64| m2_song::Note { pitch, start, length: 0.25, velocity };
+    let n = |pitch: f64, start: f64, velocity: f64| m2_song::Note { pitch, start, length: 0.25, velocity, bend: vec![] };
     let notes = [
         n(42.0, 0.0, 0.5),
         n(36.0, 0.0, 1.0),

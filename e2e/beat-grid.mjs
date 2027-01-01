@@ -181,6 +181,14 @@ check((await step("Meta+z")) && (await until(async () => JSON.stringify(await la
 
 // ---------------------------------------------------------------- a note a millionth before a step
 
+await reNote(KICK, "kickbeat", (notes) => notes.map((n) => (n.start === 1 ? { ...n, start: 0.9999986 } : n)));
+check(
+  await until(async () => (await lane(KICK)).some((n) => n[0] === 0.9999986) && (await on(KICK, 0.75)) && !(await on(KICK, 1))),
+  "a Kick note more than a millionth before beat 2 is in the step before it",
+);
+await step("Meta+z");
+check(await until(async () => await on(KICK, 1)), "an undo puts it back on beat 2");
+
 await reNote(KICK, "kickbeat", (notes) => notes.map((n) => (n.start === 1 ? { ...n, start: 0.999999 } : n)));
 check(
   await until(async () => (await lane(KICK)).some((n) => n[0] === 0.999999) && (await on(KICK, 1)) && !(await on(KICK, 0.75)) && (await marks(KICK)).length === 0),
@@ -191,6 +199,25 @@ check(await until(async () => !(await lane(KICK)).some((n) => n[0] === 0.999999)
 await step("Meta+z");
 await step("Meta+z");
 check(await until(async () => (await lane(KICK)).some((n) => n[0] === 1) && !(await lane(KICK)).some((n) => n[0] === 0.999999)), "two undos put the Kick back on beat 2");
+
+// The list the editor's test reads too (`crates/editor/src/kits_tests.rs`): a hit beside beat 2, to the
+// last digit, is in one step, and a mark when it isn't on that step's line (KIT-11, #316).
+const places = JSON.parse(fs.readFileSync(new URL("./beat-places.json", import.meta.url), "utf8")).hits;
+const misplaced = [];
+let was = 1;
+for (const { hit, step: at, on_line } of [...places, { hit: 1, step: 1, on_line: true }]) {
+  await reNote(KICK, "kickbeat", (notes) => notes.map((n) => (n.start === was ? { ...n, start: hit } : n)));
+  was = hit;
+  const shown = async () => {
+    const steps = [];
+    for (const beat of [0.5, 0.75, 1.0, 1.25]) if (await on(KICK, beat)) steps.push(beat);
+    return JSON.stringify([steps, await marks(KICK)]);
+  };
+  const want = JSON.stringify([[at], on_line ? [] : [hit]]);
+  const landed = await until(async () => (await lane(KICK)).some((n) => n[0] === hit));
+  if (!landed || !(await until(async () => (await shown()) === want, 3000))) misplaced.push(`${hit}: ${await shown()}, not ${want}`);
+}
+check(places.length > 10 && misplaced.length === 0, `a hit beside beat 2 is in the step the editor has it in, and a mark when it isn't on its line, to the last digit (${places.length} places${misplaced.map((m) => `; ${m}`).join("")})`);
 
 // ---------------------------------------------------------------- velocity
 

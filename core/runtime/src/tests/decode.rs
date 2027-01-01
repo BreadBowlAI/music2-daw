@@ -320,6 +320,30 @@ fn a_float_wavs_samples_that_arent_numbers_read_as_0() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+// FMT-24 (#296): how many samples of a float WAV weren't numbers is known after it is decoded, so
+// that a measure can say so: of the channels kept alone, from a file and from its bytes alike.
+#[test]
+fn a_float_wavs_samples_that_arent_numbers_are_counted() {
+    let dir = scratch("counted");
+    let path = dir.join("bad.wav");
+    let (nan, inf) = (f32::NAN, f32::INFINITY);
+    for (channels, want) in [
+        (vec![vec![0.5, nan, inf, -0.25]], 2),
+        (vec![vec![0.5, nan, -inf, -0.25], vec![0.0, nan, 1.0, 1.0]], 3),
+        (vec![vec![0.5; 4], vec![0.0, nan, 1.0, 1.0], vec![nan; 4]], 1),
+        (vec![vec![0.5, -1.0, 1.5, 0.0]], 0),
+    ] {
+        crate::audio::write_wav(&path, &channels, 48_000).unwrap();
+        assert_eq!(decode::load(&path).unwrap().not_numbers(), want, "{channels:?}");
+        let bytes = std::fs::read(&path).unwrap().into();
+        assert_eq!(decode::load_bytes(bytes, &path).unwrap().1.not_numbers(), want, "{channels:?}, from its bytes");
+    }
+    for name in ["16bit-stereo.wav", "24bit-stereo.wav", "24bit-stereo.flac"] {
+        assert_eq!(decode::load(&fixture(name)).unwrap().not_numbers(), 0, "{name}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// What `bytes`' header says, a FLAC's or a WAV's, as [`decode::Cut`] names it with `kept` frames.
 fn cut_of(name: &str, kept: u64) -> decode::Cut {
     let h = decode::header_of(&fixture(name)).unwrap();

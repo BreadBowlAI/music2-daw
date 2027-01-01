@@ -394,6 +394,37 @@ fn m2_pack_get_gets_a_pack_and_a_songs_missing_ones() {
     assert!(out.contains("nothing is missing"), "{out}");
 }
 
+// REG-17: `m2 pack get` of what isn't a pack's whole name gets nothing, and says the command that
+// does: for a name without its `@` or its owner, a part of one, and one the library hasn't got;
+// with no name, outside a song, for each pack the library has. So does `m2 pack install` of a name.
+#[test]
+fn m2_pack_get_says_the_command_for_a_name_that_isnt_whole() {
+    let t = Temp::new("pack-get-named");
+    let (bucket, _, _) = library_bucket(&t);
+    let at = file_url(&bucket);
+    let here = t.0.join("here");
+    std::fs::create_dir(&here).unwrap();
+    for name in ["keys", "bob/keys", "Key", "@bob/key", "@alice/keys", "@bob/Keys", "bob"] {
+        let out = failed(t.m2_with(&at, &here, &["pack", "get", name]));
+        assert!(out.contains("m2 pack get @bob/keys\n") && !out.contains("@alice/drums"), "{name}: {out}");
+    }
+    let out = failed(t.m2_with(&at, &here, &["pack", "get"]));
+    assert!(out.contains("m2 pack get @alice/drums\n") && out.contains("m2 pack get @bob/keys\n"), "{out}");
+    // Nothing near it: what there is, is m2 search's to say.
+    for name in ["@carol/none", "none"] {
+        let out = failed(t.m2_with(&at, &here, &["pack", "get", name]));
+        assert!(out.contains("m2 search") && !out.contains("m2 pack get @"), "{name}: {out}");
+    }
+    // A folder that is there is a folder, whatever its name.
+    std::fs::create_dir(here.join("keys")).unwrap();
+    let out = failed(t.m2_with(&at, &here, &["pack", "get", "keys"]));
+    assert!(out.contains("keys isn't a song's folder") && !out.contains("@bob/keys"), "{out}");
+    let out = failed(t.m2_with(&at, &here, &["pack", "install", "@bob/keys"]));
+    assert!(out.contains("isn't a folder") && out.contains("m2 pack get @bob/keys"), "{out}");
+    let out = ok(t.m2_with(&at, &here, &["pack", "list"]));
+    assert!(!out.contains("@bob/keys") && !out.contains("@alice/drums"), "nothing was got: {out}");
+}
+
 // REG-13: `m2 search` with the app closed lists the library's items too, after what you have,
 // each marked library; once the pack is got, it is what you have.
 #[test]

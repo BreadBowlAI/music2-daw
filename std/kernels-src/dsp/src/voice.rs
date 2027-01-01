@@ -572,5 +572,13 @@ pub fn pan(p: f32) -> [f32; 2] {
     [sin2pi(a + 0.25) * SQRT_2, sin2pi(a) * SQRT_2]
 }
 
+/// A note's written pitch: `pitch` as its voice hears it, less the `bend` in it (`note.bend`).
+/// What picks a recording or a drum picks by this one (architecture.md, RENDER-43). Rounded to a
+/// thousandth of a semitone, as taking a bend off again can be a hair out, and a quarter tone is
+/// halfway between two keys. With no bend (0, or no number) it is `pitch` itself, every bit.
+pub fn written(pitch: f32, bend: f32) -> f32 {
+    if bend == 0.0 || !bend.is_finite() { pitch } else { ((pitch - bend) * 1_000.0).round() / 1_000.0 }
+}
+
 #[cfg(test)]
 mod tests;

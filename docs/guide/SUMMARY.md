@@ -38,6 +38,7 @@
 - [Working on a music2 song](agents.md)
 - [How your changes reach the song](changes.md)
 - [Listening](listening.md)
+- [How an agent listens](agent-listening.md)
 - [Playing live](live.md)
 - [The feed protocol](feed-protocol.md)
 - [The local API](api.md)

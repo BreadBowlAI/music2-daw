@@ -178,6 +178,11 @@ pub struct Sidechain {
     /// A port reference in the frame's module (`"n12.lp"`).
     #[serde(rename = "ref")]
     pub source: String,
+    /// The call plays it too: an input that isn't a sidechain received the same signal, as in a
+    /// drum cut by its own hits (DIAG-7). Written only when true, so every other IR keeps its
+    /// bytes (ID-11).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub played: bool,
 }
 
 /// A lane, addressed by its module's key and its own (ID-6).

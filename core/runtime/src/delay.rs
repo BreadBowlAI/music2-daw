@@ -134,7 +134,7 @@ fn at_frame(e: Event, frame: u32) -> Event {
     match e {
         Event::On { id, pitch, velocity, from_pitch, .. } => Event::On { frame, id, pitch, velocity, from_pitch },
         Event::Off { id, velocity, .. } => Event::Off { frame, id, velocity },
-        Event::NoteExpression { id, kind, value, .. } => Event::NoteExpression { frame, id, kind, value },
+        Event::NoteExpression { id, kind, value, length, .. } => Event::NoteExpression { frame, id, kind, value, length },
         Event::Param { id, value, .. } => Event::Param { frame, id, value },
         Event::Midi { bytes, .. } => Event::Midi { frame, bytes },
     }

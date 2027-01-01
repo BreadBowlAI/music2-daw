@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let done = m2_editor::clips::edit(&mut s, &g).map_err(|e| anyhow!("{e}"))?;
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     let e = &done.edited;
-    match e.before == e.after {
+    match done.files.is_empty() {
         true => println!("{}: nothing to write", e.after),
         false => println!("{}: {} → {} (revision {}, verified in {ms:.0} ms)", e.file, e.before, e.after, e.revision),
     }
@@ -90,7 +90,11 @@ fn found(s: &Session, text: &str) -> Result<(LaneAddr, NoteClip)> {
 /// A note as the lane's file writes it: its pitch by name where it has one.
 fn note(n: &Note) -> Value {
     let pitch = m2_song::lane::pitch_name(n.pitch).map_or(json!(n.pitch), Value::from);
-    json!({"pitch": pitch, "start": n.start, "length": n.length, "velocity": n.velocity})
+    let mut v = json!({"pitch": pitch, "start": n.start, "length": n.length, "velocity": n.velocity});
+    if !n.bend.is_empty() {
+        v["bend"] = json!(n.bend);
+    }
+    v
 }
 
 /// `module/lane:id`.

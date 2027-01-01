@@ -24,6 +24,7 @@ A gap's number stays the same everywhere, in the full list and here.
 | You may look for | What music2 has today | Gap |
 |---|---|---|
 | The pitch wheel, the mod wheel or the sustain pedal recorded into a clip | The sustain pedal plays live only | #24 |
+| A tool to draw a note's bend in Notes | A bend is written in the lane file, and Notes shows it as a line ([Bend a note](code.md#bend-a-note)) | #65 |
 | MIDI learn: a knob of your controller tied to a knob in the app | Not yet | #56 |
 | A macro knob: one knob that turns several | Not yet | #57 |
 | Automation that curves between its points, or a point's value typed | Straight lines between points | #14 |
@@ -38,7 +39,7 @@ A gap's number stays the same everywhere, in the full list and here.
 | You may look for | What music2 has today | Gap |
 |---|---|---|
 | A reference track: a finished song beside yours, to compare | Not yet | #60 |
-| An MP3 or AIFF brought in | WAV and FLAC only | #18 |
+| An MP3 brought in | WAV, FLAC and AIFF only | #18 |
 | An export as MP3 or AAC, of a range, at another bit depth | A 24-bit WAV of the whole song, stems as WAVs, the notes as MIDI ([Export](songs.md)) | #36 |
 | Stems of a song that plays plugins | Stems of a song with no plugin | #36 |
 

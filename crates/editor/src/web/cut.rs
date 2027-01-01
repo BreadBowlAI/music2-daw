@@ -6,7 +6,7 @@
 //! kernel in a `poly` that gives each note of a notes lane a voice of its own reaches, for each
 //! note, the regions it matches, a gated one from its offset for (held + release) × its speed and a
 //! block more, a one-shot or a release region whole; any other kernel reads its files whole. A
-//! kernel whose pitch, gate, velocity, mode, tune or release is moved by what the export can't
+//! kernel whose pitch, gate, velocity, mode, tune, release or bend is moved by what the export can't
 //! follow keeps its recordings whole, and says why. Then it cuts each pack recording not reached
 //! whole ([`m2_runtime::decode::cut`]): a WAV on a sample frame, a FLAC on a FLAC frame, one no note
 //! reaches to its header alone. What it found is the manifest's `recordings`, the tracks it cut and
@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail};
 use m2_ir::{Ir, Mode, Node, Op, Origin};
 use m2_runtime::decode::{self, Header};
 use m2_session::Session;
-use m2_song::{DataSet, LaneData, Sha, pack};
+use m2_song::{DataSet, Sha, pack};
 use serde_json::{Value, json};
 
 use crate::controls::Control;
@@ -120,7 +120,7 @@ struct Sampler {
 
 /// An input of a kernel inside a voice, as far as the reach needs it.
 enum In<'a> {
-    /// A field of the voice's note (`pitch`, `gate`, `velocity`).
+    /// A field of the voice's note (`pitch`, `gate`, `velocity`, `bend`).
     Field(&'a str),
     /// A number no page changes.
     Fixed(f64),
@@ -360,7 +360,11 @@ impl<'a> Walk<'a> {
                                 _ => None,
                             });
                             let input = |port: &str| self.input(inputs.get(port).map(String::as_str), &inner, &top);
-                            let ins = ["pitch", "gate", "velocity", "mode", "tune", "release"].map(input);
+                            // `bend`, left out, is 0: the key is the note's pitch (PKG-16, rule 1).
+                            let bend = if inputs.contains_key("bend") { input("bend") } else { In::Fixed(0.0) };
+                            let [pitch, gate, velocity, mode, tune, release] =
+                                ["pitch", "gate", "velocity", "mode", "tune", "release"].map(input);
+                            let ins = [pitch, gate, velocity, mode, tune, release, bend];
                             let why = self.bounded(m, lane, alloc.mode, &ins);
                             self.regions(&m.key, assets, values, lane.filter(|_| why.is_none()), &ins, why);
                         }
@@ -410,10 +414,10 @@ impl<'a> Walk<'a> {
     }
 
     /// Why a `std:regions` kernel of module `m`, given notes by lane `lane` (none: not a notes lane
-    /// of its own) in `mode`, with inputs `ins` (pitch, gate, velocity, mode, tune, release), keeps its
+    /// of its own) in `mode`, with inputs `ins` (pitch, gate, velocity, mode, tune, release, bend), keeps its
     /// recordings whole; none when its reach can be worked out. Kept whole as `--whole` asks, said
     /// nowhere.
-    fn bounded(&mut self, m: &m2_ir::Module, lane: Option<&str>, mode: Mode, ins: &[In; 6]) -> Option<String> {
+    fn bounded(&mut self, m: &m2_ir::Module, lane: Option<&str>, mode: Mode, ins: &[In; 7]) -> Option<String> {
         if self.whole.all || self.whole.tracks.contains(&m.key) {
             return Some(String::new());
         }
@@ -435,6 +439,8 @@ impl<'a> Walk<'a> {
             "its sampler's tune is moved by more than a control"
         } else if !matches!(ins[5], In::Fixed(_) | In::Set(..)) {
             "its sampler's release is moved by more than a control"
+        } else if !matches!(ins[6], In::Field("bend") | In::Fixed(0.0)) {
+            "its sampler's bend is moved by more than its notes"
         } else {
             return None;
         };
@@ -447,7 +453,7 @@ impl<'a> Walk<'a> {
     /// The reach of a `std:regions` kernel of `module` reading `assets`, its regions in `values`
     /// (PKG-16's layout, `std/m2pkg.toml`), played by the notes of its module's lane `lane`, with
     /// inputs `ins`: whole when `why` says it can't be bounded, or with no lane.
-    fn regions(&mut self, module: &str, assets: &[String], values: &[f64], lane: Option<&str>, ins: &[In; 6], why: Option<String>) {
+    fn regions(&mut self, module: &str, assets: &[String], values: &[f64], lane: Option<&str>, ins: &[In; 7], why: Option<String>) {
         let (Some(lane), None) = (lane, why) else {
             for a in assets {
                 self.read(module, a, Reach::Whole);
@@ -475,19 +481,26 @@ impl<'a> Walk<'a> {
             .collect();
         self.samplers.push(Sampler { module: module.to_string(), assets: assets.to_vec(), settable });
 
-        let data = self.data;
-        let Some(LaneData::Notes(clips)) = data.lane(module, lane).map(|l| &**l) else { return };
-        let tempo = data.tempo();
         let rate = self.rate;
-        let at = |beat: f64| (tempo.seconds_at(beat) * rate).round().max(0.0);
         let regions = regions(values, assets.len());
         let release = release.clamp(0.0, 60.0) * rate;
-        for n in m2_song::lane::notes(clips) {
+        let told = matches!(ins[6], In::Field(_));
+        // The engine's own notes, their frames and bends: worked out again here, a bend a part of a
+        // sample off would pick another recording than the one that plays.
+        for n in m2_runtime::notes_data(self.data, module, lane, rate).played() {
             // As the kernel reads them (std/kernels-src/src/sampler.rs): in f32.
-            let pitch = if (n.pitch as f32).is_nan() { 60.0 } else { (n.pitch as f32).clamp(-48.0, 160.0) };
-            let key = pitch.round();
-            let v = ((velocity.unwrap_or(n.velocity) as f32).clamp(0.0, 1.0) * 127.0).round().clamp(1.0, 127.0) as u32;
-            let held = at(n.end) - at(n.start);
+            let read = |p: f32| if p.is_nan() { 60.0 } else { p.clamp(-48.0, 160.0) };
+            let (own, first) = (n.pitch, n.bend);
+            // The key is the note's own, its bend taken off again to a thousandth; a kernel not told
+            // the bend knows only the pitch the note starts at (RENDER-43).
+            let key = match told {
+                true if first != 0.0 => ((own + first - first) * 1_000.0).round() / 1_000.0,
+                true => own,
+                false => own + first,
+            };
+            let (key, pitch) = (read(key).round(), read(own + n.highest));
+            let v = (velocity.map_or(n.velocity, |v| v as f32).clamp(0.0, 1.0) * 127.0).round().clamp(1.0, 127.0) as u32;
+            let held = n.held as f64;
             for r in regions.iter().filter(|r| key >= r.lo && key <= r.hi && r.soft <= v && v <= r.loud) {
                 let name = &assets[r.file];
                 let Some(h) = self.headers.get(name) else { continue };

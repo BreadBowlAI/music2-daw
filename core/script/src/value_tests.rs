@@ -171,5 +171,5 @@ fn one_name_says_one_thing_everywhere() {
 // PACK-22: game values are an addition, so a minor.
 #[test]
 fn game_values_are_core_2_6() {
-    assert_eq!(SDK_VERSION, "2.6.0", "value(), game values, in 2.6.0");
+    assert_eq!(SDK_VERSION, "2.7.0", "value(), game values, in 2.6.0; a note's bend in 2.7.0");
 }

@@ -16,12 +16,13 @@
 // "Added Audio"; "Undo adding Audio"); WAV files dropped (as a browser drops them) below the tracks
 // make a new audio track at the bar with its waveform, on Kick (notes) one right after it, on an
 // audio lane they land there; the hints say so while dragging, with an outline; an MP3 says what
-// music2 opens and writes nothing; a MIDI file is MIDI's (new tracks), and one that isn't really a
-// MIDI file says so; an instrument's drag shows no file hint; a browser's file too big to upload says so and sends
-// nothing (the review's R9); each state linted.
+// music2 opens and writes nothing; an AIFF comes in as the WAV of it; a MIDI file is MIDI's (new
+// tracks), and one that isn't really a MIDI file says so; an instrument's drag shows no file hint; a
+// browser's file too big to upload says so and sends nothing (the review's R9); each state linted.
 //
 //   node e2e/st-audio.mjs <root> <home> <project>     (the `fix` kind: examples/first-song open)
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { PROJ, ROOT, check, done, open, read, sleep, until, write } from "./fixlib.mjs";
 import { lint } from "./lintlib.mjs";
 
@@ -153,6 +154,7 @@ await linted(lane, "the audio lane and its waveforms");
 // ---------------------------------------------------------------- part 2: File ▸ Import Audio…
 
 const files = `${ROOT}/files`;
+const AIFF = fileURLToPath(new URL("../core/runtime/tests/fixtures/aiff/16bit-stereo.aiff", import.meta.url));
 wav(files, "Lead Vox.WAV", 1.5, (t) => 0.5 * Math.sin(2 * Math.PI * 440 * t));
 wav(files, "hit.wav", 0.3, (t) => Math.exp(-t * 20) * Math.sin(2 * Math.PI * 80 * t));
 fs.writeFileSync(`${files}/song.mp3`, Buffer.from("ID3\x04\x00\x00\x00\x00\x00\x00 not a wav"));
@@ -208,7 +210,7 @@ await until(async () => (await api("")).body.view.revision > imported);
 await caughtUp();
 const revision = (await api("")).body.view.revision;
 await importVia("Meta+Shift+KeyI", [`${files}/song.mp3`]);
-check(await until(async () => (await toasts()).some((t) => t.includes("song.mp3 isn't a WAV or FLAC file. music2 reads WAV and FLAC files. Save it as a WAV first: most audio apps can (Export, then WAV)."))), `an MP3 says Q1's words: ${await toasts()}`);
+check(await until(async () => (await toasts()).some((t) => t.includes("song.mp3 isn't a WAV, FLAC or AIFF file. music2 reads WAV, FLAC and AIFF files. Save it as a WAV first: most audio apps can (Export, then WAV)."))), `an MP3 says Q1's words: ${await toasts()}`);
 check(laneClips().length === before && (await api("")).body.view.revision === revision && !fs.existsSync(`${PROJ}/assets/song.mp3`), "and adds nothing");
 
 // A PC page: Ctrl+Shift+I.
@@ -364,7 +366,7 @@ await page.click("[data-testid=add-track]");
 await page.waitForSelector("[data-testid=instrument-list] input");
 await page.keyboard.type("audio");
 const row = await page.$$eval("[data-testid=instrument-list] [role=group]", (gs) => gs.map((g) => [g.getAttribute("aria-label"), [...g.querySelectorAll("[role=option]")].map((o) => o.textContent)]));
-check(JSON.stringify(row) === JSON.stringify([["Audio", ["Audio trackPlays recordings and loops: drop a WAV or FLAC file on it"]]]), `typing "audio" finds the Audio group: ${JSON.stringify(row)}`);
+check(JSON.stringify(row) === JSON.stringify([["Audio", ["Audio trackPlays recordings and loops: drop a WAV, FLAC or AIFF file on it"]]]), `typing "audio" finds the Audio group: ${JSON.stringify(row)}`);
 const foot = await page.$eval("[data-testid=instrument-code]", (e) => e.textContent);
 check(foot === 'tracks/audio.ts · lane.audio("clips")', `its foot says the code: ${foot}`);
 await linted("[data-testid=instrument-list]", "+ Track's list with Audio");
@@ -442,9 +444,21 @@ check(!(await page.$("[data-testid=drop-hint]")), "the hint is gone after the dr
 // Not a WAV: says what music2 opens, writes nothing.
 const rev = (await api("")).body.view.revision;
 const mp3 = await dropFiles(xAt(9), await yBelow(), [{ name: "song.mp3", path: `${files}/song.mp3`, type: "audio/mpeg" }]);
-check(mp3.hint === "music2 opens WAV, FLAC and MIDI files" && mp3.outline === null, `an MP3's hint: ${JSON.stringify(mp3)}`);
+check(mp3.hint === "music2 opens WAV, FLAC, AIFF and MIDI files" && mp3.outline === null, `an MP3's hint: ${JSON.stringify(mp3)}`);
 await sleep(400);
 check((await api("")).body.view.revision === rev && !fs.existsSync(`${PROJ}/assets/song.mp3`), "and nothing is written");
+// An AIFF drops as a WAV does, and comes in as the WAV of its samples (FMT-24); one ⌘Z takes it back.
+const aiff = await dropFiles(xAt(9), await yBelow(), [{ name: "Sax B4.aiff", path: AIFF, type: "audio/aiff" }]);
+check(aiff.hint === "New audio track · bar 3" && aiff.outline === "below", `an AIFF's hint: ${JSON.stringify(aiff)}`);
+check(await until(async () => (await tracksNow()).includes("sax-b4")), `an AIFF makes "Sax B4": ${await tracksNow()}`);
+const sax = JSON.parse(read("data/sax-b4/clips.json")).clips;
+check(sax.length === 1 && sax[0].start === 8 && sax[0].asset === "Sax B4.wav" && !fs.existsSync(`${PROJ}/assets/Sax B4.aiff`), `its clip plays its WAV: ${JSON.stringify(sax)}`);
+check(await until(() => page.$$eval('[data-lane="sax-b4.clips"] [data-clip] canvas', (cs) => cs.length === 1)), "with its waveform");
+check(await stepIs("importing Sax B4.aiff"), `named "importing Sax B4.aiff": ${await undoTitle()}`);
+await caughtUp();
+await key("Meta+KeyZ");
+check(await until(async () => !(await tracksNow()).includes("sax-b4")), `one ⌘Z takes it back: ${await tracksNow()}`);
+await caughtUp();
 // A MIDI file is MIDI's to take (st-midi): new tracks, and one that isn't a MIDI file says so.
 const mid = await dropFiles(xAt(9), await yBelow(), [{ name: "riff.mid", path: `${files}/song.mp3`, type: "audio/midi" }]);
 check(mid.hint === "New tracks · bar 3" && mid.outline === "below", `a MIDI file's hint: ${JSON.stringify(mid)}`);

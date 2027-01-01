@@ -14,7 +14,7 @@
 
 ## Status
 
-music2 is young: 0.6.2 is its newest release, an alpha (an early test version). Download it, or build it from source. Before 1.0 the song format, the SDK and std can still change, and an old song may need upgrading to open: **Upgrade it** in the app, or `m2 upgrade` ([goals](docs/goals.md)).
+music2 is young: 0.7.0 is its newest release, an alpha (an early test version). Download it, or build it from source. Before 1.0 the song format, the SDK and std can still change, and an old song may need upgrading to open: **Upgrade it** in the app, or `m2 upgrade` ([goals](docs/goals.md)).
 
 | System | State |
 |---|---|
@@ -36,7 +36,7 @@ What works today:
 | Mix: faders, pans, mute, solo, meters, loudness, buses and sends | **Mix** (⌥3) |
 | Play a MIDI keyboard or the computer's keys; record notes or audio, with takes and comping | ⌘K, or plug a keyboard in; R records |
 | Tune a voice, change it, or make a synth talk with it; fix its notes one by one | **+** on a wire in the **Graph** ▸ **Tune**, **Voice changer** or **Vocoder**; **Find notes** on its clip |
-| Bring in WAV, FLAC and MIDI files | drag them onto the window |
+| Bring in WAV, FLAC, AIFF and MIDI files | drag them onto the window |
 | Play CLAP plugins, and open their own windows | the browser's **Plugins** |
 | Export the song, its stems, or the notes as MIDI | **Export** (⇧⌘E) |
 | Hear a song as a game plays it: move between its parts, fire its stingers and sound effects, set its game values | **View ▸ Game Preview** |
@@ -53,9 +53,9 @@ Get the file for your computer from the [Releases page](https://github.com/Bread
 
 | Your computer | The file |
 |---|---|
-| A Mac with Apple silicon (M1 or newer) | `music2-0.6.2-macos-arm64.zip`: unzip it, and drag `music2.app` into Applications |
-| Ubuntu 22.04 or newer, Debian 12 or newer | `music2_0.6.2_amd64.deb`: `sudo apt install ./music2_0.6.2_amd64.deb` |
-| Another Linux on an x86_64 PC | `music2-0.6.2-linux-x86_64.AppImage`: `chmod +x` it, then run it |
+| A Mac with Apple silicon (M1 or newer) | `music2-0.7.0-macos-arm64.zip`: unzip it, and drag `music2.app` into Applications |
+| Ubuntu 22.04 or newer, Debian 12 or newer | `music2_0.7.0_amd64.deb`: `sudo apt install ./music2_0.7.0_amd64.deb` |
+| Another Linux on an x86_64 PC | `music2-0.7.0-linux-x86_64.AppImage`: `chmod +x` it, then run it |
 
 From 0.4.0 on, the Mac app is signed with a Developer ID and notarized (checked) by Apple, so it opens like any other app, with no **Open Anyway** step. Every step, `m2` from each file, and how to check a download: [Install and run music2](docs/guide/install.md#download).
 

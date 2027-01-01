@@ -6,8 +6,9 @@
 //! `catalog.json` and, when it isn't kept, the catalog it names, checks it and keeps both;
 //! [`Remote::kept`] reads back the one kept, offline too; [`Remote::blob`] gets a preview by its
 //! hash and keeps it. [`offers`] makes the catalog's items of packs this computer hasn't got into
-//! library items, which LIB-1's one search ranks ([`find`]). [`pack`] gets a pack's whole version
-//! into a folder beside the store and installs it from there, all or nothing; [`sample`] gets one
+//! library items, which LIB-1's one search ranks ([`find`]). [`pack`] gets a pack's whole version,
+//! several files at once, into a folder beside the store and installs it from there, all or
+//! nothing; [`sample`] gets one
 //! sample's file; [`missing`] says which of a song's locked versions aren't installed and whether
 //! the catalog has them.
 //!
@@ -16,11 +17,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime};
 
-use m2_song::pack::{self, Listing, Lock, PackName, PkgManifest, Store};
+use m2_song::pack::{self, Listed, Listing, Lock, PackName, PkgManifest, Store};
 use m2_song::registry::{self as reg, Catalog, CatalogPack, CatalogVersion, ItemFacts, ItemKind, Pointer, SampleKind};
 use m2_song::{Sha, Version};
 use serde_json::{Value, json};
@@ -539,6 +540,93 @@ fn listing_of(bytes: &[u8], v: &CatalogVersion) -> Result<Listing, String> {
     Ok(listing)
 }
 
+/// The most of a pack's files a Get asks for at once (REG-15).
+const AT_ONCE: usize = 8;
+
+/// How long a Get waits before it asks for a file again, each time (REG-15).
+const AGAIN: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+
+/// [`deadline`] for one of a pack's files: the others coming at once take their part of the
+/// connection, so it gets the time they would all take one after another.
+fn shared_deadline(size: u64) -> Duration {
+    deadline(size * AT_ONCE as u64)
+}
+
+/// Whether asking again may get the file (REG-15): the connection failed, or the server can't
+/// answer just then. Anything else would fail the same way.
+fn may_pass(e: &fetch::Error) -> bool {
+    use fetch::Error::{Broken, Quiet, Status, Unreachable};
+    matches!(e, Broken { .. } | Quiet { .. } | Unreachable { .. } | Status { code: 429 | 500..=599, .. })
+}
+
+/// The file `f` of a pack into the folder `work`, by its size and hash, asked for again as
+/// [`AGAIN`] says. `came` is told how many of its bytes are here: from the start again when it is
+/// asked for again. Any of `cancels` stops it, while it waits to ask again too.
+fn file(remote: &Remote, f: &Listed, work: &Path, came: &mut dyn FnMut(u64), cancels: &[&AtomicBool]) -> Result<(), fetch::Error> {
+    let dest = work.join(&f.path);
+    std::fs::create_dir_all(dest.parent().expect("inside the folder")).map_err(|e| fetch::Error::Disk(e.to_string()))?;
+    let expect = Expect { size: Some(f.size), sha256: Some(f.sha256), limit: f.size, within: shared_deadline(f.size) };
+    let url = remote.url(&reg::blob_path(&f.sha256));
+    let mut again = AGAIN.iter();
+    loop {
+        let got = fetch::get_to_file_until(&fetch::SETUP, &url, &dest, &expect, &mut |p| came(p.done), cancels);
+        let Err(e) = got else { return Ok(()) };
+        let Some(wait) = again.next().filter(|_| may_pass(&e)) else { return Err(e) };
+        let from = Instant::now();
+        while let Some(left) = wait.checked_sub(from.elapsed()) {
+            if cancels.iter().any(|c| c.load(Ordering::Relaxed)) {
+                return Err(fetch::Error::Cancelled);
+            }
+            std::thread::sleep(left.min(fetch::TICK));
+        }
+    }
+}
+
+/// All of `list` into the folder `work` (REG-15), [`AT_ONCE`] at once at most. `came` is told, on
+/// the caller's thread, how many of their bytes are here, and never fewer than before. The first
+/// file that fails for good stops the others: that file, and why.
+fn files<'a>(
+    remote: &Remote,
+    list: &[&'a Listed],
+    work: &Path,
+    came: &mut dyn FnMut(u64),
+    cancel: &AtomicBool,
+) -> Result<(), (&'a Listed, fetch::Error)> {
+    let (next, stop, failed) = (AtomicUsize::new(0), AtomicBool::new(false), Mutex::new(None));
+    std::thread::scope(|s| {
+        let (tell, told) = mpsc::channel();
+        for _ in 0..AT_ONCE.min(list.len()) {
+            let (tell, next, stop, failed) = (tell.clone(), &next, &stop, &failed);
+            s.spawn(move || {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(f) = list.get(n) else { return };
+                    let mut here = |bytes| {
+                        let _ = tell.send((n, bytes));
+                    };
+                    if let Err(e) = file(remote, f, work, &mut here, &[cancel, stop]) {
+                        // Kept before the others are stopped, so none of them is the first.
+                        failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert((*f, e));
+                        return stop.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        drop(tell);
+        let mut each = vec![0; list.len()];
+        let (mut sum, mut most) = (0, 0);
+        for (n, bytes) in told {
+            sum = sum - each[n] + bytes;
+            each[n] = bytes;
+            if sum > most {
+                most = sum;
+                came(most);
+            }
+        }
+    });
+    failed.into_inner().unwrap_or_else(|e| e.into_inner()).map_or(Ok(()), Err)
+}
+
 /// Get version `version` of `name` (REG-15) from `remote` into `store`, whole and checked, as
 /// `m2 pack install` installs (std in `std`). `progress` is told how far, `cancel` stops it. A
 /// failure or a cancel leaves nothing installed and no folder.
@@ -565,24 +653,19 @@ pub fn pack(
     let listing = listing_of(&bytes, version).map_err(said)?;
     let mut done = bytes.len() as u64;
     progress(Progress { done, total, installing: false });
-    let manifest = listing.files.iter().find(|f| f.path == pack::PKG_MANIFEST).ok_or_else(|| said("it has no m2pkg.toml".into()))?;
+    let failed = |(f, e): (&Listed, fetch::Error)| match e {
+        fetch::Error::Cancelled => said(e.to_string()),
+        e => said(format!("{}: {e}", f.path)),
+    };
     // Its m2pkg.toml first: a version this app can't run stops here.
-    let rest = listing.files.iter().filter(|f| f.path != pack::PKG_MANIFEST);
-    for (n, f) in std::iter::once(manifest).chain(rest).enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(said(fetch::Error::Cancelled.to_string()));
-        }
-        let dest = work.0.join(&f.path);
-        std::fs::create_dir_all(dest.parent().expect("inside the folder")).map_err(|e| said(format!("{}: {e}", f.path)))?;
-        let expect = Expect { size: Some(f.size), sha256: Some(f.sha256), limit: f.size, within: deadline(f.size) };
-        let base = done;
-        let url = remote.url(&reg::blob_path(&f.sha256));
-        fetch::get_to_file(&url, &dest, &expect, |p| progress(Progress { done: base + p.done, total, installing: false }), cancel)
-            .map_err(|e| match e {
-                fetch::Error::Cancelled => said(e.to_string()),
-                e => said(format!("{}: {e}", f.path)),
-            })?;
-        done += f.size;
+    let (manifest, rest): (Vec<_>, Vec<_>) = listing.files.iter().partition(|f| f.path == pack::PKG_MANIFEST);
+    if manifest.is_empty() {
+        return Err(said("it has no m2pkg.toml".into()));
+    }
+    for (n, list) in [manifest, rest].iter().enumerate() {
+        files(remote, list, &work.0, &mut |came| progress(Progress { done: done + came, total, installing: false }), cancel)
+            .map_err(failed)?;
+        done += list.iter().map(|f| f.size).sum::<u64>();
         progress(Progress { done, total, installing: false });
         if n == 0 {
             runs_here(&work.0, name, version.version, std).map_err(said)?;

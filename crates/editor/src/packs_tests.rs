@@ -365,6 +365,37 @@ fn a_stem_renders_the_view_it_was_planned_on() {
     assert_eq!(module_of(&r.info(), SINE), Some(m1), "the stem plays the version it was made with");
 }
 
+// PACK-8: `m2 pack update` moves a song that builds to a version that plays another sound, as one
+// undo step; one the song doesn't build with is refused with why, and nothing is written.
+#[test]
+fn an_update_moves_a_song_to_a_version_that_plays_otherwise() {
+    let f = Fixture::new();
+    let (mut s, _) = tone_song(&f);
+    let lock = f.0.join("music2.lock");
+    let (before, plays) = (std::fs::read_to_string(&lock).unwrap(), s.accepted().compiled.ir.clone());
+    let changed = |version: &str, from: &str, to: &str| {
+        install_with_kernel(&f, version, "two");
+        let dir = Store::at(f.0.join("Packs")).version_dir(&PackName::new("@test/tiny").unwrap(), &Version::parse(version).unwrap());
+        let index = std::fs::read_to_string(dir.join("src/index.ts")).unwrap();
+        assert!(index.contains(from), "{index}");
+        std::fs::write(dir.join("src/index.ts"), index.replace(from, to)).unwrap();
+        std::fs::write(dir.join(LISTING), Listing::of(&dir).unwrap().text()).unwrap();
+    };
+
+    changed("0.1.1", "freq: hz(440)", "freq: hz(880)");
+    write_lock(&mut s, pack::Move::All).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(s.accepted().compiled.packs[0].version, Version(0, 1, 1));
+    assert_ne!(s.accepted().compiled.ir, plays, "it plays the new version's sound");
+    s.undo().unwrap();
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), before, "one undo step");
+    assert_eq!(s.accepted().compiled.ir, plays);
+
+    changed("0.1.2", "export const tinyTone", "export const otherTone");
+    let why = write_lock(&mut s, pack::Move::All).unwrap_err().to_string();
+    assert!(why.contains("tinyTone"), "{why}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), before, "nothing was written");
+}
+
 // PACK-9, PACK-11: the lists follow the accepted revision's packs: `m2 pack update` while the song
 // is open moves its items to the new version's, as the list names it.
 #[test]

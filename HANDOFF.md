@@ -1,6 +1,6 @@
 # Handoff
 
-Written 2026-10-18, brought up to date 2026-12-12 (0.5.1 being made: the docs for agents, the m2 loose ends, a burst of one sound heard as one copy), 2026-12-11 (0.5.0 out, the first release on npm; the docs for agents being built), 2026-12-10 (0.5.0 ready: `@music2/web` public), 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
+Written 2026-10-18, brought up to date 2026-12-31 (0.7.0: the listening milestone and three fixes), 2026-12-12 (0.5.1 being made: the docs for agents, the m2 loose ends, a burst of one sound heard as one copy), 2026-12-11 (0.5.0 out, the first release on npm; the docs for agents being built), 2026-12-10 (0.5.0 ready: `@music2/web` public), 2026-12-06 (0.4.0 being made: the Mac app signed, the library live), 2026-11-16 (the docs checked by a fresh agent; `m2 undo` with the app closed, `m2 key`; releases are full releases), 2026-11-15 (0.3.0 published; the 0.2.0 draft never was) and 2026-11-08 (note effects, the small measuring steps, the mixing meters, the Voice changer, the Clipper, the Vocoder, the Flanger and Grains landed; the nightly's failures since 11-06 fixed, its speed tests scaled by the machine's speed, three left out of GitHub's Mac job, whose shared CPU misjudges them; the graph note accepted, and the Graph landed). Read this first, then [docs/architecture.md](docs/architecture.md) (the contract), then the
 design for whatever you pick up. Older versions of this page, with each track's full story, are in git.
 
 ## In short
@@ -30,6 +30,12 @@ design for whatever you pick up. Older versions of this page, with each track's 
   browser suite `site` checks it. **It moves to `music2.breadbowl.ai` with 0.6.0** (SITE-2, track `site-domain`): the
   tree names that address and builds the site for the domain's root. Before 0.6.0's release is published, the
   owner's two steps in [docs/maintainers.md](docs/maintainers.md), part 8: the DNS record, then the Pages setting.
+- **0.7.0 (2026-12-31)**: the listening milestone (#329: V and `m2 compare` match the two sides' loudness, bends on
+  single notes, AIFF, `m2 clips move-phrase`, `--strict`, `listen --every`, the page
+  [How an agent listens](docs/guide/agent-listening.md)), and three fixes: a Get takes eight files at once and asks
+  again for one that broke off (#332), `m2` names the command meant (#333), and a song's packs move to a version that
+  plays otherwise, with the app open too (#336). Open: how long matching takes on a Mac's slow cores (#321, #320), and
+  the timing work of #263. Notes: [docs/releases/0.7.0.md](docs/releases/0.7.0.md).
 - **0.6.2 (2026-12-22)**: a security release and nothing else: rquickjs 0.15 (quickjs-ng 0.18.0) for
   RUSTSEC-2026-0709, and three tests that failed on a Mac only. Notes:
   [docs/releases/0.6.2.md](docs/releases/0.6.2.md).
@@ -582,7 +588,7 @@ Seen, not fixed. Linux timings are information only (PLAT-1): the gates are judg
 | `a_second_session_is_read_only` (`core/session`) | its `refresh` after the lock came back | once, under load; alone 3 of 3 pass |
 | `taps_and_the_load_never_allocate` (`core/play`) | "the rings' frames were read" or "the meter slots were read": its reader thread wasn't scheduled within 40 callbacks | at load 50 to 70 (2026-10-31), once under load (2026-11-08), twice on a Mac nightly (2026-11-28). Fixed 2026-11-28: the fills wait for the reader's first turn (a reader held back 300 ms failed before, passes now), and the test is back in the PR tier |
 | `pl-notes` | "the focus is back in the roll" after two Escapes | under heavy load, on main too (4 of 8 at load 60); cause not found |
-| `pl-zoom-fix`, `notes-proj`, `start-proj` (and `spotlight-fix`, `s8-songbar-fix`, `ports-proj`, each with one race site fixed in #72; `ag-notice-fix` too, its race after the last ⌘Z of "a newer change since" fixed by track `agn-fix`, 2026-12-05) | one check each, under load beside other agents' builds | each passed on its retry, 2026-10-31 |
+| `pl-zoom-fix`, `notes-proj`, `start-proj` (and `spotlight-fix`, `s8-songbar-fix`, `ports-proj`, each with one race site fixed in #72; `ag-notice-fix` too, its race after the last ⌘Z of "a newer change since" fixed by track `agn-fix`, 2026-12-05; `s8-songbar-fix` too, its second C pressed before the bar showed the loop, 2027-01-01) | one check each, under load beside other agents' builds | each passed on its retry, 2026-10-31 |
 | `the_samples_of_std_and_a_pack_are_found_and_fit_the_song` (`routes_library`) | a search right after a song opens found nothing | twice, passed on retry; more packs to load may widen it |
 | `a_hung_host_process_is_ended_and_said` | the plugin host's timing | once, passed on retry |
 | `m2-os`'s two `fake_sysfs` tests | they share one temp folder | run together they sometimes fail; alone they pass |

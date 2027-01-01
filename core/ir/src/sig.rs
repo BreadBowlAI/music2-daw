@@ -88,6 +88,9 @@ pub struct KernelSig {
     /// A note effect's `fan` (ABI-15): how many notes it may give for each it takes, 1 to 8, which
     /// sizes its room. 1 for every other kernel.
     pub fan: u32,
+    /// Whether a note's bend changes what it gives (ABI-16): its manifest's `bends`, or, left out,
+    /// whether it takes no notes. What `bend.unheard` goes by (DIAG-7); no sound does.
+    pub bends: bool,
 }
 
 impl KernelSig {
@@ -111,15 +114,19 @@ impl KernelSig {
 
     pub fn parse(id: &str, description: &str, inputs: &[String], outputs: &[String], latency: u32) -> Result<KernelSig, String> {
         let parse_all = |v: &[String]| v.iter().map(|s| PortSig::parse(s)).collect::<Result<Vec<_>, _>>();
+        let inputs = parse_all(inputs).map_err(|e| format!("kernel `{id}`: {e}"))?;
+        // ABI-16: a kernel that takes no notes plays the pitch it is given, bend and all.
+        let bends = !inputs.iter().any(|p| matches!(p.kind, PortKind::Events(_)));
         let sig = KernelSig {
             id: id.to_string(),
             description: description.to_string(),
-            inputs: parse_all(inputs).map_err(|e| format!("kernel `{id}`: {e}"))?,
+            inputs,
             outputs: parse_all(outputs).map_err(|e| format!("kernel `{id}`: {e}"))?,
             meters: vec![],
             latency,
             latency_s: 0.0,
             fan: 1,
+            bends,
         };
         if sig.outputs.is_empty() {
             return Err(format!("kernel `{id}`: needs at least one output"));

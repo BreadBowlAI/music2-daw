@@ -12,6 +12,7 @@
 //!    [`JOIN`] with fades that long (VOX-4); every other edge stays as it was, and a clip that
 //!    comes out as it was is kept as it was, to the bit.
 
+use m2_song::lane::number_order;
 use m2_song::{AudioClip, TempoMap};
 
 use crate::EditError;
@@ -59,7 +60,7 @@ fn place(c: &AudioClip, beat: f64, takes: &[f64], tempo: &TempoMap) -> f64 {
 /// [`REACH`] (VOX-2).
 pub fn pieces(clips: &[&AudioClip], named: usize, takes: &[f64], tempo: &TempoMap) -> Vec<usize> {
     let mut order: Vec<usize> = (0..clips.len()).collect();
-    order.sort_by(|a, b| clips[*a].start.total_cmp(&clips[*b].start).then(a.cmp(b)));
+    order.sort_by(|a, b| number_order(clips[*a].start, clips[*b].start).then(a.cmp(b)));
     let links = |a: &AudioClip, b: &AudioClip| {
         let (a_end, b_end) = (a.start + a.length, b.start + b.length);
         plays(a)

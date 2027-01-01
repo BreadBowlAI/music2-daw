@@ -92,7 +92,8 @@ fn said(s: &Session, to: &Path, credits: &[Credit], packs: &[PackCredit], cut: &
 }
 
 /// WEB-50: `m2 export <song> --web <folder> --watch`. `to` must be new, empty or a web bundle,
-/// outside the song: refused before anything is written otherwise. Runs until it is stopped.
+/// outside the song: refused before anything is written otherwise. Runs until it is stopped, or
+/// nobody reads what it says.
 pub fn watch(dir: &Path, to: &Path, whole: &Whole) -> Result<()> {
     web::replaceable(dir, to)?;
     let (next, old) = (beside(to, "m2-export"), beside(to, "m2-old"));
@@ -119,6 +120,10 @@ pub fn watch(dir: &Path, to: &Path, whole: &Whole) -> Result<()> {
             } else {
                 eprintln!("The song didn't export, so {} has no bundle yet. Fix the song and save it: it exports then.", to.display());
             }
+        }
+        // Nobody hears of the next one (AGENT-13).
+        if crate::pipe::gone() {
+            return Ok(());
         }
         let mut settle = Settle::new(&listing, read);
         loop {

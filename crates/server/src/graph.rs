@@ -57,6 +57,7 @@ mod lanes;
 pub mod lease;
 mod library;
 mod markers;
+pub mod matching;
 pub mod meters;
 pub mod midi;
 pub mod output;
@@ -473,6 +474,8 @@ struct Inner {
     /// The number of the last change of the Compare pill told (D2): counts up, so a window keeps
     /// the newest it heard.
     compare_n: AtomicU64,
+    /// How the pill's two sides are matched in loudness: the switch, and the measuring (AGENT-50).
+    matcher: matching::Matcher,
     /// The app's one fault ring (RENDER-25): every live plan reports into it, and so does the
     /// actor. The notices thread reads it ([`Graph::hear_faults`]).
     faults: Arc<m2_runtime::fault::Faults>,
@@ -681,6 +684,7 @@ impl Inner {
             attention: Mutex::default(),
             comparing: Mutex::default(),
             compare_n: AtomicU64::default(),
+            matcher: matching::Matcher::default(),
             faults,
             told: Mutex::default(),
             disk: Mutex::default(),
@@ -1004,7 +1008,7 @@ impl Inner {
 /// The open project: a session served by its actor, a player, and the control plane between them.
 pub struct Graph {
     inner: Arc<Inner>,
-    jobs: mpsc::Sender<Job>,
+    jobs: Arc<mpsc::Sender<Job>>,
 }
 
 impl Default for Graph {
@@ -1030,6 +1034,8 @@ impl Graph {
         let (owner, events) = m2_plugins::Owner::new();
         let inner = Arc::new(Inner::new(device, owner, outputs, host));
         let (jobs, rx) = mpsc::channel::<Job>();
+        let jobs = Arc::new(jobs);
+        inner.matcher.posts_to(&jobs);
         let actor_inner = inner.clone();
         // QuickJS gets as much stack as it has on a main thread.
         std::thread::Builder::new()
@@ -1205,7 +1211,7 @@ impl Graph {
     pub fn export(&self, length: Length) -> Result<Export> {
         // What tells the session the export is over: given to the export on the actor, so a job
         // that fails after it still tells (the export's guard drops then).
-        let jobs = self.jobs.clone();
+        let jobs = (*self.jobs).clone();
         let mut export = self.call(move |a| a.export(length, jobs))?;
         export.problems.extend(self.overlays_warning());
         Ok(export)
@@ -1351,6 +1357,7 @@ impl Graph {
             // A loop takes a game preview's waiting move away (GAME-61).
             (t.range, t.on, t.moving) = (range, on, None);
         }
+        self.compared_anew();
         // B's line: a take's first pass ends at the loop's end, as it is now (the review's R2).
         self.record_loop(range.filter(|_| on));
         // Kept for the next time the song opens, in this machine's `.music2/view.json`: never a Tx

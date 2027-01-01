@@ -7,8 +7,8 @@
 //! agent's Tx, `m2`, a save in another editor) is named plainly by what it changed: "Bass notes",
 //! "the tempo, time signature or key", "the code in tracks/bass.ts". The state says both tops as
 //! `undo_name` and `redo_name` (`{name, structural, given}`, or null); an undo or a redo answers
-//! with the name of what it took back. Names last as long as their steps, which are kept with the
-//! song and read back when it opens (WRITE-23).
+//! with the name of what it took back and its files. Names last as long as their steps, which are kept
+//! with the song and read back when it opens (WRITE-23).
 
 use anyhow::{Context, Result, bail};
 use m2_session::{Source, StepName};
@@ -150,9 +150,10 @@ impl Graph {
         (said(&undo), said(&redo))
     }
 
-    /// Undo, or redo: the answer of any edit, and the name of what it took back (`name`,
-    /// `structural`), read before it, in the same turn of the session. With `step`, only while
-    /// that step is the newest (for redo, the newest undone): else [`NotNewest`] (AGENT-2).
+    /// Undo, or redo: the answer of any edit, the name of what it took back (`name`,
+    /// `structural`) and the files it put back (`files`), read before it, in the same turn of the
+    /// session. With `step`, only while that step is the newest (for redo, the newest undone): else
+    /// [`NotNewest`] (AGENT-2).
     pub(super) fn step(&self, token: u64, redo: bool, step: Option<u64>) -> Result<Value> {
         self.call(move |a| stepped(a, token, redo, step))
     }
@@ -203,6 +204,7 @@ pub(super) fn stepped(a: &mut Actor, token: u64, redo: bool, step: Option<u64>) 
     };
     v["name"] = took["name"].clone();
     v["structural"] = json!(took["structural"].as_bool().unwrap_or(false));
+    v["files"] = json!(files);
     // The step it took back, by its id, and the tops after it: what the window's next Undo
     // and Redo name, before its state is read again (AGENT-2).
     v["step"] = took["step"].clone();

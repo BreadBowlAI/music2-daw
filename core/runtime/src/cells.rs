@@ -236,6 +236,35 @@ impl CellSlots {
         self.any.store(true, Ordering::Release);
     }
 
+    /// Store `value` for `cells` without letting it be heard: a flip's message lets it
+    /// ([`CellSlots::release`], MON-16), so the values, lanes and gain it brings are heard from one
+    /// block line. A write to the same cell after this one wins, as the latest always does. One to it
+    /// before this one that no block has read yet is heard as this value, a block early at most.
+    /// Writers must be serialised, as for [`CellSlots::set`].
+    pub fn arm(&self, cells: &[CellId], value: f32) {
+        for c in cells {
+            let i = c.0 as usize;
+            let Some(v) = self.values.get(i) else {
+                debug_assert!(false, "cell {i} of {}", self.values.len());
+                continue;
+            };
+            v.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// The audio thread, at a block line: what `cells` hold is heard from this block on. It is no
+    /// write, so no seq is published. The message that names the cells was sent after their values
+    /// were stored, so this thread sees them. Never allocates or waits.
+    pub(crate) fn release(&self, cells: &[CellId]) {
+        for c in cells {
+            let i = c.0 as usize;
+            if i < self.values.len() {
+                self.dirty[i / 64].fetch_or(1 << (i % 64), Ordering::Release);
+            }
+        }
+        self.any.store(true, Ordering::Release);
+    }
+
     /// The audio thread, at a block line: every cell written since the last drain, with its
     /// latest value, then the seq every write up to which is now applied. None when nothing was
     /// written. Never allocates or waits.

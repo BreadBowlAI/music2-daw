@@ -35,7 +35,7 @@ Each is one undo step, but a sound, which is two: the track, then the sound load
 
 It is added to the song you got it for. If you open another song before it is here, the pack is installed, but nothing is added to the song open then: the toast says so, and ⌘F finds it among what you have.
 
-One Get runs at a time. If a Get fails, the foot says why in plain words: no internet, the server didn't answer, or the file wasn't what the library said.
+One Get runs at a time, and takes several of the pack's files at once. If your connection drops for a moment, music2 waits a little and asks again for the files it broke off, up to three times each: what already came is kept. If a Get fails, the foot says why in plain words: no internet, the server didn't answer, or the file wasn't what the library said.
 
 ## A song that needs a pack you don't have
 
@@ -64,6 +64,8 @@ It gets every pack the song's `music2.lock` names that isn't installed, and says
 | `m2 pack get @alice/felt-piano@1.2.0` | get that version |
 | `m2 pack get` | in a song's folder: get every pack the song needs and doesn't have |
 | `m2 search felt piano` | find things, the library's too (marked `library`) |
+
+Write a pack's whole name, `@` and all. With part of a name (`m2 pack get piano`), or none outside a song's folder, nothing is got: `m2` lists the packs you may mean, each as the command that gets it.
 
 ## Where the library is
 

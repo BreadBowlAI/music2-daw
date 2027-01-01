@@ -189,6 +189,31 @@ pub fn fixture_with(rel: &str, files: &[(&str, &str)]) -> Song {
     compile(dir)
 }
 
+/// The repo's fixture `rel` with every note of its lanes bent (FMT-26), each its own way in turn: a
+/// scoop into it, a fall as it ends, a shake all along it, steps, and one held where it starts.
+pub fn bent(rel: &str) -> Song {
+    let (from, mut files, mut n) = (repo().join(rel), vec![], 0);
+    for module in std::fs::read_dir(from.join("data")).unwrap().flatten().filter(|e| e.file_type().unwrap().is_dir()) {
+        for lane in std::fs::read_dir(module.path()).unwrap().flatten() {
+            let mut data: Value = serde_json::from_str(&std::fs::read_to_string(lane.path()).unwrap()).unwrap();
+            for note in data["clips"].as_array_mut().into_iter().flatten().filter_map(|c| c["notes"].as_array_mut()).flatten() {
+                let l = note["length"].as_f64().unwrap();
+                note["bend"] = match n % 5 {
+                    0 => json!([[0, -1.5], [l * 0.3, 0]]),
+                    1 => json!([[l * 0.6, 0], [l, -0.7]]),
+                    2 => (0..32).map(|k| json!([l * k as f64 / 32.0, ([0.0, 0.3, 0.0, -0.3][k % 4])])).collect(),
+                    3 => json!([[0, 0], [l * 0.25, 0], [l * 0.25, 2], [l * 0.75, 12], [l * 0.75, -1]]),
+                    _ => json!([[0, 0.25]]),
+                };
+                n += 1;
+            }
+            files.push((lane.path().strip_prefix(&from).unwrap().display().to_string(), data.to_string()));
+        }
+    }
+    assert!(n > 0, "{rel} has notes to bend");
+    fixture_with(rel, &files.iter().map(|(path, text)| (path.as_str(), text.as_str())).collect::<Vec<_>>())
+}
+
 /// A song held in memory: one module's nodes and lanes, and its lanes' data.
 pub fn song(nodes: Value, out: &str, lanes: Value, data: DataSet) -> Song {
     let ir: Ir = serde_json::from_value(json!({"ir": m2_ir::IR_VERSION, "root": {"module": "song", "export": "out"},

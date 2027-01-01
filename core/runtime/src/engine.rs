@@ -33,6 +33,7 @@
 use std::sync::Arc;
 
 use crate::click::Click;
+use crate::monitor::{Flip, Monitor, Turn};
 use crate::{BLOCK, Cmd, LaneSwap, Leftovers, LiveEv, LiveInput, Pending, Renderer, Runner};
 
 /// A message and its sequence number, which [`Applied`] stamps report.
@@ -99,6 +100,17 @@ pub enum Msg {
         generation: u64,
         lines: Vec<f64>,
     },
+    /// A flip of V that needs no new plan (MON-16): the values, the lanes and the gain of the side it
+    /// goes to, for the renderer with this generation, all from this block line. For another
+    /// renderer, nothing of it applies, its gain neither.
+    Flip {
+        generation: u64,
+        flip: Flip,
+        turn: Turn,
+    },
+    /// The monitor gain alone (MON-16), for what plays when it applies: in order behind activations,
+    /// so never for the plan before the one it is meant for.
+    Turn(Turn),
 }
 
 impl Msg {
@@ -119,6 +131,8 @@ pub enum Retired {
     Take(crate::take::Frames),
     /// Part lines replaced, or sent to a renderer that is gone (GAME-61).
     Lines(Vec<f64>),
+    /// A flip that applied, with the lanes it replaced, or one refused, as it came (MON-16).
+    Flip(Flip),
 }
 
 /// When a message took effect: the engine clock of the block it applied at, the callback that
@@ -223,6 +237,8 @@ pub struct Engine {
     fade: u32,
     /// A panic read while held or holding: applied at the resume, so no plugin is touched.
     panic_held: bool,
+    /// What the plan rendered, turned down for listening before anything is mixed over it (MON-16).
+    monitor: Monitor,
     /// The metronome, mixed after the plan renders (gaps #19).
     click: Click,
     /// Baked takes playing over the output, mixed after the click (GAME-63).
@@ -259,6 +275,7 @@ impl Engine {
             level: fade_len(rate),
             fade: fade_len(rate),
             panic_held: false,
+            monitor: Monitor::default(),
             click: Click::default(),
             takes: crate::take::Playing::default(),
         }
@@ -280,6 +297,11 @@ impl Engine {
         // a disk thread's to fill, never the sound thread's (RENDER-30, the review's io-r6).
         renderer.live = true;
         renderer.disk = true;
+        // Nothing played before it: at its sound's gain from the first sample (MON-16).
+        if let Some(t) = renderer.turn {
+            e.monitor.turn(t, e.rate);
+            e.monitor.arrive();
+        }
         e.current = Some(renderer);
         e
     }
@@ -413,6 +435,11 @@ impl Engine {
             },
             None => Status { pos: self.pos, seconds, held: self.is_held(), takes: self.takes.count() as u32, ..Status::default() },
         }
+    }
+
+    /// Where the monitor gain is after the last block, as a factor: 1 is 0 dB (MON-16).
+    pub fn monitor(&self) -> f32 {
+        self.monitor.now()
     }
 
     /// Fill `out` at the engine's rate. Messages are read from `inbox` at each block line;
@@ -549,7 +576,7 @@ impl Engine {
             Msg::Activate { .. } => !self.in_window() && self.stash_free() >= 3 && !self.hold,
             Msg::Hold(true) => !self.in_window(),
             // Retires nothing, so it needs no room (M4).
-            Msg::Hold(false) | Msg::Live { .. } | Msg::Stinger { .. } => true,
+            Msg::Hold(false) | Msg::Live { .. } | Msg::Stinger { .. } | Msg::Turn(_) => true,
             _ => self.stash_room(),
         };
         if !ready {
@@ -571,6 +598,10 @@ impl Engine {
                     Some(old) => renderer.take_over(old, self.clock),
                 };
                 if took {
+                    // Its sound's gain with it, from the same block line (MON-16).
+                    if let Some(t) = renderer.turn {
+                        self.monitor.turn(t, self.rate);
+                    }
                     // Every box nothing moved leaves with what played, off the audio thread.
                     if let Some(old) = self.current.replace(renderer) {
                         self.retire_renderer(old, retire);
@@ -657,6 +688,23 @@ impl Engine {
                 self.click.cancel_count();
             }
             Msg::Hold(false) => self.resume(),
+            Msg::Flip { generation, mut flip, turn } => {
+                // For another renderer, one that is gone or never came, nothing of it applies.
+                if let Some(r) = self.current.as_deref_mut().filter(|r| r.generation() == generation) {
+                    r.release_cells(&flip.cells);
+                    for (slot, data) in &mut flip.swaps {
+                        *data = data.take().map(|d| {
+                            r.swap_lane(*slot as usize, d).unwrap_or_else(|refused| {
+                                self.refused_swaps += 1;
+                                refused
+                            })
+                        });
+                    }
+                    self.monitor.turn(turn, self.rate);
+                }
+                self.retire_now(Retired::Flip(flip), retire);
+            }
+            Msg::Turn(turn) => self.monitor.turn(turn, self.rate),
             Msg::Transport(_) | Msg::Panic | Msg::CountIn { .. } => unreachable!("applied at once"),
         }
         Ok(refused)
@@ -744,6 +792,7 @@ impl Engine {
         // Held: nothing runs and the clock stands still (RENDER-6a's exception, RENDER-1). The
         // transport's position, which a seek moves at once, is what the status says.
         if self.is_held() {
+            self.monitor.arrive();
             self.out.silence(self.current.as_deref().map_or(self.pos, |r| r.transport().pos()));
             return;
         }
@@ -752,6 +801,7 @@ impl Engine {
         let Some(cur) = self.current.as_deref_mut() else {
             // Silent already: nothing to fade, so a hold holds at once.
             self.level = if self.hold { 0 } else { self.fade };
+            self.monitor.arrive();
             self.out.silence(self.pos);
             return;
         };
@@ -764,6 +814,7 @@ impl Engine {
                 if self.hold {
                     self.level = 0;
                 }
+                self.monitor.arrive();
                 self.out.silence(cur.transport().pos());
                 return;
             }
@@ -779,6 +830,8 @@ impl Engine {
             }
         };
         let runs = *cur.last_runs();
+        // Turned down for listening, before anything is mixed over the song (MON-16).
+        self.monitor.mix(&mut frames);
         self.click.mix(&mut frames, &runs, cur);
         // The takes over it all, as a page's buffers over its music (GAME-63).
         self.takes.mix(&mut frames);

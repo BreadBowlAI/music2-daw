@@ -25,6 +25,7 @@ pub mod tx;
 pub mod unclaimed;
 pub mod watch;
 
+mod bends;
 mod ranges;
 
 use std::collections::BTreeMap;
@@ -91,6 +92,8 @@ pub struct Code {
     /// Build problems that don't stop the song: a plugin that isn't installed, a parameter the
     /// plugin renamed (FMT-18, FMT-18a), a plain number far outside its control's range (PKG-8).
     pub kept: Vec<Diagnostic>,
+    /// What plays a notes lane and can't play its notes' bends (DIAG-7).
+    unbent: Vec<bends::Unbent>,
 }
 
 impl Code {
@@ -121,6 +124,7 @@ impl Code {
             units: Arc::new([]),
             decls: m2_song::Decls::default(),
             kept: vec![],
+            unbent: vec![],
         }
     }
 }
@@ -248,11 +252,12 @@ pub fn build_code(project: &Project, packages: &mut PackageSet) -> Result<Arc<Co
     // A plain number far outside its control's range plays as written, and is said (PKG-8).
     let mut kept = kept;
     kept.extend(ranges::far_outside(&ir, &sites, &components, project));
+    let unbent = bends::unbent(&ir, &flat, &components, &packages.viewing(&view));
     let mut decls = m2_runtime::decls(&ir);
     // A package's own files are read from the packages it was built with (PACK-5).
     decls.packages = view.packages().map(|p| (p.name.clone(), p.dir.clone())).collect();
     let (sites, units) = (sites.into(), units.into());
-    Ok(Arc::new(Code { ir, flat, sites, outputs, package_files, packs, view, components, units, decls, kept }))
+    Ok(Arc::new(Code { ir, flat, sites, outputs, package_files, packs, view, components, units, decls, kept, unbent }))
 }
 
 /// A graph-check error at a node made inside a package, placed at the innermost call in the
@@ -291,6 +296,7 @@ pub fn read_data(code: &Arc<Code>, project: &Project, seen: &Seen, previous: Opt
     let (data, mut problems) = project.data(&code.decls, previous);
     problems.extend(code.kept.iter().cloned().map(problem));
     problems.extend(unclaimed::unclaimed(project, &code.ir, &code.decls, seen));
+    problems.extend(bends::unheard(&code.unbent, project, &data));
     problems.sort_by_key(|d| d.severity);
     Compiled { code: code.clone(), data, problems }
 }
@@ -396,6 +402,8 @@ pub fn problem(d: Diagnostic) -> m2_song::Diagnostic {
     out
 }
 
+#[cfg(test)]
+mod bend_tests;
 #[cfg(test)]
 mod bus_tests;
 #[cfg(test)]
@@ -548,7 +556,9 @@ export default song(() => v.out);
         // draw a picture or name a face (CARD-60, CARD-40), or `"2.5"` once it has a note effect (PKG-21),
         // its code reads the song's tempo (RENDER-7), or a picture measures its curve with a quiet click
         // (CARD-80) or reads the song's rate (CARD-87), or `"2.6"` once its code reads a game value
-        // (GAME-1); a pack of recordings alone may ask for none.
+        // (GAME-1), or `"2.7"` once a voice of its own reads what is added to its note's written pitch
+        // (RENDER-43) or a kernel of its own says whether it follows a bend (ABI-16); a pack of
+        // recordings alone may ask for none.
         let major = sdk.map(|v| v.0.to_string());
         // The packs whose components read `time.key`: a time node of the key in a frame of one of
         // theirs (review U5), in every-component's graph.
@@ -558,20 +568,26 @@ export default song(() => v.out);
         // And those whose components read a game value: a constant that names one, made in a frame
         // of one of theirs (GAME-3).
         let mut valued = std::collections::BTreeSet::new();
+        // And those whose voices read a note's `bend`: in a voice, a lane is a field of its note,
+        // which has no frame of its own. Whose voice it is, the call its `poly` is in says: a pack
+        // that calls std's Sampler reads none itself.
+        let mut bent = std::collections::BTreeSet::new();
         let s = crate::gate_tests::every_component().open();
         for m in &s.accepted().compiled.ir.modules {
-            fn walk(nodes: &[m2_ir::Node], f: &mut dyn FnMut(&m2_ir::Node)) {
+            fn walk<'a>(nodes: &'a [m2_ir::Node], voice: Option<&'a m2_ir::Node>, f: &mut dyn FnMut(&m2_ir::Node, Option<&m2_ir::Node>)) {
                 for n in nodes {
-                    f(n);
+                    f(n, voice);
                     if let m2_ir::Op::Poly { body, .. } = &n.op {
-                        walk(&body.nodes, f);
+                        walk(&body.nodes, Some(n), f);
                     }
                 }
             }
-            walk(&m.nodes, &mut |n| {
-                let packs =
-                    || m.chain(n.frame).into_iter().filter_map(|f| f.component.as_deref()?.split_once(':').map(|(p, _)| p.to_string()));
+            walk(&m.nodes, None, &mut |n, voice| {
+                let of =
+                    |frame| m.chain(frame).into_iter().filter_map(|f| f.component.as_deref()?.split_once(':').map(|(p, _)| p.to_string()));
+                let packs = || of(n.frame);
                 match n.op {
+                    m2_ir::Op::Lane { ref lane } if lane == "bend" => bent.extend(voice.and_then(|v| of(v.frame).next_back())),
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Key } => keyed.extend(packs()),
                     m2_ir::Op::Time { of: m2_ir::TimeOf::Tempo } => timed.extend(packs()),
                     _ if n.origin.as_ref().is_some_and(|o| o.value.is_some()) => valued.extend(packs()),
@@ -585,6 +601,7 @@ export default song(() => v.out);
             "the packs whose sounds read the song's key"
         );
         let runner = m2_script::pictures::Runner::new();
+        let says_bends = |dir: &Path| m2_song::pack::PkgManifest::at(dir).unwrap().kernel.iter().any(|k| k.get("bends").is_some());
         let uses = |name: &str, dir: &Path| -> String {
             let packages: Vec<(String, PathBuf)> = vec![("std".into(), repo.join("std")), (name.to_string(), dir.to_path_buf())];
             let catalog = m2_script::describe(&packages);
@@ -626,7 +643,11 @@ export default song(() => v.out);
             });
             // A game value read (2.6, GAME-1), which only the graph shows, as the song's key.
             let valued = valued.contains(name);
+            // A note's bend read (2.7, RENDER-43), which only the graph shows, as the song's key; or
+            // `bends` written on a kernel (2.7, ABI-16), which the pack's own manifest shows.
+            let bent = bent.contains(name) || says_bends(dir);
             match (major.as_deref(), optional, kits, labelled) {
+                (Some(m), ..) if bent => format!("{m}.7"),
                 (Some(m), ..) if valued => format!("{m}.6"),
                 (Some(m), ..) if noted || quiet => format!("{m}.5"),
                 (Some(m), ..) if keyed || pictured => format!("{m}.4"),

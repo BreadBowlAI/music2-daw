@@ -5,7 +5,7 @@
   this repo, `audio/music` (the music) and `audio/sounds` (the sound bank: one track per sound
   effect). A song is TypeScript (`song.ts`, `tracks/*.ts`) and JSON (`data/`, `layout.json`).
 - Read `node_modules/@music2/web/docs/games.md` first. Other audio libraries work differently.
-- Edit a song with `npx @music2/web`, and run `npx @music2/web check <song>` after each edit.
+- Edit a song with `npx @music2/web`, and run `npx @music2/web check <song> --strict` after each edit.
 
 ### The API
 
@@ -56,9 +56,9 @@ await level.ready(); // load() needs no click; level.free() frees it; progress(p
    play only when the game calls `stinger("win")`.
 6. A song's code runs in `m2`, never in the game: import a song only as its folder with `?music2`,
    and keep songs outside `src/`. The page plays std and music2's own packs (`@m2/…`); no CLAP plugins.
-7. Never edit `music2.lock` or anything in `.music2/`.
-8. With audio input, open the WAV as audio. With image input, view the PNG. Otherwise report the
-   measurements alone. Ask the person to listen in the game.
+7. Never edit `music2.lock` or `.music2/`.
+8. Test if audio input reaches you, and how much: `npx @music2/web docs agent-listening`. Say what you
+   only measured or guess. Ask the person to listen in the game.
    A track's "as heard" compares with `listen`'s "before the master" line, not the mix. Keep the music
    about 6 dB under the sound effects heard most (games.md, "How loud").
    A sound in 3D is at its own level up to `refDistance` (10 unless given) from the camera: set it
@@ -76,15 +76,16 @@ After `npm install`, run `npx @music2/web` in the game folder. Never use the unr
 
 | Command | What it does |
 |---|---|
-| `npx @music2/web new audio/music` | a new song (`--template game-sounds` for twelve designed sound effects, `--template empty` for no tracks) |
-| `npx @music2/web check audio/music` | build the song, and say what is wrong |
+| `npx @music2/web new audio/music` | a new song (`--template game-sounds`: twelve designed sound effects; `--template empty`: no tracks) |
+| `npx @music2/web check audio/music --strict` | build the song, say what is wrong; exit 1 on an `error:` |
 | `npx @music2/web search <words>` | find instruments, effects and samples, each with its id |
 | `npx @music2/web add-track audio/sounds @m2/synths:synth-pluck --key coin --name Coin` | a track: a new sound effect |
-| `npx @music2/web clips audio/sounds json -` | write clips and their notes: one gesture as JSON, on standard input (`npx @music2/web docs api` shows each) |
+| `npx @music2/web clips audio/sounds json -` | write clips and notes: one gesture as JSON, on standard input (`docs api` shows each) |
 | `npx @music2/web write audio/music layout.json -` | write a whole file of the song, from standard input |
 | `npx @music2/web controls audio/music` | every knob and game value, with its id |
 | `npx @music2/web render audio/music mix.wav` | the song as a WAV |
-| `npx @music2/web listen audio/music --bars 1-2 --wav mix.wav --png bands.png --json` | loudness, peaks, bands and previews. Add `--with edit.json` for `mix.before.wav` and `mix.after.wav` without applying the edit |
+| `npx @music2/web listen audio/music --bars 1-2 --wav mix.wav --png bands.png --strict --json` | loudness, bands, previews; exit 1 if a part is left out |
+| `npx @music2/web compare audio/music --with edit.json --wav try.wav --strict` | a change against the song, matched in loudness: `try.{before,after}.wav` |
 | `npx @music2/web listen audio/music --value danger=1` | measure it with a game value set, never written |
 | `npx @music2/web listen audio/music --bars 5 --stinger win` | measure a stinger's take, from bar 5, over the music |
 | `npx @music2/web listen audio/music --bars 3-10 --to boss@bar` | measure a move to a part, as `to()` makes it |

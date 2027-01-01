@@ -5,7 +5,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use m2_runtime::{CellTarget, Renderer};
+use m2_runtime::{CellId, CellSlots, CellTarget, Renderer};
 
 /// Cell writes count from here, so a cell write's seq never equals a message's and one
 /// [`crate::Player::applied`] answers both. Below 2^53, so it is exact in JSON.
@@ -44,5 +44,14 @@ impl Writer {
         *seq += 1;
         t.slots.set(&t.cells, value, *seq);
         *seq
+    }
+
+    /// Store `values` in `slots` for a flip's message to let them be heard (MON-16). No seq: the
+    /// message's says when.
+    pub(crate) fn arm(&self, slots: &CellSlots, values: &[(CellId, f64)]) {
+        let _writing = self.state();
+        for (c, v) in values {
+            slots.arm(&[*c], *v as f32);
+        }
     }
 }

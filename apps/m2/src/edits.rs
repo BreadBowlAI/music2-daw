@@ -83,6 +83,13 @@ fn clips(args: &[String]) -> Result<()> {
             to: value(args, "--to").map(|v| lane_addr(&v)).transpose()?,
             copy: on(args, "--copy"),
         },
+        "move-phrase" => Gesture::MovePhrase {
+            lanes: words.iter().map(|w| lane_addr(w)).collect::<Result<_>>()?,
+            start: place(&need("--from")?)?,
+            end: place(&need("--until")?)?,
+            by: number(args, "--by")?.ok_or_else(|| anyhow!("say how far, in beats: --by 0.5"))?,
+            copy: on(args, "--copy"),
+        },
         "resize" => {
             let length = number(args, "--length")?.ok_or_else(|| anyhow!("say how long, in beats: --length 4"))?;
             Gesture::Resize { clip: clip_ref(&words[0], &place)?, start: place(&need("--start")?)?, length }
@@ -170,13 +177,13 @@ fn said_edit(done: &m2_editor::clips::ClipsEdited, arrangement: &m2_song::Arrang
         [_, _, ..] => format!("{} files ({})", done.files.len(), done.files.join(", ")),
         _ => e.file.clone(),
     };
-    match e.before == e.after {
+    match done.files.is_empty() {
         true => println!("{}: nothing to write", e.after),
         false => println!("{files}: {} → {} (revision {}, verified in {ms:.0} ms)", e.before, e.after, e.revision),
     }
     for (lane, id) in &done.made {
         match done.starts.get(id) {
-            Some(&beat) => println!("  made {lane}:{id} ({})", crate::markers::place(arrangement, beat)),
+            Some(&beat) => println!("  made {lane}:{id} ({})", m2_editor::notes::clip_place(arrangement, beat)),
             None => println!("  made {lane}:{id}"),
         }
     }

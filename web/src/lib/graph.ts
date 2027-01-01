@@ -354,8 +354,11 @@ export interface NoteClip { id?: string; start: number; length: number; notes: N
  * clip's; the others wait with theirs. `by`: the agent that added it, as it named itself.
  */
 export interface Version { name: string; star?: boolean; by?: string; notes?: Note[] }
-/** `pitch` in semitones (60 is middle C); `velocity` 0..1. */
-export interface Note { pitch: number; start: number; length: number; velocity: number }
+/**
+ * `pitch` in semitones (60 is middle C); `velocity` 0..1; `bend` (FMT-26) how its pitch moves while it
+ * sounds: points `[beats from its start, semitones from its pitch]`. Left out: it doesn't.
+ */
+export interface Note { pitch: number; start: number; length: number; velocity: number; bend?: [number, number][] }
 export interface ControlClip { id?: string; start: number; length: number; points: [number, number][] }
 /** A clip of a lane of names (CARD-23): each point's name, or true or false, held until the next; the first from the clip's start. */
 export interface StepClip { id?: string; start: number; length: number; points: [number, string | boolean][]; sha?: string }
