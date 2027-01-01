@@ -342,6 +342,8 @@ await until(async () => !(await status()).playing);
 check((await status()).loop === null, "no loop yet");
 await key("c");
 check(await until(async () => loopIs((await status()).loop, 0, 16, true)), `C loops the 4 bars from the playhead: ${JSON.stringify((await status()).loop)}`);
+// C turns off the loop the bar shows: until the answer is back it still shows none, and C asks for the same loop again.
+check(await until(() => page.$eval("[data-testid=loop-toggle]", (e) => e.getAttribute("aria-pressed") === "true")), "and the bar shows it on");
 await key("c");
 check(await until(async () => loopIs((await status()).loop, 0, 16, false)), "C again turns it off, keeping the range");
 await page.click('[data-lane="hats.hits"] [data-clip]');
